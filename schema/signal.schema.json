@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "marmot/signal.v1",
+  "title": "marmot signal, v1",
+  "type": "object",
+  "required": ["v", "source", "id", "kind", "title", "created", "updated"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "source": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,11}$" },
+    "id": { "type": "string", "minLength": 1 },
+    "kind": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "detail": { "type": "string" },
+    "urgency": { "enum": ["low", "normal", "high"] },
+    "created": { "type": "string", "format": "date-time" },
+    "updated": { "type": "string", "format": "date-time" },
+    "thread": { "type": "string" },
+    "actions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["type", "url"],
+            "additionalProperties": false,
+            "properties": { "type": { "const": "open-url" }, "label": { "type": "string" }, "url": { "type": "string" } }
+          },
+          {
+            "type": "object",
+            "required": ["type", "terminal"],
+            "additionalProperties": false,
+            "properties": { "type": { "const": "focus-pane" }, "label": { "type": "string" }, "terminal": { "type": "string" } }
+          },
+          {
+            "type": "object",
+            "required": ["type", "argv"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "const": "run" },
+              "label": { "type": "string" },
+              "argv": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

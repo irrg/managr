@@ -1,0 +1,6 @@
+{
+  "name": "marmot",
+  "private": true,
+  "type": "module",
+  "bin": { "marmot-signal": "bin/marmot-signal" }
+}
