@@ -47,13 +47,14 @@ const HOVER_DELAY: Duration = Duration::from_millis(150);
 /// What a popover shows.
 #[derive(Clone, PartialEq)]
 enum Pop {
-    /// marmot itself: the labels toggle.
-    Home,
+    /// marmot's settings.
+    Settings,
     /// Just a name (and a hint, like a shortcut).
     Tag { key: String, title: String, hint: Option<String> },
     Herdr,
     /// An app's windows, or a browser's tabs.
     App { name: String, bundle: Option<String> },
+    #[allow(dead_code)] // hidden for now; signals will show with their apps
     Signals,
 }
 
@@ -236,7 +237,7 @@ impl Rail {
         let is_open = pop.is_some() && self.popover == pop;
         let tab = gpui::hsla(240. / 360., 0.06, self.look.column.shade, self.look.column.tint);
         row.relative()
-            .when(is_open, |el| el.bg(tab).rounded_r_none().hover(move |s| s.bg(tab)))
+            .when(is_open, |el| el.bg(tab).hover(move |s| s.bg(tab)))
             .child(
                 gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -312,6 +313,30 @@ impl Rail {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// What clicking an icon does, for the column showing it: focus the
+    /// app's window, or switch to the space.
+    fn open_action(&self, pop: &Pop) -> Option<Box<dyn Fn()>> {
+        let app = match pop {
+            Pop::App { name, .. } => Some(name.clone()),
+            Pop::Herdr => Some("Herdr".to_string()),
+            Pop::Tag { key, .. } if key.starts_with("app-") => Some(key["app-".len()..].to_string()),
+            Pop::Tag { key, .. } if key.starts_with("ws-") => {
+                let w = self.workspaces.iter().find(|w| format!("ws-{}", w.id) == *key)?;
+                let index = w.index;
+                return Some(Box::new(move || {
+                    wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
+                }));
+            }
+            _ => None,
+        }?;
+        let active = self.workspaces.iter().find(|w| w.is_active)?;
+        let win = active.windows.iter().find(|x| x.app_name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&app)))?;
+        let (window_id, window_server_id) = (win.id, win.window_server_id);
+        Some(Box::new(move || {
+            wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow { window_id, window_server_id }))
+        }))
     }
 
     fn shown_signals(&self) -> Vec<&Signal> {
@@ -395,6 +420,19 @@ fn source_style(source: &str) -> (&'static str, String) {
     }
 }
 
+/// A small on/off switch.
+fn switch(on: bool) -> impl IntoElement {
+    div()
+        .w(px(28.))
+        .h(px(16.))
+        .p(px(2.))
+        .rounded_full()
+        .flex()
+        .when(on, |el| el.justify_end())
+        .bg(if on { rgb(NORMAL).into() } else { gpui::hsla(0., 0., 1., 0.18) })
+        .child(div().size(px(12.)).rounded_full().bg(rgb(0xffffff)))
+}
+
 /// Rift's left gap: the rail's drawn width.
 fn gap(pinned: bool) -> u32 {
     if pinned { EXPANDED as u32 } else { RAIL as u32 }
@@ -407,10 +445,10 @@ fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl Int
         .flex()
         .items_center()
         .h_9()
-        .mx_1p5()
-        .rounded_md()
+        // Edge to edge and square: the hover runs from the screen's edge to
+        // the rail's.
         .hover(|s| s.bg(raised()))
-        .child(div().w(px(RAIL - 12.)).flex().justify_center().flex_none().child(icon))
+        .child(div().w(px(RAIL)).flex().justify_center().flex_none().child(icon))
         .child(div().flex_1().min_w_0().pr_2().when(!expanded, |el| el.opacity(0.)).child(label))
 }
 
@@ -768,7 +806,7 @@ impl Render for Rail {
         let rail_w = if expanded { EXPANDED } else { RAIL };
         let popover = self.popover.clone().map(|pop| -> gpui::AnyElement {
             let (title, hint): (String, Option<String>) = match &pop {
-                Pop::Home => ("marmot".into(), None),
+                Pop::Settings => ("Settings".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
                 Pop::Herdr => ("Herdr".into(), Some(format!("{} agents", self.agents.len()))),
                 Pop::App { name, bundle } => {
@@ -785,7 +823,12 @@ impl Render for Rail {
                 }
                 Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
             };
+            // Clicking the title does what clicking the icon does.
+            let open = self.open_action(&pop);
             let header = div()
+                .id("column-title")
+                .when(open.is_some(), |el| el.hover(|s| s.bg(raised())))
+                .when_some(open, |el, open| el.on_click(move |_, _, _| open()))
                 .flex()
                 .items_center()
                 .gap_3()
@@ -794,20 +837,18 @@ impl Render for Rail {
                 .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
                 .when_some(hint, |el, h| el.child(div().text_xs().text_color(rgb(MUTED)).child(h)));
             let body: Vec<gpui::AnyElement> = match pop {
-                Pop::Home => vec![
+                Pop::Settings => vec![
                     div()
                         .id("labels-toggle")
-                        .mx_1p5()
-                        .px_2()
+                        .px_3()
                         .h_8()
-                        .rounded_md()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .justify_between()
                         .hover(|s| s.bg(raised()))
                         .on_click(cx.listener(|rail, _, _, cx| rail.toggle_pinned(cx)))
-                        .child(assets::icon(if self.pinned { "pin-off" } else { "pin" }).size_4().text_color(rgb(MUTED)))
-                        .child(div().text_color(rgb(FG)).child(if self.pinned { "Hide labels" } else { "Show labels" }))
+                        .child(div().text_color(rgb(FG)).child("Show labels"))
+                        .child(switch(self.pinned))
                         .into_any_element(),
                 ],
                 Pop::Tag { .. } => Vec::new(),
@@ -869,7 +910,7 @@ impl Render for Rail {
                 )
                 .into_any_element()
         });
-        let shown_count = shown.len();
+        let _ = (&badge, shown.len());
         let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
         // Liquid Glass behind the rail and any open popover (its bounds come from
         // the last frame; ask for one more frame until they're known).
@@ -908,70 +949,24 @@ impl Render for Rail {
             .h_full()
             .flex()
             .flex_col()
-            .child(
-                self.hoverable(
-                row(
-                    "home".into(),
-                    expanded,
-                    div()
-                        .size_7()
-                        .rounded_lg()
-                        .bg(raised())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(assets::icon("paw-print").size_4().text_color(rgb(FG))),
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("marmot"))
-                        .child(
-                            div()
-                                .id("pin")
-                                .size_7()
-                                .rounded_md()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .hover(|s| s.bg(rgb(BORDER)))
-                                .on_click(cx.listener(|rail, _, _, cx| {
-                                    cx.stop_propagation();
-                                    rail.toggle_pinned(cx)
-                                }))
-                                .child(
-                                    assets::icon(if self.pinned { "pin" } else { "pin-off" })
-                                        .size_4()
-                                        .text_color(rgb(if self.pinned { FG } else { MUTED })),
-                                ),
-                        ),
-                ),
-                    (!expanded).then_some(Pop::Home),
-                    cx,
-                )
-
-                .mt_3(),
-            )
-            .child(section("Workspaces", expanded))
+            // Spaces start at the top; their heading only shows with labels.
+            .child(div().h_1p5())
+            .when(expanded, |el| el.child(section("Workspaces", true)))
             .children(workspaces)
             .child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded))
             .child(div().id("apps").flex_1().flex().flex_col().overflow_y_scroll().children(apps))
-            .child(section("Signals", expanded))
-            .child(
-                self.hoverable(
-                    row("signals".into(), expanded, badge, div().text_color(rgb(MUTED)).child(match shown_count {
-                        0 => "Nothing needs you".to_string(),
-                        1 => "1 signal".to_string(),
-                        n => format!("{n} signals"),
-                    })),
-                    (!expanded).then_some(Pop::Signals),
-                    cx,
+            // Signals are hidden here for now: they'll show with their apps.
+            .child(section("", expanded))
+            .child(self.hoverable(
+                row(
+                    "settings".into(),
+                    expanded,
+                    div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(rgb(MUTED))),
+                    div().text_color(rgb(MUTED)).child("Settings"),
                 ),
-            )
-            .when(expanded, |el| {
-                el.child(div().id("signal-list").max_h(px(320.)).overflow_y_scroll().pb_2().children(signal_rows))
-            })
+                Some(Pop::Settings),
+                cx,
+            ))
             .when_some(status, |el, s| {
                 el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).when(!expanded, |el| el.opacity(0.)).child(s))
             })
@@ -983,6 +978,23 @@ impl Render for Rail {
 fn main() {
     // Rift's crash-recovery helper re-runs this executable.
     rift_wm::embed::handle_recovery_arg();
+    // `marmot --tabs <bundle id>`: print a browser's tabs and how long reading took.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--tabs") {
+        let bundle = args.get(2).map(String::as_str).unwrap_or("com.apple.Safari");
+        let start = std::time::Instant::now();
+        match tabs::list(bundle) {
+            Ok(list) => {
+                let active = list.iter().filter(|t| t.active).count();
+                println!("{} tabs ({active} active) in {:?}", list.len(), start.elapsed());
+                for t in list.iter().take(3) {
+                    println!("  [{}:{}] {} — {}", t.window, t.index, t.title, t.url);
+                }
+            }
+            Err(e) => println!("error: {e}"),
+        }
+        return;
+    }
     gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {

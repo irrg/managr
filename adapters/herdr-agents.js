@@ -9,33 +9,9 @@
 //   node adapters/herdr-agents.js --once   reconcile from a snapshot and exit
 
 import { connect, done, list, put } from "../lib/signals.js";
+import { SOURCE, signalFor } from "../lib/herdr.js";
 
-const SOURCE = "herdr";
 const once = process.argv.includes("--once");
-
-// The signal an agent's state calls for, or null when it needs nothing.
-export function signalFor(t) {
-  const s = t.state === "live" ? t.status : null;
-  if (!s) return null;
-  const who = t.name || s.app || t.title || t.address;
-  const what = s.msg || s.title || "";
-  const base = {
-    source: SOURCE,
-    id: t.address,
-    detail: [what, t.cwd && t.cwd.split("/").pop()].filter(Boolean).join(" · ") || undefined,
-    actions: [{ type: "focus-pane", label: "Open", terminal: t.address }],
-  };
-  switch (s.state) {
-    case "blocked":
-      return { ...base, kind: s.kind || "blocked", urgency: "high", title: `${who} needs you` };
-    case "error":
-      return { ...base, kind: "error", urgency: "high", title: `${who} stopped on an error` };
-    case "done":
-      return { ...base, kind: "finished", urgency: "normal", title: `${who} finished` };
-    default:
-      return null;
-  }
-}
 
 const terminals = new Map(); // address → latest record
 const writer = connect();

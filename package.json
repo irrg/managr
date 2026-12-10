@@ -2,5 +2,10 @@
   "name": "marmot",
   "private": true,
   "type": "module",
-  "bin": { "marmot-signal": "bin/marmot-signal" }
+  "bin": {
+    "marmot-signal": "bin/marmot-signal"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.js' && cd app && cargo test"
+  }
 }

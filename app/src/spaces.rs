@@ -54,7 +54,13 @@ pub fn load() -> Vec<Space> {
         let _ = std::fs::write(&path, DEFAULT);
     }
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT.into());
-    match toml::from_str::<File>(&text) {
+    parse(&text, &path)
+}
+
+/// Spaces from spaces.toml's text: at most nine, or the defaults when it's
+/// empty or broken.
+fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
+    match toml::from_str::<File>(text) {
         Ok(f) if !f.space.is_empty() => f.space.into_iter().take(9).collect(),
         Ok(_) => toml::from_str::<File>(DEFAULT).unwrap().space,
         Err(e) => {
@@ -69,6 +75,15 @@ pub fn load() -> Vec<Space> {
 pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     let path = rift_config();
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let new = rewrite_rift_config(&text, spaces);
+    if new != text {
+        std::fs::write(&path, new).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Rift's config text with marmot's spaces and settings written in.
+fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();
     let names: Vec<String> = spaces.iter().map(|s| format!("\t{:?}", s.name)).collect();
@@ -120,11 +135,7 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
             out.push(line.to_string());
         }
     }
-    let new = out.join("\n") + "\n";
-    if new != text {
-        std::fs::write(&path, new).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-    Ok(())
+    out.join("\n") + "\n"
 }
 
 /// Sets how far Rift keeps windows from the left edge (the rail's width).
@@ -132,6 +143,14 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
 pub fn set_left_gap(points: u32) {
     let path = rift_config();
     let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let new = with_left_gap(&text, points);
+    if new != text {
+        let _ = std::fs::write(&path, new);
+    }
+}
+
+/// Rift's config text with the outer left gap set to `points`.
+fn with_left_gap(text: &str, points: u32) -> String {
     let mut in_outer = false;
     let mut done = false;
     let new: Vec<String> = text
@@ -146,8 +165,79 @@ pub fn set_left_gap(points: u32) {
             line.to_string()
         })
         .collect();
-    let new = new.join("\n") + "\n";
-    if new != text {
-        let _ = std::fs::write(&path, new);
+    new.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spaces(names: &[&str]) -> Vec<Space> {
+        names.iter().map(|n| Space { name: n.to_string(), icon: "x".into() }).collect()
+    }
+
+    const RIFT: &str = r#"[settings]
+default_workspace_count = 4
+focus_follows_mouse = true
+mouse_follows_focus = true
+workspace_names = [
+	"One",
+	"Two",
+]
+
+[settings.ui.stack_line]
+enabled = true
+thickness = 28
+
+[settings.layout.gaps.outer]
+top = 0
+left = 84
+
+[settings.layout.gaps.inner]
+left = 9
+
+[keys]
+"Alt + Z" = "toggle_space_activated"
+"Alt + 1" = { switch_to_workspace = 0 }
+"comb1 + 1" = { move_window_to_workspace = 0 }
+"Alt + H" = { move_focus = "left" }
+"#;
+
+    #[test]
+    fn writes_spaces_and_settings() {
+        let out = rewrite_rift_config(RIFT, &spaces(&["Home", "Code"]));
+        assert!(out.contains("default_workspace_count = 2"));
+        assert!(out.contains("focus_follows_mouse = false"));
+        assert!(out.contains("mouse_follows_focus = false"));
+        assert!(out.contains("workspace_names = [\n\t\"Home\",\n\t\"Code\"\n]"));
+        assert!(!out.contains("\"One\""));
+        assert!(out.contains("[settings.ui.stack_line]\nenabled = false"));
+        assert!(out.contains("\"Alt + 2\" = { switch_to_workspace = 1 }"));
+        assert!(out.contains("\"comb1 + 2\" = { move_window_to_workspace = 1 }"));
+        assert_eq!(out.matches("\"Alt + 1\"").count(), 1);
+        assert!(out.contains("\"Alt + H\" = { move_focus = \"left\" }"));
+    }
+
+    #[test]
+    fn rewriting_is_stable() {
+        let s = spaces(&["Home", "Code", "Read"]);
+        let once = rewrite_rift_config(RIFT, &s);
+        assert_eq!(rewrite_rift_config(&once, &s), once);
+    }
+
+    #[test]
+    fn left_gap_only_touches_outer() {
+        let out = with_left_gap(RIFT, 300);
+        assert!(out.contains("[settings.layout.gaps.outer]\ntop = 0\nleft = 300"));
+        assert!(out.contains("[settings.layout.gaps.inner]\nleft = 9"));
+    }
+
+    #[test]
+    fn parse_limits_and_falls_back() {
+        let p = std::path::Path::new("spaces.toml");
+        let many: String = (0..12).map(|i| format!("[[space]]\nname = \"S{i}\"\nicon = \"x\"\n")).collect();
+        assert_eq!(parse(&many, p).len(), 9);
+        assert_eq!(parse("not toml [[", p)[0].name, "Home");
+        assert_eq!(parse("space = []", p)[0].name, "Home");
     }
 }

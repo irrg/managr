@@ -169,3 +169,76 @@ pub fn watch() -> async_channel::Receiver<Vec<Agent>> {
     });
     rx
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn term(v: Value) -> Value {
+        let mut base = json!({"address": "t1", "state": "live", "foreground": {"name": "zsh", "cwd": "/Users/x/src/marmot"}});
+        for (k, val) in v.as_object().unwrap() {
+            base[k] = val.clone();
+        }
+        base
+    }
+
+    #[test]
+    fn plain_shells_are_not_agents() {
+        assert!(agent(&term(json!({}))).is_none());
+    }
+
+    #[test]
+    fn dead_terminals_are_not_agents() {
+        assert!(agent(&term(json!({"state": "exited", "foreground": {"name": "claude"}}))).is_none());
+    }
+
+    #[test]
+    fn known_programs_are_agents() {
+        let a = agent(&term(json!({"foreground": {"name": "codex", "cwd": "/a/b/proj"}, "title": "fixing"}))).unwrap();
+        assert_eq!(a.name, "Codex");
+        assert_eq!(a.folder.as_deref(), Some("proj"));
+        assert_eq!(a.detail, "fixing");
+        assert!(a.activity == Activity::Idle);
+    }
+
+    #[test]
+    fn claude_title_marks() {
+        let idle = agent(&term(json!({"foreground": {"name": "claude"}, "title": "✳ Refactor tabs"}))).unwrap();
+        assert!(idle.activity == Activity::Idle);
+        assert_eq!(idle.detail, "Refactor tabs");
+        let busy = agent(&term(json!({"foreground": {"name": "claude"}, "title": "⠂ Refactor tabs"}))).unwrap();
+        assert!(busy.activity == Activity::Working);
+        // A path title is not a mark.
+        let path = agent(&term(json!({"foreground": {"name": "claude"}, "title": "~/src"}))).unwrap();
+        assert_eq!(path.detail, "~/src");
+    }
+
+    #[test]
+    fn status_wins_over_title() {
+        let a = agent(&term(json!({
+            "title": "⠂ busy",
+            "status": {"state": "blocked", "app": "claude", "msg": "Allow edit?"}
+        })))
+        .unwrap();
+        assert!(a.activity == Activity::Blocked);
+        assert_eq!(a.name, "Claude");
+        assert_eq!(a.detail, "Allow edit?");
+    }
+
+    #[test]
+    fn terminal_name_wins() {
+        let a = agent(&term(json!({"name": "reviewer", "foreground": {"name": "claude"}}))).unwrap();
+        assert_eq!(a.name, "Reviewer");
+    }
+
+    #[test]
+    fn list_puts_urgent_first() {
+        let mut m = BTreeMap::new();
+        m.insert("a".into(), term(json!({"address": "a", "name": "zed", "status": {"state": "done"}})));
+        m.insert("b".into(), term(json!({"address": "b", "name": "amy", "status": {"state": "working"}})));
+        m.insert("c".into(), term(json!({"address": "c", "name": "bob", "status": {"state": "blocked"}})));
+        m.insert("d".into(), term(json!({"address": "d"})));
+        let names: Vec<String> = list(&m).into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Bob", "Amy", "Zed"]);
+    }
+}
