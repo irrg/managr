@@ -72,9 +72,22 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();
     let names: Vec<String> = spaces.iter().map(|s| format!("\t{:?}", s.name)).collect();
+    let mut in_stack_line = false;
     let workspace_key = regex::Regex::new(r#"^"(Alt|comb1) \+ \d" = .*workspace"#).unwrap();
     while let Some(line) = lines.next() {
-        if line.starts_with("focus_follows_mouse = ") {
+        if line == "[settings.ui.stack_line]" {
+            // marmot doesn't draw Rift's stack bar, and Rift reserves its
+            // thickness beside windows while it is enabled.
+            out.push(line.to_string());
+            in_stack_line = true;
+            continue;
+        }
+        if line.starts_with('[') {
+            in_stack_line = false;
+        }
+        if in_stack_line && line.starts_with("enabled = ") {
+            out.push("enabled = false".into());
+        } else if line.starts_with("focus_follows_mouse = ") {
             // A Mac focuses on click, and the rail must keep the pointer.
             out.push("focus_follows_mouse = false".into());
         } else if line.starts_with("mouse_follows_focus = ") {
