@@ -29,6 +29,9 @@ struct Rail {
     workspaces: Vec<WorkspaceData>,
     wm_status: Option<String>,
     expanded: bool,
+    /// Whether the window currently lets clicks through (pointer off the rail).
+    click_through: Option<bool>,
+    #[allow(dead_code)]
     height: Pixels,
 }
 
@@ -85,7 +88,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), wm_status, expanded: false, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), wm_status, expanded: false, click_through: None, height }
     }
 
     fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,8 +96,7 @@ impl Rail {
             return;
         }
         self.expanded = expanded;
-        // Cocoa keeps the bottom-left corner; full height means only the width moves.
-        window.resize(size(px(if expanded { EXPANDED } else { RAIL }), self.height));
+        let _ = window;
         cx.notify();
     }
 
@@ -197,7 +199,7 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 }
 
 impl Render for Rail {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.expanded;
         let active = self.workspaces.iter().find(|w| w.is_active);
 
@@ -341,18 +343,20 @@ impl Render for Rail {
 
         let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
 
-        // The column is always laid out at full width; the window only clips it,
-        // so expanding reveals instead of reflowing.
+        // The window is always full width and transparent; the panel clips a
+        // full-width column to the rail, so expanding reveals instead of
+        // resizing or reflowing. Clicks fall through the transparent part.
+        div().size_full().child(
         div()
             .id("rail")
-            .size_full()
+            .h_full()
+            .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
             .bg(rgb(BG))
             .border_r_1()
             .border_color(rgb(BORDER))
             .text_color(rgb(FG))
             .text_sm()
-            .on_hover(cx.listener(|rail, hovered: &bool, window, cx| rail.set_expanded(*hovered, window, cx)))
             .child(
             div()
             .w(px(EXPANDED))
@@ -391,7 +395,7 @@ impl Render for Rail {
                 el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).when(!expanded, |el| el.opacity(0.)).child(s))
             })
             .child(div().h_3()),
-            )
+            ))
     }
 }
 
@@ -409,7 +413,8 @@ fn main() {
             .unwrap_or_else(|| Bounds::new(gpui::point(px(0.), px(25.)), size(px(1440.), px(875.))));
         let height = screen.size.height;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(RAIL), height)))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED), height)))),
+            window_background: gpui::WindowBackgroundAppearance::Transparent,
             titlebar: None,
             kind: WindowKind::PopUp,
             is_movable: false,
@@ -420,5 +425,29 @@ fn main() {
             .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, height, cx)))
             .expect("cannot open the marmot rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
+        // The window is wider than what it draws. Outside the drawn rail it must
+        // let clicks through, but a click-through window gets no mouse events,
+        // so hover is tracked here: about 30 checks a second, a few
+        // microseconds each, nothing redrawn unless the state changes.
+        let left = screen.origin.x.as_f32() as f64;
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(33)).await;
+                let ok = handle.update(cx, |rail, window, cx| {
+                    let width = if rail.expanded { EXPANDED } else { RAIL } as f64;
+                    let x = pin::mouse_x() - left;
+                    let over = (0.0..width).contains(&x);
+                    if rail.click_through != Some(!over) {
+                        rail.click_through = Some(!over);
+                        pin::set_click_through(window, !over);
+                    }
+                    rail.set_expanded(over, window, cx);
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     });
 }

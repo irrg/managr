@@ -30,3 +30,25 @@ pub fn always_on_top(window: &gpui::Window) {
         ];
     }
 }
+
+fn ns_window(window: &gpui::Window) -> Option<*mut AnyObject> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return None };
+    let view = h.ns_view.as_ptr() as *mut AnyObject;
+    let w: *mut AnyObject = unsafe { msg_send![view, window] };
+    (!w.is_null()).then_some(w)
+}
+
+/// Pointer position in screen points, measured from the left edge of the
+/// primary display (AppKit's coordinates).
+pub fn mouse_x() -> f64 {
+    let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
+    p.x
+}
+
+/// While true, clicks pass through the whole window to what is underneath.
+pub fn set_click_through(window: &gpui::Window, through: bool) {
+    if let Some(w) = ns_window(window) {
+        let _: () = unsafe { msg_send![w, setIgnoresMouseEvents: through] };
+    }
+}
