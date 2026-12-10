@@ -21,3 +21,5 @@ rift-client = { path = "../../rift/crates/rift-client" }
 objc2 = "0.6"
 raw-window-handle = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
+toml = "0.8"
+regex = "1"

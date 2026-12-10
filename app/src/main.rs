@@ -5,6 +5,7 @@
 mod core;
 mod pin;
 mod signals;
+mod spaces;
 mod wm;
 
 use std::process::Command;
@@ -27,6 +28,7 @@ struct Rail {
     signals: Vec<Signal>,
     signals_error: Option<String>,
     workspaces: Vec<WorkspaceData>,
+    spaces: Vec<spaces::Space>,
     wm_status: Option<String>,
     expanded: bool,
     /// Whether the window currently lets clicks through (pointer off the rail).
@@ -36,7 +38,7 @@ struct Rail {
 }
 
 impl Rail {
-    fn new(wm_started: Result<(), String>, height: Pixels, cx: &mut Context<Self>) -> Self {
+    fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, height: Pixels, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         if wm_status.is_none() {
             let rx = wm::watch();
@@ -88,7 +90,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), wm_status, expanded: false, click_through: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, wm_status, expanded: false, click_through: None, height }
     }
 
     fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -204,7 +206,7 @@ impl Render for Rail {
         let active = self.workspaces.iter().find(|w| w.is_active);
 
         // Workspaces: numbered squares, the active one lit.
-        let workspaces = self.workspaces.iter().filter(|w| w.window_count > 0 || w.is_active).map(|w| {
+        let workspaces = self.workspaces.iter().map(|w| {
             let index = w.index;
             let icon = div()
                 .size_7()
@@ -214,14 +216,17 @@ impl Render for Rail {
                 .justify_center()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .when(w.is_active, |el| el.bg(rgb(FG)).text_color(rgb(BG)))
-                .when(!w.is_active, |el| el.border_1().border_color(rgb(BORDER)).text_color(rgb(MUTED)))
-                .child((w.index + 1).to_string());
+                .when(w.is_active, |el| el.bg(rgb(RAISED)).border_1().border_color(rgb(MUTED)))
+                .when(!w.is_active, |el| el.opacity(0.75))
+                .text_base()
+                .child(self.spaces.get(w.index).map(|s| s.icon.clone()).unwrap_or_else(|| (w.index + 1).to_string()));
             let label = div()
                 .flex()
                 .justify_between()
-                .child(div().truncate().text_color(rgb(if w.is_active { FG } else { MUTED })).child(w.name.clone()))
-                .child(div().text_xs().text_color(rgb(DIM)).child(w.window_count.to_string()));
+                .child(div().truncate().text_color(rgb(if w.is_active { FG } else { MUTED })).child(
+                    self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
+                ))
+                .child(div().text_xs().text_color(rgb(DIM)).when(w.index < 9, |el| el.child(format!("⌥{}", w.index + 1))));
             row(format!("ws-{}", w.id).into(), expanded, icon, label).on_click(move |_, _, _| {
                 wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
             })
@@ -403,6 +408,10 @@ fn main() {
     // Rift's crash-recovery helper re-runs this executable.
     rift_wm::embed::handle_recovery_arg();
     gpui_platform::application().run(|cx: &mut App| {
+        let spaces = spaces::load();
+        if let Err(e) = spaces::sync_rift_config(&spaces) {
+            eprintln!("marmot: cannot update Rift's config: {e}");
+        }
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
             eprintln!("marmot: window engine not started: {e}");
@@ -422,7 +431,7 @@ fn main() {
             ..Default::default()
         };
         let handle = cx
-            .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, height, cx)))
+            .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, spaces, height, cx)))
             .expect("cannot open the marmot rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
         // The window is wider than what it draws. Outside the drawn rail it must

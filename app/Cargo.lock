@@ -3107,10 +3107,12 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "regex",
  "rift-client",
  "rift-wm",
  "serde",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
