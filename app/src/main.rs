@@ -180,6 +180,20 @@ fn initials(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>()
 }
 
+/// A Lucide icon and a readable name for a signal's source.
+fn source_style(source: &str) -> (&'static str, String) {
+    let s = source.to_lowercase();
+    if s.contains("herdr") || s.contains("agent") {
+        ("bot", "Agent".into())
+    } else if s.contains("devonthink") {
+        ("file-text", "DEVONthink".into())
+    } else if s.contains("mail") {
+        ("mail", "Mail".into())
+    } else {
+        ("bell", source.to_string())
+    }
+}
+
 /// Rift's left gap: the rail's drawn width.
 fn gap(pinned: bool) -> u32 {
     if pinned { EXPANDED as u32 } else { RAIL as u32 }
@@ -303,17 +317,35 @@ impl Render for Rail {
         // Signals: a count badge collapsed, the list expanded.
         let shown = self.shown_signals();
         let high = shown.iter().any(|s| s.urgency == "high");
+        // An inbox icon like the other rows, with a small count pill on its
+        // corner when anything is waiting.
         let badge = div()
+            .relative()
             .size_7()
-            .rounded_full()
             .flex()
             .items_center()
             .justify_center()
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .when(shown.is_empty(), |el| el.border_1().border_color(rgb(BORDER)).text_color(rgb(DIM)))
-            .when(!shown.is_empty(), |el| el.bg(rgb(if high { HIGH } else { NORMAL })).text_color(rgb(BG)))
-            .child(shown.len().to_string());
+            .child(assets::icon("inbox").size_4().text_color(rgb(if shown.is_empty() { DIM } else { FG })))
+            .when(!shown.is_empty(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(-1.))
+                        .right(px(-3.))
+                        .h(px(14.))
+                        .min_w(px(14.))
+                        .px(px(3.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(9.))
+                        .font_weight(FontWeight::BOLD)
+                        .bg(rgb(if high { HIGH } else { NORMAL }))
+                        .text_color(rgb(BG))
+                        .child(shown.len().to_string()),
+                )
+            });
         let signal_rows: Vec<gpui::AnyElement> = {
             shown
                 .iter()
@@ -325,56 +357,110 @@ impl Render for Rail {
                         "low" => DIM,
                         _ => NORMAL,
                     };
+                    let (source_icon, source_label) = source_style(&sig.source);
+                    let button = |id: String, name: &'static str| {
+                        div()
+                            .id(SharedString::from(id))
+                            .size_6()
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(rgb(BORDER)))
+                            .child(assets::icon(name).size_3p5().text_color(rgb(MUTED)))
+                    };
+                    let group = SharedString::from(format!("sig-{}", sig.name));
                     div()
-                        .id(SharedString::from(format!("sig-{}", sig.name)))
-                        .mx_1p5()
-                        .px_3()
-                        .py_1p5()
-                        .rounded_md()
-                        .hover(|s| s.bg(rgb(RAISED)))
+                        .id(group.clone())
+                        .group(group.clone())
+                        .mx_2()
+                        .mb_1p5()
+                        .p_2p5()
+                        .rounded_lg()
+                        .bg(rgb(RAISED))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .hover(|s| s.border_color(rgb(MUTED)))
+                        .flex()
+                        .gap_2p5()
                         .on_click(move |_, _, _| {
                             if let Some(a) = &first {
                                 act(a)
                             }
                         })
+                        // Source icon, with the urgency as a small dot on its corner.
                         .child(
                             div()
+                                .relative()
+                                .flex_none()
+                                .size_7()
+                                .rounded_md()
+                                .bg(rgb(BG))
                                 .flex()
                                 .items_center()
-                                .gap_2()
-                                .child(div().size_2().flex_none().rounded_full().bg(rgb(dot)))
-                                .child(div().flex_1().truncate().text_color(rgb(FG)).child(sig.title.clone()))
-                                .child(div().text_xs().text_color(rgb(DIM)).child(age(&sig.updated))),
-                        )
-                        .when_some(sig.detail.clone(), |el, d| {
-                            el.child(div().pl_4().truncate().text_xs().text_color(rgb(MUTED)).child(d))
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .pl_4()
-                                .gap_2()
-                                .text_xs()
-                                .text_color(rgb(DIM))
+                                .justify_center()
+                                .child(assets::icon(source_icon).size_4().text_color(rgb(FG)))
                                 .child(
                                     div()
-                                        .id(SharedString::from(format!("snooze-{}", sig.name)))
-                                        .hover(|s| s.text_color(rgb(FG)))
-                                        .on_click(move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            signals::snooze(&snooze, Duration::from_secs(3600))
-                                        })
-                                        .child("Snooze 1h"),
+                                        .absolute()
+                                        .top(px(-2.))
+                                        .right(px(-2.))
+                                        .size_2p5()
+                                        .rounded_full()
+                                        .border_2()
+                                        .border_color(rgb(RAISED))
+                                        .bg(rgb(dot)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .text_xs()
+                                        .text_color(rgb(DIM))
+                                        .child(div().flex_1().truncate().child(source_label))
+                                        .child(age(&sig.updated)),
                                 )
                                 .child(
                                     div()
-                                        .id(SharedString::from(format!("dismiss-{}", sig.name)))
-                                        .hover(|s| s.text_color(rgb(FG)))
-                                        .on_click(move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            signals::dismiss(&dismiss)
-                                        })
-                                        .child("Dismiss"),
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(FG))
+                                        .line_clamp(2)
+                                        .child(sig.title.clone()),
+                                )
+                                .when_some(sig.detail.clone(), |el, d| {
+                                    el.child(div().text_xs().text_color(rgb(MUTED)).line_clamp(2).child(d))
+                                })
+                                // Snooze and dismiss appear on hover.
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .gap_1()
+                                        .h_6()
+                                        .opacity(0.)
+                                        .group_hover(group.clone(), |s| s.opacity(1.))
+                                        .child(button(format!("snooze-{}", sig.name), "alarm-clock").on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                signals::snooze(&snooze, Duration::from_secs(3600))
+                                            },
+                                        ))
+                                        .child(button(format!("dismiss-{}", sig.name), "check").on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                signals::dismiss(&dismiss)
+                                            },
+                                        )),
                                 ),
                         )
                         .into_any_element()
