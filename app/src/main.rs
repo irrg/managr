@@ -7,6 +7,7 @@ mod agents;
 mod assets;
 mod core;
 mod icons;
+mod look;
 mod pin;
 mod signals;
 mod spaces;
@@ -36,8 +37,9 @@ const EXPANDED: f32 = 300.;
 const SHADOW_ROOM: f32 = 24.;
 /// Popovers: widest size, and the gap between them and the rail.
 const POPOVER: f32 = 300.;
-/// Negative: popovers tuck slightly over the rail's edge, next to the icon.
-const POPOVER_GAP: f32 = -6.;
+/// Popovers sit just clear of the rail: overlapping translucent layers
+/// would darken where they stack.
+const POPOVER_GAP: f32 = 6.;
 /// How long the pointer rests on an icon before its popover opens. Once one
 /// is open, moving to another icon switches at once.
 const HOVER_DELAY: Duration = Duration::from_millis(150);
@@ -62,6 +64,7 @@ struct Rail {
     spaces: Vec<spaces::Space>,
     icons: icons::Icons,
     agents: Vec<agents::Agent>,
+    look: look::Look,
     /// Browser tabs by bundle id, refreshed when the app's popover opens.
     tabs: HashMap<String, Vec<tabs::Tab>>,
     wm_status: Option<String>,
@@ -75,6 +78,8 @@ struct Rail {
     popover_y: f32,
     popover_row_h: f32,
     popover_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The column's content block, for keeping it on screen.
+    content_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A popover waiting out the hover delay.
     pending: Option<Pop>,
     height: Pixels,
@@ -146,7 +151,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), content_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -165,7 +170,6 @@ impl Rail {
             if self.popover != pop {
                 self.open(pop, cx);
                 self.popover_y = y;
-                self.popover_bounds.set(None);
                 cx.notify();
             }
             self.pending = None;
@@ -227,7 +231,12 @@ impl Rail {
     fn hoverable(&self, row: gpui::Stateful<gpui::Div>, pop: Option<Pop>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let measured = bounds.clone();
+        // The row whose column is open takes the column's color, running into
+        // it like a tab (both are solid, so they read as one piece).
+        let is_open = pop.is_some() && self.popover == pop;
+        let tab = gpui::hsla(240. / 360., 0.06, self.look.column.shade, self.look.column.tint);
         row.relative()
+            .when(is_open, |el| el.bg(tab).rounded_r_none().hover(move |s| s.bg(tab)))
             .child(
                 gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -260,8 +269,8 @@ impl Rail {
                 .flex()
                 .items_center()
                 .gap_2p5()
-                .when(current, |el| el.bg(rgb(RAISED)))
-                .hover(|s| s.bg(rgb(RAISED)))
+                .when(current, |el| el.bg(raised()))
+                .hover(|s| s.bg(raised()))
                 .child(assets::icon(icon).size_4().flex_none().text_color(rgb(if current { FG } else { MUTED })))
                 .child(
                     div()
@@ -351,7 +360,10 @@ fn age(iso: &str) -> String {
 
 // Linear-ish dark palette until marmot has themes.
 const BG: u32 = 0x0f0f11;
-const RAISED: u32 = 0x1c1c20;
+/// Highlights and tiles: a light wash, so they read on glass.
+fn raised() -> Hsla {
+    gpui::hsla(0., 0., 1., 0.08)
+}
 const FG: u32 = 0xe8e8ec;
 const MUTED: u32 = 0x9a9aa2;
 const DIM: u32 = 0x5c5c64;
@@ -397,7 +409,7 @@ fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl Int
         .h_9()
         .mx_1p5()
         .rounded_md()
-        .hover(|s| s.bg(rgb(RAISED)))
+        .hover(|s| s.bg(raised()))
         .child(div().w(px(RAIL - 12.)).flex().justify_center().flex_none().child(icon))
         .child(div().flex_1().min_w_0().pr_2().when(!expanded, |el| el.opacity(0.)).child(label))
 }
@@ -423,7 +435,7 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 }
 
 impl Render for Rail {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.expanded;
         let active = self.workspaces.iter().find(|w| w.is_active);
 
@@ -440,7 +452,7 @@ impl Render for Rail {
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(if w.is_active { FG } else { MUTED }))
-                .when(w.is_active, |el| el.bg(rgb(RAISED)).border_1().border_color(rgb(BORDER)))
+                .when(w.is_active, |el| el.bg(raised()).border_1().border_color(rgb(BORDER)))
                 .child(match self.spaces.get(w.index).map(|s| s.icon.as_str()) {
                     Some(name) if assets::has_icon(name) => assets::icon(name)
                         .size_4()
@@ -488,7 +500,7 @@ impl Render for Rail {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(focused, |el| el.bg(rgb(RAISED)).border_1().border_color(rgb(MUTED)))
+                .when(focused, |el| el.bg(raised()).border_1().border_color(rgb(MUTED)))
                 .child(match image {
                     Some(image) => gpui::img(image).size_7().into_any_element(),
                     None => div()
@@ -536,7 +548,6 @@ impl Render for Rail {
                 (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
             };
             let opens = opens || browser || window_count > 1;
-            let pop_for_highlight = pop.clone();
             let label = div()
                 .flex()
                 .items_center()
@@ -545,7 +556,7 @@ impl Render for Rail {
                 .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(rgb(DIM))));
             let (window_id, server_id) = (win.id, win.window_server_id);
             self.hoverable(row(format!("app-{name}").into(), expanded, icon, label), pop, cx)
-                .when(opens && self.popover.is_some() && self.popover == pop_for_highlight, |el| el.bg(rgb(RAISED)))
+
                 .on_click(move |_, _, _| {
                     wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
                         window_id,
@@ -567,7 +578,7 @@ impl Render for Rail {
                 .relative()
                 .size_7()
                 .rounded_md()
-                .bg(rgb(RAISED))
+                .bg(raised())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -662,7 +673,7 @@ impl Render for Rail {
                         .mb_1p5()
                         .p_2p5()
                         .rounded_lg()
-                        .bg(rgb(RAISED))
+                        .bg(raised())
                         .border_1()
                         .border_color(rgb(BORDER))
                         .hover(|s| s.border_color(rgb(MUTED)))
@@ -693,7 +704,7 @@ impl Render for Rail {
                                         .size_2p5()
                                         .rounded_full()
                                         .border_2()
-                                        .border_color(rgb(RAISED))
+                                        .border_color(raised())
                                         .bg(rgb(dot)),
                                 ),
                         )
@@ -756,35 +767,6 @@ impl Render for Rail {
         // The popover beside the rail, anchored to the hovered row.
         let rail_w = if expanded { EXPANDED } else { RAIL };
         let popover = self.popover.clone().map(|pop| -> gpui::AnyElement {
-            // A name alone is a small tooltip, centered on the pointer's row.
-            if let Pop::Tag { title, hint, .. } = &pop {
-                return div()
-                    .absolute()
-                    .top(px(self.popover_y + (self.popover_row_h - 24.) / 2.))
-                    .left(px(rail_w + POPOVER_GAP))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h_6()
-                    .px_2()
-                    .rounded_md()
-                    .bg(rgb(0x2a2a30))
-                    .border_1()
-                    .border_color(rgb(0x3a3a42))
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., 0.25),
-                        offset: gpui::point(px(0.), px(2.)),
-                        blur_radius: px(6.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .text_xs()
-                    .text_color(rgb(FG))
-                    .whitespace_nowrap()
-                    .child(title.clone())
-                    .when_some(hint.clone(), |el, h| el.child(div().text_color(rgb(DIM)).child(h)))
-                    .into_any_element();
-            }
             let (title, hint): (String, Option<String>) = match &pop {
                 Pop::Home => ("marmot".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
@@ -803,7 +785,6 @@ impl Render for Rail {
                 }
                 Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
             };
-            let tag = matches!(pop, Pop::Tag { .. });
             let header = div()
                 .flex()
                 .items_center()
@@ -811,7 +792,7 @@ impl Render for Rail {
                 .h_8()
                 .px_3()
                 .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
-                .when_some(hint, |el, h| el.child(div().text_xs().text_color(rgb(DIM)).child(h)));
+                .when_some(hint, |el, h| el.child(div().text_xs().text_color(rgb(MUTED)).child(h)));
             let body: Vec<gpui::AnyElement> = match pop {
                 Pop::Home => vec![
                     div()
@@ -823,7 +804,7 @@ impl Render for Rail {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .hover(|s| s.bg(rgb(RAISED)))
+                        .hover(|s| s.bg(raised()))
                         .on_click(cx.listener(|rail, _, _, cx| rail.toggle_pinned(cx)))
                         .child(assets::icon(if self.pinned { "pin-off" } else { "pin" }).size_4().text_color(rgb(MUTED)))
                         .child(div().text_color(rgb(FG)).child(if self.pinned { "Hide labels" } else { "Show labels" }))
@@ -837,39 +818,47 @@ impl Render for Rail {
                 ],
                 Pop::Signals => std::mem::take(&mut signal_rows),
             };
-            // Keep it on screen, using its height from the last frame.
-            let height = self.height.as_f32();
-            let drawn = self.popover_bounds.get().map(|b| b.size.height.as_f32()).unwrap_or(0.);
-            // Its header (32pt, after 4pt padding) centers on the row.
-            let top = (self.popover_y + (self.popover_row_h - 32.) / 2. - 5.).min(height - drawn - 8.).max(8.);
             let bounds = self.popover_bounds.clone();
+            // The content starts level with the hovered row, moved up only as
+            // far as it needs to fit (its height is from the last frame).
+            let height = self.height.as_f32();
+            let content_h = self.content_bounds.get().map(|b| b.size.height.as_f32()).unwrap_or(0.);
+            let offset = (self.popover_y + (self.popover_row_h - 32.) / 2. - 4.).min(height - content_h - 8.).max(8.);
+            let measured = self.content_bounds.clone();
             div()
                 .id("popover")
                 .absolute()
-                .top(px(top))
-                .left(px(rail_w + POPOVER_GAP))
-                .when(tag, |el| el.max_w(px(POPOVER)))
-                .when(!tag, |el| el.w(px(POPOVER)))
-                .max_h(px(height - 16.))
+                // A full-height column touching the rail, as wide as its content.
+                .top_0()
+                .left(px(rail_w))
+                .h_full()
+                // One fixed width for every column, so moving between icons
+                // swaps the content without the panel resizing.
+                .w(px(POPOVER))
                 .overflow_hidden()
-                .bg(rgb(BG))
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(BORDER))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., 0.3),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(18.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+                .bg(gpui::hsla(240. / 360., 0.06, self.look.column.shade, self.look.column.tint))
+                .border_r_1()
+                .border_color(gpui::hsla(0., 0., 1., 0.10))
                 .text_color(rgb(FG))
                 .text_sm()
-                .py_1()
-                .flex()
-                .flex_col()
-                .child(header)
-                .child(div().id("popover-body").flex_1().min_h_0().overflow_y_scroll().pb_1().children(body))
+                .child(
+                    div()
+                        .relative()
+                        .mt(px(offset))
+                        .max_h(px(height - 16.))
+                        .flex()
+                        .flex_col()
+                        .py_1()
+                        .child(header)
+                        .child(div().id("popover-body").flex_1().min_h_0().overflow_y_scroll().children(body))
+                        .child(
+                            gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                        ),
+                )
                 // Records where the popover was drawn, for the pointer loop.
                 .child(
                     gpui::canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
@@ -882,33 +871,35 @@ impl Render for Rail {
         });
         let shown_count = shown.len();
         let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
+        // Liquid Glass behind the rail and any open popover (its bounds come from
+        // the last frame; ask for one more frame until they're known).
+        // Blur under the rail, and under the column at a fixed spot when one
+        // is open (shown or hidden, never resized).
+        let h = self.height.as_f32() as f64;
+        let (rb, cb) = (self.look.rail.blur as f64, self.look.column.blur as f64);
+        let rt = self.look.rail.tint;
+        let tab = self.popover.is_some().then(|| (self.popover_y as f64, self.popover_row_h as f64));
+        let mut glass = vec![[0., 0., rail_w as f64, h, rb, 0.]];
+        if tab.is_some() {
+            glass.push([rail_w as f64, 0., POPOVER as f64, h, cb, 0.]);
+
+        }
+        let shade = |bar: look::Bar, alpha: f32| gpui::hsla(240. / 360., 0.06, bar.shade, alpha);
+        let rail_bg = vec![
+            div().absolute().top_0().left_0().size_full().bg(shade(self.look.rail, rt)).into_any_element(),
+        ];
+        pin::set_glass(window, &glass);
         div().size_full().relative().children(popover).child(
         div()
             .id("rail")
             .h_full()
             .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
-            .bg(rgb(BG))
-            .rounded(px(12.))
-            .border_1()
-            .shadow(vec![
-                // macOS style: a wide, faint blur plus a crisp edge.
-                gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., 0.16),
-                    offset: gpui::point(px(0.), px(4.)),
-                    blur_radius: px(20.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-                gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., 0.12),
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(2.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-            ])
-            .border_color(rgb(BORDER))
+            .relative()
+            .children(rail_bg)
+            // No edge where the open column's tab joins it.
+            .when(self.popover.is_none(), |el| el.border_r_1())
+            .border_color(gpui::hsla(0., 0., 1., 0.10))
             .text_color(rgb(FG))
             .text_sm()
             .child(
@@ -925,7 +916,7 @@ impl Render for Rail {
                     div()
                         .size_7()
                         .rounded_lg()
-                        .bg(rgb(RAISED))
+                        .bg(raised())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1023,6 +1014,10 @@ fn main() {
             .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, spaces, pinned, height, cx)))
             .expect("cannot open the marmot rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
+        // Close the gap macOS leaves under the menu bar: start where the menu
+        // bar ends, not where the usable area does.
+        let menu_bar = cx.primary_display().map(|d| (d.visible_bounds().origin.y - d.bounds().origin.y).as_f32() as f64 - 1.).unwrap_or(0.);
+        let _ = handle.update(cx, |_, window, _| pin::extend_to_top(window, menu_bar));
         // The window is wider than what it draws. Outside the drawn rail it must
         // let clicks through, but a click-through window gets no mouse events,
         // so hover is tracked here: about 30 checks a second, a few

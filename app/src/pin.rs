@@ -69,3 +69,139 @@ pub fn set_click_through(window: &gpui::Window, through: bool) {
         let _: () = unsafe { msg_send![w, setIgnoresMouseEvents: through] };
     }
 }
+
+// Blur behind the rail and the column.
+//
+// GPUI draws into one Metal-backed view, so the blur lives beside it: the
+// window's content view becomes a plain container holding blur views, with
+// GPUI's view on top. GPUI paints the tint; these only blur what's behind
+// the window.
+
+thread_local! {
+    static GLASS: std::cell::RefCell<Vec<(*mut AnyObject, [f64; 6])>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CONTAINER: std::cell::Cell<*mut AnyObject> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+fn container(window: *mut AnyObject) -> Option<*mut AnyObject> {
+    let existing = CONTAINER.get();
+    if !existing.is_null() {
+        return Some(existing);
+    }
+    unsafe {
+        let gpui_view: *mut AnyObject = msg_send![window, contentView];
+        if gpui_view.is_null() {
+            return None;
+        }
+        let frame: objc2_foundation::NSRect = msg_send![gpui_view, frame];
+        let c: *mut AnyObject = msg_send![objc2::class!(NSView), alloc];
+        let c: *mut AnyObject = msg_send![c, initWithFrame: frame];
+        // Keep GPUI's view alive while it moves into the container.
+        let _: *mut AnyObject = msg_send![gpui_view, retain];
+        let _: () = msg_send![window, setContentView: c];
+        let _: () = msg_send![c, addSubview: gpui_view];
+        let _: () = msg_send![gpui_view, setFrame: frame];
+        const WIDTH_HEIGHT_SIZABLE: usize = 2 | 16;
+        let _: () = msg_send![gpui_view, setAutoresizingMask: WIDTH_HEIGHT_SIZABLE];
+        // Dark glass, to match marmot's light-on-dark text.
+        let name = objc2_foundation::NSString::from_str("NSAppearanceNameDarkAqua");
+        let appearance: *mut AnyObject = msg_send![objc2::class!(NSAppearance), appearanceNamed: &*name];
+        let _: () = msg_send![window, setAppearance: appearance];
+        CONTAINER.set(c);
+        Some(c)
+    }
+}
+
+/// Places blur panels at `rects` (x, y from the top, width, height, blur
+/// strength 0 to 1, corner radius, in window points), reusing views; extra
+/// views are hidden. Later panels sit above earlier ones.
+///
+/// The blur is AppKit's behind-window material. Its radius is fixed, so the
+/// strength is how much of it shows: at 0.5, half blurred and half sharp.
+pub fn set_glass(window: &gpui::Window, rects: &[[f64; 6]]) {
+    let Some(w) = ns_window(window) else { return };
+    let Some(c) = container(w) else { return };
+    unsafe {
+        let bounds: objc2_foundation::NSRect = msg_send![c, bounds];
+        GLASS.with_borrow_mut(|views| {
+            while views.len() < rects.len() {
+                let v: *mut AnyObject = msg_send![objc2::class!(NSVisualEffectView), alloc];
+                let v: *mut AnyObject = msg_send![v, initWithFrame: objc2_foundation::NSRect::ZERO];
+                // Behind-window blending (0), always active (1), the
+                // full-screen-UI material (15): a plain blur with little tint.
+                let _: () = msg_send![v, setBlendingMode: 0isize];
+                let _: () = msg_send![v, setState: 1isize];
+                let _: () = msg_send![v, setMaterial: 15isize];
+                let _: () = msg_send![v, setWantsLayer: true];
+                // Above the earlier panels, below GPUI's view (the last subview).
+                let gpui_view: *mut AnyObject = msg_send![w, contentView];
+                let subviews: *mut AnyObject = msg_send![gpui_view, subviews];
+                let _ = subviews;
+                let _: () = msg_send![c, addSubview: v, positioned: -1isize, relativeTo: gpui_view_in(c)];
+                views.push((v, [f64::NAN; 6]));
+            }
+            for (i, (v, last)) in views.iter_mut().enumerate() {
+                match rects.get(i) {
+                    Some(r) if r != last => {
+                        let [x, y, width, height, blur, radius] = *r;
+                        let layer: *mut AnyObject = msg_send![*v, layer];
+                        if !layer.is_null() {
+                            let _: () = msg_send![layer, setCornerRadius: radius];
+                            let _: () = msg_send![layer, setMasksToBounds: radius > 0.];
+                        }
+                        let frame = objc2_foundation::NSRect::new(
+                            objc2_foundation::NSPoint::new(x, bounds.size.height - y - height),
+                            objc2_foundation::NSSize::new(width, height),
+                        );
+                        let _: () = msg_send![*v, setFrame: frame];
+                        let _: () = msg_send![*v, setAlphaValue: blur.clamp(0., 1.)];
+                        let _: () = msg_send![*v, setHidden: false];
+                        *last = *r;
+                    }
+                    Some(_) => {}
+                    None if !last[0].is_nan() => {
+                        let _: () = msg_send![*v, setHidden: true];
+                        *last = [f64::NAN; 6];
+                    }
+                    None => {}
+                }
+            }
+        });
+    }
+}
+
+/// GPUI's view inside the container (the one that isn't a blur panel).
+fn gpui_view_in(container: *mut AnyObject) -> *mut AnyObject {
+    unsafe {
+        let subviews: *mut AnyObject = msg_send![container, subviews];
+        let n: usize = msg_send![subviews, count];
+        for i in 0..n {
+            let v: *mut AnyObject = msg_send![subviews, objectAtIndex: i];
+            let is_blur: bool = msg_send![v, isKindOfClass: objc2::class!(NSVisualEffectView)];
+            if !is_blur {
+                return v;
+            }
+        }
+        std::ptr::null_mut()
+    }
+}
+
+/// Grows the window upward to `top` points from the top of the primary
+/// screen. AppKit keeps new windows out of the menu bar's area, which leaves
+/// a 1pt gap under it on some Macs.
+pub fn extend_to_top(window: &gpui::Window, top: f64) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        let screen: *mut AnyObject = msg_send![w, screen];
+        if screen.is_null() {
+            return;
+        }
+        let full: objc2_foundation::NSRect = msg_send![screen, frame];
+        let mut frame: objc2_foundation::NSRect = msg_send![w, frame];
+        let want_top = full.origin.y + full.size.height - top;
+        let have_top = frame.origin.y + frame.size.height;
+        if want_top > have_top {
+            frame.size.height += want_top - have_top;
+            let _: () = msg_send![w, setFrame: frame, display: true];
+        }
+    }
+}
