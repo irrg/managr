@@ -1,0 +1,53 @@
+//! The window layer: Rift running inside marmot's process (irrg/rift, marmot
+//! branch), read through its own client the same way its CLI does.
+
+use std::time::Duration;
+
+use rift_client::{EventKind, RiftMachClient, WorkspaceData};
+
+/// Starts Rift on GPUI's main loop. Spaces start unmanaged: Rift watches
+/// windows but moves nothing until a space is activated.
+pub fn start() -> Result<(), String> {
+    let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
+    rift_wm::embed::start(mtm, rift_wm::embed::Options::default())
+}
+
+/// Workspaces with their windows, re-sent after every Rift event.
+pub fn watch() -> async_channel::Receiver<Result<Vec<WorkspaceData>, String>> {
+    let (tx, rx) = async_channel::unbounded();
+    std::thread::spawn(move || {
+        // Rift's server comes up a moment after start().
+        std::thread::sleep(Duration::from_millis(500));
+        loop {
+            let client = match RiftMachClient::connect() {
+                Ok(c) if c.is_available() => c,
+                _ => {
+                    if tx.send_blocking(Err("waiting for the window engine".into())).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            let sub = match client.subscribe(EventKind::All) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = tx.send_blocking(Err(format!("cannot follow the window engine: {e:?}")));
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            loop {
+                let list = client.get_workspaces(None).map_err(|e| format!("{e:?}"));
+                if tx.send_blocking(list).is_err() {
+                    return;
+                }
+                if sub.recv_event().is_err() {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+    rx
+}

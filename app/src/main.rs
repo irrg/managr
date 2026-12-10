@@ -2,6 +2,7 @@
 
 mod core;
 mod signals;
+mod wm;
 
 use std::process::Command;
 use std::time::{Duration, SystemTime};
@@ -18,10 +19,34 @@ struct Inbox {
     signals: Vec<Signal>,
     error: Option<String>,
     loaded: bool,
+    workspaces: Vec<rift_client::WorkspaceData>,
+    wm_status: Option<String>,
 }
 
 impl Inbox {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(wm_started: Result<(), String>, cx: &mut Context<Self>) -> Self {
+        let wm_status = wm_started.err();
+        if wm_status.is_none() {
+            let rx = wm::watch();
+            cx.spawn(async move |this, cx| {
+                while let Ok(update) = rx.recv().await {
+                    let ok = this.update(cx, |inbox, cx| {
+                        match update {
+                            Ok(list) => {
+                                inbox.workspaces = list;
+                                inbox.wm_status = None;
+                            }
+                            Err(e) => inbox.wm_status = Some(e),
+                        }
+                        cx.notify();
+                    });
+                    if ok.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let rx = signals::watch();
         cx.spawn(async move |this, cx| {
             while let Ok(update) = rx.recv().await {
@@ -52,7 +77,7 @@ impl Inbox {
             }
         })
         .detach();
-        Inbox { signals: Vec::new(), error: None, loaded: false }
+        Inbox { signals: Vec::new(), error: None, loaded: false, workspaces: Vec::new(), wm_status }
     }
 }
 
@@ -117,6 +142,40 @@ fn button(id: SharedString, label: String, on_click: impl Fn(&mut App) + 'static
             on_click(cx)
         })
         .child(label)
+}
+
+impl Inbox {
+    /// Spike: what Rift sees. Becomes the Dock strip.
+    fn render_workspaces(&self) -> impl IntoElement {
+        let rows = self.workspaces.iter().filter(|w| w.window_count > 0 || w.is_active).map(|w| {
+            let mut apps: Vec<String> = w.windows.iter().filter_map(|win| win.app_name.clone()).collect();
+            apps.dedup();
+            div()
+                .flex()
+                .gap_2()
+                .px_2p5()
+                .py_1()
+                .child(
+                    div()
+                        .w_20()
+                        .truncate()
+                        .text_color(rgb(if w.is_active { FG } else { MUTED }))
+                        .when(w.is_active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
+                        .child(w.name.clone()),
+                )
+                .child(div().flex_1().truncate().text_xs().text_color(rgb(DIM)).child(apps.join(", ")))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .py_1()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .when_some(self.wm_status.clone(), |el, e| {
+                el.child(div().px_3().py_1().text_xs().text_color(rgb(DIM)).child(e))
+            })
+            .children(rows)
+    }
 }
 
 impl Render for Inbox {
@@ -205,6 +264,7 @@ impl Render for Inbox {
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Signals"))
                     .child(div().text_xs().text_color(rgb(DIM)).child(count)),
             )
+            .child(self.render_workspaces())
             .when_some(self.error.clone(), |el, e| el.child(div().px_3().py_2().text_xs().text_color(rgb(HIGH)).child(e)))
             .child(
                 div()
@@ -224,7 +284,13 @@ impl Render for Inbox {
 }
 
 fn main() {
+    // Rift's crash-recovery helper re-runs this executable.
+    rift_wm::embed::handle_recovery_arg();
     gpui_platform::application().run(|cx: &mut App| {
+        let wm_started = wm::start();
+        if let Err(e) = &wm_started {
+            eprintln!("marmot: window engine not started: {e}");
+        }
         let bounds = Bounds::centered(None, size(px(340.), px(520.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -237,7 +303,7 @@ fn main() {
             kind: WindowKind::PopUp,
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(Inbox::new)).expect("cannot open the marmot window");
+        cx.open_window(options, |_, cx| cx.new(|cx| Inbox::new(wm_started, cx))).expect("cannot open the marmot window");
         cx.activate(true);
     });
 }
