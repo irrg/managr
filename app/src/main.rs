@@ -11,9 +11,11 @@ mod pin;
 mod signals;
 mod spaces;
 mod state;
+mod tabs;
 mod wm;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -48,6 +50,8 @@ enum Pop {
     /// Just a name (and a hint, like a shortcut).
     Tag { key: String, title: String, hint: Option<String> },
     Herdr,
+    /// An app's windows, or a browser's tabs.
+    App { name: String, bundle: Option<String> },
     Signals,
 }
 
@@ -58,6 +62,8 @@ struct Rail {
     spaces: Vec<spaces::Space>,
     icons: icons::Icons,
     agents: Vec<agents::Agent>,
+    /// Browser tabs by bundle id, refreshed when the app's popover opens.
+    tabs: HashMap<String, Vec<tabs::Tab>>,
     wm_status: Option<String>,
     expanded: bool,
     /// Kept open, with windows moved over to make room.
@@ -140,7 +146,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -157,7 +163,7 @@ impl Rail {
     fn hover(&mut self, pop: Option<Pop>, y: f32, cx: &mut Context<Self>) {
         if self.popover.is_some() {
             if self.popover != pop {
-                self.popover = pop;
+                self.open(pop, cx);
                 self.popover_y = y;
                 self.popover_bounds.set(None);
                 cx.notify();
@@ -171,13 +177,43 @@ impl Rail {
             cx.background_executor().timer(HOVER_DELAY).await;
             let _ = this.update(cx, |rail, cx| {
                 if rail.pending.as_ref() == Some(&pop) {
-                    rail.popover = rail.pending.take();
+                    let pop = rail.pending.take();
+                    rail.open(pop, cx);
                     rail.popover_y = y;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// Opens a popover, fetching anything it shows that isn't live already.
+    fn open(&mut self, pop: Option<Pop>, cx: &mut Context<Self>) {
+        if let Some(Pop::App { bundle: Some(bundle), .. }) = &pop {
+            if tabs::is_browser(bundle) {
+                let bundle = bundle.clone();
+                let (tx, rx) = async_channel::bounded(1);
+                let b = bundle.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send_blocking(tabs::list(&b));
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Ok(result) = rx.recv().await {
+                        let _ = this.update(cx, |rail, cx| {
+                            match result {
+                                Ok(list) => {
+                                    rail.tabs.insert(bundle, list);
+                                }
+                                Err(e) => eprintln!("marmot: cannot read tabs of {bundle}: {e}"),
+                            }
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
+        self.popover = pop;
     }
 
     fn close_popover(&mut self) {
@@ -209,6 +245,64 @@ impl Rail {
                     rail.hover(pop.clone(), y, cx);
                 }
             }))
+    }
+
+    /// An app popover's rows: a browser's tabs, otherwise its windows in
+    /// every workspace.
+    fn app_rows(&self, name: &str, bundle: Option<&str>) -> Vec<gpui::AnyElement> {
+        let item = |id: String, icon: &'static str, title: String, sub: Option<String>, current: bool| {
+            div()
+                .id(SharedString::from(id))
+                .mx_1p5()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .when(current, |el| el.bg(rgb(RAISED)))
+                .hover(|s| s.bg(rgb(RAISED)))
+                .child(assets::icon(icon).size_4().flex_none().text_color(rgb(if current { FG } else { MUTED })))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().text_color(rgb(FG)).child(if title.is_empty() { "Untitled".into() } else { title }))
+                        .when_some(sub, |el, s| el.child(div().truncate().text_xs().text_color(rgb(DIM)).child(s))),
+                )
+        };
+        if let Some(bundle) = bundle.filter(|b| tabs::is_browser(b)) {
+            let Some(list) = self.tabs.get(bundle) else { return Vec::new() };
+            return list
+                .iter()
+                .map(|t| {
+                    let host = t.url.split("://").nth(1).and_then(|r| r.split('/').next()).map(|h| h.trim_start_matches("www.").to_string());
+                    let (bundle, tab) = (bundle.to_string(), t.clone());
+                    item(format!("tab-{}-{}", t.window, t.index), "globe", t.title.clone(), host, t.active)
+                        .on_click(move |_, _, _| tabs::focus(&bundle, &tab))
+                        .into_any_element()
+                })
+                .collect();
+        }
+        self.workspaces
+            .iter()
+            .flat_map(|w| w.windows.iter().map(move |x| (w, x)))
+            .filter(|(_, x)| x.app_name.as_deref() == Some(name))
+            .map(|(w, x)| {
+                let space = self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone());
+                let (index, window_id, server_id, active) = (w.index, x.id, x.window_server_id, w.is_active);
+                item(format!("win-{:?}", x.id), "app-window", x.title.clone(), (!active).then_some(space), x.is_focused)
+                    .on_click(move |_, _, _| {
+                        let mut cmds = Vec::new();
+                        if !active {
+                            cmds.push(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)));
+                        }
+                        cmds.push(RiftCommand::Reactor(ReactorCommand::FocusWindow { window_id, window_server_id: server_id }));
+                        wm::commands(cmds);
+                    })
+                    .into_any_element()
+            })
+            .collect()
     }
 
     fn shown_signals(&self) -> Vec<&Signal> {
@@ -432,11 +526,17 @@ impl Render for Rail {
                 )
             });
             let opens = is_herdr && has_agents;
+            let window_count = self.workspaces.iter().flat_map(|w| &w.windows).filter(|x| x.app_name.as_deref() == Some(&name)).count();
+            let browser = win.bundle_id.as_deref().is_some_and(tabs::is_browser);
             let pop = if opens {
                 Some(Pop::Herdr)
+            } else if browser || window_count > 1 {
+                Some(Pop::App { name: name.clone(), bundle: win.bundle_id.clone() })
             } else {
                 (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
             };
+            let opens = opens || browser || window_count > 1;
+            let pop_for_highlight = pop.clone();
             let label = div()
                 .flex()
                 .items_center()
@@ -445,7 +545,7 @@ impl Render for Rail {
                 .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(rgb(DIM))));
             let (window_id, server_id) = (win.id, win.window_server_id);
             self.hoverable(row(format!("app-{name}").into(), expanded, icon, label), pop, cx)
-                .when(opens && self.popover == Some(Pop::Herdr), |el| el.bg(rgb(RAISED)))
+                .when(opens && self.popover.is_some() && self.popover == pop_for_highlight, |el| el.bg(rgb(RAISED)))
                 .on_click(move |_, _, _| {
                     wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
                         window_id,
@@ -689,6 +789,18 @@ impl Render for Rail {
                 Pop::Home => ("marmot".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
                 Pop::Herdr => ("Herdr".into(), Some(format!("{} agents", self.agents.len()))),
+                Pop::App { name, bundle } => {
+                    let tabs = bundle.as_ref().and_then(|b| self.tabs.get(b));
+                    let hint = match tabs {
+                        Some(t) => format!("{} tabs", t.len()),
+                        None if bundle.as_deref().is_some_and(tabs::is_browser) => "…".into(),
+                        None => format!(
+                            "{} windows",
+                            self.workspaces.iter().flat_map(|w| &w.windows).filter(|x| x.app_name.as_deref() == Some(name)).count()
+                        ),
+                    };
+                    (name.clone(), Some(hint))
+                }
                 Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
             };
             let tag = matches!(pop, Pop::Tag { .. });
@@ -719,6 +831,7 @@ impl Render for Rail {
                 ],
                 Pop::Tag { .. } => Vec::new(),
                 Pop::Herdr => agent_rows.into_iter().map(IntoElement::into_any_element).collect(),
+                Pop::App { name, bundle } => self.app_rows(&name, bundle.as_deref()),
                 Pop::Signals if signal_rows.is_empty() => vec![
                     div().px_3().pb_1().text_xs().text_color(rgb(MUTED)).child("Nothing needs you").into_any_element(),
                 ],
@@ -756,7 +869,7 @@ impl Render for Rail {
                 .flex()
                 .flex_col()
                 .child(header)
-                .children(body)
+                .child(div().id("popover-body").flex_1().min_h_0().overflow_y_scroll().pb_1().children(body))
                 // Records where the popover was drawn, for the pointer loop.
                 .child(
                     gpui::canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
