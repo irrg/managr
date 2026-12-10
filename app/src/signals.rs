@@ -54,6 +54,12 @@ fn normal() -> String {
     "normal".into()
 }
 
+impl Action {
+    pub fn focus_pane(terminal: &str) -> Self {
+        Action { kind: "focus-pane".into(), label: Some("Open".into()), terminal: Some(terminal.into()), url: None, argv: Vec::new() }
+    }
+}
+
 impl Signal {
     pub fn hidden(&self) -> bool {
         self.state.dismissed

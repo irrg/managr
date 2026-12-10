@@ -2,6 +2,7 @@
 //! workspaces and the current workspace's apps as icons; hovering expands it
 //! into a sidebar with names and signals (docs/signal-format.md).
 
+mod agents;
 mod assets;
 mod core;
 mod icons;
@@ -35,6 +36,7 @@ struct Rail {
     workspaces: Vec<WorkspaceData>,
     spaces: Vec<spaces::Space>,
     icons: icons::Icons,
+    agents: Vec<agents::Agent>,
     wm_status: Option<String>,
     expanded: bool,
     /// Kept open, with windows moved over to make room.
@@ -70,6 +72,18 @@ impl Rail {
             })
             .detach();
         }
+        let agent_rx = agents::watch();
+        cx.spawn(async move |this, cx| {
+            while let Ok(list) = agent_rx.recv().await {
+                if this.update(cx, |rail, cx| {
+                    rail.agents = list;
+                    cx.notify();
+                }).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let rx = signals::watch();
         cx.spawn(async move |this, cx| {
             while let Ok(update) = rx.recv().await {
@@ -99,7 +113,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), wm_status, expanded: pinned, pinned, click_through: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), wm_status, expanded: pinned, pinned, click_through: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -315,6 +329,51 @@ impl Render for Rail {
                 }))
             })
         });
+
+        // Agents in herdr: one row each, with a state icon.
+        let agent_rows = self.agents.iter().map(|a| {
+            let (icon, color) = match a.activity {
+                agents::Activity::Blocked => ("circle-alert", HIGH),
+                agents::Activity::Error => ("circle-x", HIGH),
+                agents::Activity::Working => ("loader", NORMAL),
+                agents::Activity::Done => ("circle-check", FG),
+                agents::Activity::Idle => ("circle-pause", DIM),
+            };
+            let tile = div()
+                .relative()
+                .size_7()
+                .rounded_md()
+                .bg(rgb(RAISED))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(assets::icon("bot").size_4().text_color(rgb(MUTED)))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(-3.))
+                        .right(px(-3.))
+                        .rounded_full()
+                        .bg(rgb(BG))
+                        .child(assets::icon(icon).size_3p5().text_color(rgb(color))),
+                );
+            let sub = [Some(a.detail.clone()).filter(|d| !d.is_empty()), a.folder.clone()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let label = div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(div().truncate().text_color(rgb(FG)).child(a.name.clone()))
+                .when(!sub.is_empty(), |el| el.child(div().truncate().text_xs().text_color(rgb(MUTED)).child(sub)));
+            let terminal = a.terminal.clone();
+            row(format!("agent-{}", a.terminal).into(), expanded, tile, label).h_12().on_click(move |_, _, _| {
+                act(&signals::Action::focus_pane(&terminal))
+            })
+        });
+        let agent_rows: Vec<_> = agent_rows.collect();
 
         // Signals: a count badge collapsed, the list expanded.
         let shown = self.shown_signals();
@@ -556,6 +615,7 @@ impl Render for Rail {
             .children(workspaces)
             .child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded))
             .child(div().id("apps").flex_1().flex().flex_col().overflow_y_scroll().children(apps))
+            .when(!agent_rows.is_empty(), |el| el.child(section("Agents", expanded)).children(agent_rows))
             .child(section("Signals", expanded))
             .child(row("signals".into(), expanded, badge, div().text_color(rgb(MUTED)).child(match shown.len() {
                 0 => "Nothing needs you".to_string(),
