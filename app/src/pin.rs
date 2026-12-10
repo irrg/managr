@@ -52,6 +52,12 @@ fn ns_window(window: &gpui::Window) -> Option<*mut AnyObject> {
 
 /// Pointer position in screen points, measured from the left edge of the
 /// primary display (AppKit's coordinates).
+/// The pointer's y, measured down from the top of the primary screen.
+pub fn mouse_y_from_top(screen_height: f64) -> f64 {
+    let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
+    screen_height - p.y
+}
+
 pub fn mouse_x() -> f64 {
     let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
     p.x

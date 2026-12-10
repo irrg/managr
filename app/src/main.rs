@@ -1,6 +1,7 @@
-//! marmot: a rail pinned to the left edge of the screen. Collapsed it shows
-//! workspaces and the current workspace's apps as icons; hovering expands it
-//! into a sidebar with names and signals (docs/signal-format.md).
+//! marmot: a rail pinned to the left edge of the screen: workspaces, the
+//! current workspace's apps and signals (docs/signal-format.md) as icons.
+//! Hovering an icon opens a popover with its name and what's inside it;
+//! pinned, the rail widens to show labels.
 
 mod agents;
 mod assets;
@@ -12,7 +13,9 @@ mod spaces;
 mod state;
 mod wm;
 
+use std::cell::Cell;
 use std::process::Command;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use gpui::prelude::*;
@@ -29,8 +32,24 @@ pub const RAIL: f32 = 56.;
 const EXPANDED: f32 = 300.;
 /// Transparent room past the open rail so its shadow isn't cut off.
 const SHADOW_ROOM: f32 = 24.;
-/// The second column, opened beside the rail to show what's inside an app.
-const COLUMN: f32 = 300.;
+/// Popovers: widest size, and the gap between them and the rail.
+const POPOVER: f32 = 300.;
+/// Negative: popovers tuck slightly over the rail's edge, next to the icon.
+const POPOVER_GAP: f32 = -6.;
+/// How long the pointer rests on an icon before its popover opens. Once one
+/// is open, moving to another icon switches at once.
+const HOVER_DELAY: Duration = Duration::from_millis(150);
+
+/// What a popover shows.
+#[derive(Clone, PartialEq)]
+enum Pop {
+    /// marmot itself: the labels toggle.
+    Home,
+    /// Just a name (and a hint, like a shortcut).
+    Tag { key: String, title: String, hint: Option<String> },
+    Herdr,
+    Signals,
+}
 
 struct Rail {
     signals: Vec<Signal>,
@@ -45,9 +64,13 @@ struct Rail {
     pinned: bool,
     /// Whether the window currently lets clicks through (pointer off the rail).
     click_through: Option<bool>,
-    /// The second column is open (Herdr's agents, for now).
-    column: bool,
-    #[allow(dead_code)]
+    /// The open popover, where it sits (window y), and its drawn bounds.
+    popover: Option<Pop>,
+    popover_y: f32,
+    popover_row_h: f32,
+    popover_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A popover waiting out the hover delay.
+    pending: Option<Pop>,
     height: Pixels,
 }
 
@@ -117,23 +140,75 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), wm_status, expanded: pinned, pinned, click_through: None, column: false, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
         self.pinned = !self.pinned;
+        self.expanded = self.pinned;
+        self.close_popover();
         state::set_bool("pinned", self.pinned);
         spaces::set_left_gap(gap(self.pinned));
         cx.notify();
     }
 
-    fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.expanded == expanded {
+    /// The pointer came to rest on a row: open its popover after the hover
+    /// delay, or at once if one is already open.
+    fn hover(&mut self, pop: Option<Pop>, y: f32, cx: &mut Context<Self>) {
+        if self.popover.is_some() {
+            if self.popover != pop {
+                self.popover = pop;
+                self.popover_y = y;
+                self.popover_bounds.set(None);
+                cx.notify();
+            }
+            self.pending = None;
             return;
         }
-        self.expanded = expanded;
-        let _ = window;
-        cx.notify();
+        self.pending = pop.clone();
+        let Some(pop) = pop else { return };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_DELAY).await;
+            let _ = this.update(cx, |rail, cx| {
+                if rail.pending.as_ref() == Some(&pop) {
+                    rail.popover = rail.pending.take();
+                    rail.popover_y = y;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn close_popover(&mut self) {
+        self.popover = None;
+        self.pending = None;
+        self.popover_bounds.set(None);
+    }
+
+    /// Makes a row open `pop` on hover. The popover lines up with the row's
+    /// own position, measured as it is drawn.
+    fn hoverable(&self, row: gpui::Stateful<gpui::Div>, pop: Option<Pop>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+        let measured = bounds.clone();
+        row.relative()
+            .child(
+                gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .on_hover(cx.listener(move |rail, hovered: &bool, window, cx| {
+                if *hovered {
+                    let (y, h) = bounds
+                        .get()
+                        .map(|b| (b.origin.y.as_f32(), b.size.height.as_f32()))
+                        .unwrap_or((window.mouse_position().y.as_f32() - 18., 36.));
+                    rail.popover_row_h = h;
+                    rail.hover(pop.clone(), y, cx);
+                }
+            }))
     }
 
     fn shown_signals(&self) -> Vec<&Signal> {
@@ -259,7 +334,8 @@ impl Render for Rail {
         let active = self.workspaces.iter().find(|w| w.is_active);
 
         // Workspaces: Lucide icons (any text works too), the active one lit.
-        let workspaces = self.workspaces.iter().map(|w| {
+        let workspaces = self.workspaces.clone();
+        let workspaces = workspaces.iter().map(|w| {
             let index = w.index;
             let icon = div()
                 .size_7()
@@ -286,10 +362,16 @@ impl Render for Rail {
                     self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
                 ))
                 .child(div().text_xs().text_color(rgb(DIM)).when(w.index < 9, |el| el.child(format!("⌥{}", w.index + 1))));
-            row(format!("ws-{}", w.id).into(), expanded, icon, label).on_click(move |_, _, _| {
-                wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
-            })
-        });
+            let pop = (!expanded).then(|| Pop::Tag {
+                key: format!("ws-{}", w.id),
+                title: self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
+                hint: (w.index < 9).then(|| format!("⌥{}", w.index + 1)),
+            });
+            self.hoverable(row(format!("ws-{}", w.id).into(), expanded, icon, label), pop, cx)
+                .on_click(move |_, _, _| {
+                    wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
+                })
+        }).collect::<Vec<_>>();
 
         // The active workspace's apps, one icon each.
         let mut apps: Vec<(String, rift_client::WindowData, Option<std::sync::Arc<gpui::Image>>)> = Vec::new();
@@ -303,7 +385,7 @@ impl Render for Rail {
         // The most pressing agent state, for a badge on Herdr's icon.
         let herdr_state = self.agents.iter().map(|a| a.activity).min();
         let has_agents = !self.agents.is_empty();
-        let apps: Vec<_> = apps.into_iter().map(|(name, win, image)| {
+        let apps: Vec<_> = apps.into_iter().map(|(name, win, image): (String, rift_client::WindowData, Option<std::sync::Arc<gpui::Image>>)| {
             let is_herdr = name.eq_ignore_ascii_case("herdr");
             let focused = active.is_some_and(|w| w.windows.iter().any(|x| x.is_focused && x.app_name.as_deref() == Some(&name)));
             let icon = div()
@@ -350,6 +432,11 @@ impl Render for Rail {
                 )
             });
             let opens = is_herdr && has_agents;
+            let pop = if opens {
+                Some(Pop::Herdr)
+            } else {
+                (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
+            };
             let label = div()
                 .flex()
                 .items_center()
@@ -357,14 +444,8 @@ impl Render for Rail {
                 .child(div().flex_1().truncate().text_color(rgb(if focused { FG } else { MUTED })).child(name.clone()))
                 .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(rgb(DIM))));
             let (window_id, server_id) = (win.id, win.window_server_id);
-            row(format!("app-{name}").into(), expanded, icon, label)
-                .when(opens && self.column, |el| el.bg(rgb(RAISED)))
-                .on_hover(cx.listener(move |rail, hovered: &bool, _, cx| {
-                    if *hovered && rail.column != opens {
-                        rail.column = opens;
-                        cx.notify();
-                    }
-                }))
+            self.hoverable(row(format!("app-{name}").into(), expanded, icon, label), pop, cx)
+                .when(opens && self.popover == Some(Pop::Herdr), |el| el.bg(rgb(RAISED)))
                 .on_click(move |_, _, _| {
                     wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
                         window_id,
@@ -450,7 +531,7 @@ impl Render for Rail {
                         .child(shown.len().to_string()),
                 )
             });
-        let signal_rows: Vec<gpui::AnyElement> = {
+        let mut signal_rows: Vec<gpui::AnyElement> = {
             shown
                 .iter()
                 .map(|sig| {
@@ -572,48 +653,131 @@ impl Render for Rail {
                 .collect()
         };
 
-        let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
-
-        // The window is always full width and transparent; the panel clips a
-        // full-width column to the rail, so expanding reveals instead of
-        // resizing or reflowing. Clicks fall through the transparent part.
-        let column = (self.column && !agent_rows.is_empty()).then(|| {
+        // The popover beside the rail, anchored to the hovered row.
+        let rail_w = if expanded { EXPANDED } else { RAIL };
+        let popover = self.popover.clone().map(|pop| -> gpui::AnyElement {
+            // A name alone is a small tooltip, centered on the pointer's row.
+            if let Pop::Tag { title, hint, .. } = &pop {
+                return div()
+                    .absolute()
+                    .top(px(self.popover_y + (self.popover_row_h - 24.) / 2.))
+                    .left(px(rail_w + POPOVER_GAP))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h_6()
+                    .px_2()
+                    .rounded_md()
+                    .bg(rgb(0x2a2a30))
+                    .border_1()
+                    .border_color(rgb(0x3a3a42))
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::hsla(0., 0., 0., 0.25),
+                        offset: gpui::point(px(0.), px(2.)),
+                        blur_radius: px(6.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .text_xs()
+                    .text_color(rgb(FG))
+                    .whitespace_nowrap()
+                    .child(title.clone())
+                    .when_some(hint.clone(), |el, h| el.child(div().text_color(rgb(DIM)).child(h)))
+                    .into_any_element();
+            }
+            let (title, hint): (String, Option<String>) = match &pop {
+                Pop::Home => ("marmot".into(), None),
+                Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
+                Pop::Herdr => ("Herdr".into(), Some(format!("{} agents", self.agents.len()))),
+                Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
+            };
+            let tag = matches!(pop, Pop::Tag { .. });
+            let header = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .h_8()
+                .px_3()
+                .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
+                .when_some(hint, |el, h| el.child(div().text_xs().text_color(rgb(DIM)).child(h)));
+            let body: Vec<gpui::AnyElement> = match pop {
+                Pop::Home => vec![
+                    div()
+                        .id("labels-toggle")
+                        .mx_1p5()
+                        .px_2()
+                        .h_8()
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .hover(|s| s.bg(rgb(RAISED)))
+                        .on_click(cx.listener(|rail, _, _, cx| rail.toggle_pinned(cx)))
+                        .child(assets::icon(if self.pinned { "pin-off" } else { "pin" }).size_4().text_color(rgb(MUTED)))
+                        .child(div().text_color(rgb(FG)).child(if self.pinned { "Hide labels" } else { "Show labels" }))
+                        .into_any_element(),
+                ],
+                Pop::Tag { .. } => Vec::new(),
+                Pop::Herdr => agent_rows.into_iter().map(IntoElement::into_any_element).collect(),
+                Pop::Signals if signal_rows.is_empty() => vec![
+                    div().px_3().pb_1().text_xs().text_color(rgb(MUTED)).child("Nothing needs you").into_any_element(),
+                ],
+                Pop::Signals => std::mem::take(&mut signal_rows),
+            };
+            // Keep it on screen, using its height from the last frame.
+            let height = self.height.as_f32();
+            let drawn = self.popover_bounds.get().map(|b| b.size.height.as_f32()).unwrap_or(0.);
+            // Its header (32pt, after 4pt padding) centers on the row.
+            let top = (self.popover_y + (self.popover_row_h - 32.) / 2. - 5.).min(height - drawn - 8.).max(8.);
+            let bounds = self.popover_bounds.clone();
             div()
-                .id("column")
+                .id("popover")
                 .absolute()
-                .top_0()
-                .left(px(EXPANDED))
-                .h_full()
-                .w(px(COLUMN))
-                .flex_none()
+                .top(px(top))
+                .left(px(rail_w + POPOVER_GAP))
+                .when(tag, |el| el.max_w(px(POPOVER)))
+                .when(!tag, |el| el.w(px(POPOVER)))
+                .max_h(px(height - 16.))
                 .overflow_hidden()
                 .bg(rgb(BG))
-                .rounded_tr(px(12.))
-                .rounded_br(px(12.))
+                .rounded_lg()
                 .border_1()
-                .border_l_0()
                 .border_color(rgb(BORDER))
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.3),
+                    offset: gpui::point(px(0.), px(6.)),
+                    blur_radius: px(18.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
                 .text_color(rgb(FG))
                 .text_sm()
+                .py_1()
                 .flex()
                 .flex_col()
-                .pt_3()
-                .child(section("Herdr agents", true))
-                .children(agent_rows)
+                .child(header)
+                .children(body)
+                // Records where the popover was drawn, for the pointer loop.
+                .child(
+                    gpui::canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+                .into_any_element()
         });
-        let column_open = column.is_some();
-        // The rail at the left edge; the column pinned just past the open rail.
-        div().size_full().relative().children(column).child(
+        let shown_count = shown.len();
+        let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
+        div().size_full().relative().children(popover).child(
         div()
             .id("rail")
             .h_full()
             .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
             .bg(rgb(BG))
-            // Square where the column joins it.
-            .when(!column_open, |el| el.rounded_tr(px(12.)).rounded_br(px(12.)))
+            .rounded(px(12.))
             .border_1()
-            .border_l_0()
             .shadow(vec![
                 // macOS style: a wide, faint blur plus a crisp edge.
                 gpui::BoxShadow {
@@ -641,6 +805,7 @@ impl Render for Rail {
             .flex()
             .flex_col()
             .child(
+                self.hoverable(
                 row(
                     "home".into(),
                     expanded,
@@ -677,7 +842,11 @@ impl Render for Rail {
                                         .text_color(rgb(if self.pinned { FG } else { MUTED })),
                                 ),
                         ),
+                ),
+                    (!expanded).then_some(Pop::Home),
+                    cx,
                 )
+
                 .mt_3(),
             )
             .child(section("Workspaces", expanded))
@@ -685,20 +854,20 @@ impl Render for Rail {
             .child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded))
             .child(div().id("apps").flex_1().flex().flex_col().overflow_y_scroll().children(apps))
             .child(section("Signals", expanded))
-            .child(row("signals".into(), expanded, badge, div().text_color(rgb(MUTED)).child(match shown.len() {
-                0 => "Nothing needs you".to_string(),
-                1 => "1 signal".to_string(),
-                n => format!("{n} signals"),
-            })))
             .child(
-                div()
-                    .id("signal-list")
-                    .max_h(px(320.))
-                    .overflow_y_scroll()
-                    .pb_2()
-                    .when(!expanded, |el| el.opacity(0.))
-                    .children(signal_rows),
+                self.hoverable(
+                    row("signals".into(), expanded, badge, div().text_color(rgb(MUTED)).child(match shown_count {
+                        0 => "Nothing needs you".to_string(),
+                        1 => "1 signal".to_string(),
+                        n => format!("{n} signals"),
+                    })),
+                    (!expanded).then_some(Pop::Signals),
+                    cx,
+                ),
             )
+            .when(expanded, |el| {
+                el.child(div().id("signal-list").max_h(px(320.)).overflow_y_scroll().pb_2().children(signal_rows))
+            })
             .when_some(status, |el, s| {
                 el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).when(!expanded, |el| el.opacity(0.)).child(s))
             })
@@ -729,7 +898,7 @@ fn main() {
         }
         let height = screen.size.height;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED + COLUMN + SHADOW_ROOM), height)))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED + POPOVER_GAP + POPOVER + SHADOW_ROOM), height)))),
             window_background: gpui::WindowBackgroundAppearance::Transparent,
             titlebar: None,
             kind: WindowKind::PopUp,
@@ -746,22 +915,33 @@ fn main() {
         // so hover is tracked here: about 30 checks a second, a few
         // microseconds each, nothing redrawn unless the state changes.
         let left = screen.origin.x.as_f32() as f64;
+        let top = screen.origin.y.as_f32() as f64;
+        let full_height = cx.primary_display().map(|d| d.bounds().size.height.as_f32() as f64).unwrap_or(900.);
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let ok = handle.update(cx, |rail, window, cx| {
-                    let width = (if rail.expanded { EXPANDED } else { RAIL } + if rail.column { COLUMN } else { 0. }) as f64;
-                    let x = pin::mouse_x() - left;
-                    let over = (0.0..width).contains(&x);
-                    if !over && rail.column {
-                        rail.column = false;
+                    let x = (pin::mouse_x() - left) as f32;
+                    let y = (pin::mouse_y_from_top(full_height) - top) as f32;
+                    let rail_w = if rail.expanded { EXPANDED } else { RAIL };
+                    let in_rail = (0.0..rail_w).contains(&x);
+                    // The popover, widened back to the rail and a little up and
+                    // down, so a diagonal move toward it doesn't close it.
+                    let in_popover = rail.popover.is_some()
+                        && rail.popover_bounds.get().is_some_and(|b| {
+                            let (bx, by) = (b.origin.x.as_f32(), b.origin.y.as_f32());
+                            (rail_w - 1.0..bx + b.size.width.as_f32()).contains(&x)
+                                && (by - 48.0..by + b.size.height.as_f32() + 48.0).contains(&y)
+                        });
+                    let over = in_rail || in_popover;
+                    if !over && (rail.popover.is_some() || rail.pending.is_some()) {
+                        rail.close_popover();
                         cx.notify();
                     }
                     if rail.click_through != Some(!over) {
                         rail.click_through = Some(!over);
                         pin::set_click_through(window, !over);
                     }
-                    rail.set_expanded(over || rail.pinned, window, cx);
                 });
                 if ok.is_err() {
                     break;
