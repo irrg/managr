@@ -11,11 +11,58 @@ pub fn start() -> Result<(), String> {
     let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
     // marmot's own Rift config, so a standalone Rift's config stays separate.
     let config = Some(crate::spaces::rift_config());
-    rift_wm::embed::start(mtm, rift_wm::embed::Options { config, stack_line: false, ..Default::default() })
+    rift_wm::embed::start(mtm, rift_wm::embed::Options {
+        config,
+        stack_line: false,
+        // Manage from the start if ⌥Z was on when marmot last ran.
+        default_disable: !managed_last_time(),
+        ..Default::default()
+    })
 }
 
-/// Workspaces with their windows, re-sent after every Rift event.
-pub fn watch() -> async_channel::Receiver<Result<Vec<WorkspaceData>, String>> {
+fn state_file() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/marmot/state.json")
+}
+
+/// Whether Rift was managing windows (⌥Z on) when marmot last ran.
+pub fn managed_last_time() -> bool {
+    std::fs::read_to_string(state_file())
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["managed"].as_bool())
+        .unwrap_or(false)
+}
+
+/// Remembers ⌥Z, from Rift's per-display `is_active_space`.
+struct ManagedMemory {
+    saved: bool,
+    seen_managed: bool,
+}
+
+impl ManagedMemory {
+    fn new() -> Self {
+        ManagedMemory { saved: managed_last_time(), seen_managed: false }
+    }
+
+    fn observe(&mut self, managed: bool) {
+        self.seen_managed |= managed;
+        // Right after launch Rift reports nothing managed while it starts, so
+        // "off" only counts once it has been seen on in this run.
+        if managed == self.saved || (!managed && !self.seen_managed) {
+            return;
+        }
+        self.saved = managed;
+        let _ = std::fs::write(state_file(), serde_json::json!({ "managed": managed }).to_string());
+    }
+}
+
+/// What Rift shows: workspaces with their windows.
+pub struct Snapshot {
+    pub workspaces: Vec<WorkspaceData>,
+}
+
+/// A snapshot, re-sent after every Rift event.
+pub fn watch() -> async_channel::Receiver<Result<Snapshot, String>> {
     let (tx, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
         // Rift's server comes up a moment after start().
@@ -40,7 +87,7 @@ pub fn watch() -> async_channel::Receiver<Result<Vec<WorkspaceData>, String>> {
                 }
             };
             loop {
-                let list = client.get_workspaces(None).map_err(|e| format!("{e:?}"));
+                let list = client.get_workspaces(None).map_err(|e| format!("{e:?}")).map(|workspaces| Snapshot { workspaces });
                 if tx.send_blocking(list).is_err() {
                     return;
                 }
@@ -60,6 +107,21 @@ pub fn command(cmd: RiftCommand) {
         let result = RiftMachClient::connect().and_then(|c| c.execute(cmd));
         if let Err(e) = result {
             eprintln!("marmot: rift command failed: {e:?}");
+        }
+    });
+}
+
+/// Saves ⌥Z whenever it changes. Rift sends no event for it, so this checks
+/// every 2 seconds on a thread of its own (one small query; nothing redraws).
+pub fn remember_managed() {
+    std::thread::spawn(|| {
+        let mut memory = ManagedMemory::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let Ok(client) = RiftMachClient::connect() else { continue };
+            if let Ok(displays) = client.get_displays() {
+                memory.observe(displays.iter().any(|d| d.is_active_space));
+            }
         }
     });
 }

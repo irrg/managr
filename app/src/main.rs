@@ -3,6 +3,7 @@
 //! into a sidebar with names and signals (docs/signal-format.md).
 
 mod core;
+mod icons;
 mod pin;
 mod signals;
 mod spaces;
@@ -29,6 +30,7 @@ struct Rail {
     signals_error: Option<String>,
     workspaces: Vec<WorkspaceData>,
     spaces: Vec<spaces::Space>,
+    icons: icons::Icons,
     wm_status: Option<String>,
     expanded: bool,
     /// Whether the window currently lets clicks through (pointer off the rail).
@@ -42,12 +44,13 @@ impl Rail {
         let wm_status = wm_started.err();
         if wm_status.is_none() {
             let rx = wm::watch();
+            wm::remember_managed();
             cx.spawn(async move |this, cx| {
                 while let Ok(update) = rx.recv().await {
                     let alive = this.update(cx, |rail, cx| {
                         match update {
-                            Ok(list) => {
-                                rail.workspaces = list;
+                            Ok(snapshot) => {
+                                rail.workspaces = snapshot.workspaces;
                                 rail.wm_status = None;
                             }
                             Err(e) => rail.wm_status = Some(e),
@@ -90,7 +93,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, wm_status, expanded: false, click_through: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), wm_status, expanded: false, click_through: None, height }
     }
 
     fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,27 +236,38 @@ impl Render for Rail {
         });
 
         // The active workspace's apps, one icon each.
-        let mut apps: Vec<(String, rift_client::WindowData)> = Vec::new();
+        let mut apps: Vec<(String, rift_client::WindowData, Option<std::sync::Arc<gpui::Image>>)> = Vec::new();
         for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
             let name = win.app_name.clone().unwrap_or_else(|| "?".into());
-            if !apps.iter().any(|(n, _)| *n == name) {
-                apps.push((name, win.clone()));
+            if !apps.iter().any(|(n, _, _)| *n == name) {
+                let image = win.bundle_id.as_deref().and_then(|b| self.icons.get(b));
+                apps.push((name, win.clone(), image));
             }
         }
-        let apps = apps.into_iter().map(|(name, win)| {
+        let apps = apps.into_iter().map(|(name, win, image)| {
             let focused = active.is_some_and(|w| w.windows.iter().any(|x| x.is_focused && x.app_name.as_deref() == Some(&name)));
             let icon = div()
-                .size_7()
-                .rounded_md()
+                .size_8()
+                .rounded_lg()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0xffffff))
-                .bg(app_color(&name))
-                .when(focused, |el| el.border_2().border_color(rgb(FG)))
-                .child(initials(&name));
+                .when(focused, |el| el.bg(rgb(RAISED)).border_1().border_color(rgb(MUTED)))
+                .child(match image {
+                    Some(image) => gpui::img(image).size_7().into_any_element(),
+                    None => div()
+                        .size_6()
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(0xffffff))
+                        .bg(app_color(&name))
+                        .child(initials(&name))
+                        .into_any_element(),
+                });
             let label = div().truncate().text_color(rgb(if focused { FG } else { MUTED })).child(name.clone());
             let (window_id, server_id) = (win.id, win.window_server_id);
             row(format!("app-{name}").into(), expanded, icon, label).on_click(move |_, _, _| {
