@@ -8,7 +8,7 @@ Design doc: https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi
 
 ## Status
 
-MVP steps 1–4 of 7: the signal format, the first source, the inbox panel in herdr, and marmot v0 in Rust.
+MVP steps 1–5 of 7: the signal format, herdr agents, the inbox panel in herdr, marmot v0 in Rust, and DEVONthink.
 
 - [docs/signal-format.md](docs/signal-format.md): how signals are named and stored in herdr-core
 - [schema/signal.schema.json](schema/signal.schema.json): the signal value as JSON Schema
@@ -74,6 +74,32 @@ node adapters/herdr-agents.js --once   # catch up from a snapshot and exit
 | `error` | `error` | high |
 | `done` | `finished` | normal |
 | anything else, exited, removed | settled | |
+
+### DEVONthink
+
+Each document at the top of the Global Inbox (a scan from DEVONthink To Go, a
+clipped page) is a signal with an Open action, until it is filed or deleted.
+Groups in the inbox are ignored. Nothing runs if DEVONthink is closed.
+
+1. Install the smart rule script (already done on this Mac):
+
+   ```sh
+   osacompile -o ~/Library/Application\ Scripts/com.devon-technologies.think/Smart\ Rules/marmot\ sync.scpt devonthink/marmot-sync.applescript
+   ```
+
+2. In DEVONthink, Tools → New Smart Rule:
+   - Search in: Global Inbox
+   - Conditions: Kind is Any Document
+   - Perform the following actions: On Import, and also On Moving Into
+   - Action: Execute Script → External → `marmot sync`
+
+3. Catch items filed away later with a periodic sync:
+
+   ```sh
+   hc run --bg --name marmot-devonthink node ~/src/marmot/adapters/devonthink.js --every 300
+   ```
+
+`node adapters/devonthink.js` syncs once by hand.
 
 ## Try it
 
