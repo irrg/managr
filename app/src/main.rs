@@ -2,6 +2,7 @@
 //! workspaces and the current workspace's apps as icons; hovering expands it
 //! into a sidebar with names and signals (docs/signal-format.md).
 
+mod assets;
 mod core;
 mod icons;
 mod pin;
@@ -223,7 +224,7 @@ impl Render for Rail {
         let expanded = self.expanded;
         let active = self.workspaces.iter().find(|w| w.is_active);
 
-        // Workspaces: numbered squares, the active one lit.
+        // Workspaces: Lucide icons (any text works too), the active one lit.
         let workspaces = self.workspaces.iter().map(|w| {
             let index = w.index;
             let icon = div()
@@ -234,10 +235,16 @@ impl Render for Rail {
                 .justify_center()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .when(w.is_active, |el| el.bg(rgb(RAISED)).border_1().border_color(rgb(MUTED)))
-                .when(!w.is_active, |el| el.opacity(0.75))
-                .text_base()
-                .child(self.spaces.get(w.index).map(|s| s.icon.clone()).unwrap_or_else(|| (w.index + 1).to_string()));
+                .text_color(rgb(if w.is_active { FG } else { MUTED }))
+                .when(w.is_active, |el| el.bg(rgb(RAISED)).border_1().border_color(rgb(BORDER)))
+                .child(match self.spaces.get(w.index).map(|s| s.icon.as_str()) {
+                    Some(name) if assets::has_icon(name) => assets::icon(name)
+                        .size_4()
+                        .text_color(rgb(if w.is_active { FG } else { MUTED }))
+                        .into_any_element(),
+                    Some(text) => div().child(text.to_string()).into_any_element(),
+                    None => div().child((w.index + 1).to_string()).into_any_element(),
+                });
             let label = div()
                 .flex()
                 .justify_between()
@@ -401,7 +408,14 @@ impl Render for Rail {
                 row(
                     "home".into(),
                     expanded,
-                    div().size_7().rounded_lg().bg(rgb(RAISED)).flex().items_center().justify_center().child("🐾"),
+                    div()
+                        .size_7()
+                        .rounded_lg()
+                        .bg(rgb(RAISED))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(assets::icon("paw-print").size_4().text_color(rgb(FG))),
                     div()
                         .flex()
                         .items_center()
@@ -417,12 +431,15 @@ impl Render for Rail {
                                 .justify_center()
                                 .text_xs()
                                 .hover(|s| s.bg(rgb(BORDER)))
-                                .when(!self.pinned, |el| el.opacity(0.45))
                                 .on_click(cx.listener(|rail, _, _, cx| {
                                     cx.stop_propagation();
                                     rail.toggle_pinned(cx)
                                 }))
-                                .child("📌"),
+                                .child(
+                                    assets::icon(if self.pinned { "pin" } else { "pin-off" })
+                                        .size_4()
+                                        .text_color(rgb(if self.pinned { FG } else { MUTED })),
+                                ),
                         ),
                 )
                 .mt_3(),
@@ -457,7 +474,7 @@ impl Render for Rail {
 fn main() {
     // Rift's crash-recovery helper re-runs this executable.
     rift_wm::embed::handle_recovery_arg();
-    gpui_platform::application().run(|cx: &mut App| {
+    gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {
             eprintln!("marmot: cannot update Rift's config: {e}");

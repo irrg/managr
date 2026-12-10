@@ -27,23 +27,23 @@ pub fn rift_config() -> PathBuf {
 }
 
 const DEFAULT: &str = r#"# marmot spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.
-# icon is any emoji. marmot copies names and shortcuts into rift.toml on launch.
+# icon is a Lucide icon name (https://lucide.dev/icons), or any text. marmot copies names and shortcuts into rift.toml on launch.
 
 [[space]]
 name = "Home"
-icon = "🏠"
+icon = "house"
 
 [[space]]
 name = "Code"
-icon = "💻"
+icon = "code"
 
 [[space]]
 name = "Freelance"
-icon = "🧰"
+icon = "briefcase"
 
 [[space]]
 name = "Reading"
-icon = "📚"
+icon = "book-open"
 "#;
 
 /// Reads spaces.toml, creating it the first time.
