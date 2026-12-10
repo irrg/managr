@@ -26,6 +26,8 @@ use signals::Signal;
 /// Collapsed width. Rift keeps windows this far from the left edge.
 pub const RAIL: f32 = 56.;
 const EXPANDED: f32 = 300.;
+/// Transparent room past the open rail so its shadow isn't cut off.
+const SHADOW_ROOM: f32 = 24.;
 
 struct Rail {
     signals: Vec<Signal>,
@@ -480,7 +482,27 @@ impl Render for Rail {
             .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
             .bg(rgb(BG))
-            .border_r_1()
+            .rounded_tr(px(12.))
+            .rounded_br(px(12.))
+            .border_1()
+            .border_l_0()
+            .shadow(vec![
+                // macOS style: a wide, faint blur plus a crisp edge.
+                gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.16),
+                    offset: gpui::point(px(0.), px(4.)),
+                    blur_radius: px(20.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.12),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+            ])
             .border_color(rgb(BORDER))
             .text_color(rgb(FG))
             .text_sm()
@@ -579,7 +601,7 @@ fn main() {
         }
         let height = screen.size.height;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED), height)))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED + SHADOW_ROOM), height)))),
             window_background: gpui::WindowBackgroundAppearance::Transparent,
             titlebar: None,
             kind: WindowKind::PopUp,
