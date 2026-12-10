@@ -113,3 +113,28 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Sets how far Rift keeps windows from the left edge (the rail's width).
+/// Rift reloads its config when the file changes, so this applies live.
+pub fn set_left_gap(points: u32) {
+    let path = rift_config();
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let mut in_outer = false;
+    let mut done = false;
+    let new: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with('[') {
+                in_outer = line == "[settings.layout.gaps.outer]";
+            } else if in_outer && !done && line.starts_with("left = ") {
+                done = true;
+                return format!("left = {points}");
+            }
+            line.to_string()
+        })
+        .collect();
+    let new = new.join("\n") + "\n";
+    if new != text {
+        let _ = std::fs::write(&path, new);
+    }
+}

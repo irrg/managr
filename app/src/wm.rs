@@ -20,17 +20,9 @@ pub fn start() -> Result<(), String> {
     })
 }
 
-fn state_file() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/marmot/state.json")
-}
-
 /// Whether Rift was managing windows (⌥Z on) when marmot last ran.
 pub fn managed_last_time() -> bool {
-    std::fs::read_to_string(state_file())
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v["managed"].as_bool())
-        .unwrap_or(false)
+    crate::state::get_bool("managed").unwrap_or(false)
 }
 
 /// Remembers ⌥Z, from Rift's per-display `is_active_space`.
@@ -52,7 +44,7 @@ impl ManagedMemory {
             return;
         }
         self.saved = managed;
-        let _ = std::fs::write(state_file(), serde_json::json!({ "managed": managed }).to_string());
+        crate::state::set_bool("managed", managed);
     }
 }
 

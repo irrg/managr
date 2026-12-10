@@ -7,6 +7,7 @@ mod icons;
 mod pin;
 mod signals;
 mod spaces;
+mod state;
 mod wm;
 
 use std::process::Command;
@@ -33,6 +34,8 @@ struct Rail {
     icons: icons::Icons,
     wm_status: Option<String>,
     expanded: bool,
+    /// Kept open, with windows moved over to make room.
+    pinned: bool,
     /// Whether the window currently lets clicks through (pointer off the rail).
     click_through: Option<bool>,
     #[allow(dead_code)]
@@ -40,7 +43,7 @@ struct Rail {
 }
 
 impl Rail {
-    fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, height: Pixels, cx: &mut Context<Self>) -> Self {
+    fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, height: Pixels, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         if wm_status.is_none() {
             let rx = wm::watch();
@@ -93,7 +96,14 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), wm_status, expanded: false, click_through: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), wm_status, expanded: pinned, pinned, click_through: None, height }
+    }
+
+    fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
+        self.pinned = !self.pinned;
+        state::set_bool("pinned", self.pinned);
+        spaces::set_left_gap(gap(self.pinned));
+        cx.notify();
     }
 
     fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -169,6 +179,11 @@ fn initials(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>()
 }
 
+/// Rift's left gap: the rail's drawn width.
+fn gap(pinned: bool) -> u32 {
+    if pinned { EXPANDED as u32 } else { RAIL as u32 }
+}
+
 /// One rail row: a fixed 56px icon column, then a label shown when expanded.
 fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
     div()
@@ -204,7 +219,7 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 }
 
 impl Render for Rail {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.expanded;
         let active = self.workspaces.iter().find(|w| w.is_active);
 
@@ -387,7 +402,28 @@ impl Render for Rail {
                     "home".into(),
                     expanded,
                     div().size_7().rounded_lg().bg(rgb(RAISED)).flex().items_center().justify_center().child("🐾"),
-                    div().font_weight(FontWeight::SEMIBOLD).child("marmot"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("marmot"))
+                        .child(
+                            div()
+                                .id("pin")
+                                .size_7()
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .hover(|s| s.bg(rgb(BORDER)))
+                                .when(!self.pinned, |el| el.opacity(0.45))
+                                .on_click(cx.listener(|rail, _, _, cx| {
+                                    cx.stop_propagation();
+                                    rail.toggle_pinned(cx)
+                                }))
+                                .child("📌"),
+                        ),
                 )
                 .mt_3(),
             )
@@ -426,14 +462,18 @@ fn main() {
         if let Err(e) = spaces::sync_rift_config(&spaces) {
             eprintln!("marmot: cannot update Rift's config: {e}");
         }
-        let wm_started = wm::start();
-        if let Err(e) = &wm_started {
-            eprintln!("marmot: window engine not started: {e}");
-        }
         let screen = cx
             .primary_display()
             .map(|d| d.visible_bounds())
             .unwrap_or_else(|| Bounds::new(gpui::point(px(0.), px(25.)), size(px(1440.), px(875.))));
+        // Pinned unless set otherwise: on big screens (a desktop display) the
+        // room is there; on a laptop the rail starts collapsed.
+        let pinned = state::get_bool("pinned").unwrap_or(screen.size.width > px(2000.));
+        spaces::set_left_gap(gap(pinned));
+        let wm_started = wm::start();
+        if let Err(e) = &wm_started {
+            eprintln!("marmot: window engine not started: {e}");
+        }
         let height = screen.size.height;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED), height)))),
@@ -445,7 +485,7 @@ fn main() {
             ..Default::default()
         };
         let handle = cx
-            .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, spaces, height, cx)))
+            .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, spaces, pinned, height, cx)))
             .expect("cannot open the marmot rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
         // The window is wider than what it draws. Outside the drawn rail it must
@@ -464,7 +504,7 @@ fn main() {
                         rail.click_through = Some(!over);
                         pin::set_click_through(window, !over);
                     }
-                    rail.set_expanded(over, window, cx);
+                    rail.set_expanded(over || rail.pinned, window, cx);
                 });
                 if ok.is_err() {
                     break;
