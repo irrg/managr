@@ -173,18 +173,27 @@ fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl Int
         .rounded_md()
         .hover(|s| s.bg(rgb(RAISED)))
         .child(div().w(px(RAIL - 12.)).flex().justify_center().flex_none().child(icon))
-        .when(expanded, |el| el.child(div().flex_1().min_w_0().pr_2().child(label)))
+        .child(div().flex_1().min_w_0().pr_2().when(!expanded, |el| el.opacity(0.)).child(label))
 }
 
 fn section(title: &str, expanded: bool) -> impl IntoElement {
     div()
+        .flex()
+        .items_center()
         .h_6()
         .mt_3()
-        .px_4()
+        .mx_1p5()
         .text_xs()
         .text_color(rgb(DIM))
-        .when(expanded, |el| el.child(title.to_string()))
-        .when(!expanded, |el| el.child(div().mx_auto().w_4().h(px(1.)).mt_3().bg(rgb(BORDER))))
+        .child(
+            div()
+                .w(px(RAIL - 12.))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(div().w_4().h(px(1.)).bg(rgb(BORDER)).when(expanded, |el| el.opacity(0.))),
+        )
+        .child(div().flex_1().truncate().when(!expanded, |el| el.opacity(0.)).child(title.to_string()))
 }
 
 impl Render for Rail {
@@ -262,7 +271,7 @@ impl Render for Rail {
             .when(shown.is_empty(), |el| el.border_1().border_color(rgb(BORDER)).text_color(rgb(DIM)))
             .when(!shown.is_empty(), |el| el.bg(rgb(if high { HIGH } else { NORMAL })).text_color(rgb(BG)))
             .child(shown.len().to_string());
-        let signal_rows: Vec<gpui::AnyElement> = if expanded {
+        let signal_rows: Vec<gpui::AnyElement> = {
             shown
                 .iter()
                 .map(|sig| {
@@ -328,23 +337,28 @@ impl Render for Rail {
                         .into_any_element()
                 })
                 .collect()
-        } else {
-            Vec::new()
         };
 
         let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
 
+        // The column is always laid out at full width; the window only clips it,
+        // so expanding reveals instead of reflowing.
         div()
             .id("rail")
             .size_full()
-            .flex()
-            .flex_col()
+            .overflow_hidden()
             .bg(rgb(BG))
             .border_r_1()
             .border_color(rgb(BORDER))
             .text_color(rgb(FG))
             .text_sm()
             .on_hover(cx.listener(|rail, hovered: &bool, window, cx| rail.set_expanded(*hovered, window, cx)))
+            .child(
+            div()
+            .w(px(EXPANDED))
+            .h_full()
+            .flex()
+            .flex_col()
             .child(
                 row(
                     "home".into(),
@@ -364,13 +378,20 @@ impl Render for Rail {
                 1 => "1 signal".to_string(),
                 n => format!("{n} signals"),
             })))
-            .when(expanded, |el| {
-                el.child(div().id("signal-list").max_h(px(320.)).overflow_y_scroll().pb_2().children(signal_rows))
+            .child(
+                div()
+                    .id("signal-list")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .pb_2()
+                    .when(!expanded, |el| el.opacity(0.))
+                    .children(signal_rows),
+            )
+            .when_some(status, |el, s| {
+                el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).when(!expanded, |el| el.opacity(0.)).child(s))
             })
-            .when_some(status.filter(|_| expanded), |el, s| {
-                el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).child(s))
-            })
-            .child(div().h_3())
+            .child(div().h_3()),
+            )
     }
 }
 
