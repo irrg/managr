@@ -19,3 +19,4 @@ humantime = "2"
 rift-wm = { path = "../../rift" }
 rift-client = { path = "../../rift/crates/rift-client" }
 objc2 = "0.6"
+raw-window-handle = "0.6"

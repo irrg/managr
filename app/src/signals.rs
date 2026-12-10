@@ -15,6 +15,7 @@ const INDEX: &str = "marmot.index";
 pub struct Action {
     #[serde(rename = "type")]
     pub kind: String,
+    #[allow(dead_code)]
     pub label: Option<String>,
     pub url: Option<String>,
     pub terminal: Option<String>,

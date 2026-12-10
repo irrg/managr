@@ -1,6 +1,9 @@
-//! marmot v0: a floating inbox of signals from herdr-core (docs/signal-format.md).
+//! marmot: a rail pinned to the left edge of the screen. Collapsed it shows
+//! workspaces and the current workspace's apps as icons; hovering expands it
+//! into a sidebar with names and signals (docs/signal-format.md).
 
 mod core;
+mod pin;
 mod signals;
 mod wm;
 
@@ -9,38 +12,44 @@ use std::time::{Duration, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, SharedString, Window, WindowBounds, WindowKind, WindowOptions, TitlebarOptions, div, point,
-    px, rgb, size,
+    App, Bounds, Context, FontWeight, Hsla, Pixels, SharedString, Window, WindowBounds, WindowKind, WindowOptions,
+    div, px, rgb, size,
 };
+use rift_client::{ReactorCommand, RiftCommand, WorkspaceData};
 
 use signals::Signal;
 
-struct Inbox {
+/// Collapsed width. Rift keeps windows this far from the left edge.
+pub const RAIL: f32 = 56.;
+const EXPANDED: f32 = 300.;
+
+struct Rail {
     signals: Vec<Signal>,
-    error: Option<String>,
-    loaded: bool,
-    workspaces: Vec<rift_client::WorkspaceData>,
+    signals_error: Option<String>,
+    workspaces: Vec<WorkspaceData>,
     wm_status: Option<String>,
+    expanded: bool,
+    height: Pixels,
 }
 
-impl Inbox {
-    fn new(wm_started: Result<(), String>, cx: &mut Context<Self>) -> Self {
+impl Rail {
+    fn new(wm_started: Result<(), String>, height: Pixels, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         if wm_status.is_none() {
             let rx = wm::watch();
             cx.spawn(async move |this, cx| {
                 while let Ok(update) = rx.recv().await {
-                    let ok = this.update(cx, |inbox, cx| {
+                    let alive = this.update(cx, |rail, cx| {
                         match update {
                             Ok(list) => {
-                                inbox.workspaces = list;
-                                inbox.wm_status = None;
+                                rail.workspaces = list;
+                                rail.wm_status = None;
                             }
-                            Err(e) => inbox.wm_status = Some(e),
+                            Err(e) => rail.wm_status = Some(e),
                         }
                         cx.notify();
                     });
-                    if ok.is_err() {
+                    if alive.is_err() {
                         break;
                     }
                 }
@@ -50,18 +59,17 @@ impl Inbox {
         let rx = signals::watch();
         cx.spawn(async move |this, cx| {
             while let Ok(update) = rx.recv().await {
-                let ok = this.update(cx, |inbox, cx| {
+                let alive = this.update(cx, |rail, cx| {
                     match update {
                         Ok(list) => {
-                            inbox.signals = list;
-                            inbox.error = None;
+                            rail.signals = list;
+                            rail.signals_error = None;
                         }
-                        Err(e) => inbox.error = Some(e),
+                        Err(e) => rail.signals_error = Some(e),
                     }
-                    inbox.loaded = true;
                     cx.notify();
                 });
-                if ok.is_err() {
+                if alive.is_err() {
                     break;
                 }
             }
@@ -77,7 +85,23 @@ impl Inbox {
             }
         })
         .detach();
-        Inbox { signals: Vec::new(), error: None, loaded: false, workspaces: Vec::new(), wm_status }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), wm_status, expanded: false, height }
+    }
+
+    fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.expanded == expanded {
+            return;
+        }
+        self.expanded = expanded;
+        // Cocoa keeps the bottom-left corner; full height means only the width moves.
+        window.resize(size(px(if expanded { EXPANDED } else { RAIL }), self.height));
+        cx.notify();
+    }
+
+    fn shown_signals(&self) -> Vec<&Signal> {
+        let mut shown: Vec<&Signal> = self.signals.iter().filter(|s| !s.hidden()).collect();
+        shown.sort_by(|a, b| a.rank().cmp(&b.rank()).then(b.updated.cmp(&a.updated)));
+        shown
     }
 }
 
@@ -118,168 +142,235 @@ fn age(iso: &str) -> String {
     }
 }
 
-// A dark palette until marmot has themes.
-const BG: u32 = 0x1c1c1e;
-const RAISED: u32 = 0x2c2c2e;
-const FG: u32 = 0xf2f2f7;
-const MUTED: u32 = 0xaeaeb2;
-const DIM: u32 = 0x6e6e73;
-const BORDER: u32 = 0x3a3a3c;
+// Linear-ish dark palette until marmot has themes.
+const BG: u32 = 0x0f0f11;
+const RAISED: u32 = 0x1c1c20;
+const FG: u32 = 0xe8e8ec;
+const MUTED: u32 = 0x9a9aa2;
+const DIM: u32 = 0x5c5c64;
+const BORDER: u32 = 0x232328;
 const HIGH: u32 = 0xff6961;
 const NORMAL: u32 = 0x64d2ff;
 
-fn button(id: SharedString, label: String, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
+/// A stable color per app, until real app icons.
+fn app_color(name: &str) -> Hsla {
+    let h = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    gpui::hsla((h % 360) as f32 / 360., 0.45, 0.42, 1.)
+}
+
+fn initials(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>()
+}
+
+/// One rail row: a fixed 56px icon column, then a label shown when expanded.
+fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .px_1p5()
-        .py_0p5()
-        .rounded_sm()
+        .flex()
+        .items_center()
+        .h_9()
+        .mx_1p5()
+        .rounded_md()
+        .hover(|s| s.bg(rgb(RAISED)))
+        .child(div().w(px(RAIL - 12.)).flex().justify_center().flex_none().child(icon))
+        .when(expanded, |el| el.child(div().flex_1().min_w_0().pr_2().child(label)))
+}
+
+fn section(title: &str, expanded: bool) -> impl IntoElement {
+    div()
+        .h_6()
+        .mt_3()
+        .px_4()
         .text_xs()
-        .text_color(rgb(MUTED))
-        .hover(|s| s.bg(rgb(BORDER)).text_color(rgb(FG)))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            on_click(cx)
-        })
-        .child(label)
+        .text_color(rgb(DIM))
+        .when(expanded, |el| el.child(title.to_string()))
+        .when(!expanded, |el| el.child(div().mx_auto().w_4().h(px(1.)).mt_3().bg(rgb(BORDER))))
 }
 
-impl Inbox {
-    /// Spike: what Rift sees. Becomes the Dock strip.
-    fn render_workspaces(&self) -> impl IntoElement {
-        let rows = self.workspaces.iter().filter(|w| w.window_count > 0 || w.is_active).map(|w| {
-            let mut apps: Vec<String> = w.windows.iter().filter_map(|win| win.app_name.clone()).collect();
-            apps.dedup();
-            div()
-                .flex()
-                .gap_2()
-                .px_2p5()
-                .py_1()
-                .child(
-                    div()
-                        .w_20()
-                        .truncate()
-                        .text_color(rgb(if w.is_active { FG } else { MUTED }))
-                        .when(w.is_active, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
-                        .child(w.name.clone()),
-                )
-                .child(div().flex_1().truncate().text_xs().text_color(rgb(DIM)).child(apps.join(", ")))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .py_1()
-            .border_b_1()
-            .border_color(rgb(BORDER))
-            .when_some(self.wm_status.clone(), |el, e| {
-                el.child(div().px_3().py_1().text_xs().text_color(rgb(DIM)).child(e))
-            })
-            .children(rows)
-    }
-}
+impl Render for Rail {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = self.expanded;
+        let active = self.workspaces.iter().find(|w| w.is_active);
 
-impl Render for Inbox {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let mut shown: Vec<&Signal> = self.signals.iter().filter(|s| !s.hidden()).collect();
-        shown.sort_by(|a, b| a.rank().cmp(&b.rank()).then(b.updated.cmp(&a.updated)));
-        let quiet = self.signals.len() - shown.len();
-        let count = if quiet > 0 { format!("{} · {} snoozed", shown.len(), quiet) } else { shown.len().to_string() };
-
-        let rows = shown.into_iter().map(|sig| {
-            let name = sig.name.clone();
-            let first = sig.actions.first().cloned();
-            let dot = match sig.urgency.as_str() {
-                "high" => HIGH,
-                "low" => DIM,
-                _ => NORMAL,
-            };
-            let mut buttons: Vec<gpui::AnyElement> = sig
-                .actions
-                .iter()
-                .enumerate()
-                .map(|(i, a)| {
-                    let a = a.clone();
-                    let label = a.label.clone().unwrap_or_else(|| a.kind.clone());
-                    button(format!("act-{name}-{i}").into(), label, move |_| act(&a)).into_any_element()
-                })
-                .collect();
-            let (snooze, dismiss) = (sig.clone(), sig.clone());
-            buttons.push(
-                button(format!("snooze-{name}").into(), "Snooze 1h".into(), move |_| {
-                    signals::snooze(&snooze, Duration::from_secs(3600))
-                })
-                .into_any_element(),
-            );
-            buttons.push(
-                button(format!("dismiss-{name}").into(), "Dismiss".into(), move |_| signals::dismiss(&dismiss))
-                    .into_any_element(),
-            );
-            div()
-                .id(SharedString::from(format!("sig-{name}")))
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .px_2p5()
-                .py_2()
+        // Workspaces: numbered squares, the active one lit.
+        let workspaces = self.workspaces.iter().filter(|w| w.window_count > 0 || w.is_active).map(|w| {
+            let index = w.index;
+            let icon = div()
+                .size_7()
                 .rounded_md()
-                .hover(|s| s.bg(rgb(RAISED)))
-                .on_click(move |_, _, _| {
-                    if let Some(a) = &first {
-                        act(a)
-                    }
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().size_2().rounded_full().bg(rgb(dot)))
-                        .child(div().flex_1().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(sig.title.clone()))
-                        .child(div().text_xs().text_color(rgb(DIM)).child(age(&sig.updated))),
-                )
-                .when_some(sig.detail.clone(), |el, d| {
-                    el.child(div().pl_4().truncate().text_xs().text_color(rgb(MUTED)).child(d))
-                })
-                .child(div().flex().pl_3().gap_0p5().children(buttons))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(w.is_active, |el| el.bg(rgb(FG)).text_color(rgb(BG)))
+                .when(!w.is_active, |el| el.border_1().border_color(rgb(BORDER)).text_color(rgb(MUTED)))
+                .child((w.index + 1).to_string());
+            let label = div()
+                .flex()
+                .justify_between()
+                .child(div().truncate().text_color(rgb(if w.is_active { FG } else { MUTED })).child(w.name.clone()))
+                .child(div().text_xs().text_color(rgb(DIM)).child(w.window_count.to_string()));
+            row(format!("ws-{}", w.id).into(), expanded, icon, label).on_click(move |_, _, _| {
+                wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
+            })
         });
 
+        // The active workspace's apps, one icon each.
+        let mut apps: Vec<(String, rift_client::WindowData)> = Vec::new();
+        for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
+            let name = win.app_name.clone().unwrap_or_else(|| "?".into());
+            if !apps.iter().any(|(n, _)| *n == name) {
+                apps.push((name, win.clone()));
+            }
+        }
+        let apps = apps.into_iter().map(|(name, win)| {
+            let focused = active.is_some_and(|w| w.windows.iter().any(|x| x.is_focused && x.app_name.as_deref() == Some(&name)));
+            let icon = div()
+                .size_7()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(0xffffff))
+                .bg(app_color(&name))
+                .when(focused, |el| el.border_2().border_color(rgb(FG)))
+                .child(initials(&name));
+            let label = div().truncate().text_color(rgb(if focused { FG } else { MUTED })).child(name.clone());
+            let (window_id, server_id) = (win.id, win.window_server_id);
+            row(format!("app-{name}").into(), expanded, icon, label).on_click(move |_, _, _| {
+                wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
+                    window_id,
+                    window_server_id: server_id,
+                }))
+            })
+        });
+
+        // Signals: a count badge collapsed, the list expanded.
+        let shown = self.shown_signals();
+        let high = shown.iter().any(|s| s.urgency == "high");
+        let badge = div()
+            .size_7()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(shown.is_empty(), |el| el.border_1().border_color(rgb(BORDER)).text_color(rgb(DIM)))
+            .when(!shown.is_empty(), |el| el.bg(rgb(if high { HIGH } else { NORMAL })).text_color(rgb(BG)))
+            .child(shown.len().to_string());
+        let signal_rows: Vec<gpui::AnyElement> = if expanded {
+            shown
+                .iter()
+                .map(|sig| {
+                    let first = sig.actions.first().cloned();
+                    let (snooze, dismiss) = ((*sig).clone(), (*sig).clone());
+                    let dot = match sig.urgency.as_str() {
+                        "high" => HIGH,
+                        "low" => DIM,
+                        _ => NORMAL,
+                    };
+                    div()
+                        .id(SharedString::from(format!("sig-{}", sig.name)))
+                        .mx_1p5()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_md()
+                        .hover(|s| s.bg(rgb(RAISED)))
+                        .on_click(move |_, _, _| {
+                            if let Some(a) = &first {
+                                act(a)
+                            }
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().size_2().flex_none().rounded_full().bg(rgb(dot)))
+                                .child(div().flex_1().truncate().text_color(rgb(FG)).child(sig.title.clone()))
+                                .child(div().text_xs().text_color(rgb(DIM)).child(age(&sig.updated))),
+                        )
+                        .when_some(sig.detail.clone(), |el, d| {
+                            el.child(div().pl_4().truncate().text_xs().text_color(rgb(MUTED)).child(d))
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .pl_4()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("snooze-{}", sig.name)))
+                                        .hover(|s| s.text_color(rgb(FG)))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            signals::snooze(&snooze, Duration::from_secs(3600))
+                                        })
+                                        .child("Snooze 1h"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("dismiss-{}", sig.name)))
+                                        .hover(|s| s.text_color(rgb(FG)))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            signals::dismiss(&dismiss)
+                                        })
+                                        .child("Dismiss"),
+                                ),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
+
         div()
+            .id("rail")
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(BG))
+            .border_r_1()
+            .border_color(rgb(BORDER))
             .text_color(rgb(FG))
             .text_sm()
+            .on_hover(cx.listener(|rail, hovered: &bool, window, cx| rail.set_expanded(*hovered, window, cx)))
             .child(
-                // Room for the traffic lights on the left.
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .pl_20()
-                    .pr_3()
-                    .h_8()
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Signals"))
-                    .child(div().text_xs().text_color(rgb(DIM)).child(count)),
+                row(
+                    "home".into(),
+                    expanded,
+                    div().size_7().rounded_lg().bg(rgb(RAISED)).flex().items_center().justify_center().child("🐾"),
+                    div().font_weight(FontWeight::SEMIBOLD).child("marmot"),
+                )
+                .mt_3(),
             )
-            .child(self.render_workspaces())
-            .when_some(self.error.clone(), |el, e| el.child(div().px_3().py_2().text_xs().text_color(rgb(HIGH)).child(e)))
-            .child(
-                div()
-                    .id("signals")
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .p_1()
-                    .gap_0p5()
-                    .overflow_y_scroll()
-                    .when(self.loaded && self.error.is_none() && self.signals.iter().all(|s| s.hidden()), |el| {
-                        el.child(div().p_3().text_color(rgb(DIM)).child("Nothing needs you."))
-                    })
-                    .children(rows),
-            )
+            .child(section("Workspaces", expanded))
+            .children(workspaces)
+            .child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded))
+            .child(div().id("apps").flex_1().flex().flex_col().overflow_y_scroll().children(apps))
+            .child(section("Signals", expanded))
+            .child(row("signals".into(), expanded, badge, div().text_color(rgb(MUTED)).child(match shown.len() {
+                0 => "Nothing needs you".to_string(),
+                1 => "1 signal".to_string(),
+                n => format!("{n} signals"),
+            })))
+            .when(expanded, |el| {
+                el.child(div().id("signal-list").max_h(px(320.)).overflow_y_scroll().pb_2().children(signal_rows))
+            })
+            .when_some(status.filter(|_| expanded), |el, s| {
+                el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).child(s))
+            })
+            .child(div().h_3())
     }
 }
 
@@ -291,19 +382,22 @@ fn main() {
         if let Err(e) = &wm_started {
             eprintln!("marmot: window engine not started: {e}");
         }
-        let bounds = Bounds::centered(None, size(px(340.), px(520.)), cx);
+        let screen = cx
+            .primary_display()
+            .map(|d| d.visible_bounds())
+            .unwrap_or_else(|| Bounds::new(gpui::point(px(0.), px(25.)), size(px(1440.), px(875.))));
+        let height = screen.size.height;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("marmot".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(10.), px(9.))),
-            }),
-            // Floats above other apps' windows, like a utility panel.
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(RAIL), height)))),
+            titlebar: None,
             kind: WindowKind::PopUp,
+            is_movable: false,
+            focus: false,
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|cx| Inbox::new(wm_started, cx))).expect("cannot open the marmot window");
-        cx.activate(true);
+        let handle = cx
+            .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, height, cx)))
+            .expect("cannot open the marmot rail");
+        let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
     });
 }

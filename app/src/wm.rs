@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use rift_client::{EventKind, RiftMachClient, WorkspaceData};
+use rift_client::{EventKind, RiftCommand, RiftMachClient, WorkspaceData};
 
 /// Starts Rift on GPUI's main loop. Spaces start unmanaged: Rift watches
 /// windows but moves nothing until a space is activated.
@@ -52,4 +52,14 @@ pub fn watch() -> async_channel::Receiver<Result<Vec<WorkspaceData>, String>> {
         }
     });
     rx
+}
+
+/// Runs a Rift command off the UI thread.
+pub fn command(cmd: RiftCommand) {
+    std::thread::spawn(move || {
+        let result = RiftMachClient::connect().and_then(|c| c.execute(cmd));
+        if let Err(e) = result {
+            eprintln!("marmot: rift command failed: {e:?}");
+        }
+    });
 }
