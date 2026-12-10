@@ -102,10 +102,7 @@ fn container(window: *mut AnyObject) -> Option<*mut AnyObject> {
         let _: () = msg_send![gpui_view, setFrame: frame];
         const WIDTH_HEIGHT_SIZABLE: usize = 2 | 16;
         let _: () = msg_send![gpui_view, setAutoresizingMask: WIDTH_HEIGHT_SIZABLE];
-        // Dark glass, to match marmot's light-on-dark text.
-        let name = objc2_foundation::NSString::from_str("NSAppearanceNameDarkAqua");
-        let appearance: *mut AnyObject = msg_send![objc2::class!(NSAppearance), appearanceNamed: &*name];
-        let _: () = msg_send![window, setAppearance: appearance];
+        // Appearance follows the system (light or dark).
         CONTAINER.set(c);
         Some(c)
     }

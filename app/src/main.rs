@@ -8,6 +8,8 @@ mod assets;
 mod core;
 mod icons;
 mod look;
+mod palette;
+use palette::p;
 mod pin;
 mod signals;
 mod spaces;
@@ -235,7 +237,7 @@ impl Rail {
         // The row whose column is open takes the column's color, running into
         // it like a tab (both are solid, so they read as one piece).
         let is_open = pop.is_some() && self.popover == pop;
-        let tab = gpui::hsla(240. / 360., 0.06, self.look.column.shade, self.look.column.tint);
+        let tab = p().column.opacity(self.look.column.tint);
         row.relative()
             .when(is_open, |el| el.bg(tab).hover(move |s| s.bg(tab)))
             .child(
@@ -272,13 +274,13 @@ impl Rail {
                 .gap_2p5()
                 .when(current, |el| el.bg(raised()))
                 .hover(|s| s.bg(raised()))
-                .child(assets::icon(icon).size_4().flex_none().text_color(rgb(if current { FG } else { MUTED })))
+                .child(assets::icon(icon).size_4().flex_none().text_color(if current { p().fg } else { p().muted }))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().text_color(rgb(FG)).child(if title.is_empty() { "Untitled".into() } else { title }))
-                        .when_some(sub, |el, s| el.child(div().truncate().text_xs().text_color(rgb(DIM)).child(s))),
+                        .child(div().truncate().text_color(p().fg).child(if title.is_empty() { "Untitled".into() } else { title }))
+                        .when_some(sub, |el, s| el.child(div().truncate().text_xs().text_color(p().dim).child(s))),
                 )
         };
         if let Some(bundle) = bundle.filter(|b| tabs::is_browser(b)) {
@@ -383,16 +385,12 @@ fn age(iso: &str) -> String {
     }
 }
 
-// Linear-ish dark palette until marmot has themes.
-const BG: u32 = 0x0f0f11;
-/// Highlights and tiles: a light wash, so they read on glass.
+/// Highlights and tiles.
 fn raised() -> Hsla {
-    gpui::hsla(0., 0., 1., 0.08)
+    p().wash(0.08)
 }
-const FG: u32 = 0xe8e8ec;
-const MUTED: u32 = 0x9a9aa2;
-const DIM: u32 = 0x5c5c64;
-const BORDER: u32 = 0x232328;
+/// Text on the bright signal colors.
+const INK: u32 = 0x0f0f11;
 const HIGH: u32 = 0xff6961;
 const NORMAL: u32 = 0x64d2ff;
 
@@ -429,7 +427,7 @@ fn switch(on: bool) -> impl IntoElement {
         .rounded_full()
         .flex()
         .when(on, |el| el.justify_end())
-        .bg(if on { rgb(NORMAL).into() } else { gpui::hsla(0., 0., 1., 0.18) })
+        .bg(if on { rgb(NORMAL).into() } else { p().wash(0.18) })
         .child(div().size(px(12.)).rounded_full().bg(rgb(0xffffff)))
 }
 
@@ -460,14 +458,14 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
         .mt_3()
         .mx_1p5()
         .text_xs()
-        .text_color(rgb(DIM))
+        .text_color(p().dim)
         .child(
             div()
                 .w(px(RAIL - 12.))
                 .flex_none()
                 .flex()
                 .justify_center()
-                .child(div().w_4().h(px(1.)).bg(rgb(BORDER)).when(expanded, |el| el.opacity(0.))),
+                .child(div().w_4().h(px(1.)).bg(p().border).when(expanded, |el| el.opacity(0.))),
         )
         .child(div().flex_1().truncate().when(!expanded, |el| el.opacity(0.)).child(title.to_string()))
 }
@@ -489,12 +487,12 @@ impl Render for Rail {
                 .justify_center()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if w.is_active { FG } else { MUTED }))
-                .when(w.is_active, |el| el.bg(raised()).border_1().border_color(rgb(BORDER)))
+                .text_color(if w.is_active { p().fg } else { p().muted })
+                .when(w.is_active, |el| el.bg(raised()).border_1().border_color(p().border))
                 .child(match self.spaces.get(w.index).map(|s| s.icon.as_str()) {
                     Some(name) if assets::has_icon(name) => assets::icon(name)
                         .size_4()
-                        .text_color(rgb(if w.is_active { FG } else { MUTED }))
+                        .text_color(if w.is_active { p().fg } else { p().muted })
                         .into_any_element(),
                     Some(text) => div().child(text.to_string()).into_any_element(),
                     None => div().child((w.index + 1).to_string()).into_any_element(),
@@ -502,10 +500,10 @@ impl Render for Rail {
             let label = div()
                 .flex()
                 .justify_between()
-                .child(div().truncate().text_color(rgb(if w.is_active { FG } else { MUTED })).child(
+                .child(div().truncate().text_color(if w.is_active { p().fg } else { p().muted }).child(
                     self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
                 ))
-                .child(div().text_xs().text_color(rgb(DIM)).when(w.index < 9, |el| el.child(format!("⌥{}", w.index + 1))));
+                .child(div().text_xs().text_color(p().dim).when(w.index < 9, |el| el.child(format!("⌥{}", w.index + 1))));
             let pop = (!expanded).then(|| Pop::Tag {
                 key: format!("ws-{}", w.id),
                 title: self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
@@ -538,7 +536,7 @@ impl Render for Rail {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(focused, |el| el.bg(raised()).border_1().border_color(rgb(MUTED)))
+                .when(focused, |el| el.bg(raised()).border_1().border_color(p().muted))
                 .child(match image {
                     Some(image) => gpui::img(image).size_7().into_any_element(),
                     None => div()
@@ -571,7 +569,7 @@ impl Render for Rail {
                         .bottom(px(-2.))
                         .right(px(-2.))
                         .rounded_full()
-                        .bg(rgb(BG))
+                        .bg(p().rail)
                         .child(assets::icon(name).size_3p5().text_color(rgb(color))),
                 )
             });
@@ -590,8 +588,8 @@ impl Render for Rail {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().flex_1().truncate().text_color(rgb(if focused { FG } else { MUTED })).child(name.clone()))
-                .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(rgb(DIM))));
+                .child(div().flex_1().truncate().text_color(if focused { p().fg } else { p().muted }).child(name.clone()))
+                .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(p().dim)));
             let (window_id, server_id) = (win.id, win.window_server_id);
             self.hoverable(row(format!("app-{name}").into(), expanded, icon, label), pop, cx)
 
@@ -606,11 +604,11 @@ impl Render for Rail {
         // Herdr's agents, shown in the second column: one row each, with a state icon.
         let agent_rows = self.agents.iter().map(|a| {
             let (icon, color) = match a.activity {
-                agents::Activity::Blocked => ("circle-alert", HIGH),
-                agents::Activity::Error => ("circle-x", HIGH),
-                agents::Activity::Working => ("loader", NORMAL),
-                agents::Activity::Done => ("circle-check", FG),
-                agents::Activity::Idle => ("circle-pause", DIM),
+                agents::Activity::Blocked => ("circle-alert", Hsla::from(rgb(HIGH))),
+                agents::Activity::Error => ("circle-x", rgb(HIGH).into()),
+                agents::Activity::Working => ("loader", rgb(NORMAL).into()),
+                agents::Activity::Done => ("circle-check", p().fg),
+                agents::Activity::Idle => ("circle-pause", p().dim),
             };
             let tile = div()
                 .relative()
@@ -620,15 +618,15 @@ impl Render for Rail {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(assets::icon("bot").size_4().text_color(rgb(MUTED)))
+                .child(assets::icon("bot").size_4().text_color(p().muted))
                 .child(
                     div()
                         .absolute()
                         .bottom(px(-3.))
                         .right(px(-3.))
                         .rounded_full()
-                        .bg(rgb(BG))
-                        .child(assets::icon(icon).size_3p5().text_color(rgb(color))),
+                        .bg(p().rail)
+                        .child(assets::icon(icon).size_3p5().text_color(color)),
                 );
             let sub = [Some(a.detail.clone()).filter(|d| !d.is_empty()), a.folder.clone()]
                 .into_iter()
@@ -639,8 +637,8 @@ impl Render for Rail {
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .child(div().truncate().text_color(rgb(FG)).child(a.name.clone()))
-                .when(!sub.is_empty(), |el| el.child(div().truncate().text_xs().text_color(rgb(MUTED)).child(sub)));
+                .child(div().truncate().text_color(p().fg).child(a.name.clone()))
+                .when(!sub.is_empty(), |el| el.child(div().truncate().text_xs().text_color(p().muted).child(sub)));
             let terminal = a.terminal.clone();
             row(format!("agent-{}", a.terminal).into(), true, tile, label).h_12().on_click(move |_, _, _| {
                 act(&signals::Action::focus_pane(&terminal))
@@ -659,7 +657,7 @@ impl Render for Rail {
             .flex()
             .items_center()
             .justify_center()
-            .child(assets::icon("inbox").size_4().text_color(rgb(if shown.is_empty() { DIM } else { FG })))
+            .child(assets::icon("inbox").size_4().text_color(if shown.is_empty() { p().dim } else { p().fg }))
             .when(!shown.is_empty(), |el| {
                 el.child(
                     div()
@@ -676,7 +674,7 @@ impl Render for Rail {
                         .text_size(px(9.))
                         .font_weight(FontWeight::BOLD)
                         .bg(rgb(if high { HIGH } else { NORMAL }))
-                        .text_color(rgb(BG))
+                        .text_color(rgb(INK))
                         .child(shown.len().to_string()),
                 )
             });
@@ -687,9 +685,9 @@ impl Render for Rail {
                     let first = sig.actions.first().cloned();
                     let (snooze, dismiss) = ((*sig).clone(), (*sig).clone());
                     let dot = match sig.urgency.as_str() {
-                        "high" => HIGH,
-                        "low" => DIM,
-                        _ => NORMAL,
+                        "high" => Hsla::from(rgb(HIGH)),
+                        "low" => p().dim,
+                        _ => rgb(NORMAL).into(),
                     };
                     let (source_icon, source_label) = source_style(&sig.source);
                     let button = |id: String, name: &'static str| {
@@ -700,8 +698,8 @@ impl Render for Rail {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .hover(|s| s.bg(rgb(BORDER)))
-                            .child(assets::icon(name).size_3p5().text_color(rgb(MUTED)))
+                            .hover(|s| s.bg(p().border))
+                            .child(assets::icon(name).size_3p5().text_color(p().muted))
                     };
                     let group = SharedString::from(format!("sig-{}", sig.name));
                     div()
@@ -713,8 +711,8 @@ impl Render for Rail {
                         .rounded_lg()
                         .bg(raised())
                         .border_1()
-                        .border_color(rgb(BORDER))
-                        .hover(|s| s.border_color(rgb(MUTED)))
+                        .border_color(p().border)
+                        .hover(|s| s.border_color(p().muted))
                         .flex()
                         .gap_2p5()
                         .on_click(move |_, _, _| {
@@ -729,11 +727,11 @@ impl Render for Rail {
                                 .flex_none()
                                 .size_7()
                                 .rounded_md()
-                                .bg(rgb(BG))
+                                .bg(p().rail)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(assets::icon(source_icon).size_4().text_color(rgb(FG)))
+                                .child(assets::icon(source_icon).size_4().text_color(p().fg))
                                 .child(
                                     div()
                                         .absolute()
@@ -743,7 +741,7 @@ impl Render for Rail {
                                         .rounded_full()
                                         .border_2()
                                         .border_color(raised())
-                                        .bg(rgb(dot)),
+                                        .bg(dot),
                                 ),
                         )
                         .child(
@@ -759,7 +757,7 @@ impl Render for Rail {
                                         .items_center()
                                         .gap_2()
                                         .text_xs()
-                                        .text_color(rgb(DIM))
+                                        .text_color(p().dim)
                                         .child(div().flex_1().truncate().child(source_label))
                                         .child(age(&sig.updated)),
                                 )
@@ -767,12 +765,12 @@ impl Render for Rail {
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(FG))
+                                        .text_color(p().fg)
                                         .line_clamp(2)
                                         .child(sig.title.clone()),
                                 )
                                 .when_some(sig.detail.clone(), |el, d| {
-                                    el.child(div().text_xs().text_color(rgb(MUTED)).line_clamp(2).child(d))
+                                    el.child(div().text_xs().text_color(p().muted).line_clamp(2).child(d))
                                 })
                                 // Snooze and dismiss appear on hover.
                                 .child(
@@ -835,7 +833,7 @@ impl Render for Rail {
                 .h_8()
                 .px_3()
                 .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
-                .when_some(hint, |el, h| el.child(div().text_xs().text_color(rgb(MUTED)).child(h)));
+                .when_some(hint, |el, h| el.child(div().text_xs().text_color(p().muted).child(h)));
             let body: Vec<gpui::AnyElement> = match pop {
                 Pop::Settings => vec![
                     div()
@@ -847,7 +845,7 @@ impl Render for Rail {
                         .justify_between()
                         .hover(|s| s.bg(raised()))
                         .on_click(cx.listener(|rail, _, _, cx| rail.toggle_pinned(cx)))
-                        .child(div().text_color(rgb(FG)).child("Show labels"))
+                        .child(div().text_color(p().fg).child("Show labels"))
                         .child(switch(self.pinned))
                         .into_any_element(),
                 ],
@@ -855,7 +853,7 @@ impl Render for Rail {
                 Pop::Herdr => agent_rows.into_iter().map(IntoElement::into_any_element).collect(),
                 Pop::App { name, bundle } => self.app_rows(&name, bundle.as_deref()),
                 Pop::Signals if signal_rows.is_empty() => vec![
-                    div().px_3().pb_1().text_xs().text_color(rgb(MUTED)).child("Nothing needs you").into_any_element(),
+                    div().px_3().pb_1().text_xs().text_color(p().muted).child("Nothing needs you").into_any_element(),
                 ],
                 Pop::Signals => std::mem::take(&mut signal_rows),
             };
@@ -877,10 +875,10 @@ impl Render for Rail {
                 // swaps the content without the panel resizing.
                 .w(px(POPOVER))
                 .overflow_hidden()
-                .bg(gpui::hsla(240. / 360., 0.06, self.look.column.shade, self.look.column.tint))
+                .bg(p().column.opacity(self.look.column.tint))
                 .border_r_1()
-                .border_color(gpui::hsla(0., 0., 1., 0.10))
-                .text_color(rgb(FG))
+                .border_color(p().border)
+                .text_color(p().fg)
                 .text_sm()
                 .child(
                     div()
@@ -925,9 +923,8 @@ impl Render for Rail {
             glass.push([rail_w as f64, 0., POPOVER as f64, h, cb, 0.]);
 
         }
-        let shade = |bar: look::Bar, alpha: f32| gpui::hsla(240. / 360., 0.06, bar.shade, alpha);
         let rail_bg = vec![
-            div().absolute().top_0().left_0().size_full().bg(shade(self.look.rail, rt)).into_any_element(),
+            div().absolute().top_0().left_0().size_full().bg(p().rail.opacity(rt)).into_any_element(),
         ];
         pin::set_glass(window, &glass);
         div().size_full().relative().children(popover).child(
@@ -940,8 +937,8 @@ impl Render for Rail {
             .children(rail_bg)
             // No edge where the open column's tab joins it.
             .when(self.popover.is_none(), |el| el.border_r_1())
-            .border_color(gpui::hsla(0., 0., 1., 0.10))
-            .text_color(rgb(FG))
+            .border_color(p().border)
+            .text_color(p().fg)
             .text_sm()
             .child(
             div()
@@ -961,18 +958,24 @@ impl Render for Rail {
                 row(
                     "settings".into(),
                     expanded,
-                    div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(rgb(MUTED))),
-                    div().text_color(rgb(MUTED)).child("Settings"),
+                    div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(p().muted)),
+                    div().text_color(p().muted).child("Settings"),
                 ),
                 Some(Pop::Settings),
                 cx,
             ))
             .when_some(status, |el, s| {
-                el.child(div().px_4().py_2().text_xs().text_color(rgb(DIM)).when(!expanded, |el| el.opacity(0.)).child(s))
+                el.child(div().px_4().py_2().text_xs().text_color(p().dim).when(!expanded, |el| el.opacity(0.)).child(s))
             })
             .child(div().h_3()),
             ))
     }
+}
+
+/// Picks the palette for the window's current appearance.
+fn follow_appearance(window: &gpui::Window) {
+    use gpui::WindowAppearance::*;
+    palette::set_dark(matches!(window.appearance(), Dark | VibrantDark));
 }
 
 fn main() {
@@ -1023,7 +1026,18 @@ fn main() {
             ..Default::default()
         };
         let handle = cx
-            .open_window(options, |_, cx| cx.new(|cx| Rail::new(wm_started, spaces, pinned, height, cx)))
+            .open_window(options, |window, cx| {
+                follow_appearance(window);
+                cx.new(|cx| {
+                    // Repaint in the other palette when the system switches.
+                    cx.observe_window_appearance(window, |_, window, cx| {
+                        follow_appearance(window);
+                        cx.notify();
+                    })
+                    .detach();
+                    Rail::new(wm_started, spaces, pinned, height, cx)
+                })
+            })
             .expect("cannot open the marmot rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
         // Close the gap macOS leaves under the menu bar: start where the menu

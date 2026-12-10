@@ -5,7 +5,7 @@
 //! [rail]
 //! blur = 0.6   # 0 = sharp, 1 = fully blurred
 //! tint = 0.45  # how much color over the blur: 0 = none, 1 = solid
-//! shade = 0.06 # the color's lightness: 0 = black, 1 = white
+//!              # (the colors follow light or dark mode)
 //!
 //! [column]
 //! blur = 0.6
@@ -19,13 +19,11 @@ use serde::Deserialize;
 pub struct Bar {
     pub blur: f32,
     pub tint: f32,
-    /// The tint's lightness: 0 = black, 1 = white.
-    pub shade: f32,
 }
 
 impl Default for Bar {
     fn default() -> Self {
-        Bar { blur: 0.0, tint: 1.0, shade: 0.12 }
+        Bar { blur: 0.0, tint: 1.0 }
     }
 }
 
@@ -37,8 +35,8 @@ pub struct Look {
 }
 
 const DEFAULT: &str = "# How marmot's bars look. Changes apply on relaunch.\n\
-# blur: 0 = sharp, 1 = fully blurred. tint: color over it, 0 = none, 1 = solid.\n# shade: that color's lightness, 0 = black, 1 = white.\n\n\
-[rail]\nblur = 0.0\ntint = 1.0\nshade = 0.12\n\n[column]\nblur = 0.0\ntint = 1.0\nshade = 0.12\n";
+# blur: 0 = sharp, 1 = fully blurred. tint: color over it, 0 = none, 1 = solid.\n# The colors themselves follow light or dark mode.\n\n\
+[rail]\nblur = 0.0\ntint = 1.0\n\n[column]\nblur = 0.0\ntint = 1.0\n";
 
 fn parse(text: &str) -> Result<Look, toml::de::Error> {
     toml::from_str(text)
@@ -66,16 +64,16 @@ mod tests {
     fn default_file_parses_to_defaults() {
         let l = parse(DEFAULT).unwrap();
         let d = Bar::default();
-        assert_eq!((l.rail.blur, l.rail.tint, l.rail.shade), (d.blur, d.tint, d.shade));
-        assert_eq!((l.column.blur, l.column.tint, l.column.shade), (d.blur, d.tint, d.shade));
+        assert_eq!((l.rail.blur, l.rail.tint), (d.blur, d.tint));
+        assert_eq!((l.column.blur, l.column.tint), (d.blur, d.tint));
     }
 
     #[test]
     fn missing_values_use_defaults() {
-        let l = parse("[column]\nshade = 0.25\n").unwrap();
-        assert_eq!(l.column.shade, 0.25);
-        assert_eq!(l.column.tint, Bar::default().tint);
-        assert_eq!(l.rail.shade, Bar::default().shade);
+        let l = parse("[column]\ntint = 0.5\n").unwrap();
+        assert_eq!(l.column.tint, 0.5);
+        assert_eq!(l.column.blur, Bar::default().blur);
+        assert_eq!(l.rail.tint, Bar::default().tint);
     }
 
     #[test]
