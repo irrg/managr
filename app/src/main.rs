@@ -296,6 +296,9 @@ impl Rail {
                 })
                 .collect();
         }
+        // Which of the app's windows is in front, from the window server.
+        let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.app_name.as_deref() == Some(name)).map(|x| x.id.pid);
+        let front = pid.and_then(pin::front_window_of);
         self.workspaces
             .iter()
             .flat_map(|w| w.windows.iter().map(move |x| (w, x)))
@@ -303,8 +306,18 @@ impl Rail {
             .map(|(w, x)| {
                 let space = self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone());
                 let (index, window_id, server_id, active) = (w.index, x.id, x.window_server_id, w.is_active);
-                item(format!("win-{:?}", x.id), "app-window", x.title.clone(), (!active).then_some(space), x.is_focused)
-                    .on_click(move |_, _, _| {
+                let current = match (front, x.window_server_id) {
+                    (Some(f), Some(id)) => f == id,
+                    _ => x.is_focused,
+                };
+                item(format!("win-{:?}", x.id), "app-window", x.title.clone(), (!active).then_some(space), current)
+                    .on_click(move |_, _, cx| {
+                        // Redraw once the window has come forward.
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(Duration::from_millis(200)).await;
+                            cx.update(|cx| cx.refresh_windows());
+                        })
+                        .detach();
                         let mut cmds = Vec::new();
                         if !active {
                             cmds.push(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)));

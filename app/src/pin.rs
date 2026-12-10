@@ -202,3 +202,40 @@ pub fn extend_to_top(window: &gpui::Window, top: f64) {
         }
     }
 }
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+}
+
+/// The window server id of `pid`'s frontmost normal window, read straight
+/// from the window server (Rift's own focus can lag between two windows of
+/// one app).
+pub fn front_window_of(pid: i32) -> Option<u32> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 16;
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return None;
+        }
+        let key = |k: &str| objc2_foundation::NSString::from_str(k);
+        let (k_pid, k_layer, k_num) = (key("kCGWindowOwnerPID"), key("kCGWindowLayer"), key("kCGWindowNumber"));
+        let n: usize = msg_send![list, count];
+        let mut found = None;
+        // Front to back.
+        for i in 0..n {
+            let d: *mut AnyObject = msg_send![list, objectAtIndex: i];
+            let num = |k: &objc2_foundation::NSString| -> i64 {
+                let v: *mut AnyObject = msg_send![d, objectForKey: k];
+                if v.is_null() { -1 } else { msg_send![v, longLongValue] }
+            };
+            if num(&k_pid) == pid as i64 && num(&k_layer) == 0 {
+                found = u32::try_from(num(&k_num)).ok();
+                break;
+            }
+        }
+        let _: () = msg_send![list, release];
+        found
+    }
+}
