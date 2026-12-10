@@ -64,7 +64,8 @@ pub fn load() -> Vec<Space> {
     }
 }
 
-/// Writes the spaces' count, names and shortcuts into Rift's config.
+/// Writes the spaces' count, names and shortcuts into Rift's config, and
+/// keeps the pointer settings marmot depends on.
 pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     let path = rift_config();
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -73,7 +74,12 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     let names: Vec<String> = spaces.iter().map(|s| format!("\t{:?}", s.name)).collect();
     let workspace_key = regex::Regex::new(r#"^"(Alt|comb1) \+ \d" = .*workspace"#).unwrap();
     while let Some(line) = lines.next() {
-        if line.starts_with("default_workspace_count = ") {
+        if line.starts_with("focus_follows_mouse = ") {
+            // A Mac focuses on click, and the rail must keep the pointer.
+            out.push("focus_follows_mouse = false".into());
+        } else if line.starts_with("mouse_follows_focus = ") {
+            out.push("mouse_follows_focus = false".into());
+        } else if line.starts_with("default_workspace_count = ") {
             out.push(format!("default_workspace_count = {}", spaces.len()));
         } else if line.starts_with("workspace_names = [") {
             // Replace the whole array.
