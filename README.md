@@ -8,13 +8,37 @@ Design doc: https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi
 
 ## Status
 
-MVP steps 1 and 2 of 7: the signal format and the first source.
+MVP steps 1–3 of 7: the signal format, the first source, and the inbox panel.
 
 - [docs/signal-format.md](docs/signal-format.md): how signals are named and stored in herdr-core
 - [schema/signal.schema.json](schema/signal.schema.json): the signal value as JSON Schema
 - [bin/marmot-signal](bin/marmot-signal): write, read, snooze and settle signals
 - [lib/signals.js](lib/signals.js): the library both use
 - [adapters/herdr-agents.js](adapters/herdr-agents.js): herdr agents as signals
+- [herdr-mod/marmot-inbox](herdr-mod/marmot-inbox): the inbox panel for herdr-app
+
+## Set up
+
+1. Link the inbox mod into herdr-app. The first time herdr-app sees it, it docks
+   the panel on the right of the shown layout:
+
+   ```sh
+   ln -s ~/src/marmot/herdr-mod/marmot-inbox ~/.config/herdr-app/mods/marmot-inbox
+   ```
+
+   If herdr-app doesn't pick up the link, copy the folder instead
+   (`cp -R`), and copy again after changes.
+
+2. Run the agents adapter in a herdr terminal, so it outlives the window:
+
+   ```sh
+   hc run --bg --name marmot-agents node ~/src/marmot/adapters/herdr-agents.js
+   ```
+
+The panel lists live signals, most urgent first. Click a signal for its first
+action, or use its buttons: its actions, Snooze 1h, Dismiss. It updates as
+signals change (it long-polls `marmot-signal wait`). It expects the repo at
+`~/src/marmot` and `node` on your login shell's PATH.
 
 ## Sources
 

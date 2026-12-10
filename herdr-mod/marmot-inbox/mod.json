@@ -1,0 +1,7 @@
+{
+  "place": "right",
+  "size": 320,
+  "palette": [
+    { "title": "marmot: refresh signals", "command": "marmot-inbox.refresh", "words": "inbox signals" }
+  ]
+}
