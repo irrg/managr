@@ -123,6 +123,16 @@ pub fn watch() -> async_channel::Receiver<Result<Vec<Signal>, String>> {
                 }
             };
             drop(closed);
+            // A subscribed connection carries only events from then on, so reads
+            // go over a second one.
+            let reader = match Core::connect(|_| {}) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send_blocking(Err(format!("{e:#}")));
+                    std::thread::sleep(Duration::from_secs(5));
+                    continue;
+                }
+            };
             let subscribed = core.call("events.subscribe", json!({ "docs": ["sig.*", "st.*", INDEX] }));
             if let Err(e) = subscribed {
                 let _ = tx.send_blocking(Err(format!("cannot follow herdr-core: {e}")));
@@ -130,7 +140,7 @@ pub fn watch() -> async_channel::Receiver<Result<Vec<Signal>, String>> {
                 continue;
             }
             loop {
-                if tx.send_blocking(load(&core)).is_err() {
+                if tx.send_blocking(load(&reader)).is_err() {
                     return; // window gone
                 }
                 // Wait for a change, then let a burst of writes settle.
