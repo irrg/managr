@@ -29,6 +29,8 @@ pub const RAIL: f32 = 56.;
 const EXPANDED: f32 = 300.;
 /// Transparent room past the open rail so its shadow isn't cut off.
 const SHADOW_ROOM: f32 = 24.;
+/// The second column, opened beside the rail to show what's inside an app.
+const COLUMN: f32 = 300.;
 
 struct Rail {
     signals: Vec<Signal>,
@@ -43,6 +45,8 @@ struct Rail {
     pinned: bool,
     /// Whether the window currently lets clicks through (pointer off the rail).
     click_through: Option<bool>,
+    /// The second column is open (Herdr's agents, for now).
+    column: bool,
     #[allow(dead_code)]
     height: Pixels,
 }
@@ -113,7 +117,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), wm_status, expanded: pinned, pinned, click_through: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), wm_status, expanded: pinned, pinned, click_through: None, column: false, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -296,7 +300,11 @@ impl Render for Rail {
                 apps.push((name, win.clone(), image));
             }
         }
-        let apps = apps.into_iter().map(|(name, win, image)| {
+        // The most pressing agent state, for a badge on Herdr's icon.
+        let herdr_state = self.agents.iter().map(|a| a.activity).min();
+        let has_agents = !self.agents.is_empty();
+        let apps: Vec<_> = apps.into_iter().map(|(name, win, image)| {
+            let is_herdr = name.eq_ignore_ascii_case("herdr");
             let focused = active.is_some_and(|w| w.windows.iter().any(|x| x.is_focused && x.app_name.as_deref() == Some(&name)));
             let icon = div()
                 .size_8()
@@ -320,17 +328,52 @@ impl Render for Rail {
                         .child(initials(&name))
                         .into_any_element(),
                 });
-            let label = div().truncate().text_color(rgb(if focused { FG } else { MUTED })).child(name.clone());
+            let badge = if is_herdr {
+                match herdr_state {
+                    Some(agents::Activity::Blocked) => Some(("circle-alert", HIGH)),
+                    Some(agents::Activity::Error) => Some(("circle-x", HIGH)),
+                    Some(agents::Activity::Working) => Some(("loader", NORMAL)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let icon = div().relative().child(icon).when_some(badge, |el, (name, color)| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(-2.))
+                        .right(px(-2.))
+                        .rounded_full()
+                        .bg(rgb(BG))
+                        .child(assets::icon(name).size_3p5().text_color(rgb(color))),
+                )
+            });
+            let opens = is_herdr && has_agents;
+            let label = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().flex_1().truncate().text_color(rgb(if focused { FG } else { MUTED })).child(name.clone()))
+                .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(rgb(DIM))));
             let (window_id, server_id) = (win.id, win.window_server_id);
-            row(format!("app-{name}").into(), expanded, icon, label).on_click(move |_, _, _| {
-                wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
-                    window_id,
-                    window_server_id: server_id,
+            row(format!("app-{name}").into(), expanded, icon, label)
+                .when(opens && self.column, |el| el.bg(rgb(RAISED)))
+                .on_hover(cx.listener(move |rail, hovered: &bool, _, cx| {
+                    if *hovered && rail.column != opens {
+                        rail.column = opens;
+                        cx.notify();
+                    }
                 }))
-            })
-        });
+                .on_click(move |_, _, _| {
+                    wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
+                        window_id,
+                        window_server_id: server_id,
+                    }))
+                })
+        }).collect();
 
-        // Agents in herdr: one row each, with a state icon.
+        // Herdr's agents, shown in the second column: one row each, with a state icon.
         let agent_rows = self.agents.iter().map(|a| {
             let (icon, color) = match a.activity {
                 agents::Activity::Blocked => ("circle-alert", HIGH),
@@ -369,7 +412,7 @@ impl Render for Rail {
                 .child(div().truncate().text_color(rgb(FG)).child(a.name.clone()))
                 .when(!sub.is_empty(), |el| el.child(div().truncate().text_xs().text_color(rgb(MUTED)).child(sub)));
             let terminal = a.terminal.clone();
-            row(format!("agent-{}", a.terminal).into(), expanded, tile, label).h_12().on_click(move |_, _, _| {
+            row(format!("agent-{}", a.terminal).into(), true, tile, label).h_12().on_click(move |_, _, _| {
                 act(&signals::Action::focus_pane(&terminal))
             })
         });
@@ -534,15 +577,41 @@ impl Render for Rail {
         // The window is always full width and transparent; the panel clips a
         // full-width column to the rail, so expanding reveals instead of
         // resizing or reflowing. Clicks fall through the transparent part.
-        div().size_full().child(
+        let column = (self.column && !agent_rows.is_empty()).then(|| {
+            div()
+                .id("column")
+                .absolute()
+                .top_0()
+                .left(px(EXPANDED))
+                .h_full()
+                .w(px(COLUMN))
+                .flex_none()
+                .overflow_hidden()
+                .bg(rgb(BG))
+                .rounded_tr(px(12.))
+                .rounded_br(px(12.))
+                .border_1()
+                .border_l_0()
+                .border_color(rgb(BORDER))
+                .text_color(rgb(FG))
+                .text_sm()
+                .flex()
+                .flex_col()
+                .pt_3()
+                .child(section("Herdr agents", true))
+                .children(agent_rows)
+        });
+        let column_open = column.is_some();
+        // The rail at the left edge; the column pinned just past the open rail.
+        div().size_full().relative().children(column).child(
         div()
             .id("rail")
             .h_full()
             .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
             .bg(rgb(BG))
-            .rounded_tr(px(12.))
-            .rounded_br(px(12.))
+            // Square where the column joins it.
+            .when(!column_open, |el| el.rounded_tr(px(12.)).rounded_br(px(12.)))
             .border_1()
             .border_l_0()
             .shadow(vec![
@@ -615,7 +684,6 @@ impl Render for Rail {
             .children(workspaces)
             .child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded))
             .child(div().id("apps").flex_1().flex().flex_col().overflow_y_scroll().children(apps))
-            .when(!agent_rows.is_empty(), |el| el.child(section("Agents", expanded)).children(agent_rows))
             .child(section("Signals", expanded))
             .child(row("signals".into(), expanded, badge, div().text_color(rgb(MUTED)).child(match shown.len() {
                 0 => "Nothing needs you".to_string(),
@@ -661,7 +729,7 @@ fn main() {
         }
         let height = screen.size.height;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED + SHADOW_ROOM), height)))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED + COLUMN + SHADOW_ROOM), height)))),
             window_background: gpui::WindowBackgroundAppearance::Transparent,
             titlebar: None,
             kind: WindowKind::PopUp,
@@ -682,9 +750,13 @@ fn main() {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let ok = handle.update(cx, |rail, window, cx| {
-                    let width = if rail.expanded { EXPANDED } else { RAIL } as f64;
+                    let width = (if rail.expanded { EXPANDED } else { RAIL } + if rail.column { COLUMN } else { 0. }) as f64;
                     let x = pin::mouse_x() - left;
                     let over = (0.0..width).contains(&x);
+                    if !over && rail.column {
+                        rail.column = false;
+                        cx.notify();
+                    }
                     if rail.click_through != Some(!over) {
                         rail.click_through = Some(!over);
                         pin::set_click_through(window, !over);
