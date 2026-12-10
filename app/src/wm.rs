@@ -11,7 +11,7 @@ pub fn start() -> Result<(), String> {
     let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
     // marmot's own Rift config, so a standalone Rift's config stays separate.
     let config = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/marmot/rift.toml"));
-    rift_wm::embed::start(mtm, rift_wm::embed::Options { config, ..Default::default() })
+    rift_wm::embed::start(mtm, rift_wm::embed::Options { config, stack_line: false, ..Default::default() })
 }
 
 /// Workspaces with their windows, re-sent after every Rift event.
