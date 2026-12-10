@@ -21,8 +21,19 @@ pub fn always_on_top(window: &gpui::Window) {
         if ns_window.is_null() {
             return;
         }
+        // GPUI makes even title-bar-less windows "titled", and macOS rounds
+        // titled windows. Borderless windows are square. Set first: changing
+        // the style mask resets some window properties set below.
+        const NONACTIVATING_PANEL: usize = 1 << 7;
+        let _: () = msg_send![ns_window, setStyleMask: NONACTIVATING_PANEL];
         // Panels hide when their app stops being frontmost; the rail never should.
         let _: () = msg_send![ns_window, setHidesOnDeactivate: false];
+        // The window is wider than the drawn rail: macOS's shadow and its 1px
+        // outline would trace the invisible part.
+        let _: () = msg_send![ns_window, setHasShadow: false];
+        let _: () = msg_send![ns_window, setOpaque: false];
+        let clear: *mut AnyObject = msg_send![objc2::class!(NSColor), clearColor];
+        let _: () = msg_send![ns_window, setBackgroundColor: clear];
         let _: () = msg_send![ns_window, setLevel: STATUS_WINDOW_LEVEL];
         let _: () = msg_send![
             ns_window,
