@@ -8,14 +8,27 @@ Design doc: https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi
 
 ## Status
 
-MVP steps 1–3 of 7: the signal format, the first source, and the inbox panel.
+MVP steps 1–4 of 7: the signal format, the first source, the inbox panel in herdr, and marmot v0 in Rust.
 
 - [docs/signal-format.md](docs/signal-format.md): how signals are named and stored in herdr-core
 - [schema/signal.schema.json](schema/signal.schema.json): the signal value as JSON Schema
 - [bin/marmot-signal](bin/marmot-signal): write, read, snooze and settle signals
 - [lib/signals.js](lib/signals.js): the library both use
 - [adapters/herdr-agents.js](adapters/herdr-agents.js): herdr agents as signals
-- [herdr-mod/marmot-inbox](herdr-mod/marmot-inbox): the inbox panel for herdr-app
+- [herdr-mod/marmot-inbox](herdr-mod/marmot-inbox): the inbox panel for herdr-app (fallback)
+- [app](app): marmot v0, a floating native inbox window in Rust and GPUI
+
+## marmot v0
+
+```sh
+cd app && cargo run --release
+```
+
+A floating window listing the same signals, live: it connects to herdr-core
+through `hc connect` and follows `sig.*` and `st.*` changes. Click a signal
+for its first action (an agent's pane is focused through `herdr-app do
+pane.focus`), or use its buttons, Snooze 1h and Dismiss. Set `MARMOT_HC` if
+`hc` is not on PATH.
 
 ## Set up
 
