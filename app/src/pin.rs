@@ -173,7 +173,11 @@ fn gpui_view_in(container: *mut AnyObject) -> *mut AnyObject {
         let n: usize = msg_send![subviews, count];
         for i in 0..n {
             let v: *mut AnyObject = msg_send![subviews, objectAtIndex: i];
-            let is_blur: bool = msg_send![v, isKindOfClass: objc2::class!(NSVisualEffectView)];
+            let mut is_blur: bool = msg_send![v, isKindOfClass: objc2::class!(NSVisualEffectView)];
+            if let Some(glass) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
+                let is_glass: bool = msg_send![v, isKindOfClass: glass];
+                is_blur |= is_glass;
+            }
             if !is_blur {
                 return v;
             }
@@ -237,5 +241,81 @@ pub fn front_window_of(pid: i32) -> Option<u32> {
         }
         let _: () = msg_send![list, release];
         found
+    }
+}
+
+thread_local! {
+    // The Liquid Glass behind the open popover, and the rect it was made for.
+    static POPOVER_GLASS: std::cell::Cell<(*mut AnyObject, [f64; 5])> =
+        const { std::cell::Cell::new((std::ptr::null_mut(), [f64::NAN; 5])) };
+}
+
+/// Whether this macOS has Liquid Glass (NSGlassEffectView, macOS 26+).
+pub fn has_liquid_glass() -> bool {
+    objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some()
+}
+
+/// Puts Liquid Glass behind the popover at `rect` (x, y from the top, width,
+/// height, corner radius, in window points), or removes it with `None`.
+///
+/// Glass samples what's behind it when it's made and doesn't re-sample when
+/// resized, so a new size gets a new view. Without Liquid Glass, AppKit's
+/// popover material stands in.
+pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
+    let Some(w) = ns_window(window) else { return };
+    let Some(c) = container(w) else { return };
+    unsafe {
+        let (old, last) = POPOVER_GLASS.get();
+        let same = |a: [f64; 5], b: [f64; 5]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.5);
+        if let Some(r) = rect
+            && !old.is_null()
+            && same(r, last)
+        {
+            return;
+        }
+        let bounds: objc2_foundation::NSRect = msg_send![c, bounds];
+        let new = match rect {
+            None => std::ptr::null_mut(),
+            Some([x, y, width, height, radius]) => {
+                let frame = objc2_foundation::NSRect::new(
+                    objc2_foundation::NSPoint::new(x, bounds.size.height - y - height),
+                    objc2_foundation::NSSize::new(width, height),
+                );
+                // Only moved: keep the view (and its sampling).
+                if !old.is_null() && (last[2] - width).abs() < 0.5 && (last[3] - height).abs() < 0.5 {
+                    let _: () = msg_send![old, setFrame: frame];
+                    POPOVER_GLASS.set((old, [x, y, width, height, radius]));
+                    return;
+                }
+                let v: *mut AnyObject = if let Some(class) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
+                    let v: *mut AnyObject = msg_send![class, alloc];
+                    let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
+                    let _: () = msg_send![v, setCornerRadius: radius];
+                    v
+                } else {
+                    let v: *mut AnyObject = msg_send![objc2::class!(NSVisualEffectView), alloc];
+                    let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
+                    let _: () = msg_send![v, setBlendingMode: 0isize];
+                    let _: () = msg_send![v, setState: 1isize];
+                    // NSVisualEffectMaterialPopover.
+                    let _: () = msg_send![v, setMaterial: 6isize];
+                    let _: () = msg_send![v, setWantsLayer: true];
+                    let layer: *mut AnyObject = msg_send![v, layer];
+                    if !layer.is_null() {
+                        let _: () = msg_send![layer, setCornerRadius: radius];
+                        let _: () = msg_send![layer, setMasksToBounds: true];
+                    }
+                    v
+                };
+                // Under GPUI's view, above the rail's blur.
+                let _: () = msg_send![c, addSubview: v, positioned: -1isize, relativeTo: gpui_view_in(c)];
+                v
+            }
+        };
+        if !old.is_null() {
+            let _: () = msg_send![old, removeFromSuperview];
+            let _: () = msg_send![old, release];
+        }
+        POPOVER_GLASS.set((new, rect.unwrap_or([f64::NAN; 5])));
     }
 }

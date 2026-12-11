@@ -42,6 +42,10 @@ const POPOVER: f32 = 300.;
 /// Popovers sit just clear of the rail: overlapping translucent layers
 /// would darken where they stack.
 const POPOVER_GAP: f32 = 6.;
+/// Tallest a popover gets; longer lists (a browser's tabs) scroll inside.
+const POPOVER_MAX: f32 = 460.;
+const POPOVER_RADIUS: f32 = 14.;
+const RAIL_RADIUS: f32 = 12.;
 /// How long the pointer rests on an icon before its popover opens. Once one
 /// is open, moving to another icon switches at once.
 const HOVER_DELAY: Duration = Duration::from_millis(150);
@@ -81,8 +85,6 @@ struct Rail {
     popover_y: f32,
     popover_row_h: f32,
     popover_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The column's content block, for keeping it on screen.
-    content_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A popover waiting out the hover delay.
     pending: Option<Pop>,
     height: Pixels,
@@ -154,7 +156,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), content_bounds: Rc::default(), pending: None, height }
+        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -234,12 +236,10 @@ impl Rail {
     fn hoverable(&self, row: gpui::Stateful<gpui::Div>, pop: Option<Pop>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let measured = bounds.clone();
-        // The row whose column is open takes the column's color, running into
-        // it like a tab (both are solid, so they read as one piece).
+        // The row whose popover is open stays lit.
         let is_open = pop.is_some() && self.popover == pop;
-        let tab = p().column.opacity(self.look.column.tint);
         row.relative()
-            .when(is_open, |el| el.bg(tab).hover(move |s| s.bg(tab)))
+            .when(is_open, |el| el.bg(raised()))
             .child(
                 gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -815,6 +815,7 @@ impl Render for Rail {
 
         // The popover beside the rail, anchored to the hovered row.
         let rail_w = if expanded { EXPANDED } else { RAIL };
+        let card_top: Cell<Option<f32>> = Cell::new(None);
         let popover = self.popover.clone().map(|pop| -> gpui::AnyElement {
             let (title, hint): (String, Option<String>) = match &pop {
                 Pop::Settings => ("Settings".into(), None),
@@ -871,49 +872,45 @@ impl Render for Rail {
                 Pop::Signals => std::mem::take(&mut signal_rows),
             };
             let bounds = self.popover_bounds.clone();
-            // The content starts level with the hovered row, moved up only as
-            // far as it needs to fit (its height is from the last frame).
+            // Level with the hovered row, moved up only as far as it needs to
+            // fit (its height is from the last frame).
             let height = self.height.as_f32();
-            let content_h = self.content_bounds.get().map(|b| b.size.height.as_f32()).unwrap_or(0.);
-            let offset = (self.popover_y + (self.popover_row_h - 32.) / 2. - 4.).min(height - content_h - 8.).max(8.);
-            let measured = self.content_bounds.clone();
+            let max_h = POPOVER_MAX.min(height - 16.);
+            let card_h = self.popover_bounds.get().map(|b| b.size.height.as_f32()).unwrap_or(0.);
+            let top = (self.popover_y + (self.popover_row_h - 32.) / 2. - 4.).min(height - card_h - 8.).max(8.);
+            card_top.set(Some(top));
+            // On Liquid Glass the card itself is clear; without it, solid.
+            let fill = if pin::has_liquid_glass() { gpui::transparent_black() } else { p().column };
             div()
                 .id("popover")
                 .absolute()
-                // A full-height column touching the rail, as wide as its content.
-                .top_0()
-                .left(px(rail_w))
-                .h_full()
-                // One fixed width for every column, so moving between icons
-                // swaps the content without the panel resizing.
+                .left(px(rail_w + POPOVER_GAP))
+                .top(px(top))
                 .w(px(POPOVER))
-                .overflow_hidden()
-                .bg(p().column.opacity(self.look.column.tint))
-                .border_r_1()
+                .max_h(px(max_h))
+                .flex()
+                .flex_col()
+                .py_1()
+                .rounded(px(POPOVER_RADIUS))
+                .bg(fill)
+                .border_1()
                 .border_color(p().border)
                 .text_color(p().fg)
                 .text_sm()
+                .child(header)
+                .child(div().id("popover-body").flex_1().min_h_0().overflow_y_scroll().children(body))
+                // Records where the popover was drawn, for the glass and the
+                // pointer loop; a change redraws once so the glass follows.
                 .child(
-                    div()
-                        .relative()
-                        .mt(px(offset))
-                        .max_h(px(height - 16.))
-                        .flex()
-                        .flex_col()
-                        .py_1()
-                        .child(header)
-                        .child(div().id("popover-body").flex_1().min_h_0().overflow_y_scroll().children(body))
-                        .child(
-                            gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full(),
-                        ),
-                )
-                // Records where the popover was drawn, for the pointer loop.
-                .child(
-                    gpui::canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                    gpui::canvas(
+                        move |b, window, _| {
+                            if bounds.get() != Some(b) {
+                                bounds.set(Some(b));
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
                         .absolute()
                         .top_0()
                         .left_0()
@@ -931,11 +928,31 @@ impl Render for Rail {
         let (rb, cb) = (self.look.rail.blur as f64, self.look.column.blur as f64);
         let rt = self.look.rail.tint;
         let tab = self.popover.is_some().then(|| (self.popover_y as f64, self.popover_row_h as f64));
-        let mut glass = vec![[0., 0., rail_w as f64, h, rb, 0.]];
-        if tab.is_some() {
-            glass.push([rail_w as f64, 0., POPOVER as f64, h, cb, 0.]);
-
-        }
+        let glass = vec![[0., 0., rail_w as f64, h, rb, RAIL_RADIUS as f64]];
+        let _ = (tab, cb);
+        // Liquid Glass behind the popover, placed where the card is drawn this
+        // frame. Its height is from the last frame, so if the card was
+        // elsewhere or another size then, draw once more to settle.
+        let popover_glass = match (card_top.get(), self.popover_bounds.get()) {
+            (Some(top), Some(b)) => {
+                if (b.origin.y.as_f32() - top).abs() > 0.5 {
+                    window.request_animation_frame();
+                }
+                Some([
+                    (rail_w + POPOVER_GAP) as f64,
+                    top as f64,
+                    POPOVER as f64,
+                    b.size.height.as_f32() as f64,
+                    POPOVER_RADIUS as f64,
+                ])
+            }
+            (Some(_), None) => {
+                window.request_animation_frame();
+                None
+            }
+            _ => None,
+        };
+        pin::set_popover_glass(window, popover_glass);
         let rail_bg = vec![
             div().absolute().top_0().left_0().size_full().bg(p().rail.opacity(rt)).into_any_element(),
         ];
@@ -947,9 +964,11 @@ impl Render for Rail {
             .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
             .relative()
+            // A card of its own, rounded on every corner now that popovers
+            // float beside it.
+            .rounded(px(RAIL_RADIUS))
             .children(rail_bg)
-            // No edge where the open column's tab joins it.
-            .when(self.popover.is_none(), |el| el.border_r_1())
+            .border_1()
             .border_color(p().border)
             .text_color(p().fg)
             .text_sm()
