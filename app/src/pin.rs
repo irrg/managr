@@ -352,3 +352,43 @@ pub fn running_apps() -> Vec<(String, String)> {
     }
     out
 }
+
+pub enum AppCommand {
+    Hide,
+    Quit,
+}
+
+/// Hides or quits every running instance of an app.
+pub fn app_command(bundle: &str, command: AppCommand) {
+    unsafe {
+        let id = objc2_foundation::NSString::from_str(bundle);
+        let apps: *mut AnyObject =
+            msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        for i in 0..n {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            let _: bool = match command {
+                AppCommand::Hide => msg_send![app, hide],
+                AppCommand::Quit => msg_send![app, terminate],
+            };
+        }
+    }
+}
+
+/// Where an app is installed.
+pub fn app_path(bundle: &str) -> Option<String> {
+    unsafe {
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let id = objc2_foundation::NSString::from_str(bundle);
+        let url: *mut AnyObject = msg_send![ws, URLForApplicationWithBundleIdentifier: &*id];
+        if url.is_null() {
+            return None;
+        }
+        let path: *mut AnyObject = msg_send![url, path];
+        if path.is_null() {
+            return None;
+        }
+        let utf8: *const std::ffi::c_char = msg_send![path, UTF8String];
+        (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
+    }
+}

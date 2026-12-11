@@ -50,8 +50,16 @@ pub enum Do {
     FocusTab { bundle: String, tab: TabRef },
     /// Show a herdr terminal.
     FocusPane(String),
-    /// Bring an app forward; one with no windows opens one (as the Dock does).
+    /// Bring an app forward, launching it if needed; one with no windows
+    /// opens one (as the Dock does).
     OpenApp(String),
+    /// Keep an app in the rail (name, bundle id), or stop keeping it.
+    Pin { name: String, bundle: String },
+    Unpin(String),
+    HideApp(String),
+    QuitApp(String),
+    /// Show the app's bundle in Finder.
+    RevealApp(String),
     /// Show or hide the rail's labels.
     ToggleLabels,
 }
@@ -196,6 +204,36 @@ pub fn settings(labels: bool) -> Vec<Item> {
     }]
 }
 
+/// An app's right-click menu, Dock-style: its windows, then what you can do
+/// with the app itself.
+pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, running: bool) -> Vec<Item> {
+    let command = |id: &str, title: &str, icon: &'static str, label: &'static str, run: Do| Item {
+        id: format!("menu-{id}"),
+        kind: Kind::Command,
+        title: title.to_string(),
+        subtitle: None,
+        glyph: Glyph::Icon(icon),
+        current: false,
+        switch: None,
+        actions: vec![Action { label, run }],
+    };
+    let mut out = windows;
+    if !running {
+        out.push(command("open", &format!("Open {name}"), "play", "Open", Do::OpenApp(bundle.into())));
+    }
+    out.push(if pinned {
+        command("unpin", "Remove from Rail", "pin-off", "Remove", Do::Unpin(bundle.into()))
+    } else {
+        command("pin", "Keep in Rail", "pin", "Keep", Do::Pin { name: name.into(), bundle: bundle.into() })
+    });
+    out.push(command("reveal", "Show in Finder", "folder-search", "Show", Do::RevealApp(bundle.into())));
+    if running {
+        out.push(command("hide", "Hide", "eye-off", "Hide", Do::HideApp(bundle.into())));
+        out.push(command("quit", "Quit", "power", "Quit", Do::QuitApp(bundle.into())));
+    }
+    out
+}
+
 /// Running apps (name, bundle id) with no window in any space, in the order
 /// given. The rail shows them after the current space's apps.
 pub fn windowless(running: &[(String, String)], workspaces: &[WorkspaceData]) -> Vec<(String, String)> {
@@ -311,6 +349,17 @@ mod tests {
         ];
         let left = windowless(&running, &workspaces());
         assert_eq!(left, vec![("Music".to_string(), "com.apple.Music".to_string())]);
+    }
+
+    #[test]
+    fn app_menu_follows_state() {
+        let menu = |pinned, running| -> Vec<String> {
+            app_menu("Music", "com.apple.Music", Vec::new(), pinned, running).into_iter().map(|i| i.title).collect()
+        };
+        assert_eq!(menu(true, true), ["Remove from Rail", "Show in Finder", "Hide", "Quit"]);
+        assert_eq!(menu(false, false), ["Open Music", "Keep in Rail", "Show in Finder"]);
+        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true);
+        assert_eq!(with_windows[0].kind, Kind::Window);
     }
 
     #[test]

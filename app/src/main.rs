@@ -12,6 +12,7 @@ mod look;
 mod palette;
 use palette::p;
 mod pin;
+mod pinned;
 mod signals;
 mod spaces;
 mod state;
@@ -61,11 +62,27 @@ enum Pop {
     Herdr,
     /// An app's windows, or a browser's tabs.
     App { name: String, bundle: Option<String> },
+    /// An app's right-click menu.
+    Menu { name: String, bundle: String, pinned: bool, running: bool },
     #[allow(dead_code)] // hidden for now; signals will show with their apps
     Signals,
 }
 
+/// An app in the rail.
+struct AppEntry {
+    name: String,
+    bundle: Option<String>,
+    /// A window of it in the current space.
+    here: Option<rift_client::WindowData>,
+    /// Else one in another space (its index).
+    elsewhere: Option<(usize, rift_client::WindowData)>,
+    running: bool,
+    pinned: bool,
+}
+
 struct Rail {
+    /// Apps kept in the rail, Dock-style.
+    pinned_apps: Vec<pinned::App>,
     signals: Vec<Signal>,
     signals_error: Option<String>,
     workspaces: Vec<WorkspaceData>,
@@ -157,7 +174,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -235,8 +252,38 @@ impl Rail {
     /// Makes a row open `pop` on hover. The popover lines up with the row's
     /// own position, measured as it is drawn.
     fn hoverable(&self, row: gpui::Stateful<gpui::Div>, pop: Option<Pop>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        self.hoverable_with_menu(row, pop, None, cx)
+    }
+
+    /// As [`Self::hoverable`], and a right-click opens `menu` at the row.
+    fn hoverable_with_menu(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        pop: Option<Pop>,
+        menu: Option<Pop>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let measured = bounds.clone();
+        let menu_bounds = bounds.clone();
+        let is_menu_open = menu.is_some() && self.popover == menu;
+        let row = row.when_some(menu, |el, menu| {
+            el.on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |rail, _, window, cx| {
+                    let (y, h) = menu_bounds
+                        .get()
+                        .map(|b| (b.origin.y.as_f32(), b.size.height.as_f32()))
+                        .unwrap_or((window.mouse_position().y.as_f32() - 18., 36.));
+                    rail.pending = None;
+                    rail.popover = Some(menu.clone());
+                    rail.popover_y = y;
+                    rail.popover_row_h = h;
+                    cx.notify();
+                }),
+            )
+        });
+        let row = row.when(is_menu_open, |el| el.bg(raised()));
         // The row whose popover is open stays lit.
         let is_open = pop.is_some() && self.popover == pop;
         row.relative()
@@ -260,8 +307,102 @@ impl Rail {
             }))
     }
 
-    /// An app popover's rows: a browser's tabs, otherwise its windows in
-    /// every workspace.
+    /// An app's icon in the rail: a dot when it's running, a ring when it's
+    /// in front, hover for its windows or tabs, click to show or launch it,
+    /// right-click for its menu.
+    fn app_row(&mut self, e: AppEntry, expanded: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let AppEntry { name, bundle, here, elsewhere, running, pinned } = e;
+        let image = bundle.as_deref().and_then(|b| self.icons.get(b));
+        let is_herdr = name.eq_ignore_ascii_case("herdr");
+        let focused = here.as_ref().is_some_and(|_| {
+            self.workspaces.iter().filter(|w| w.is_active).flat_map(|w| &w.windows).any(|x| x.is_focused && x.app_name.as_deref() == Some(&name))
+        });
+        let icon = div()
+            .size_8()
+            .rounded_lg()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(focused, |el| el.bg(raised()).border_1().border_color(p().muted))
+            .child(match image {
+                Some(image) => gpui::img(image).size_7().into_any_element(),
+                None => div()
+                    .size_6()
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xffffff))
+                    .bg(app_color(&name))
+                    .child(initials(&name))
+                    .into_any_element(),
+            });
+        let herdr_state = self.agents.iter().map(|a| a.activity).min();
+        let badge = if is_herdr {
+            match herdr_state {
+                Some(agents::Activity::Blocked) => Some(("circle-alert", HIGH)),
+                Some(agents::Activity::Error) => Some(("circle-x", HIGH)),
+                Some(agents::Activity::Working) => Some(("loader", NORMAL)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let icon = div().relative().child(icon).when_some(badge, |el, (name, color)| {
+            el.child(
+                div()
+                    .absolute()
+                    .bottom(px(-2.))
+                    .right(px(-2.))
+                    .rounded_full()
+                    .bg(p().rail)
+                    .child(assets::icon(name).size_3p5().text_color(rgb(color))),
+            )
+        });
+        let window_count = self
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.windows)
+            .filter(|x| bundle.as_deref().is_some_and(|b| x.bundle_id.as_deref() == Some(b)) || x.app_name.as_deref() == Some(&name))
+            .count();
+        let browser = bundle.as_deref().is_some_and(tabs::is_browser);
+        let has_windows = window_count > 0;
+        let pop = if is_herdr && !self.agents.is_empty() {
+            Some(Pop::Herdr)
+        } else if has_windows && (browser || window_count > 1) {
+            Some(Pop::App { name: name.clone(), bundle: bundle.clone() })
+        } else {
+            (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
+        };
+        let opens = matches!(pop, Some(Pop::Herdr | Pop::App { .. }));
+        let label = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().truncate().text_color(if focused { p().fg } else { p().muted }).child(name.clone()))
+            .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(p().dim)));
+        // Show the window here, else the one in another space, else launch
+        // or reopen the app.
+        let action = match (&here, &elsewhere, &bundle) {
+            (Some(win), _, _) => Some(items::Do::FocusWindow { space: None, window: win.id, server_id: win.window_server_id }),
+            (None, Some((index, win)), _) => {
+                Some(items::Do::FocusWindow { space: Some(*index), window: win.id, server_id: win.window_server_id })
+            }
+            (None, None, Some(bundle)) => Some(items::Do::OpenApp(bundle.clone())),
+            (None, None, None) => None,
+        };
+        let menu = bundle.clone().map(|bundle| Pop::Menu { name: name.clone(), bundle, pinned, running });
+        let row = row(format!("app-{name}").into(), expanded, icon, label)
+            // The Dock's running dot, at the screen edge.
+            .when(running, |el| {
+                el.child(div().absolute().left(px(3.)).top(px(16.)).size(px(4.)).rounded_full().bg(p().muted))
+            });
+        self.hoverable_with_menu(row, pop, menu, cx)
+            .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
+    }
+
     /// An app's popover items: a browser's tabs, otherwise its windows.
     fn app_items(&self, name: &str, bundle: Option<&str>) -> Vec<items::Item> {
         if let Some(bundle) = bundle.filter(|b| tabs::is_browser(b)) {
@@ -278,6 +419,7 @@ impl Rail {
         match pop {
             Pop::App { name, .. } => items::open_app(name, &self.workspaces),
             Pop::Herdr => items::open_app("Herdr", &self.workspaces),
+            Pop::Menu { bundle, .. } => Some(items::Do::OpenApp(bundle.clone())),
             Pop::Tag { key, .. } if key.starts_with("app-") => items::open_app(&key["app-".len()..], &self.workspaces),
             Pop::Tag { key, .. } if key.starts_with("ws-") => {
                 let w = self.workspaces.iter().find(|w| format!("ws-{}", w.id) == *key)?;
@@ -317,6 +459,40 @@ impl Rail {
             Do::OpenApp(bundle) => {
                 // `open` sends the reopen event, so an app with no windows opens one.
                 let _ = Command::new("open").args(["-b", bundle]).spawn();
+            }
+            Do::Pin { name, bundle } => {
+                self.pinned_apps = pinned::with(&self.pinned_apps, pinned::App { name: name.clone(), bundle: bundle.clone() });
+                pinned::save(&self.pinned_apps);
+                self.close_popover();
+                cx.notify();
+            }
+            Do::Unpin(bundle) => {
+                self.pinned_apps = pinned::without(&self.pinned_apps, bundle);
+                pinned::save(&self.pinned_apps);
+                self.close_popover();
+                cx.notify();
+            }
+            Do::HideApp(bundle) => {
+                pin::app_command(bundle, pin::AppCommand::Hide);
+                self.close_popover();
+                cx.notify();
+            }
+            Do::QuitApp(bundle) => {
+                pin::app_command(bundle, pin::AppCommand::Quit);
+                self.close_popover();
+                // Redraw once it's gone.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(800)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            Do::RevealApp(bundle) => {
+                if let Some(path) = pin::app_path(bundle) {
+                    let _ = Command::new("open").args(["-R", &path]).spawn();
+                }
+                self.close_popover();
+                cx.notify();
             }
             Do::ToggleLabels => self.toggle_pinned(cx),
         }
@@ -518,7 +694,9 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.expanded;
-        let active = self.workspaces.iter().find(|w| w.is_active);
+        // Owned, so drawing rows (which caches icons) can borrow self.
+        let active_space = self.workspaces.iter().find(|w| w.is_active).cloned();
+        let active = active_space.as_ref();
 
         // Workspaces: Lucide icons (any text works too), the active one lit.
         let workspaces = self.workspaces.clone();
@@ -560,101 +738,40 @@ impl Render for Rail {
                 })
         }).collect::<Vec<_>>();
 
-        // The active workspace's apps, one icon each.
-        // Each entry: name, bundle id, a window to show (none for an app
-        // that's running without windows), icon.
-        type AppEntry = (String, Option<String>, Option<rift_client::WindowData>, Option<std::sync::Arc<gpui::Image>>);
-        let mut apps: Vec<AppEntry> = Vec::new();
+        // Apps, Dock-style: the pinned ones in every space, then the rest of
+        // this space's, then other running apps with no windows.
+        let running = pin::running_apps();
+        let is_running = |bundle: &str| running.iter().any(|(_, b)| b == bundle);
+        let matches = |x: &rift_client::WindowData, name: &str, bundle: Option<&str>| {
+            bundle.is_some_and(|b| x.bundle_id.as_deref() == Some(b)) || x.app_name.as_deref() == Some(name)
+        };
+        let entry = |name: String, bundle: Option<String>, pinned: bool| {
+            let here = active.and_then(|w| w.windows.iter().find(|x| matches(x, &name, bundle.as_deref())).cloned());
+            let elsewhere = self.workspaces.iter().find_map(|w| {
+                w.windows.iter().find(|x| matches(x, &name, bundle.as_deref())).map(|x| (w.index, x.clone()))
+            });
+            let running = here.is_some() || elsewhere.is_some() || bundle.as_deref().is_some_and(is_running);
+            AppEntry { name, bundle, here, elsewhere, running, pinned }
+        };
+        let pinned_entries: Vec<AppEntry> =
+            self.pinned_apps.iter().map(|a| entry(a.name.clone(), Some(a.bundle.clone()), true)).collect();
+        let is_pinned = |name: &str, bundle: Option<&str>| {
+            self.pinned_apps.iter().any(|a| Some(a.bundle.as_str()) == bundle || a.name == name)
+        };
+        let mut space_entries: Vec<AppEntry> = Vec::new();
         for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
             let name = win.app_name.clone().unwrap_or_else(|| "?".into());
-            if !apps.iter().any(|(n, ..)| *n == name) {
-                let image = win.bundle_id.as_deref().and_then(|b| self.icons.get(b));
-                apps.push((name, win.bundle_id.clone(), Some(win.clone()), image));
+            if !is_pinned(&name, win.bundle_id.as_deref()) && !space_entries.iter().any(|e| e.name == name) {
+                space_entries.push(entry(name, win.bundle_id.clone(), false));
             }
         }
-        // Then apps running with no windows at all, as the Dock keeps them.
-        for (name, bundle) in items::windowless(&pin::running_apps(), &self.workspaces) {
-            let image = self.icons.get(&bundle);
-            apps.push((name, Some(bundle), None, image));
+        for (name, bundle) in items::windowless(&running, &self.workspaces) {
+            if !is_pinned(&name, Some(&bundle)) {
+                space_entries.push(entry(name, Some(bundle), false));
+            }
         }
-        // The most pressing agent state, for a badge on Herdr's icon.
-        let herdr_state = self.agents.iter().map(|a| a.activity).min();
-        let has_agents = !self.agents.is_empty();
-        let apps: Vec<_> = apps.into_iter().map(|(name, bundle, win, image): AppEntry| {
-            let windowless = win.is_none();
-            let is_herdr = name.eq_ignore_ascii_case("herdr");
-            let focused = active.is_some_and(|w| w.windows.iter().any(|x| x.is_focused && x.app_name.as_deref() == Some(&name)));
-            let icon = div()
-                .size_8()
-                .rounded_lg()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(focused, |el| el.bg(raised()).border_1().border_color(p().muted))
-                .child(match image {
-                    Some(image) => gpui::img(image).size_7().into_any_element(),
-                    None => div()
-                        .size_6()
-                        .rounded_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xffffff))
-                        .bg(app_color(&name))
-                        .child(initials(&name))
-                        .into_any_element(),
-                });
-            let badge = if is_herdr {
-                match herdr_state {
-                    Some(agents::Activity::Blocked) => Some(("circle-alert", HIGH)),
-                    Some(agents::Activity::Error) => Some(("circle-x", HIGH)),
-                    Some(agents::Activity::Working) => Some(("loader", NORMAL)),
-                    _ => None,
-                }
-            } else {
-                None
-            };
-            let icon = div().relative().child(icon).when_some(badge, |el, (name, color)| {
-                el.child(
-                    div()
-                        .absolute()
-                        .bottom(px(-2.))
-                        .right(px(-2.))
-                        .rounded_full()
-                        .bg(p().rail)
-                        .child(assets::icon(name).size_3p5().text_color(rgb(color))),
-                )
-            });
-            let opens = is_herdr && has_agents;
-            let window_count = self.workspaces.iter().flat_map(|w| &w.windows).filter(|x| x.app_name.as_deref() == Some(&name)).count();
-            let browser = bundle.as_deref().is_some_and(tabs::is_browser);
-            let pop = if opens {
-                Some(Pop::Herdr)
-            } else if !windowless && (browser || window_count > 1) {
-                Some(Pop::App { name: name.clone(), bundle: bundle.clone() })
-            } else {
-                (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
-            };
-            let opens = opens || (!windowless && (browser || window_count > 1));
-            let label = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().flex_1().truncate().text_color(if focused { p().fg } else { p().muted }).child(name.clone()))
-                .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(p().dim)));
-            let action = match (&win, &bundle) {
-                (Some(win), _) => Some(items::Do::FocusWindow { space: None, window: win.id, server_id: win.window_server_id }),
-                (None, Some(bundle)) => Some(items::Do::OpenApp(bundle.clone())),
-                (None, None) => None,
-            };
-            self.hoverable(row(format!("app-{name}").into(), expanded, icon, label), pop, cx)
-                // No window: dimmed, like a closed app in the Dock.
-                .when(windowless, |el| el.opacity(0.55))
-                .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
-        }).collect();
-
+        let pinned_rows: Vec<_> = pinned_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
+        let space_rows: Vec<_> = space_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
 
         // Signals: a count badge collapsed, the list expanded.
         let shown = self.shown_signals();
@@ -818,6 +935,7 @@ impl Render for Rail {
                 Pop::Settings => ("Settings".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
                 Pop::Herdr => ("Herdr".into(), Some(format!("{} agents", self.agents.len()))),
+                Pop::Menu { name, .. } => (name.clone(), None),
                 Pop::App { name, bundle } => {
                     let tabs = bundle.as_ref().and_then(|b| self.tabs.get(b));
                     let hint = match tabs {
@@ -849,6 +967,11 @@ impl Render for Rail {
                 Pop::Settings => items::settings(self.pinned).into_iter().map(|i| self.item_row(i, cx)).collect(),
                 Pop::Tag { .. } => Vec::new(),
                 Pop::Herdr => items::agents(&self.agents).into_iter().map(|i| self.item_row(i, cx)).collect(),
+                Pop::Menu { name, bundle, pinned, running } => {
+                    let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).map(|x| x.id.pid);
+                    let windows = items::windows(&name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of));
+                    items::app_menu(&name, &bundle, windows, pinned, running).into_iter().map(|i| self.item_row(i, cx)).collect()
+                }
                 Pop::App { name, bundle } => {
                     self.app_items(&name, bundle.as_deref()).into_iter().map(|i| self.item_row(i, cx)).collect()
                 }
@@ -968,8 +1091,18 @@ impl Render for Rail {
             .child(div().h_1p5())
             .when(expanded, |el| el.child(section("Workspaces", true)))
             .children(workspaces)
-            .child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded))
-            .child(div().id("apps").flex_1().flex().flex_col().overflow_y_scroll().children(apps))
+            .child(
+                div()
+                    .id("apps")
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .when(!pinned_rows.is_empty(), |el| el.child(section("Pinned", expanded)).children(pinned_rows))
+                    .when(!space_rows.is_empty(), |el| {
+                        el.child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded)).children(space_rows)
+                    }),
+            )
             // Signals are hidden here for now: they'll show with their apps.
             .child(section("", expanded))
             .child(self.hoverable(
