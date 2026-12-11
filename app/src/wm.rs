@@ -26,25 +26,51 @@ pub fn managed_last_time() -> bool {
 }
 
 /// Remembers ⌥Z, from Rift's per-display `is_active_space`.
+///
+/// Rift also reports everything unmanaged for a moment while it starts and
+/// while it shuts down, so "off" is saved only once it has held for
+/// [`OFF_HOLDS`] in a run where management was seen on. A quit never lasts
+/// that long; a real ⌥Z does.
 struct ManagedMemory {
     saved: bool,
     seen_managed: bool,
+    off_since: Option<std::time::Instant>,
 }
+
+const OFF_HOLDS: Duration = Duration::from_secs(2);
 
 impl ManagedMemory {
     fn new() -> Self {
-        ManagedMemory { saved: managed_last_time(), seen_managed: false }
+        ManagedMemory { saved: managed_last_time(), seen_managed: false, off_since: None }
+    }
+
+    /// What to save now, if anything, given what Rift reports at `now`.
+    fn observe_at(&mut self, managed: bool, now: std::time::Instant) -> Option<bool> {
+        self.seen_managed |= managed;
+        if managed {
+            self.off_since = None;
+            if !self.saved {
+                self.saved = true;
+                return Some(true);
+            }
+            return None;
+        }
+        if !self.saved || !self.seen_managed {
+            return None;
+        }
+        let since = *self.off_since.get_or_insert(now);
+        if now.duration_since(since) >= OFF_HOLDS {
+            self.saved = false;
+            self.off_since = None;
+            return Some(false);
+        }
+        None
     }
 
     fn observe(&mut self, managed: bool) {
-        self.seen_managed |= managed;
-        // Right after launch Rift reports nothing managed while it starts, so
-        // "off" only counts once it has been seen on in this run.
-        if managed == self.saved || (!managed && !self.seen_managed) {
-            return;
+        if let Some(value) = self.observe_at(managed, std::time::Instant::now()) {
+            crate::state::set_bool("managed", value);
         }
-        self.saved = managed;
-        crate::state::set_bool("managed", managed);
     }
 }
 
@@ -128,4 +154,41 @@ pub fn remember_managed() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod managed_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn memory(saved: bool) -> ManagedMemory {
+        ManagedMemory { saved, seen_managed: false, off_since: None }
+    }
+
+    #[test]
+    fn a_quick_off_at_quit_is_not_saved() {
+        let mut m = memory(true);
+        let t = Instant::now();
+        assert_eq!(m.observe_at(true, t), None);
+        assert_eq!(m.observe_at(false, t + Duration::from_millis(100)), None);
+        // The process ends here; nothing was saved.
+    }
+
+    #[test]
+    fn a_lasting_off_is_saved_and_on_comes_back() {
+        let mut m = memory(true);
+        let t = Instant::now();
+        m.observe_at(true, t);
+        assert_eq!(m.observe_at(false, t + Duration::from_secs(1)), None);
+        assert_eq!(m.observe_at(false, t + Duration::from_secs(4)), Some(false));
+        assert_eq!(m.observe_at(true, t + Duration::from_secs(5)), Some(true));
+    }
+
+    #[test]
+    fn off_while_starting_is_ignored() {
+        let mut m = memory(true);
+        let t = Instant::now();
+        assert_eq!(m.observe_at(false, t), None);
+        assert_eq!(m.observe_at(false, t + Duration::from_secs(10)), None);
+    }
 }

@@ -30,6 +30,11 @@ pub struct Agent {
     pub detail: String,
     pub folder: Option<String>,
     pub activity: Activity,
+    /// False for a plain terminal (a shell, a server): listed, but with no
+    /// status of its own.
+    pub is_agent: bool,
+    /// Where herdr shows it ("gogeekout / 1"), from its `where` label.
+    pub place: Option<String>,
 }
 
 fn agent(t: &Value) -> Option<Agent> {
@@ -71,12 +76,43 @@ fn agent(t: &Value) -> Option<Agent> {
         detail: msg.unwrap_or(rest).to_string(),
         folder: cwd.and_then(|c| c.rsplit('/').next()).filter(|f| !f.is_empty()).map(String::from),
         activity,
+        is_agent: true,
+        place: place(t),
     })
 }
 
+fn place(t: &Value) -> Option<String> {
+    t["labels"]["where"].as_str().filter(|w| !w.is_empty()).map(String::from)
+}
+
+/// A live terminal that isn't an agent: named for what runs in it (or its
+/// title), placed by its folder.
+fn shell(t: &Value) -> Option<Agent> {
+    if t["state"] != "live" {
+        return None;
+    }
+    let program = t["foreground"]["name"].as_str().unwrap_or_default();
+    let title = t["title"].as_str().unwrap_or_default().trim();
+    let name = if !title.is_empty() { title } else if !program.is_empty() { program } else { "Terminal" };
+    let cwd = t["foreground"]["cwd"].as_str().or(t["cwd"].as_str());
+    Some(Agent {
+        terminal: t["address"].as_str()?.to_string(),
+        name: name.to_string(),
+        detail: String::new(),
+        folder: cwd.and_then(|c| c.rsplit('/').next()).filter(|f| !f.is_empty()).map(String::from),
+        activity: Activity::Idle,
+        is_agent: false,
+        place: place(t),
+    })
+}
+
+/// Every live terminal: agents first, most urgent first, then the others by
+/// where they are.
 fn list(terminals: &BTreeMap<String, Value>) -> Vec<Agent> {
-    let mut out: Vec<Agent> = terminals.values().filter_map(agent).collect();
-    out.sort_by(|a, b| a.activity.cmp(&b.activity).then_with(|| a.name.cmp(&b.name)));
+    let mut out: Vec<Agent> = terminals.values().filter_map(|t| agent(t).or_else(|| shell(t))).collect();
+    out.sort_by(|a, b| {
+        (!a.is_agent, a.activity, &a.place, &a.name).cmp(&(!b.is_agent, b.activity, &b.place, &b.name))
+    });
     out
 }
 
@@ -290,6 +326,18 @@ mod tests {
     }
 
     #[test]
+    fn plain_terminals_follow_agents() {
+        let mut m = BTreeMap::new();
+        m.insert("t3".into(), json!({"address": "t3", "state": "live", "title": "", "foreground": {"name": "zsh", "cwd": "/Users/x/src/gogeekout"}, "labels": {"where": "gogeekout / 1"}}));
+        m.insert("t5".into(), json!({"address": "t5", "state": "live", "title": "Fix", "foreground": {"name": "claude", "cwd": "/Users/x/src/sidestep"}, "status": {"app": "claude-code", "state": "working"}}));
+        m.insert("t9".into(), json!({"address": "t9", "state": "finished", "foreground": null}));
+        let all = list(&m);
+        assert_eq!(all.iter().map(|a| (a.terminal.as_str(), a.is_agent)).collect::<Vec<_>>(), [("t5", true), ("t3", false)]);
+        assert_eq!(all[1].name, "zsh");
+        assert_eq!(all[1].place.as_deref(), Some("gogeekout / 1"));
+    }
+
+    #[test]
     fn list_puts_urgent_first() {
         let mut m = BTreeMap::new();
         m.insert("a".into(), term(json!({"address": "a", "name": "zed", "status": {"state": "done"}})));
@@ -297,6 +345,6 @@ mod tests {
         m.insert("c".into(), term(json!({"address": "c", "name": "bob", "status": {"state": "blocked"}})));
         m.insert("d".into(), term(json!({"address": "d"})));
         let names: Vec<String> = list(&m).into_iter().map(|a| a.name).collect();
-        assert_eq!(names, ["Bob", "Amy", "Zed"]);
+        assert_eq!(names, ["Bob", "Amy", "Zed", "zsh"], "the plain terminal comes last");
     }
 }

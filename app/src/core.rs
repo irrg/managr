@@ -36,7 +36,7 @@ impl Core {
     /// Connects. `on_notify` hears every message without an id (events,
     /// heartbeats, `missed`) on the reader thread.
     pub fn connect(on_notify: impl Fn(Value) + Send + 'static) -> Result<Arc<Core>> {
-        let hc = std::env::var("SIDESTEP_HC").unwrap_or_else(|_| "hc".into());
+        let hc = hc_path();
         let mut child = Command::new(&hc)
             .arg("connect")
             .stdin(Stdio::piped())
@@ -97,4 +97,14 @@ impl Drop for Core {
     fn drop(&mut self) {
         let _ = self.child.lock().unwrap().kill();
     }
+}
+
+/// Where `hc` is: `SIDESTEP_HC`, else herdr's install in ~/.local/bin, else
+/// the PATH (apps opened from Finder get a short one).
+pub fn hc_path() -> String {
+    if let Ok(hc) = std::env::var("SIDESTEP_HC") {
+        return hc;
+    }
+    let local = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/bin/hc");
+    if local.is_file() { local.to_string_lossy().into_owned() } else { "hc".into() }
 }

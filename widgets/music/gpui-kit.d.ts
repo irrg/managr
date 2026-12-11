@@ -22367,6 +22367,12 @@ declare module "sidestep" {
     export function appleScript(source: string): Promise<string>;
     /** Calendar events overlapping [from, to), in seconds since 1970, all-day
      * ones first. macOS asks once before Sidestep may read calendars. */
+    /** The window the popover is about, when it shows the default window
+     * widget: its window-server id, title and app. */
+    export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
+    /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
+     * `image()` and its size in pixels. Needs Screen Recording permission. */
+    export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
     export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
   }
 }

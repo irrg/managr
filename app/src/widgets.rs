@@ -24,6 +24,12 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   export function appleScript(source: string): Promise<string>;
   /** Calendar events overlapping [from, to), in seconds since 1970, all-day
    * ones first. macOS asks once before Sidestep may read calendars. */
+  /** The window the popover is about, when it shows the default window
+   * widget: its window-server id, title and app. */
+  export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
+  /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
+   * `image()` and its size in pixels. Needs Screen Recording permission. */
+  export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
 }
 "#;
@@ -39,6 +45,33 @@ pub fn dir(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The window a popover is about, for the default window widget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub id: u32,
+    pub title: String,
+    pub app: String,
+}
+
+thread_local! {
+    static TARGET: std::cell::RefCell<Option<Target>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets the window the popover is about. True when it changed.
+pub fn set_target(target: Option<Target>) -> bool {
+    TARGET.with_borrow_mut(|t| {
+        let changed = *t != target;
+        *t = target;
+        changed
+    })
+}
+
+/// Counts popover openings, so a widget can tell a fresh one from a redraw.
+static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The widget shown for an app with one window and no widget of its own.
+pub const DEFAULT: &str = "window";
+
 /// The widget for an app, by bundle id: the folder whose `mod.json` names it
 /// as `"app"`.
 pub fn for_app(bundle: &str) -> Option<String> {
@@ -46,6 +79,7 @@ pub fn for_app(bundle: &str) -> Option<String> {
     std::fs::read_dir(&root).ok()?.flatten().find_map(|entry| {
         let text = std::fs::read_to_string(entry.path().join("mod.json")).ok()?;
         let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+        // The default window widget has no app.
         (manifest.get("app")?.as_str()? == bundle).then(|| entry.file_name().to_string_lossy().into_owned())
     })
 }
@@ -55,6 +89,7 @@ pub struct Widgets {
     runtime: Option<Rc<ShellRuntime>>,
     /// One per loaded widget: reloads it when its files change.
     watchers: Vec<herdr_shell::Watcher>,
+    roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
 }
 
 impl Widgets {
@@ -62,15 +97,34 @@ impl Widgets {
         herdr_shell::init(cx);
         apply_theme(cx);
         let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("sidestep: widgets are off: {e:#}")).ok();
-        Widgets { runtime, watchers: Vec::new() }
+        Widgets { runtime, watchers: Vec::new(), roots: Default::default() }
     }
 
     /// Loads a widget folder as a view to put in the window.
     pub fn load(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
-        let runtime = self.runtime.as_ref().ok_or("widgets are off")?;
         let policy = policy(name).map_err(|e| e.to_string())?;
+        self.load_from(name, dir(name), policy, window, cx)
+    }
+
+    /// Loads one of herdr-app's own mods (`~/.config/herdr-app/mods/<name>`),
+    /// with Sidestep standing in for herdr's module. Kept as `herdr:<name>`.
+    pub fn load_herdr_mod(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr mod {name} isn't installed"))?;
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let store = home.join(".config/sidestep/widgets").join(format!("herdr-{name}.json"));
+        let policy = Policy::new()
+            .with_application(format!("sidestep.herdr.{name}"))
+            .with_capabilities(Capabilities::new().read_roots([dir.clone(), crate::herdr_compat::home()]).storage(true))
+            .with_shared_storage_path(store)
+            .with_host_module(crate::herdr_compat::module())
+            .map_err(|e| e.to_string())?;
+        self.load_from(&format!("herdr:{name}"), dir, policy, window, cx)
+    }
+
+    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let runtime = self.runtime.as_ref().ok_or("widgets are off")?;
         herdr_shell::policy::set_default(policy);
-        let root = runtime.try_load(dir(name), window, cx).map_err(|e| format!("{e:#}"))?;
+        let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
         // As tall as the widget draws, not the size of its parent: a popover
         // grows to fit what's in it.
         root.update(cx, |r, cx| r.set_fit_content(true, cx));
@@ -79,7 +133,16 @@ impl Widgets {
             Ok(watcher) => self.watchers.push(watcher),
             Err(e) => eprintln!("sidestep: widget {name} won't reload on edits: {e:#}"),
         }
+        self.roots.insert(name.to_string(), root.clone());
         Ok(root.into())
+    }
+
+    /// Draws a widget again, for when what it reads from Sidestep changed.
+    pub fn refresh(&self, name: &str, cx: &mut App) {
+        OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let (Some(runtime), Some(root)) = (&self.runtime, self.roots.get(name)) {
+            let _ = runtime.refresh(root, cx);
+        }
     }
 }
 
@@ -121,6 +184,32 @@ fn module() -> HostModule {
             Ok(async move {
                 let text = rx.recv().await.map_err(|_| HostError::new("the script was lost"))?.map_err(HostError::new)?;
                 Ok(HostValue::from(text))
+            })
+        })
+        .function("popoverWindow", |_| {
+            Ok(TARGET.with_borrow(|t| match t {
+                Some(t) => HostObject::new()
+                    .field("id", t.id as f64)
+                    .field("title", t.title.clone())
+                    .field("app", t.app.clone())
+                    .field("opened", OPENED.load(std::sync::atomic::Ordering::Relaxed) as f64)
+                    .into(),
+                None => HostValue::Null,
+            }))
+        })
+        .async_function("windowImage", |a| {
+            let (id, max_width) = (a.number(0)? as u32, a.number(1)?);
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(crate::capture::window(id, max_width));
+            });
+            Ok(async move {
+                let shot = rx.recv().await.map_err(|_| HostError::new("the capture was lost"))?.map_err(HostError::new)?;
+                Ok(HostObject::new()
+                    .field("path", shot.path)
+                    .field("width", shot.width as f64)
+                    .field("height", shot.height as f64)
+                    .into())
             })
         })
         .async_function("events", |a| {
@@ -174,7 +263,7 @@ fn json_to_host(v: &serde_json::Value) -> HostValue {
     }
 }
 
-fn hex(c: Hsla) -> String {
+pub fn hex(c: Hsla) -> String {
     let c = Rgba::from(c);
     let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
     format!("#{:02x}{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b), b(c.a))

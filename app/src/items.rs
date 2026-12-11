@@ -164,6 +164,19 @@ pub fn open_app(app: &str, workspaces: &[WorkspaceData]) -> Option<Do> {
 pub fn agents(list: &[Agent]) -> Vec<Item> {
     list.iter()
         .map(|a| {
+            if !a.is_agent {
+                let sub = [a.place.clone(), a.folder.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                return Item {
+                    id: format!("terminal-{}", a.terminal),
+                    kind: Kind::Agent,
+                    title: a.name.clone(),
+                    subtitle: Some(sub).filter(|s| !s.is_empty()),
+                    glyph: Glyph::Icon("terminal"),
+                    current: false,
+                    switch: None,
+                    actions: vec![Action { label: "Show terminal", run: Do::FocusPane(a.terminal.clone()) }],
+                };
+            }
             let (badge, tone) = match a.activity {
                 Activity::Blocked => ("circle-alert", Tone::High),
                 Activity::Error => ("circle-x", Tone::High),
@@ -333,6 +346,8 @@ mod tests {
             detail: "Allow edit?".into(),
             folder: Some("sidestep".into()),
             activity: Activity::Blocked,
+            is_agent: true,
+            place: None,
         };
         let items = agents(&[a]);
         assert_eq!(items[0].subtitle.as_deref(), Some("Allow edit? · sidestep"));

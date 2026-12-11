@@ -15,7 +15,22 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        Ok(Embedded::get(path).map(|f| f.data))
+        if let Some(png) = crate::capture::asset(path) {
+            return Ok(Some(Cow::Owned(png)));
+        }
+        if let Some(f) = Embedded::get(path) {
+            return Ok(Some(f.data));
+        }
+        // herdr mods name their files from herdr-app's home ("mods/asks/x.svg",
+        // "icons/claude.svg").
+        if path.starts_with("mods/") || path.starts_with("icons/") {
+            if !path.split('/').any(|p| p == "..") {
+                if let Ok(bytes) = std::fs::read(crate::herdr_compat::home().join(path)) {
+                    return Ok(Some(Cow::Owned(bytes)));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {

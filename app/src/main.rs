@@ -6,7 +6,9 @@
 mod agents;
 mod assets;
 mod calendar;
+mod capture;
 mod core;
+mod herdr_compat;
 mod icons;
 mod items;
 mod look;
@@ -70,6 +72,9 @@ enum Pop {
     Signals,
 }
 
+/// Whether Herdr's popover is open: herdr's picture is polled only then.
+static HERDR_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// An app in the rail.
 struct AppEntry {
     name: String,
@@ -86,6 +91,8 @@ struct Rail {
     widgets: widgets::Widgets,
     /// Loaded widget views by folder name (or why one failed).
     widget_views: HashMap<String, Result<gpui::AnyView, String>>,
+    /// The popover the widget was last drawn for.
+    widget_popover: Option<Pop>,
     /// Apps kept in the rail, Dock-style.
     pinned_apps: Vec<pinned::App>,
     signals: Vec<Signal>,
@@ -138,6 +145,24 @@ impl Rail {
             })
             .detach();
         }
+        // herdr's picture for herdr mods, read while Herdr's popover is open.
+        let (herdr_tx, herdr_rx) = async_channel::unbounded::<()>();
+        std::thread::spawn(move || {
+            loop {
+                if HERDR_OPEN.load(std::sync::atomic::Ordering::Relaxed) && herdr_compat::poll() && herdr_tx.send_blocking(()).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(if HERDR_OPEN.load(std::sync::atomic::Ordering::Relaxed) { 1500 } else { 300 }));
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while herdr_rx.recv().await.is_ok() {
+                if this.update(cx, |rail, cx| rail.widgets.refresh("herdr:asks", cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let agent_rx = agents::watch();
         cx.spawn(async move |this, cx| {
             while let Ok(list) = agent_rx.recv().await {
@@ -179,7 +204,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { widgets: widgets::Widgets::new(cx), widget_views: HashMap::new(), pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { widgets: widgets::Widgets::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -344,7 +369,7 @@ impl Rail {
                     .child(initials(&name))
                     .into_any_element(),
             });
-        let herdr_state = self.agents.iter().map(|a| a.activity).min();
+        let herdr_state = self.agents.iter().filter(|a| a.is_agent).map(|a| a.activity).min();
         let badge = if is_herdr {
             match herdr_state {
                 Some(agents::Activity::Blocked) => Some(("circle-alert", HIGH)),
@@ -374,7 +399,7 @@ impl Rail {
             .count();
         let browser = bundle.as_deref().is_some_and(tabs::is_browser);
         let has_windows = window_count > 0;
-        let has_widget = bundle.as_deref().and_then(widgets::for_app).is_some();
+        let has_widget = self.widget_for(&name, bundle.as_deref()).0.is_some();
         let pop = if is_herdr && !self.agents.is_empty() {
             Some(Pop::Herdr)
         } else if has_widget || (has_windows && (browser || window_count > 1)) {
@@ -410,6 +435,29 @@ impl Rail {
             });
         self.hoverable_with_menu(row, pop, menu, cx)
             .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
+    }
+
+    /// The widget an app's popover shows: its own, else a preview when it has
+    /// exactly one window (with that window, for the preview).
+    fn widget_for(&self, name: &str, bundle: Option<&str>) -> (Option<String>, Option<widgets::Target>) {
+        if let Some(own) = bundle.and_then(widgets::for_app) {
+            return (Some(own), None);
+        }
+        // Browsers list their tabs instead: a picture shows only the front one.
+        if bundle.is_some_and(tabs::is_browser) {
+            return (None, None);
+        }
+        let mine = |x: &&rift_client::WindowData| bundle.is_some_and(|b| x.bundle_id.as_deref() == Some(b)) || x.app_name.as_deref() == Some(name);
+        let windows: Vec<_> = self.workspaces.iter().flat_map(|w| &w.windows).filter(mine).collect();
+        // The biggest window gets the picture; the others stay rows below it.
+        let area = |x: &&&rift_client::WindowData| (x.frame.size.width * x.frame.size.height) as i64;
+        match windows.iter().filter(|x| x.window_server_id.is_some()).max_by_key(area) {
+            Some(big) => (
+                Some(widgets::DEFAULT.to_string()),
+                Some(widgets::Target { id: big.window_server_id.unwrap_or_default(), title: big.title.clone(), app: name.to_string() }),
+            ),
+            None => (None, None),
+        }
     }
 
     /// An app's popover items: a browser's tabs, otherwise its windows.
@@ -710,17 +758,32 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // An app's widget, loaded the first time its popover opens.
-        let widget = match &self.popover {
-            Some(Pop::App { bundle: Some(bundle), .. }) => widgets::for_app(bundle),
-            _ => None,
-        }
-        .map(|name| {
+        // An app with one window and no widget of its own gets a preview.
+        let (widget_name, target) = match self.popover.clone() {
+            Some(Pop::App { name, bundle }) => self.widget_for(&name, bundle.as_deref()),
+            // herdr's Asks panel, when it's installed.
+            Some(Pop::Herdr) if herdr_compat::mod_dir("asks").is_some() => (Some("herdr:asks".to_string()), None),
+            _ => (None, None),
+        };
+        HERDR_OPEN.store(self.popover == Some(Pop::Herdr), std::sync::atomic::Ordering::Relaxed);
+        let retarget = widgets::set_target(target);
+        let opened = self.popover != self.widget_popover;
+        self.widget_popover = self.popover.clone();
+        let widget = widget_name.map(|name| {
             if !self.widget_views.contains_key(&name) {
-                let loaded = self.widgets.load(&name, window, cx);
+                let loaded = match name.strip_prefix("herdr:") {
+                    Some(m) => self.widgets.load_herdr_mod(m, window, cx),
+                    None => self.widgets.load(&name, window, cx),
+                };
                 if let Err(e) = &loaded {
                     eprintln!("sidestep: widget {name}: {e}");
                 }
                 self.widget_views.insert(name.clone(), loaded);
+            }
+            // Opening the popover (or a new window) redraws the widget, so a
+            // preview is taken fresh.
+            if retarget || opened {
+                self.widgets.refresh(&name, cx);
             }
             self.widget_views[&name].clone()
         });
@@ -967,8 +1030,9 @@ impl Render for Rail {
                 Pop::Settings => ("Settings".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
                 Pop::Herdr => {
-                    let n = self.agents.len();
-                    ("Herdr".into(), Some(format!("{n} {}", if n == 1 { "agent" } else { "agents" })))
+                    let n = self.agents.iter().filter(|a| a.is_agent).count();
+                    let hint = if n == 0 { format!("{} terminals", self.agents.len()) } else { format!("{n} {}", if n == 1 { "agent" } else { "agents" }) };
+                    ("Herdr".into(), Some(hint))
                 }
                 Pop::Menu { name, .. } => (name.clone(), None),
                 Pop::App { name, bundle } => {
@@ -982,10 +1046,20 @@ impl Render for Rail {
                         }
                     };
                     // A widget says what matters itself; a count would be noise.
-                    let has_widget = bundle.as_deref().and_then(widgets::for_app).is_some();
+                    let has_widget = self.widget_for(name, bundle.as_deref()).0.is_some();
                     (name.clone(), Some(hint).filter(|_| !has_widget))
                 }
                 Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
+            };
+            // A previewed window's own title follows the app's name
+            // ("Messages · Alex"), unless it only repeats it.
+            let window_title = match &pop {
+                Pop::App { name, bundle } => self
+                    .widget_for(name, bundle.as_deref())
+                    .1
+                    .map(|t| t.title.trim().to_string())
+                    .filter(|t| !t.is_empty() && t != name),
+                _ => None,
             };
             // Clicking the title does what clicking the icon does.
             let open = self.open_action(&pop);
@@ -998,12 +1072,39 @@ impl Render for Rail {
                 .gap_3()
                 .h_8()
                 .px_3()
-                .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .gap_1()
+                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .when_some(window_title, |el, w| {
+                            el.child(div().flex_none().text_color(p().dim).child("·"))
+                                .child(div().min_w_0().truncate().text_color(p().muted).child(w))
+                        }),
+                )
                 .when_some(hint, |el, h| el.child(div().text_xs().text_color(p().muted).child(h)));
             let body: Vec<gpui::AnyElement> = match pop {
                 Pop::Settings => items::settings(self.pinned).into_iter().map(|i| self.item_row(i, cx)).collect(),
                 Pop::Tag { .. } => Vec::new(),
-                Pop::Herdr => items::agents(&self.agents).into_iter().map(|i| self.item_row(i, cx)).collect(),
+                Pop::Herdr => {
+                    // A line between the agents and the plain terminals.
+                    let split = self.agents.iter().position(|a| !a.is_agent).filter(|&i| i > 0);
+                    // herdr's Asks panel first, when installed.
+                    let mut rows: Vec<gpui::AnyElement> = match widget {
+                        Some(Ok(view)) => vec![div().px_2().pb_1().child(view).into_any_element()],
+                        Some(Err(e)) => vec![div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()],
+                        None => Vec::new(),
+                    };
+                    for (i, item) in items::agents(&self.agents).into_iter().enumerate() {
+                        if Some(i) == split {
+                            rows.push(div().mx_3().my_1().h(px(1.)).bg(p().border).into_any_element());
+                        }
+                        rows.push(self.item_row(item, cx));
+                    }
+                    rows
+                }
                 Pop::Menu { name, bundle, pinned, running } => {
                     let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).map(|x| x.id.pid);
                     let windows = items::windows(&name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of));
@@ -1011,13 +1112,27 @@ impl Render for Rail {
                 }
                 Pop::App { name, bundle } => {
                     let mut rows: Vec<gpui::AnyElement> = match widget {
-                        Some(Ok(view)) => vec![view.into_any_element()],
+                        // Clicking a widget's empty space does what the title does.
+                        Some(Ok(view)) => vec![div()
+                            .id("popover-widget")
+                            .when_some(self.open_action(&Pop::App { name: name.clone(), bundle: bundle.clone() }), |el, open| {
+                                el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&open, cx)))
+                            })
+                            .child(view)
+                            .into_any_element()],
                         Some(Err(e)) => vec![div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()],
                         None => Vec::new(),
                     };
-                    let items = self.app_items(&name, bundle.as_deref());
-                    // With a widget, one window needs no row: the title opens it.
-                    let items = if rows.is_empty() || items.len() > 1 { items } else { Vec::new() };
+                    // The previewed window needs no row: the picture and the title
+                    // open it. Other windows stay listed.
+                    let previewed = self.widget_for(&name, bundle.as_deref()).1.map(|t| t.id);
+                    let items: Vec<_> = self
+                        .app_items(&name, bundle.as_deref())
+                        .into_iter()
+                        .filter(|i| !matches!(i.main_action(), Some(items::Do::FocusWindow { server_id: Some(id), .. }) if Some(*id) == previewed))
+                        .collect();
+                    // An app's own widget with one window: the title opens it.
+                    let items = if previewed.is_none() && !rows.is_empty() && items.len() <= 1 { Vec::new() } else { items };
                     rows.extend(items.into_iter().map(|i| self.item_row(i, cx)));
                     rows
                 }
