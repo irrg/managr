@@ -15,7 +15,7 @@ async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 humantime = "2"
-# The window engine: irrg/rift's marmot branch, checked out next to this repo.
+# The window engine: irrg/rift's sidestep branch, checked out next to this repo.
 rift-wm = { path = "../../rift" }
 rift-client = { path = "../../rift/crates/rift-client" }
 objc2 = "0.6"
