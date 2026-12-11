@@ -248,6 +248,14 @@ thread_local! {
     // The Liquid Glass behind the open popover, and the rect it was made for.
     static POPOVER_GLASS: std::cell::Cell<(*mut AnyObject, [f64; 5])> =
         const { std::cell::Cell::new((std::ptr::null_mut(), [f64::NAN; 5])) };
+    // The Liquid Glass behind the rail.
+    static RAIL_GLASS: std::cell::Cell<(*mut AnyObject, [f64; 5])> =
+        const { std::cell::Cell::new((std::ptr::null_mut(), [f64::NAN; 5])) };
+}
+
+/// Puts Liquid Glass behind the rail at `rect`, like [`set_popover_glass`].
+pub fn set_rail_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
+    RAIL_GLASS.with(|slot| place_glass(slot, window, rect));
 }
 
 /// Whether this macOS has Liquid Glass (NSGlassEffectView, macOS 26+).
@@ -262,10 +270,14 @@ pub fn has_liquid_glass() -> bool {
 /// resized, so a new size gets a new view. Without Liquid Glass, AppKit's
 /// popover material stands in.
 pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
+    POPOVER_GLASS.with(|slot| place_glass(slot, window, rect));
+}
+
+fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui::Window, rect: Option<[f64; 5]>) {
     let Some(w) = ns_window(window) else { return };
     let Some(c) = container(w) else { return };
     unsafe {
-        let (old, last) = POPOVER_GLASS.get();
+        let (old, last) = slot.get();
         let same = |a: [f64; 5], b: [f64; 5]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.5);
         if let Some(r) = rect
             && !old.is_null()
@@ -284,7 +296,7 @@ pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
                 // Only moved: keep the view (and its sampling).
                 if !old.is_null() && (last[2] - width).abs() < 0.5 && (last[3] - height).abs() < 0.5 {
                     let _: () = msg_send![old, setFrame: frame];
-                    POPOVER_GLASS.set((old, [x, y, width, height, radius]));
+                    slot.set((old, [x, y, width, height, radius]));
                     return;
                 }
                 let v: *mut AnyObject = if let Some(class) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
@@ -316,7 +328,7 @@ pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
             let _: () = msg_send![old, removeFromSuperview];
             let _: () = msg_send![old, release];
         }
-        POPOVER_GLASS.set((new, rect.unwrap_or([f64::NAN; 5])));
+        slot.set((new, rect.unwrap_or([f64::NAN; 5])));
     }
 }
 

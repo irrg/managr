@@ -99,8 +99,8 @@ enum Group {
     Space,
 }
 
-/// The height of an app's row in the rail (`h_9`).
-const ROW_H: f32 = 36.;
+/// The height of an app's row in the rail.
+const ROW_H: f32 = TILE;
 
 /// An app being dragged in the rail.
 #[derive(Clone)]
@@ -381,11 +381,11 @@ impl Rail {
                 }),
             )
         });
-        let row = row.when(is_menu_open, |el| el.bg(raised()));
+        let _ = is_menu_open;
         // The row whose popover is open stays lit.
         let is_open = pop.is_some() && self.popover == pop;
+        let _ = is_open;
         row.relative()
-            .when(is_open, |el| el.bg(raised()))
             .child(
                 gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -417,12 +417,12 @@ impl Rail {
             self.workspaces.iter().filter(|w| w.is_active).flat_map(|w| &w.windows).any(|x| x.is_focused && x.app_name.as_deref() == Some(&name))
         });
         let icon = div()
-            .size_8()
-            .rounded_lg()
+            .size(px(TILE))
+            .rounded_xl()
             .flex()
             .items_center()
             .justify_center()
-            .when(focused, |el| el.bg(raised()))
+            .when(focused, |el| el.bg(tile_current()))
             .child(match image {
                 Some(image) => gpui::img(image).size_7().into_any_element(),
                 None => div()
@@ -494,12 +494,13 @@ impl Rail {
             (None, None, None) => None,
         };
         let menu = bundle.clone().map(|bundle| Pop::Menu { name: name.clone(), bundle, pinned, running });
-        let row = row(format!("app-{name}").into(), expanded, icon, label)
+        let lit = (pop.is_some() && self.popover == pop) || (menu.is_some() && self.popover == menu);
+        let row = row(format!("app-{name}").into(), expanded, lit, icon, label)
             // Running: a small triangle at the rail's left edge, pointing in.
             // Only pinned apps need it; the rest are running by being here.
             .when(running && pinned, |el| {
                 el.child(
-                    assets::icon("sidestep-running").absolute().left_0().top(px(14.)).w(px(4.)).h(px(8.)).text_color(p().dim),
+                    assets::icon("sidestep-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim),
                 )
             });
         let drag = bundle.clone().map(|bundle| DragApp { name: name.clone(), bundle, pinned, image: drag_image });
@@ -533,7 +534,7 @@ impl Rail {
         if let Some((g, i)) = self.drop_at
             && g == group
         {
-            rows.insert(i.min(rows.len()), div().h_9().flex_none().into_any_element());
+            rows.insert(i.min(rows.len()), div().h(px(TILE)).flex_none().into_any_element());
         }
         let measured = match group {
             Group::Pinned => self.pinned_box.clone(),
@@ -810,6 +811,19 @@ fn age(iso: &str) -> String {
 fn raised() -> Hsla {
     p().wash(0.08)
 }
+
+/// The rail's tiles: current (or popover open), and under the pointer. Over
+/// a current tile the two add up, so it still answers the pointer.
+fn tile_current() -> Hsla {
+    p().wash(0.18)
+}
+
+fn tile_hovered() -> Hsla {
+    p().wash(0.10)
+}
+
+/// The rail's rows, and the tile behind each icon.
+const TILE: f32 = 40.;
 /// Text on the bright signal colors.
 const INK: u32 = 0x0f0f11;
 const HIGH: u32 = 0xff6961;
@@ -858,16 +872,32 @@ fn gap(pinned: bool) -> u32 {
 }
 
 /// One rail row: a fixed 56px icon column, then a label shown when expanded.
-fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
+/// A rail row. `lit`: its popover is open, so it stays lit while the pointer
+/// is in the popover.
+fn row(id: SharedString, expanded: bool, lit: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
         .items_center()
-        .h_9()
-        // Edge to edge and square: the hover runs from the screen's edge to
-        // the rail's.
-        .hover(|s| s.bg(raised()))
-        .child(div().w(px(RAIL)).flex().justify_center().flex_none().child(icon))
+        .h(px(TILE))
+        .group("rail-row")
+        // With labels, the whole row lights (the label is part of the
+        // target); without, the tile behind the icon does, like the current one.
+        .when(expanded, |el| el.hover(|s| s.bg(tile_hovered())).when(lit, |el| el.bg(tile_current())))
+        .child(
+            div().w(px(RAIL)).flex().justify_center().flex_none().child(
+                div()
+                    .size(px(TILE))
+                    .rounded_xl()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!expanded, |el| {
+                        el.when(lit, |el| el.bg(tile_current())).group_hover("rail-row", |s| s.bg(tile_hovered()))
+                    })
+                    .child(icon),
+            ),
+        )
         .child(div().flex_1().min_w_0().pr_2().when(!expanded, |el| el.opacity(0.)).child(label))
 }
 
@@ -940,15 +970,15 @@ impl Render for Rail {
         let workspaces = workspaces.iter().map(|w| {
             let index = w.index;
             let icon = div()
-                .size_7()
-                .rounded_md()
+                .size(px(TILE))
+                .rounded_xl()
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if w.is_active { p().fg } else { p().muted })
-                .when(w.is_active, |el| el.bg(raised()).border_1().border_color(p().border))
+                .when(w.is_active, |el| el.bg(tile_current()))
                 .child(match self.spaces.get(w.index).map(|s| s.icon.as_str()) {
                     Some(name) if assets::has_icon(name) => assets::icon(name)
                         .size_4()
@@ -969,7 +999,8 @@ impl Render for Rail {
                 title: self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
                 hint: (w.index < 9).then(|| format!("⌥{}", w.index + 1)),
             });
-            self.hoverable(row(format!("ws-{}", w.id).into(), expanded, icon, label), pop, cx)
+            let lit = pop.is_some() && self.popover == pop;
+            self.hoverable(row(format!("ws-{}", w.id).into(), expanded, lit, icon, label), pop, cx)
                 .on_click(move |_, _, _| {
                     wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
                 })
@@ -1381,10 +1412,17 @@ impl Render for Rail {
             _ => None,
         };
         pin::set_popover_glass(window, popover_glass);
-        let rail_bg = vec![
-            div().absolute().top_0().left_0().size_full().bg(p().rail.opacity(rt)).into_any_element(),
-        ];
-        pin::set_glass(window, &glass);
+        // On Liquid Glass the rail is glass, as the popovers are, with nothing
+        // painted over it; without it, look.toml's blur and tint.
+        let liquid = pin::has_liquid_glass();
+        let rail_bg = if liquid {
+            pin::set_rail_glass(window, Some([0., 0., rail_w as f64, h, RAIL_RADIUS as f64]));
+            pin::set_glass(window, &[]);
+            Vec::new()
+        } else {
+            pin::set_glass(window, &glass);
+            vec![div().absolute().top_0().left_0().size_full().bg(p().rail.opacity(rt)).into_any_element()]
+        };
         div().size_full().relative().children(popover).child(
         div()
             .id("rail")
@@ -1452,8 +1490,8 @@ impl Render for Rail {
             // float beside it.
             .rounded(px(RAIL_RADIUS))
             .children(rail_bg)
-            .border_1()
-            .border_color(p().border)
+            // Liquid Glass draws its own rim; a border on top doubles it.
+            .when(!liquid, |el| el.border_1().border_color(p().border))
             .text_color(p().fg)
             .text_sm()
             .child(
@@ -1518,6 +1556,7 @@ impl Render for Rail {
                 row(
                     "settings".into(),
                     expanded,
+                    self.popover == Some(Pop::Settings),
                     div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(p().muted)),
                     div().text_color(p().muted).child("Settings"),
                 ),
