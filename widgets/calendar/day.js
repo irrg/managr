@@ -40,3 +40,8 @@ export function until(seconds, nowSeconds) {
   const h = Math.round(min / 60);
   return h < 24 ? `in ${h} h` : null;
 }
+
+/** "MON": the weekday as Apple's Calendar icon shows it. */
+export function weekday(date) {
+  return ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][date.getDay()];
+}

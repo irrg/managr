@@ -1,0 +1,9 @@
+[
+  { "match": ["com.apple.Music"], "rail": "music", "popover": "music" },
+  { "match": ["com.apple.iCal"], "rail": "calendar", "popover": "calendar" },
+  {
+    "match": ["com.apple.Safari", "company.thebrowser.dia", "company.thebrowser.Browser", "com.google.Chrome*", "com.brave.Browser*", "com.microsoft.edgemac*", "org.mozilla.firefox*"],
+    "popover": "none"
+  },
+  { "match": ["*"], "popover": "window" }
+]

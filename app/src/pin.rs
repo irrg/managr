@@ -446,3 +446,18 @@ pub fn frontmost_bundle() -> Option<String> {
         (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
     }
 }
+
+/// Moves the window to the left or right edge of its screen's usable area.
+pub fn place_on_side(window: &gpui::Window, right: bool) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        let screen: *mut AnyObject = msg_send![w, screen];
+        if screen.is_null() {
+            return;
+        }
+        let area: objc2_foundation::NSRect = msg_send![screen, frame];
+        let mut frame: objc2_foundation::NSRect = msg_send![w, frame];
+        frame.origin.x = if right { area.origin.x + area.size.width - frame.size.width } else { area.origin.x };
+        let _: () = msg_send![w, setFrame: frame, display: true];
+    }
+}

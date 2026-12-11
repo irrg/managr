@@ -47,6 +47,9 @@ pub enum Do {
     /// Bring a window forward, switching to its space first when given.
     FocusWindow { space: Option<usize>, window: WindowId, server_id: Option<u32> },
     SwitchSpace(usize),
+    /// Move a window into a space and bring it forward (a pinned app clicked
+    /// in a space where it has no window: it comes here, not you there).
+    BringWindow { window: WindowId, server_id: u32, to: usize },
     FocusTab { bundle: String, tab: TabRef },
     /// Show a herdr terminal.
     FocusPane(String),
@@ -62,6 +65,10 @@ pub enum Do {
     RevealApp(String),
     /// Show or hide the rail's labels.
     ToggleLabels,
+    /// Moves the rail to the other edge of the screen.
+    ToggleSide,
+    /// Switches between the narrow and the wide rail.
+    ToggleWide,
 }
 
 /// A tab, as an action needs it.
@@ -204,7 +211,7 @@ pub fn agents(list: &[Agent]) -> Vec<Item> {
 }
 
 /// Sidestep's own settings.
-pub fn settings(labels: bool) -> Vec<Item> {
+pub fn settings(labels: bool, wide: bool, rail_left: bool) -> Vec<Item> {
     vec![Item {
         id: "labels".into(),
         kind: Kind::Command,
@@ -214,6 +221,26 @@ pub fn settings(labels: bool) -> Vec<Item> {
         current: false,
         switch: Some(labels),
         actions: vec![Action { label: if labels { "Hide labels" } else { "Show labels" }, run: Do::ToggleLabels }],
+    },
+    Item {
+        id: "wide".into(),
+        kind: Kind::Command,
+        title: "Wide rail".into(),
+        subtitle: None,
+        glyph: Glyph::Icon("columns-2"),
+        current: false,
+        switch: Some(wide),
+        actions: vec![Action { label: if wide { "Narrow rail" } else { "Wide rail" }, run: Do::ToggleWide }],
+    },
+    Item {
+        id: "side".into(),
+        kind: Kind::Command,
+        title: "Rail on the left".into(),
+        subtitle: None,
+        glyph: Glyph::Icon("panel-left"),
+        current: false,
+        switch: Some(rail_left),
+        actions: vec![Action { label: if rail_left { "Move to the right" } else { "Move to the left" }, run: Do::ToggleSide }],
     }]
 }
 
@@ -235,9 +262,9 @@ pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, runn
         out.push(command("open", &format!("Open {name}"), "play", "Open", Do::OpenApp(bundle.into())));
     }
     out.push(if pinned {
-        command("unpin", "Remove from Rail", "pin-off", "Remove", Do::Unpin(bundle.into()))
+        command("unpin", "Unpin from All Spaces", "pin-off", "Remove", Do::Unpin(bundle.into()))
     } else {
-        command("pin", "Keep in Rail", "pin", "Keep", Do::Pin { name: name.into(), bundle: bundle.into() })
+        command("pin", "Pin to All Spaces", "pin", "Keep", Do::Pin { name: name.into(), bundle: bundle.into() })
     });
     out.push(command("reveal", "Show in Finder", "folder-search", "Show", Do::RevealApp(bundle.into())));
     if running {
@@ -371,15 +398,15 @@ mod tests {
         let menu = |pinned, running| -> Vec<String> {
             app_menu("Music", "com.apple.Music", Vec::new(), pinned, running).into_iter().map(|i| i.title).collect()
         };
-        assert_eq!(menu(true, true), ["Remove from Rail", "Show in Finder", "Hide", "Quit"]);
-        assert_eq!(menu(false, false), ["Open Music", "Keep in Rail", "Show in Finder"]);
+        assert_eq!(menu(true, true), ["Unpin from All Spaces", "Show in Finder", "Hide", "Quit"]);
+        assert_eq!(menu(false, false), ["Open Music", "Pin to All Spaces", "Show in Finder"]);
         let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true);
         assert_eq!(with_windows[0].kind, Kind::Window);
     }
 
     #[test]
     fn settings_are_switches() {
-        assert_eq!(settings(true)[0].switch, Some(true));
-        assert_eq!(settings(false)[0].main_action(), Some(&Do::ToggleLabels));
+        assert_eq!(settings(true, false, false)[0].switch, Some(true));
+        assert_eq!(settings(false, false, false)[0].main_action(), Some(&Do::ToggleLabels));
     }
 }

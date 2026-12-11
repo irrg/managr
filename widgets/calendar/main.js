@@ -2,8 +2,8 @@
 // lit and past ones faded. A Sidestep widget, written like a herdr mod.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, events } from "sidestep";
-import { today, rows, next, until } from "./day.js";
+import { theme, events, props } from "sidestep";
+import { today, rows, next, until, weekday } from "./day.js";
 
 export default class Today extends View {
   init(_props, cx) {
@@ -46,8 +46,44 @@ export default class Today extends View {
       );
   }
 
+  // Today's date, as Apple's Calendar icon shows it.
+  date(t) {
+    const d = new Date();
+    return v_flex()
+      .w(32)
+      .flex_none()
+      .items_center()
+      .child(div().text_size(8).font_weight(700).text_color("#e5484d").child(weekday(d)))
+      .child(div().text_size(16).font_weight(600).line_height(17).text_color(t.fg).child(String(d.getDate())));
+  }
+
+  // In the rail, in place of Calendar's icon: the date (narrow), and what's
+  // next beside it (wide).
+  rail(p, t) {
+    if (p.size !== "tile") return div().w(p.width).h(p.height).flex().items_center().justify_center().child(this.date(t));
+    const now = Date.now() / 1000;
+    const coming = this.events ? next(this.events, now) : null;
+    const soon = coming && until(coming.start, now);
+    return h_flex()
+      .w(p.width)
+      .h(p.height)
+      .px(4)
+      .gap(5)
+      .items_center()
+      .child(this.date(t))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().text_size(11).text_color(soon ? t.fg : t.dim).truncate().child(soon ?? "Free"))
+          .when(Boolean(soon), (el) => el.child(div().text_size(10).text_color(t.muted).truncate().child(coming.title || "Untitled"))),
+      );
+  }
+
   render() {
     const t = theme();
+    const p = props();
+    if (p.place === "rail") return this.rail(p, t);
     if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child(this.error);
     if (!this.events) return div().h(40);
     const now = Date.now() / 1000;

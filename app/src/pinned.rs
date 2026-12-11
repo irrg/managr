@@ -20,7 +20,7 @@ struct File {
 }
 
 const HEADER: &str = "# Apps kept in sidestep's rail, in order, shown in every space.\n\
-# Seeded from your Dock on first run; edit freely (or right-click in the rail).\n\n";
+# Seeded from your Dock on first run; edit freely (or right-click an app: Pin to All Spaces).\n\n";
 
 fn path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/pinned.toml")

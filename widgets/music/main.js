@@ -3,7 +3,7 @@
 // second while the popover is open.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, appleScript } from "sidestep";
+import { theme, appleScript, props } from "sidestep";
 import { parse } from "./track.js";
 
 // One line back: state, then name, artist, position and duration, split by tabs.
@@ -58,8 +58,48 @@ export default class Music extends View {
       .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
   }
 
+  // In the rail, in place of Music's icon: a play/pause button (narrow), and
+  // the song beside it (wide). One short line each, read left to right.
+  rail(p, t) {
+    const now = this.now;
+    const playing = now?.state === "playing";
+    const stopped = !now || now.state === "stopped";
+    const button = div()
+      .id("rail-toggle")
+      .size(32)
+      .flex_none()
+      .rounded(16)
+      .flex()
+      .items_center()
+      .justify_center()
+      .bg(t.border)
+      .hover((s) => s.opacity(0.8))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.send("toggle", cx);
+      })
+      .child(svg(`icons/${stopped ? "music" : playing ? "pause" : "play"}.svg`).size(15).text_color(t.fg));
+    if (p.size !== "tile") return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
+    return h_flex()
+      .w(p.width)
+      .h(p.height)
+      .px(4)
+      .gap(6)
+      .items_center()
+      .child(button)
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().text_size(11).text_color(t.fg).truncate().child(stopped ? "Music" : now.title))
+          .when(!stopped && Boolean(now.artist), (el) => el.child(div().text_size(10).text_color(t.muted).truncate().child(now.artist))),
+      );
+  }
+
   render() {
     const t = theme();
+    const p = props();
+    if (p.place === "rail") return this.rail(p, t);
     const now = this.now;
     if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child("Music can't be read. Allow Sidestep to control Music when asked.");
     if (!now) return div().h(64);

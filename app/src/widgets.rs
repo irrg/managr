@@ -1,9 +1,29 @@
-//! Widgets: small views written the way herdr mods are, as a folder with a
+//! Plugins: views written the way herdr mods are, as a folder with a
 //! `main.js` that exports a `View`, run by herdr's own mod runtime
 //! (herdr-shell). Sidestep's host module, `sidestep`, plays the part herdr's
-//! `herdr` module does: what a widget can read and do.
+//! `herdr` module does: what a plugin can read and do.
 //!
-//! Widgets live in the repo's `widgets/` folder (next to `app/`), one folder
+//! Which plugin goes where is decided by `widgets/routes.json`, read top to
+//! bottom like a router's routes: for each place (the rail, the popover), the
+//! first route that matches the app and names that place wins. `*` at the
+//! bottom catches every other app:
+//!
+//! ```json
+//! [
+//!   { "match": ["com.apple.Music"], "rail": "music", "popover": "music" },
+//!   { "match": ["*"], "popover": "window" }
+//! ]
+//! ```
+//!
+//! `match`: bundle ids or app names, `*` for any run of characters
+//! (`"com.microsoft.*"`, `"*Code*"`), checked against the bundle id, the app's
+//! name and its `.app` file name. A place left out falls through to the
+//! routes below; with no route for it, the rail shows the app's icon and the
+//! popover its windows. `"none"` (or `"icon"` in the rail) means no plugin.
+//! A plugin asks `props()` where it is and how big (`place`, `size`: icon,
+//! tile or card, `width`, `height`, and the `app` it's drawn for).
+//!
+//! Plugins live in the repo's `widgets/` folder (next to `app/`), one folder
 //! each.
 
 use std::path::PathBuf;
@@ -30,6 +50,10 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
+  /** Where this copy of the plugin is and how big: place "rail" or
+   * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
+   * (popover), and its width and height in points. */
+  export function props(): { place: string; size: string; width: number; height: number };
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
 }
 "#;
@@ -69,19 +93,109 @@ pub fn set_target(target: Option<Target>) -> bool {
 /// Counts popover openings, so a widget can tell a fresh one from a redraw.
 static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The widget shown for an app with one window and no widget of its own.
-pub const DEFAULT: &str = "window";
 
-/// The widget for an app, by bundle id: the folder whose `mod.json` names it
-/// as `"app"`.
-pub fn for_app(bundle: &str) -> Option<String> {
-    let root = dir("");
-    std::fs::read_dir(&root).ok()?.flatten().find_map(|entry| {
-        let text = std::fs::read_to_string(entry.path().join("mod.json")).ok()?;
-        let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
-        // The default window widget has no app.
-        (manifest.get("app")?.as_str()? == bundle).then(|| entry.file_name().to_string_lossy().into_owned())
+/// Where a plugin can go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Rail,
+    Popover,
+}
+
+/// The plugin that pictures an app's biggest window (the usual popover).
+pub const WINDOW: &str = "window";
+
+/// One route: which apps, and the plugin for each place it names.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Route {
+    pub matches: Vec<String>,
+    pub rail: Option<String>,
+    pub popover: Option<String>,
+}
+
+impl Route {
+    fn get(&self, place: Place) -> Option<&str> {
+        match place {
+            Place::Rail => self.rail.as_deref(),
+            Place::Popover => self.popover.as_deref(),
+        }
+    }
+
+    /// Whether it's for an app, by any of the app's names.
+    pub fn is_for(&self, names: &[&str]) -> bool {
+        self.matches.iter().any(|m| names.iter().any(|n| glob(m, n)))
+    }
+}
+
+/// The routes, in order, from `routes.json`'s text.
+pub fn parse_routes(text: &str) -> Vec<Route> {
+    let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(text) else {
+        eprintln!("sidestep: routes.json isn't a list");
+        return Vec::new();
+    };
+    list.iter()
+        .map(|r| {
+            let matches = match &r["match"] {
+                serde_json::Value::String(one) => vec![one.clone()],
+                v => v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
+            };
+            let place = |k: &str| r.get(k).and_then(|x| x.as_str()).map(String::from);
+            Route { matches, rail: place("rail"), popover: place("popover") }
+        })
+        .collect()
+}
+
+/// The plugin for an app in a place, from the first route that matches and
+/// names that place. None for no plugin (the icon; the window list).
+pub fn pick(routes: &[Route], names: &[&str], place: Place) -> Option<String> {
+    let chosen = routes.iter().find(|r| r.get(place).is_some() && r.is_for(names))?.get(place)?;
+    (!matches!(chosen, "none" | "icon")).then(|| chosen.to_string())
+}
+
+/// `*` matches any run of characters; case doesn't matter.
+pub fn glob(pattern: &str, text: &str) -> bool {
+    let (p, t) = (pattern.to_lowercase(), text.to_lowercase());
+    let parts: Vec<&str> = p.split('*').collect();
+    if parts.len() == 1 {
+        return p == t;
+    }
+    let mut rest = t.as_str();
+    for (i, part) in parts.iter().enumerate() {
+        if i == 0 {
+            let Some(r) = rest.strip_prefix(part) else { return false };
+            rest = r;
+        } else if i == parts.len() - 1 {
+            return rest.ends_with(part);
+        } else {
+            let Some(at) = rest.find(part) else { return false };
+            rest = &rest[at + part.len()..];
+        }
+    }
+    true
+}
+
+/// The routes, re-read every few seconds (so edits apply without restarting).
+fn routes() -> Vec<Route> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<(Option<std::time::Instant>, Vec<Route>)> = const { std::cell::RefCell::new((None, Vec::new())) };
+    }
+    CACHE.with_borrow_mut(|(at, list)| {
+        if at.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(3)) {
+            *list = std::fs::read_to_string(dir("routes.json")).map(|t| parse_routes(&t)).unwrap_or_default();
+            *at = Some(std::time::Instant::now());
+        }
+        list.clone()
     })
+}
+
+/// The plugin for an app in a place. `name` is the app's name.
+pub fn for_app(bundle: &str, name: &str, place: Place) -> Option<String> {
+    let file = crate::pin::app_path(bundle)
+        .and_then(|p| std::path::Path::new(&p).file_name().map(|f| f.to_string_lossy().into_owned()));
+    let mut names = vec![bundle, name];
+    if let Some(f) = &file {
+        names.push(f);
+    }
+    pick(&routes(), &names, place)
 }
 
 /// The runtime, made once; widgets share it.
@@ -90,6 +204,7 @@ pub struct Widgets {
     /// One per loaded widget: reloads it when its files change.
     watchers: Vec<herdr_shell::Watcher>,
     roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
+    props: std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<serde_json::Value>>>,
 }
 
 impl Widgets {
@@ -97,13 +212,28 @@ impl Widgets {
         herdr_shell::init(cx);
         apply_theme(cx);
         let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("sidestep: widgets are off: {e:#}")).ok();
-        Widgets { runtime, watchers: Vec::new(), roots: Default::default() }
+        Widgets { runtime, watchers: Vec::new(), roots: Default::default(), props: Default::default() }
     }
 
     /// Loads a widget folder as a view to put in the window.
-    pub fn load(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
-        let policy = policy(name).map_err(|e| e.to_string())?;
-        self.load_from(name, dir(name), policy, window, cx)
+    /// Loads a plugin as a view, kept as `key` (one plugin can be loaded
+    /// once per place), told where it is through `props`.
+    pub fn load(&mut self, name: &str, key: &str, props: serde_json::Value, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
+        self.props.insert(key.to_string(), cell.clone());
+        let policy = policy(name, key, cell).map_err(|e| e.to_string())?;
+        self.load_from(key, dir(name), policy, window, cx)
+    }
+
+    /// Tells a loaded plugin it's somewhere else or another size, and redraws
+    /// it. False if it isn't loaded.
+    pub fn set_props(&mut self, key: &str, props: serde_json::Value, cx: &mut App) -> bool {
+        let Some(cell) = self.props.get(key) else { return false };
+        if *cell.borrow() != props {
+            *cell.borrow_mut() = props;
+            self.refresh(key, cx);
+        }
+        true
     }
 
     /// Loads one of herdr-app's own mods (`~/.config/herdr-app/mods/<name>`),
@@ -148,21 +278,22 @@ impl Widgets {
 
 /// What a widget may do: read its own folder, keep its own storage, and use
 /// the `sidestep` module. No network, no running programs.
-fn policy(name: &str) -> Result<Policy, HostError> {
+fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let store = home.join(".config/sidestep/widgets").join(format!("{name}.json"));
+    let store = home.join(".config/sidestep/widgets").join(format!("{}.json", key.replace(':', "-")));
     if let Some(parent) = store.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     Policy::new()
-        .with_application(format!("sidestep.{name}"))
+        .with_application(format!("sidestep.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true))
         .with_shared_storage_path(store)
-        .with_host_module(module())
+        .with_host_module(module(props))
 }
 
-fn module() -> HostModule {
+fn module(props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
     HostModule::new("sidestep")
+        .function("props", move |_| Ok(json_to_host(&props.borrow())))
         .function("theme", |_| {
             let p = palette::p();
             Ok(HostObject::new()
@@ -272,6 +403,37 @@ pub fn hex(c: Hsla) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn globs_match_names() {
+        assert!(glob("com.apple.Music", "com.apple.music"));
+        assert!(glob("com.microsoft.*", "com.microsoft.VSCode"));
+        assert!(glob("*Code*", "Visual Studio Code.app"));
+        assert!(!glob("*Code*", "Xcode.app") == false);
+        assert!(!glob("com.apple.*", "dev.herdr.app"));
+    }
+
+    #[test]
+    fn the_first_route_for_a_place_wins() {
+        let routes = parse_routes(r#"[
+            {"match": ["com.apple.Music"], "rail": "music", "popover": "music"},
+            {"match": ["*Code*"], "rail": "code"},
+            {"match": ["com.apple.Safari"], "popover": "none"},
+            {"match": ["*"], "popover": "window"}
+        ]"#);
+        let music = ["com.apple.Music", "Music", "Music.app"];
+        assert_eq!(pick(&routes, &music, Place::Rail).as_deref(), Some("music"));
+        assert_eq!(pick(&routes, &music, Place::Popover).as_deref(), Some("music"));
+        // Code: its own rail plugin; the popover falls through to `*`.
+        let code = ["com.microsoft.VSCode", "Code", "Visual Studio Code.app"];
+        assert_eq!(pick(&routes, &code, Place::Rail).as_deref(), Some("code"));
+        assert_eq!(pick(&routes, &code, Place::Popover).as_deref(), Some("window"));
+        // Safari: "none" wins over the `*` below it.
+        assert_eq!(pick(&routes, &["com.apple.Safari", "Safari"], Place::Popover), None);
+        // Anything else: its icon in the rail, the window picture in the popover.
+        assert_eq!(pick(&routes, &["com.hnc.Discord", "Discord"], Place::Rail), None);
+        assert_eq!(pick(&routes, &["com.hnc.Discord", "Discord"], Place::Popover).as_deref(), Some("window"));
+    }
 
     #[test]
     fn hex_is_rgba() {

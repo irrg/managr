@@ -138,29 +138,34 @@ fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     out.join("\n") + "\n"
 }
 
-/// Sets how far Rift keeps windows from the left edge (the rail's width).
-/// Rift reloads its config when the file changes, so this applies live.
-pub fn set_left_gap(points: u32) {
+/// Sets how far Rift keeps windows from the edge the rail is on (the
+/// rail's width), and the other edge to 0. Rift reloads its config when the
+/// file changes, so this applies live.
+pub fn set_side_gap(right: bool, points: u32) {
     let path = rift_config();
     let Ok(text) = std::fs::read_to_string(&path) else { return };
-    let new = with_left_gap(&text, points);
+    let (left, right) = if right { (0, points) } else { (points, 0) };
+    let new = with_outer_gaps(&text, left, right);
     if new != text {
         let _ = std::fs::write(&path, new);
     }
 }
 
-/// Rift's config text with the outer left gap set to `points`.
-fn with_left_gap(text: &str, points: u32) -> String {
+/// Rift's config text with the outer left and right gaps set.
+fn with_outer_gaps(text: &str, left: u32, right: u32) -> String {
     let mut in_outer = false;
-    let mut done = false;
+    let (mut did_left, mut did_right) = (false, false);
     let new: Vec<String> = text
         .lines()
         .map(|line| {
             if line.starts_with('[') {
                 in_outer = line == "[settings.layout.gaps.outer]";
-            } else if in_outer && !done && line.starts_with("left = ") {
-                done = true;
-                return format!("left = {points}");
+            } else if in_outer && !did_left && line.starts_with("left = ") {
+                did_left = true;
+                return format!("left = {left}");
+            } else if in_outer && !did_right && line.starts_with("right = ") {
+                did_right = true;
+                return format!("right = {right}");
             }
             line.to_string()
         })
@@ -227,7 +232,7 @@ left = 9
 
     #[test]
     fn left_gap_only_touches_outer() {
-        let out = with_left_gap(RIFT, 300);
+        let out = with_outer_gaps(RIFT, 300, 0);
         assert!(out.contains("[settings.layout.gaps.outer]\ntop = 0\nleft = 300"));
         assert!(out.contains("[settings.layout.gaps.inner]\nleft = 9"));
     }
