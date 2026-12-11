@@ -323,7 +323,7 @@ impl Rail {
             .flex()
             .items_center()
             .justify_center()
-            .when(focused, |el| el.bg(raised()).border_1().border_color(p().muted))
+            .when(focused, |el| el.bg(raised()))
             .child(match image {
                 Some(image) => gpui::img(image).size_7().into_any_element(),
                 None => div()
@@ -395,9 +395,12 @@ impl Rail {
         };
         let menu = bundle.clone().map(|bundle| Pop::Menu { name: name.clone(), bundle, pinned, running });
         let row = row(format!("app-{name}").into(), expanded, icon, label)
-            // The Dock's running dot, at the screen edge.
-            .when(running, |el| {
-                el.child(div().absolute().left(px(3.)).top(px(16.)).size(px(4.)).rounded_full().bg(p().muted))
+            // Running: a small triangle at the rail's left edge, pointing in.
+            // Only pinned apps need it; the rest are running by being here.
+            .when(running && pinned, |el| {
+                el.child(
+                    assets::icon("marmot-running").absolute().left_0().top(px(14.)).w(px(4.)).h(px(8.)).text_color(p().dim),
+                )
             });
         self.hoverable_with_menu(row, pop, menu, cx)
             .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
@@ -671,6 +674,13 @@ fn row(id: SharedString, expanded: bool, icon: impl IntoElement, label: impl Int
         .child(div().flex_1().min_w_0().pr_2().when(!expanded, |el| el.opacity(0.)).child(label))
 }
 
+/// The line between groups of icons with labels off: nearly edge to edge,
+/// 3pt clear of each side inside the rail's 1pt border, the same space above
+/// and below.
+fn group_line() -> impl IntoElement {
+    div().my(px(8.)).ml(px(3.)).w(px(RAIL - 2. - 6.)).h(px(1.)).bg(p().border)
+}
+
 fn section(title: &str, expanded: bool) -> impl IntoElement {
     div()
         .flex()
@@ -761,12 +771,13 @@ impl Render for Rail {
         let mut space_entries: Vec<AppEntry> = Vec::new();
         for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
             let name = win.app_name.clone().unwrap_or_else(|| "?".into());
-            if !is_pinned(&name, win.bundle_id.as_deref()) && !space_entries.iter().any(|e| e.name == name) {
+            let helper = win.bundle_id.as_deref().is_some_and(pin::is_system_helper);
+            if !helper && !is_pinned(&name, win.bundle_id.as_deref()) && !space_entries.iter().any(|e| e.name == name) {
                 space_entries.push(entry(name, win.bundle_id.clone(), false));
             }
         }
         for (name, bundle) in items::windowless(&running, &self.workspaces) {
-            if !is_pinned(&name, Some(&bundle)) {
+            if !is_pinned(&name, Some(&bundle)) && !pin::is_system_helper(&bundle) {
                 space_entries.push(entry(name, Some(bundle), false));
             }
         }
@@ -1098,13 +1109,24 @@ impl Render for Rail {
                     .flex()
                     .flex_col()
                     .overflow_y_scroll()
-                    .when(!pinned_rows.is_empty(), |el| el.child(section("Pinned", expanded)).children(pinned_rows))
+                    .when(!pinned_rows.is_empty(), |el| {
+                        el.child(if expanded { section("Pinned", true).into_any_element() } else { group_line().into_any_element() })
+                            .children(pinned_rows)
+                    })
                     .when(!space_rows.is_empty(), |el| {
-                        el.child(section(active.map(|w| w.name.as_str()).unwrap_or("Apps"), expanded)).children(space_rows)
+                        let name = active.map(|w| w.name.as_str()).unwrap_or("Apps");
+                        el.child(if expanded {
+                            section(name, true).into_any_element()
+                        } else {
+                            // Nearly edge to edge, unlike the short section
+                            // marks: the apps below belong to this space.
+                            group_line().into_any_element()
+                        })
+                        .children(space_rows)
                     }),
             )
             // Signals are hidden here for now: they'll show with their apps.
-            .child(section("", expanded))
+            .child(if expanded { section("", true).into_any_element() } else { group_line().into_any_element() })
             .child(self.hoverable(
                 row(
                     "settings".into(),

@@ -392,3 +392,28 @@ pub fn app_path(bundle: &str) -> Option<String> {
         (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
     }
 }
+
+/// A macOS helper that runs as an app but doesn't belong in a dock (like the
+/// "allow Accessibility" warning): anything from /System/Library except
+/// Finder. Real apps live in /Applications, /System/Applications or a home
+/// folder.
+pub fn is_system_helper(bundle: &str) -> bool {
+    bundle != "com.apple.finder" && app_path(bundle).is_some_and(|p| is_helper_path(&p))
+}
+
+fn is_helper_path(path: &str) -> bool {
+    path.starts_with("/System/Library/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_helper_path;
+
+    #[test]
+    fn helpers_are_the_system_library_ones() {
+        assert!(is_helper_path("/System/Library/CoreServices/universalAccessAuthWarn.app"));
+        assert!(!is_helper_path("/System/Applications/Music.app"));
+        assert!(!is_helper_path("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"));
+        assert!(!is_helper_path("/Applications/Dia.app"));
+    }
+}
