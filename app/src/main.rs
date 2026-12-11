@@ -893,8 +893,8 @@ impl Render for Rail {
                 .py_1()
                 .rounded(px(POPOVER_RADIUS))
                 .bg(fill)
-                .border_1()
-                .border_color(p().border)
+                // Liquid Glass draws its own rim; a border on top doubles it.
+                .when(!pin::has_liquid_glass(), |el| el.border_1().border_color(p().border))
                 .text_color(p().fg)
                 .text_sm()
                 .child(header)
