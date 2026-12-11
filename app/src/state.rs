@@ -1,5 +1,6 @@
 //! Small things Sidestep remembers between launches, in
-//! `~/.config/sidestep/state.json`: whether ⌥Z was on, whether the rail is pinned.
+//! `~/.config/sidestep/state.json`: whether ⌥Z was on, whether the rail is
+//! pinned, the order of unpinned apps.
 
 use serde_json::{Map, Value};
 
@@ -27,9 +28,25 @@ pub fn set_bool(key: &str, value: bool) {
     set_at(&path(), key, value);
 }
 
-fn set_at(path: &std::path::Path, key: &str, value: bool) {
+pub fn get(key: &str) -> Option<Value> {
+    read().get(key).cloned()
+}
+
+pub fn set(key: &str, value: Value) {
+    set_at(&path(), key, value);
+}
+
+pub fn get_strings(key: &str) -> Vec<String> {
+    read().get(key).and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+pub fn set_strings(key: &str, list: &[String]) {
+    set_at(&path(), key, list.to_vec());
+}
+
+fn set_at(path: &std::path::Path, key: &str, value: impl Into<Value>) {
     let mut state = read_at(path);
-    state.insert(key.into(), Value::Bool(value));
+    state.insert(key.into(), value.into());
     let _ = std::fs::write(path, Value::Object(state).to_string());
 }
 

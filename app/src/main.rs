@@ -11,13 +11,16 @@ mod core;
 mod herdr_compat;
 mod icons;
 mod items;
+mod last_space;
 mod look;
+mod order;
 mod palette;
 use palette::p;
 mod pin;
 mod pinned;
 mod signals;
 mod spaces;
+mod swipe;
 mod state;
 mod tabs;
 mod widgets;
@@ -85,9 +88,73 @@ struct AppEntry {
     elsewhere: Option<(usize, rift_client::WindowData)>,
     running: bool,
     pinned: bool,
+    /// Its place among the pinned apps.
+    slot: Option<usize>,
+}
+
+/// The rail's two groups of apps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Group {
+    Pinned,
+    Space,
+}
+
+/// The height of an app's row in the rail (`h_9`).
+const ROW_H: f32 = 36.;
+
+/// An app being dragged in the rail.
+#[derive(Clone)]
+struct DragApp {
+    name: String,
+    bundle: String,
+    pinned: bool,
+    image: Option<std::sync::Arc<gpui::Image>>,
+}
+
+/// Whether a dragged app is outside the rail now (letting go removes it).
+static DRAG_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What follows the pointer while an app is dragged: its icon, and "Remove"
+/// once a pinned app is outside the rail.
+struct DragGhost {
+    app: DragApp,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let out = self.app.pinned && DRAG_OUT.load(std::sync::atomic::Ordering::Relaxed);
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .opacity(if out { 0.6 } else { 0.9 })
+            .child(match self.app.image.clone() {
+                Some(image) => gpui::img(image).size_8().into_any_element(),
+                None => div().size_8().rounded_lg().bg(app_color(&self.app.name)).into_any_element(),
+            })
+            .when(out, |el| {
+                el.child(div().px_1p5().rounded_md().bg(p().column).text_xs().text_color(p().fg).child("Remove"))
+            })
+    }
 }
 
 struct Rail {
+    /// Which space each app was last used in.
+    last_space: last_space::LastSpace,
+    /// The app being dragged, if any.
+    dragging: Option<DragApp>,
+    /// Where it would drop: which group, and the gap shown in it.
+    drop_at: Option<(Group, usize)>,
+    /// Where each group's apps were drawn, to find that gap.
+    pinned_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    space_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The order of unpinned apps (bundle ids), kept by dragging.
+    space_order: Vec<String>,
+    /// The unpinned apps shown now, in order (bundle ids), for dropping.
+    space_shown: Vec<String>,
+    /// The two-finger swipe in progress on the rail.
+    swipe: swipe::Swipe,
     widgets: widgets::Widgets,
     /// Loaded widget views by folder name (or why one failed).
     widget_views: HashMap<String, Result<gpui::AnyView, String>>,
@@ -133,6 +200,7 @@ impl Rail {
                             Ok(snapshot) => {
                                 rail.workspaces = snapshot.workspaces;
                                 rail.wm_status = None;
+                                rail.last_space.observe(&rail.workspaces, pin::frontmost_bundle().as_deref());
                             }
                             Err(e) => rail.wm_status = Some(e),
                         }
@@ -204,7 +272,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { widgets: widgets::Widgets::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), widgets: widgets::Widgets::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -326,7 +394,7 @@ impl Rail {
                     .size_full(),
             )
             .on_hover(cx.listener(move |rail, hovered: &bool, window, cx| {
-                if *hovered {
+                if *hovered && !cx.has_active_drag() {
                     let (y, h) = bounds
                         .get()
                         .map(|b| (b.origin.y.as_f32(), b.size.height.as_f32()))
@@ -341,8 +409,9 @@ impl Rail {
     /// in front, hover for its windows or tabs, click to show or launch it,
     /// right-click for its menu.
     fn app_row(&mut self, e: AppEntry, expanded: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let AppEntry { name, bundle, here, elsewhere, running, pinned } = e;
+        let AppEntry { name, bundle, here, elsewhere, running, pinned, .. } = e;
         let image = bundle.as_deref().and_then(|b| self.icons.get(b));
+        let drag_image = image.clone();
         let is_herdr = name.eq_ignore_ascii_case("herdr");
         let focused = here.as_ref().is_some_and(|_| {
             self.workspaces.iter().filter(|w| w.is_active).flat_map(|w| &w.windows).any(|x| x.is_focused && x.app_name.as_deref() == Some(&name))
@@ -433,8 +502,82 @@ impl Rail {
                     assets::icon("sidestep-running").absolute().left_0().top(px(14.)).w(px(4.)).h(px(8.)).text_color(p().dim),
                 )
             });
+        let drag = bundle.clone().map(|bundle| DragApp { name: name.clone(), bundle, pinned, image: drag_image });
         self.hoverable_with_menu(row, pop, menu, cx)
             .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
+            // Drag to reorder, to pin, or (pinned) out of the rail to remove.
+            .when_some(drag, |el, drag| {
+                el.on_drag(drag, |app, _, _, cx| cx.new(|_| DragGhost { app: app.clone() }))
+            })
+    }
+
+    /// Puts a dragged app in the gap among this space's apps: unpinned if it
+    /// was pinned, and the order saved.
+    fn place_space(&mut self, app: &DragApp, index: usize, cx: &mut Context<Self>) {
+        DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.dragging = None;
+        self.drop_at = None;
+        if app.pinned {
+            self.pinned_apps = pinned::without(&self.pinned_apps, &app.bundle);
+            pinned::save(&self.pinned_apps);
+        }
+        self.space_order = order::reordered(&self.space_order, &self.space_shown, &app.bundle, index);
+        order::save(&self.space_order);
+        cx.notify();
+    }
+
+    /// A group of app rows that takes drops, with a gap where a dragged app
+    /// would land.
+    fn drop_group(&self, group: Group, rows: Vec<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let mut rows = rows;
+        if let Some((g, i)) = self.drop_at
+            && g == group
+        {
+            rows.insert(i.min(rows.len()), div().h_9().flex_none().into_any_element());
+        }
+        let measured = match group {
+            Group::Pinned => self.pinned_box.clone(),
+            Group::Space => self.space_box.clone(),
+        };
+        div()
+            .id(match group {
+                Group::Pinned => "pinned",
+                Group::Space => "space-apps",
+            })
+            .relative()
+            .flex()
+            .flex_col()
+            // Room to drop into when the group is empty.
+            .min_h_4()
+            .child(
+                gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .children(rows)
+            .on_drop(cx.listener(move |rail, app: &DragApp, _, cx| {
+                let i = match rail.drop_at {
+                    Some((g, i)) if g == group => i,
+                    _ => usize::MAX,
+                };
+                match group {
+                    Group::Pinned => rail.place_pinned(app, i, cx),
+                    Group::Space => rail.place_space(app, i, cx),
+                }
+            }))
+    }
+
+    /// Puts a dragged app in the gap among the pinned ones (`index` counts
+    /// the pinned apps as shown, without the dragged one).
+    fn place_pinned(&mut self, app: &DragApp, index: usize, cx: &mut Context<Self>) {
+        DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.dragging = None;
+        self.drop_at = None;
+        self.pinned_apps = pinned::inserted(&self.pinned_apps, pinned::App { name: app.name.clone(), bundle: app.bundle.clone() }, index);
+        pinned::save(&self.pinned_apps);
+        cx.notify();
     }
 
     /// The widget an app's popover shows: its own, else a preview when it has
@@ -845,10 +988,17 @@ impl Render for Rail {
                 w.windows.iter().find(|x| matches(x, &name, bundle.as_deref())).map(|x| (w.index, x.clone()))
             });
             let running = here.is_some() || elsewhere.is_some() || bundle.as_deref().is_some_and(is_running);
-            AppEntry { name, bundle, here, elsewhere, running, pinned }
+            AppEntry { name, bundle, here, elsewhere, running, pinned, slot: None }
         };
-        let pinned_entries: Vec<AppEntry> =
-            self.pinned_apps.iter().map(|a| entry(a.name.clone(), Some(a.bundle.clone()), true)).collect();
+        // A pinned app being dragged leaves its place, as in the Dock.
+        let lifted = self.dragging.as_ref().filter(|d| d.pinned).map(|d| d.bundle.clone());
+        let pinned_entries: Vec<AppEntry> = self
+            .pinned_apps
+            .iter()
+            .filter(|a| Some(&a.bundle) != lifted.as_ref())
+            .enumerate()
+            .map(|(i, a)| AppEntry { slot: Some(i), ..entry(a.name.clone(), Some(a.bundle.clone()), true) })
+            .collect();
         let is_pinned = |name: &str, bundle: Option<&str>| {
             self.pinned_apps.iter().any(|a| Some(a.bundle.as_str()) == bundle || a.name == name)
         };
@@ -860,11 +1010,19 @@ impl Render for Rail {
                 space_entries.push(entry(name, win.bundle_id.clone(), false));
             }
         }
+        // Running with no windows: shown only in the space it was last used in.
+        let active_index = active.map(|w| w.index).unwrap_or(0);
         for (name, bundle) in items::windowless(&running, &self.workspaces) {
-            if !is_pinned(&name, Some(&bundle)) && !pin::is_system_helper(&bundle) {
+            if !is_pinned(&name, Some(&bundle)) && !pin::is_system_helper(&bundle) && self.last_space.here(&bundle, active_index) {
                 space_entries.push(entry(name, Some(bundle), false));
             }
         }
+        // Unpinned apps in the order kept by dragging; one being dragged
+        // leaves its place.
+        order::sort(&mut space_entries, |e| e.bundle.as_deref(), &self.space_order);
+        let lifted_here = self.dragging.as_ref().filter(|d| !d.pinned).map(|d| d.bundle.clone());
+        space_entries.retain(|e| e.bundle.is_none() || e.bundle != lifted_here);
+        self.space_shown = space_entries.iter().filter_map(|e| e.bundle.clone()).collect();
         let pinned_rows: Vec<_> = pinned_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
         let space_rows: Vec<_> = space_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
 
@@ -1230,6 +1388,62 @@ impl Render for Rail {
         div().size_full().relative().children(popover).child(
         div()
             .id("rail")
+            // A dragged app outside the rail: letting go removes a pinned one.
+            .on_drag_move::<DragApp>(cx.listener(move |rail, e: &gpui::DragMoveEvent<DragApp>, window, cx| {
+                let rail_w = if rail.expanded { EXPANDED } else { RAIL };
+                let out = e.event.position.x.as_f32() > rail_w + 24.;
+                if rail.popover.is_some() {
+                    rail.close_popover();
+                    cx.notify();
+                }
+                if DRAG_OUT.swap(out, std::sync::atomic::Ordering::Relaxed) != out {
+                    window.refresh();
+                }
+                let app = e.drag(cx).clone();
+                // Over a group of apps: which gap the pointer is nearest.
+                let pos = e.event.position;
+                let gap = |b: Option<Bounds<Pixels>>, shown: usize| {
+                    b.and_then(|b| {
+                        let (top, bottom) = (b.origin.y.as_f32(), b.origin.y.as_f32() + b.size.height.as_f32());
+                        let over = (0.0..rail_w).contains(&pos.x.as_f32()) && (top - 18.0..bottom + 18.0).contains(&pos.y.as_f32());
+                        over.then(|| (((pos.y.as_f32() - top) / ROW_H).round().max(0.) as usize).min(shown))
+                    })
+                };
+                let pinned_shown = rail.pinned_apps.iter().filter(|a| a.bundle != app.bundle).count();
+                let space_shown = rail.space_shown.iter().filter(|b| **b != app.bundle).count();
+                let at = gap(rail.pinned_box.get(), pinned_shown)
+                    .map(|i| (Group::Pinned, i))
+                    .or_else(|| gap(rail.space_box.get(), space_shown).map(|i| (Group::Space, i)));
+                let lifted = rail.dragging.is_none();
+                if at != rail.drop_at || lifted {
+                    rail.drop_at = at;
+                    cx.notify();
+                }
+                rail.dragging = Some(app);
+            }))
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|rail, _, _, cx| {
+                    rail.drop_at = None;
+                    cx.notify();
+                    if let Some(app) = rail.dragging.take()
+                        && app.pinned
+                        && DRAG_OUT.swap(false, std::sync::atomic::Ordering::Relaxed)
+                    {
+                        rail.run(&items::Do::Unpin(app.bundle), cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|rail, _, _, cx| {
+                    // Let go anywhere else: the app goes back to its place.
+                    if rail.dragging.take().is_some() || rail.drop_at.take().is_some() {
+                        cx.notify();
+                    }
+                    DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
+                }),
+            )
             .h_full()
             .w(px(if expanded { EXPANDED } else { RAIL }))
             .overflow_hidden()
@@ -1251,7 +1465,29 @@ impl Render for Rail {
             // Spaces start at the top; their heading only shows with labels.
             .child(div().h_1p5())
             .when(expanded, |el| el.child(section("Workspaces", true)))
-            .children(workspaces)
+            .child(
+                div()
+                    .id("spaces")
+                    .flex()
+                    .flex_col()
+                    // Two fingers on the space icons: the next or previous space.
+                    .on_scroll_wheel(cx.listener(|rail, e: &gpui::ScrollEvent, _, cx| {
+                        let d = e.delta.pixel_delta(px(16.));
+                        let phase = match e.touch_phase {
+                            gpui::TouchPhase::Started => swipe::Phase::Started,
+                            gpui::TouchPhase::Ended => swipe::Phase::Ended,
+                            _ => swipe::Phase::Moved,
+                        };
+                        let Some(step) = rail.swipe.feed(d.x.as_f32(), d.y.as_f32(), phase) else { return };
+                        let count = rail.workspaces.len();
+                        let active = rail.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
+                        if let Some(i) = swipe::target(active, step, count) {
+                            let index = rail.workspaces[i].index;
+                            rail.run(&items::Do::SwitchSpace(index), cx);
+                        }
+                    }))
+                    .children(workspaces),
+            )
             .child(
                 div()
                     .id("apps")
@@ -1259,11 +1495,12 @@ impl Render for Rail {
                     .flex()
                     .flex_col()
                     .overflow_y_scroll()
-                    .when(!pinned_rows.is_empty(), |el| {
+                    .when(!pinned_rows.is_empty() || self.dragging.is_some(), |el| {
+                        let rows = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
                         el.child(if expanded { section("Pinned", true).into_any_element() } else { group_line().into_any_element() })
-                            .children(pinned_rows)
+                            .child(self.drop_group(Group::Pinned, rows, cx))
                     })
-                    .when(!space_rows.is_empty(), |el| {
+                    .when(!space_rows.is_empty() || self.dragging.is_some(), |el| {
                         let name = active.map(|w| w.name.as_str()).unwrap_or("Apps");
                         el.child(if expanded {
                             section(name, true).into_any_element()
@@ -1272,7 +1509,7 @@ impl Render for Rail {
                             // marks: the apps below belong to this space.
                             group_line().into_any_element()
                         })
-                        .children(space_rows)
+                        .child(self.drop_group(Group::Space, space_rows.into_iter().map(|r| r.into_any_element()).collect(), cx))
                     }),
             )
             // Signals are hidden here for now: they'll show with their apps.
@@ -1415,7 +1652,9 @@ fn main() {
                             (rail_w - 1.0..bx + b.size.width.as_f32()).contains(&x)
                                 && (by - 48.0..by + b.size.height.as_f32() + 48.0).contains(&y)
                         });
-                    let over = in_rail || in_popover;
+                    // While dragging, the window keeps the pointer: letting go
+                    // outside the rail must come back here.
+                    let over = in_rail || in_popover || cx.has_active_drag();
                     if !over && (rail.popover.is_some() || rail.pending.is_some()) {
                         rail.close_popover();
                         cx.notify();

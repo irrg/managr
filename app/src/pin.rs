@@ -417,3 +417,20 @@ mod tests {
         assert!(!is_helper_path("/Applications/Dia.app"));
     }
 }
+
+/// The bundle id of the app in front.
+pub fn frontmost_bundle() -> Option<String> {
+    unsafe {
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let app: *mut AnyObject = msg_send![ws, frontmostApplication];
+        if app.is_null() {
+            return None;
+        }
+        let id: *mut AnyObject = msg_send![app, bundleIdentifier];
+        if id.is_null() {
+            return None;
+        }
+        let utf8: *const std::ffi::c_char = msg_send![id, UTF8String];
+        (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
+    }
+}

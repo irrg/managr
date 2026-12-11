@@ -63,6 +63,28 @@ pub fn with(list: &[App], app: App) -> Vec<App> {
     out
 }
 
+/// Puts an app at `index` (counted in the list as it is), moving it there if
+/// it's already pinned, adding it if not.
+pub fn placed(list: &[App], app: App, index: usize) -> Vec<App> {
+    let from = list.iter().position(|a| a.bundle == app.bundle);
+    let mut out = without(list, &app.bundle);
+    // Taking it out first shifts later places up by one.
+    let index = match from {
+        Some(from) if from < index => index - 1,
+        _ => index,
+    };
+    out.insert(index.min(out.len()), app);
+    out
+}
+
+/// Puts an app at `index` in the list as it reads without that app (what
+/// the rail shows while the app is being dragged).
+pub fn inserted(list: &[App], app: App, index: usize) -> Vec<App> {
+    let mut out = without(list, &app.bundle);
+    out.insert(index.min(out.len()), app);
+    out
+}
+
 pub fn without(list: &[App], bundle: &str) -> Vec<App> {
     list.iter().filter(|a| a.bundle != bundle).cloned().collect()
 }
@@ -126,6 +148,33 @@ mod tests {
     fn broken_or_empty_files_mean_nothing_pinned() {
         assert!(parse("").is_empty());
         assert!(parse("app = 3").is_empty());
+    }
+
+    #[test]
+    fn placing_moves_or_adds() {
+        let list = vec![app("A", "a"), app("B", "b"), app("C", "c")];
+        let order = |l: Vec<App>| l.into_iter().map(|a| a.name).collect::<Vec<_>>().join("");
+        // Dropped on C's place (before C): A moves between B and C.
+        assert_eq!(order(placed(&list, app("A", "a"), 2)), "BAC");
+        // Dropped at the end.
+        assert_eq!(order(placed(&list, app("A", "a"), 3)), "BCA");
+        // Moved up to the top.
+        assert_eq!(order(placed(&list, app("C", "c"), 0)), "CAB");
+        // Onto its own place: nothing changes.
+        assert_eq!(order(placed(&list, app("B", "b"), 1)), "ABC");
+        // Not pinned yet: added there.
+        assert_eq!(order(placed(&list, app("D", "d"), 1)), "ADBC");
+    }
+
+    #[test]
+    fn inserting_counts_without_the_dragged_app() {
+        let list = vec![app("A", "a"), app("B", "b"), app("C", "c")];
+        let order = |l: Vec<App>| l.into_iter().map(|a| a.name).collect::<Vec<_>>().join("");
+        // A dragged: the rail shows B C; the gap between them is 1.
+        assert_eq!(order(inserted(&list, app("A", "a"), 1)), "BAC");
+        assert_eq!(order(inserted(&list, app("A", "a"), 2)), "BCA");
+        assert_eq!(order(inserted(&list, app("C", "c"), 0)), "CAB");
+        assert_eq!(order(inserted(&list, app("D", "d"), 3)), "ABCD");
     }
 
     #[test]
