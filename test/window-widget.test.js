@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fit } from "../widgets/window/fit.js";
+import { fit } from "../mods/window/fit.js";
 
 test("wide windows fill the width", () => {
   assert.deepEqual(fit(1440, 900, 276, 200), { width: 276, height: 173 });

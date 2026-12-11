@@ -35,6 +35,8 @@ else
   icon_file=AppIcon
 fi
 cp target/release/sidestep "$app/Contents/MacOS/sidestep"
+# The built-in mods, without the type files herdr writes for editors.
+rsync -a --delete --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' ../mods/ "$app/Contents/Resources/mods/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

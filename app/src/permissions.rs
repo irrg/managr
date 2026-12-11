@@ -1,0 +1,147 @@
+//! What Sidestep is allowed to do, checked without asking: for the
+//! Preferences window's Permissions section. Nothing here shows a prompt.
+
+use objc2::msg_send;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Allowed,
+    Denied,
+    /// macOS hasn't asked yet; it will the first time Sidestep needs it.
+    NotAsked,
+    /// Automation: the app isn't running, so macOS can't say.
+    Unknown,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Allowed => "Allowed",
+            Status::Denied => "Not allowed",
+            Status::NotAsked => "Not asked yet",
+            Status::Unknown => "Open the app to check",
+        }
+    }
+}
+
+/// One permission: what it's for, its status, and the System Settings page
+/// that changes it.
+#[derive(Clone, Debug)]
+pub struct Permission {
+    pub title: String,
+    pub why: &'static str,
+    pub status: Status,
+    pub settings_url: &'static str,
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AEDeterminePermissionToAutomateTarget(target: *const std::ffi::c_void, class: u32, id: u32, ask: bool) -> i32;
+    fn AECreateDesc(kind: u32, data: *const std::ffi::c_void, size: isize, out: *mut AEDesc) -> i16;
+    fn AEDisposeDesc(desc: *mut AEDesc) -> i16;
+}
+
+#[repr(C)]
+struct AEDesc {
+    kind: u32,
+    data: *mut std::ffi::c_void,
+}
+
+const TYPE_APPLICATION_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
+const TYPE_WILDCARD: u32 = u32::from_be_bytes(*b"****");
+
+/// Whether Sidestep may control `bundle` with Apple Events, without asking.
+fn automation(bundle: &str) -> Status {
+    let mut desc = AEDesc { kind: 0, data: std::ptr::null_mut() };
+    unsafe {
+        if AECreateDesc(TYPE_APPLICATION_BUNDLE_ID, bundle.as_ptr().cast(), bundle.len() as isize, &mut desc) != 0 {
+            return Status::Unknown;
+        }
+        let result = AEDeterminePermissionToAutomateTarget((&desc as *const AEDesc).cast(), TYPE_WILDCARD, TYPE_WILDCARD, false);
+        AEDisposeDesc(&mut desc);
+        status_of_automation(result)
+    }
+}
+
+fn status_of_automation(result: i32) -> Status {
+    match result {
+        0 => Status::Allowed,
+        -1743 => Status::Denied,  // errAEEventNotPermitted
+        -1744 => Status::NotAsked, // errAEEventWouldRequireUserConsent
+        _ => Status::Unknown,      // procNotFound (-600): not running
+    }
+}
+
+fn calendars() -> Status {
+    // EKAuthorizationStatus: 0 not determined, 1 restricted, 2 denied,
+    // 3 full access (macOS 14+), 4 write only.
+    let status: isize = unsafe { msg_send![objc2::class!(EKEventStore), authorizationStatusForEntityType: 0usize] };
+    match status {
+        3 => Status::Allowed,
+        0 => Status::NotAsked,
+        _ => Status::Denied,
+    }
+}
+
+fn app_name(bundle: &str) -> Option<String> {
+    crate::pin::app_path(bundle).and_then(|p| {
+        std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned())
+    })
+}
+
+/// The apps Sidestep scripts: browsers it reads tabs from, and Music.
+const SCRIPTED: &[&str] = &["com.apple.Safari", "company.thebrowser.dia", "com.google.Chrome", "com.apple.Music"];
+
+/// Every permission, checked now.
+pub fn all() -> Vec<Permission> {
+    let mut out = vec![
+        Permission {
+            title: "Accessibility".into(),
+            why: "Arrange windows and switch spaces",
+            status: if unsafe { AXIsProcessTrusted() } { Status::Allowed } else { Status::Denied },
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        },
+        Permission {
+            title: "Screen Recording".into(),
+            why: "Window pictures in popovers",
+            status: if crate::capture::allowed() { Status::Allowed } else { Status::NotAsked },
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        },
+        Permission {
+            title: "Calendars".into(),
+            why: "Today's events",
+            status: calendars(),
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
+        },
+    ];
+    // Automation, for each scripted app that's installed.
+    for bundle in SCRIPTED {
+        let Some(name) = app_name(bundle) else { continue };
+        out.push(Permission {
+            title: format!("Control {name}"),
+            why: if *bundle == "com.apple.Music" { "Lets mods play, pause and skip" } else { "Read and switch tabs" },
+            status: automation(bundle),
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+        });
+    }
+    out
+}
+
+/// Opens a System Settings page.
+pub fn open_settings(url: &str) {
+    let _ = std::process::Command::new("open").arg(url).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automation_results_read_as_statuses() {
+        assert_eq!(status_of_automation(0), Status::Allowed);
+        assert_eq!(status_of_automation(-1743), Status::Denied);
+        assert_eq!(status_of_automation(-1744), Status::NotAsked);
+        assert_eq!(status_of_automation(-600), Status::Unknown);
+    }
+}

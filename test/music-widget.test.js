@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse } from "../widgets/music/track.js";
+import { parse } from "../mods/music/track.js";
 
 test("playing and paused tracks", () => {
   assert.deepEqual(parse("playing\tClouston Bridge\tPaul Williams\t209.2\t266.1\n"), {

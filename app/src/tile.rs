@@ -3,84 +3,299 @@
 //!
 //! It runs as its own process because Rift (embedded in the main Sidestep)
 //! never manages windows of its own process. To the main Sidestep's Rift
-//! this is another app's window, tiled like any other: a title rule
-//! (`title_substring = "Sidestep · "`) exempts it from the rule that ignores
-//! Sidestep's rail.
+//! this is another app's window: a title rule (`title_substring =
+//! "Sidestep · "`) has Rift manage it, floating, so it stays in its space
+//! but keeps its own size.
+//!
+//! A tile hosts one plugin, or a stack of them (`"stack"` in a plugin's
+//! `mod.json`), each loaded on its own and placed top to bottom. A stack
+//! with a `chrome` plugin draws its own title strip; otherwise the tile
+//! draws one. The window first fits its content, then the window manager
+//! (or you) sizes it and the plugins fill what they're given.
 
-use gpui::{AnyView, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, Window, WindowBounds, WindowOptions, div, px, size};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use crate::{assets, palette, widgets};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyView, App, AppContext, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, px, size,
+};
 
-struct Tile {
-    plugin: String,
-    widgets: widgets::Widgets,
+use crate::{assets, herdr_compat, mods, palette};
+
+/// One plugin in the tile.
+struct Child {
+    /// `music`, or `herdr:asks` for one of herdr-app's mods.
+    name: String,
+    /// Its key among this process's loaded plugins.
+    key: String,
     view: Option<Result<AnyView, String>>,
 }
 
-const KEY: &str = "tile";
+struct Tile {
+    title: String,
+    children: Vec<Child>,
+    /// The stack brings its own title strip.
+    own_chrome: bool,
+    mods: mods::Mods,
+    /// The plugins' natural size, measured while the tile settles.
+    content: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Settled: from now on the window manager (or you) decides its size.
+    sized: bool,
+    /// When the plugins were loaded: they may draw placeholders first (Music,
+    /// before Music.app answers), so the size follows them for a moment.
+    loaded_at: Option<Instant>,
+}
+
+/// How long a new tile keeps fitting its plugins before handing its size to
+/// the window manager.
+const SETTLE: Duration = Duration::from_millis(1500);
+/// The width a tile's plugins are first asked for, and the window's limits.
+const PREFERRED_W: f32 = 468.;
+const MIN: (f32, f32) = (220., 100.);
+/// The tile's own title strip, for stacks without a chrome plugin.
+const HEADER: f32 = 28.;
+
+impl Tile {
+    fn props(&self, child: &Child, width: f32, height: f32) -> serde_json::Value {
+        let size = if child.name == "chrome" { "chrome" } else { "card" };
+        serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title })
+    }
+
+    fn header(&self) -> impl IntoElement {
+        let p = palette::p();
+        div()
+            .id("tile-header")
+            .h(px(HEADER))
+            .flex_none()
+            .flex()
+            .items_center()
+            .pl_3()
+            .pr_1()
+            .gap_2()
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                // Everything but the close button moves the window.
+                div()
+                    .id("tile-drag")
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.start_window_move())
+                    .child(self.title.clone()),
+            )
+            .child(
+                div()
+                    .id("tile-close")
+                    .size_6()
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(p.wash(0.1)))
+                    .on_click(|_, window, _| window.remove_window())
+                    .child(assets::icon("x").size_3p5().text_color(p.muted)),
+            )
+    }
+}
 
 impl Render for Tile {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = window.viewport_size();
-        let props = serde_json::json!({
-            "place": "tile", "size": "card",
-            "width": s.width.as_f32(), "height": s.height.as_f32(),
-        });
-        if self.view.is_none() {
-            let loaded = self.widgets.load(&self.plugin, KEY, props, window, cx);
-            // A tile fills its window, unlike a popover that fits its plugin.
-            self.widgets.fill(KEY, cx);
-            self.view = Some(loaded);
+        let view_size = window.viewport_size();
+        // Load each plugin the first time.
+        if self.loaded_at.is_none() {
+            for i in 0..self.children.len() {
+                let props = self.props(&self.children[i], PREFERRED_W, 0.);
+                let (name, key) = (self.children[i].name.clone(), self.children[i].key.clone());
+                let view = match name.strip_prefix("herdr:") {
+                    Some(m) => self.mods.load_herdr_mod(m, window, cx),
+                    None => self.mods.load(&name, &key, props, window, cx),
+                };
+                if let Err(e) = &view {
+                    eprintln!("sidestep: tile plugin {name}: {e}");
+                }
+                self.children[i].view = Some(view);
+            }
+            self.loaded_at = Some(Instant::now());
+        }
+        let header_h = if self.own_chrome { 0. } else { HEADER };
+        if !self.sized {
+            // While it settles, the window takes the plugins' natural size.
+            if let Some(b) = self.content.get() {
+                let want = size(b.size.width.max(px(MIN.0)), (b.size.height + px(header_h)).max(px(MIN.1)));
+                let have = window.viewport_size();
+                if (want.width - have.width).abs() > px(1.) || (want.height - have.height).abs() > px(1.) {
+                    window.resize(want);
+                }
+            }
+            if self.loaded_at.is_some_and(|t| t.elapsed() >= SETTLE) {
+                self.sized = true;
+                // The last plugin takes the room the others leave.
+                if let Some(last) = self.children.last() {
+                    self.mods.fill(&last.key, cx);
+                }
+            } else {
+                cx.spawn(async |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
         } else {
-            // Resized (by Rift, or by hand): tell the plugin.
-            self.widgets.set_props(KEY, props, cx);
+            // Since then: tell the plugins the width they have now.
+            let w = view_size.width.as_f32();
+            let h = (view_size.height - px(header_h)).as_f32().max(0.);
+            for i in 0..self.children.len() {
+                let props = self.props(&self.children[i], w, h);
+                let key = self.children[i].key.clone();
+                self.mods.set_props(&key, props, cx);
+            }
         }
         let p = palette::p();
-        div()
-            .size_full()
-            .bg(p.column)
-            .text_color(p.fg)
-            .child(match self.view.clone() {
+        let last = self.children.len().saturating_sub(1);
+        let column = div().flex().flex_col().children(self.children.iter().enumerate().map(|(i, c)| {
+            let view = match c.view.clone() {
                 Some(Ok(view)) => view.into_any_element(),
                 Some(Err(e)) => div().p_4().text_sm().text_color(p.dim).child(e).into_any_element(),
                 None => div().into_any_element(),
+            };
+            // Settled: the last plugin fills the rest of the window.
+            div().flex_none().when(self.sized && i == last, |el| el.flex_1().min_h_0()).child(view)
+        }));
+        let measured = self.content.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.column)
+            .text_color(p.fg)
+            .when(!self.own_chrome, |el| el.child(self.header()))
+            .child(if self.sized {
+                column.flex_1().min_h_0().into_any_element()
+            } else {
+                // Measured unconstrained: placed absolutely, it isn't held to
+                // the window's starting width.
+                div()
+                    .relative()
+                    .flex_1()
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w(px(PREFERRED_W))
+                            .child(
+                                gpui::canvas(
+                                    move |b, window, _| {
+                                        if measured.get() != Some(b) {
+                                            measured.set(Some(b));
+                                            window.refresh();
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                            )
+                            .child(column),
+                    )
+                    .into_any_element()
             })
     }
 }
 
 /// Opens `plugin` as a tile: a new Sidestep process in tile mode. It lands
-/// in the space you're in, where Rift tiles it.
+/// in the space you're in, where Rift places it.
 pub fn open(plugin: &str) {
     // This app's bundle, found from the running executable.
-    let Some(app) = std::env::current_exe().ok().and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf())) else {
+    let Some(app) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()))
+    else {
         eprintln!("sidestep: cannot find Sidestep.app to open a tile");
         return;
     };
     let _ = std::process::Command::new("open").arg("-n").arg(&app).args(["--args", "--tile", plugin]).spawn();
 }
 
-/// Runs the tile app for `plugin` (a folder in `widgets/`).
+/// Runs the tile app for `plugin` (a folder in `mods/`).
 pub fn run(plugin: String) {
     gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
-        let title = widgets::title(&plugin).unwrap_or_else(|| plugin.clone());
+        let title = mods::title(&plugin).unwrap_or_else(|| plugin.clone());
+        let names = mods::stack(&plugin).unwrap_or_else(|| vec![plugin.clone()]);
+        let own_chrome = names.iter().any(|n| n == "chrome");
+        let uses_herdr = names.iter().any(|n| n.starts_with("herdr:"));
+        let children: Vec<Child> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Child {
+                name: name.clone(),
+                // herdr mods are kept under their own name.
+                key: if name.starts_with("herdr:") { name.clone() } else { format!("tile:{i}:{name}") },
+                view: None,
+            })
+            .collect();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(420.), px(320.)), cx))),
-            titlebar: Some(gpui::TitlebarOptions { title: Some(format!("Sidestep · {title}").into()), ..Default::default() }),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(PREFERRED_W), px(320.)), cx))),
+            // No macOS title bar: a chrome plugin or the tile draws one. The
+            // title stays (unseen): Rift's rule finds tiles by it.
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some(format!("Sidestep · {title}").into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
-            crate::follow_appearance(window);
-            cx.new(|cx| {
-                cx.observe_window_appearance(window, |_, window, cx| {
-                    crate::follow_appearance(window);
-                    widgets::apply_theme(cx);
-                    cx.refresh_windows();
+        let handle = cx
+            .open_window(options, |window, cx| {
+                crate::follow_appearance(window);
+                crate::pin::hide_window_buttons(window);
+                cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, window, cx| {
+                        crate::follow_appearance(window);
+                        mods::apply_theme(cx);
+                        cx.refresh_windows();
+                    })
+                    .detach();
+                    Tile {
+                        title,
+                        children,
+                        own_chrome,
+                        mods: mods::Mods::new(cx),
+                        content: Rc::default(),
+                        sized: false,
+                        loaded_at: None,
+                    }
                 })
-                .detach();
-                Tile { plugin, widgets: widgets::Widgets::new(cx), view: None }
             })
-        })
-        .expect("cannot open the tile window");
+            .expect("cannot open the tile window");
+        // herdr mods read herdr-app's state: keep it fresh while the tile is up.
+        if uses_herdr {
+            let (tx, rx) = async_channel::unbounded::<()>();
+            std::thread::spawn(move || loop {
+                if herdr_compat::poll() && tx.send_blocking(()).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1500));
+            });
+            cx.spawn(async move |cx| {
+                while rx.recv().await.is_ok() {
+                    if handle.update(cx, |tile, _, cx| tile.mods.refresh("herdr:asks", cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         // One window per tile process: closing it ends the tile.
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);

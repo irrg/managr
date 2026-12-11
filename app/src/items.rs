@@ -42,6 +42,13 @@ pub enum Glyph {
 }
 
 /// What running an action does.
+/// The rail's width: narrow (icons) or wide (names beside them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RailWidth {
+    Narrow,
+    Wide,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
     /// Bring a window forward, switching to its space first when given.
@@ -69,8 +76,25 @@ pub enum Do {
     ToggleSide,
     /// Opens a plugin as a tile among the windows of this space.
     OpenTile(String),
+    /// Closes a tile (its process).
+    CloseTile(i32),
     /// Switches between the narrow and the wide rail.
     ToggleWide,
+    /// Opens the Preferences window.
+    OpenPreferences,
+    /// Sets the rail's width: narrow or wide.
+    SetRailWidth(RailWidth),
+    /// Spaces (Preferences › Spaces): add one at the end, remove or move one.
+    AddSpace,
+    RemoveSpace(usize),
+    MoveSpace(usize, i32),
+    /// An app whose windows always open in a space (or no longer).
+    AssignApp { space: usize, bundle: String },
+    UnassignApp { space: usize, bundle: String },
+    /// Moves windows (window-server ids) to a space, staying where you are.
+    MoveWindows { windows: Vec<u32>, to: usize },
+    /// A pinned app moved up (-1) or down (+1).
+    MovePinned { bundle: String, by: i32 },
 }
 
 /// A tab, as an action needs it.
@@ -213,8 +237,18 @@ pub fn agents(list: &[Agent]) -> Vec<Item> {
 }
 
 /// Sidestep's own settings.
-pub fn settings(labels: bool, wide: bool, rail_left: bool) -> Vec<Item> {
-    vec![Item {
+pub fn settings(labels: bool, wide: bool, rail_left: bool, launch: &[(String, String)]) -> Vec<Item> {
+    let mut out = vec![Item {
+        id: "preferences".into(),
+        kind: Kind::Command,
+        title: "Preferences…".into(),
+        subtitle: None,
+        glyph: Glyph::Icon("settings"),
+        current: false,
+        switch: None,
+        actions: vec![Action { label: "Open", run: Do::OpenPreferences }],
+    },
+    Item {
         id: "labels".into(),
         kind: Kind::Command,
         title: "Show labels".into(),
@@ -243,12 +277,50 @@ pub fn settings(labels: bool, wide: bool, rail_left: bool) -> Vec<Item> {
         current: false,
         switch: Some(rail_left),
         actions: vec![Action { label: if rail_left { "Move to the right" } else { "Move to the left" }, run: Do::ToggleSide }],
+    }];
+    // Plugins that open as tiles of their own (`"launch": true`).
+    out.extend(launch.iter().map(|(name, title)| Item {
+        id: format!("launch-{name}"),
+        kind: Kind::Command,
+        title: format!("Open {title}"),
+        subtitle: None,
+        glyph: Glyph::Icon("app-window"),
+        current: false,
+        switch: None,
+        actions: vec![Action { label: "Open", run: Do::OpenTile(name.clone()) }],
+    }));
+    out
+}
+
+/// A tile's right-click menu.
+pub fn tile_menu(pid: i32) -> Vec<Item> {
+    vec![Item {
+        id: "tile-close".into(),
+        kind: Kind::Command,
+        title: "Close".into(),
+        subtitle: None,
+        glyph: Glyph::Icon("x"),
+        current: false,
+        switch: None,
+        actions: vec![Action { label: "Close", run: Do::CloseTile(pid) }],
     }]
 }
 
 /// An app's right-click menu, Dock-style: its windows, then what you can do
 /// with the app itself.
-pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, running: bool, tile: Option<String>) -> Vec<Item> {
+/// Where an app's windows here can go: the other spaces (index, name), and
+/// those windows (window-server ids).
+#[derive(Default)]
+pub struct Moves {
+    pub spaces: Vec<(usize, String)>,
+    pub windows: Vec<u32>,
+    /// Every space (index, name), for "Always Open in", and the one the app
+    /// is assigned to.
+    pub all: Vec<(usize, String)>,
+    pub assigned: Option<usize>,
+}
+
+pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, running: bool, tile: Option<String>, moves: Moves) -> Vec<Item> {
     let command = |id: &str, title: &str, icon: &'static str, label: &'static str, run: Do| Item {
         id: format!("menu-{id}"),
         kind: Kind::Command,
@@ -271,6 +343,40 @@ pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, runn
     // A plugin of its own (Music, Calendar): it can sit among the windows.
     if let Some(plugin) = tile {
         out.push(command("tile", "Show as Tile", "app-window", "Show", Do::OpenTile(plugin)));
+    }
+    // Its windows in this space, to another space.
+    if !moves.windows.is_empty() {
+        for (index, space) in moves.spaces {
+            out.push(command(
+                &format!("move-{index}"),
+                &format!("Move to {space}"),
+                "arrow-right-left",
+                "Move",
+                Do::MoveWindows { windows: moves.windows.clone(), to: index },
+            ));
+        }
+    }
+    // Always Open in: where its new windows go, however it's launched.
+    // Checked where it's assigned; choosing that one unassigns it.
+    for (index, space) in &moves.all {
+        let on = moves.assigned == Some(*index);
+        out.push(Item {
+            id: format!("menu-always-{index}"),
+            kind: Kind::Command,
+            title: format!("Always Open in {space}"),
+            subtitle: None,
+            glyph: Glyph::Icon(if on { "check" } else { "map-pin" }),
+            current: on,
+            switch: None,
+            actions: vec![Action {
+                label: if on { "Stop" } else { "Always" },
+                run: if on {
+                    Do::UnassignApp { space: *index, bundle: bundle.into() }
+                } else {
+                    Do::AssignApp { space: *index, bundle: bundle.into() }
+                },
+            }],
+        });
     }
     out.push(command("reveal", "Show in Finder", "folder-search", "Show", Do::RevealApp(bundle.into())));
     if running {
@@ -326,7 +432,7 @@ mod tests {
     }
 
     fn spaces() -> Vec<Space> {
-        vec![Space { name: "Home".into(), icon: "house".into() }, Space { name: "Code".into(), icon: "code".into() }]
+        vec![Space { name: "Home".into(), icon: "house".into(), apps: vec![] }, Space { name: "Code".into(), icon: "code".into(), apps: vec![] }]
     }
 
     #[test]
@@ -402,17 +508,35 @@ mod tests {
     #[test]
     fn app_menu_follows_state() {
         let menu = |pinned, running| -> Vec<String> {
-            app_menu("Music", "com.apple.Music", Vec::new(), pinned, running, None).into_iter().map(|i| i.title).collect()
+            app_menu("Music", "com.apple.Music", Vec::new(), pinned, running, None, Moves::default()).into_iter().map(|i| i.title).collect()
         };
         assert_eq!(menu(true, true), ["Unpin from All Spaces", "Show in Finder", "Hide", "Quit"]);
         assert_eq!(menu(false, false), ["Open Music", "Pin to All Spaces", "Show in Finder"]);
-        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true, None);
+        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true, None, Moves::default());
         assert_eq!(with_windows[0].kind, Kind::Window);
+        // Windows here can move to the other spaces.
+        let moves = Moves { spaces: vec![(1, "Code".into())], windows: vec![42], ..Default::default() };
+        let menu = app_menu("Finder", "com.apple.finder", Vec::new(), false, true, None, moves);
+        let mv = menu.iter().find(|i| i.title == "Move to Code").unwrap();
+        assert_eq!(mv.main_action(), Some(&Do::MoveWindows { windows: vec![42], to: 1 }));
+        // Always Open in: checked where assigned, and choosing it unassigns.
+        let moves = Moves { all: vec![(0, "Home".into()), (1, "Code".into())], assigned: Some(1), ..Default::default() };
+        let menu = app_menu("Music", "com.apple.Music", Vec::new(), false, true, None, moves);
+        let home = menu.iter().find(|i| i.title == "Always Open in Home").unwrap();
+        let code = menu.iter().find(|i| i.title == "Always Open in Code").unwrap();
+        assert!(!home.current && code.current);
+        assert_eq!(code.main_action(), Some(&Do::UnassignApp { space: 1, bundle: "com.apple.Music".into() }));
+        assert_eq!(home.main_action(), Some(&Do::AssignApp { space: 0, bundle: "com.apple.Music".into() }));
     }
 
     #[test]
     fn settings_are_switches() {
-        assert_eq!(settings(true, false, false)[0].switch, Some(true));
-        assert_eq!(settings(false, false, false)[0].main_action(), Some(&Do::ToggleLabels));
+        let find = |list: Vec<Item>, id: &str| list.into_iter().find(|i| i.id == id).unwrap();
+        assert_eq!(find(settings(true, false, false, &[]), "labels").switch, Some(true));
+        assert_eq!(find(settings(false, false, false, &[]), "labels").main_action(), Some(&Do::ToggleLabels));
+        // Preferences comes first, and launchable mods are offered last.
+        let list = settings(false, false, false, &[("desk".into(), "Desk".into())]);
+        assert_eq!(list[0].main_action(), Some(&Do::OpenPreferences));
+        assert_eq!(list.last().unwrap().title, "Open Desk");
     }
 }

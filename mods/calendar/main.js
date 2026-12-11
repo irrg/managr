@@ -3,7 +3,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, events, props } from "sidestep";
-import { today, rows, next, until, weekday } from "./day.js";
+import { today, rows, next, until, weekday, shortClock, soon } from "./day.js";
 
 export default class Today extends View {
   init(_props, cx) {
@@ -46,23 +46,39 @@ export default class Today extends View {
       );
   }
 
+  // Two short lines, centered as a block: a small top line over a bold one.
+  // Tight line heights (multipliers: a bare number here is not points), or
+  // default spacing pushes the block off-center.
+  stack(top, topColor, main, t) {
+    return v_flex()
+      .w(34)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .child(div().text_size(9).line_height(1.1).font_weight(700).text_color(topColor).child(top))
+      .child(div().text_size(15).line_height(1.1).font_weight(600).text_color(t.fg).child(main));
+  }
+
   // Today's date, as Apple's Calendar icon shows it.
   date(t) {
     const d = new Date();
-    return v_flex()
-      .w(32)
-      .flex_none()
-      .items_center()
-      .child(div().text_size(8).font_weight(700).text_color("#e5484d").child(weekday(d)))
-      .child(div().text_size(16).font_weight(600).line_height(17).text_color(t.fg).child(String(d.getDate())));
+    return this.stack(weekday(d), "#e5484d", String(d.getDate()), t);
+  }
+
+  // The next meeting today: how soon over its time ("25m" over "2:30").
+  nextUp(coming, now, t) {
+    return this.stack(soon(coming.start, now), coming.color || "#e5484d", shortClock(coming.start), t);
   }
 
   // In the rail, in place of Calendar's icon: the date (narrow), and what's
   // next beside it (wide).
   rail(p, t) {
-    if (p.size !== "tile") return div().w(p.width).h(p.height).flex().items_center().justify_center().child(this.date(t));
     const now = Date.now() / 1000;
     const coming = this.events ? next(this.events, now) : null;
+    // Narrow: the next meeting if there is one today, else the date.
+    if (p.size !== "tile") {
+      return div().w(p.width).h(p.height).flex().items_center().justify_center().child(coming ? this.nextUp(coming, now, t) : this.date(t));
+    }
     const soon = coming && until(coming.start, now);
     return h_flex()
       .w(p.width)
@@ -87,13 +103,12 @@ export default class Today extends View {
     const heading = d.toDateString();
     const now = Date.now() / 1000;
     const list = this.events ? rows(this.events, now) : [];
+    // Its natural size, padded: the tile's window fits itself to this.
     return v_flex()
-      .size_full()
-      .items_center()
-      .pt(32)
+      .p(24)
       .child(
         v_flex()
-          .w(Math.min(560, p.width - 48))
+          .w(Math.max(160, p.width - 48))
           .gap(4)
           .child(div().text_size(22).font_weight(600).text_color(t.fg).pb(12).child(heading))
           .when(Boolean(this.error), (el) => el.child(div().text_size(13).text_color(t.dim).child(this.error)))

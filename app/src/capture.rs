@@ -1,7 +1,7 @@
 //! One-off pictures of windows, for previews, through ScreenCaptureKit.
 //! Needs Screen Recording permission; macOS asks the first time.
 //!
-//! Pictures are kept in memory and served to widgets by the asset loader as
+//! Pictures are kept in memory and served to mods by the asset loader as
 //! `windows/<window id>-<n>.png`: a new name for each capture, so GPUI's
 //! image cache never shows an old one.
 
@@ -27,7 +27,7 @@ pub fn allowed() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
-/// A capture: where widgets load it from, and its size in pixels.
+/// A capture: where mods load it from, and its size in pixels.
 #[derive(Debug, Clone)]
 pub struct Shot {
     pub path: String,

@@ -22368,15 +22368,19 @@ declare module "sidestep" {
     /** Calendar events overlapping [from, to), in seconds since 1970, all-day
      * ones first. macOS asks once before Sidestep may read calendars. */
     /** The window the popover is about, when it shows the default window
-     * widget: its window-server id, title and app. */
+     * name: its window-server id, title and app. */
     export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
     /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
      * `image()` and its size in pixels. Needs Screen Recording permission. */
     export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
-    /** Where this copy of the plugin is and how big: place "rail" or
+    /** Where this copy of the name is and how big: place "rail" or
      * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
      * (popover), and its width and height in points. */
     export function props(): { place: string; size: string; width: number; height: number };
+    /** Closes the window this name is in (for chrome mods). */
+    export function closeWindow(): null;
+    /** Starts moving the window with the pointer; call on mouse down. */
+    export function moveWindow(): null;
     export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
   }
 }

@@ -7,10 +7,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Space {
     pub name: String,
     pub icon: String,
+    /// Apps (bundle ids) whose new windows always open here, however they're
+    /// launched: Sidestep writes these as Rift app rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,6 +74,21 @@ fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
     }
 }
 
+/// Saves spaces.toml (from Preferences) and re-syncs Rift's config at once.
+pub fn save(spaces: &[Space]) -> Result<(), String> {
+    let path = dir().join("spaces.toml");
+    let body = toml::to_string(&File { space: spaces.to_vec() }).map_err(|e| e.to_string())?;
+    let header = "# sidestep spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.\n\
+# icon is a Lucide icon name (https://lucide.dev/icons), or any text. apps: bundle ids whose\n\
+# windows always open in that space. Edited in Preferences › Spaces, or here.\n\n";
+    std::fs::write(&path, format!("{header}{body}")).map_err(|e| format!("{}: {e}", path.display()))?;
+    sync_rift_config(spaces)
+}
+
+/// The mark on the app rules Sidestep writes for spaces' apps, so a sync can
+/// replace them without touching rules written by hand.
+const SPACE_RULE: &str = "# sidestep: space app";
+
 /// Writes the spaces' count, names and shortcuts into Rift's config, and
 /// keeps the pointer settings Sidestep depends on.
 pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
@@ -121,6 +140,15 @@ fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
             out.push("workspace_names = [".into());
             out.push(names.join(",\n"));
             out.push("]".into());
+        } else if line.trim_end().ends_with(SPACE_RULE) {
+            // Regenerated below, after `app_rules = [`.
+        } else if line.trim_start().starts_with("app_rules = [") {
+            out.push(line.to_string());
+            for (i, space) in spaces.iter().enumerate() {
+                for app in &space.apps {
+                    out.push(format!("  {{ app_id = {app:?}, workspace = {i} }}, {SPACE_RULE}"));
+                }
+            }
         } else if workspace_key.is_match(line) {
             // Regenerated below, after the activation key.
         } else if line.starts_with("\"Alt + Z\" = ") {
@@ -173,14 +201,20 @@ fn with_outer_gaps(text: &str, left: u32, right: u32) -> String {
     new.join("\n") + "\n"
 }
 
-/// Rift's config text with the rule that lets Rift tile plugin tiles
-/// ("Sidestep · <plugin>" windows), put just before the rule that ignores
-/// Sidestep's rail. Unchanged if it's already there or there's no rail rule.
+/// Rift's config text with the rule for plugin tiles ("Sidestep · <plugin>"
+/// windows): managed (they belong to a space) but floating, so each keeps the
+/// size its content needs. Put just before the rule that ignores Sidestep's
+/// rail; an older, non-floating version is upgraded. Unchanged if it's
+/// already there or there's no rail rule.
 pub fn with_tile_rule(text: &str) -> String {
     const RAIL: &str = "{ app_id = \"dev.irrg.sidestep\", manage = false },";
-    const TILE: &str = "{ app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true },";
+    const OLD: &str = "{ app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true },";
+    const TILE: &str = "{ app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true, floating = true },";
     if text.contains(TILE) {
         return text.to_string();
+    }
+    if text.contains(OLD) {
+        return text.replace(OLD, TILE);
     }
     let lines: Vec<String> = text
         .lines()
@@ -188,7 +222,7 @@ pub fn with_tile_rule(text: &str) -> String {
             if line.trim() == RAIL {
                 let indent = &line[..line.len() - line.trim_start().len()];
                 vec![
-                    format!("{indent}# Plugin tiles: tiled like app windows (the more specific rule wins)."),
+                    format!("{indent}# Plugin tiles: managed but floating, sized by their content (the more specific rule wins)."),
                     format!("{indent}{TILE}"),
                     line.to_string(),
                 ]
@@ -215,7 +249,7 @@ mod tests {
     use super::*;
 
     fn spaces(names: &[&str]) -> Vec<Space> {
-        names.iter().map(|n| Space { name: n.to_string(), icon: "x".into() }).collect()
+        names.iter().map(|n| Space { name: n.to_string(), icon: "x".into(), apps: vec![] }).collect()
     }
 
     const RIFT: &str = r#"[settings]
@@ -267,8 +301,31 @@ left = 9
         let tile = out.find("title_substring = \"Sidestep · \"").unwrap();
         let rail = out.find("manage = false").unwrap();
         assert!(tile < rail);
+        assert!(out.contains("floating = true"));
         assert_eq!(with_tile_rule(&out), out);
+        // The first, tiled version becomes the floating one.
+        let old = "  { app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true },\n";
+        assert!(with_tile_rule(old).contains("manage = true, floating = true"));
         assert_eq!(with_tile_rule("nothing here\n"), "nothing here\n");
+    }
+
+    #[test]
+    fn spaces_apps_become_app_rules_and_are_replaced() {
+        let text = "app_rules = [\n  { app_id = \"dev.irrg.sidestep\", manage = false },\n]\n";
+        let mut spaces = vec![
+            Space { name: "Home".into(), icon: "house".into(), apps: vec![] },
+            Space { name: "Music".into(), icon: "music".into(), apps: vec!["com.apple.Music".into()] },
+        ];
+        let out = rewrite_rift_config(text, &spaces);
+        assert!(out.contains("{ app_id = \"com.apple.Music\", workspace = 1 }, # sidestep: space app"));
+        assert!(out.contains("manage = false"));
+        // Moved to the first space: the old rule goes, the new one comes.
+        spaces[1].apps.clear();
+        spaces[0].apps.push("com.apple.Music".into());
+        let again = rewrite_rift_config(&out, &spaces);
+        assert!(again.contains("workspace = 0 }, # sidestep: space app"));
+        assert!(!again.contains("workspace = 1 }, # sidestep: space app"));
+        assert_eq!(rewrite_rift_config(&again, &spaces), again);
     }
 
     #[test]

@@ -61,6 +61,19 @@ pub fn target(active: usize, step: i32, count: usize) -> Option<usize> {
     (next >= 0 && (next as usize) < count && next as usize != active).then_some(next as usize)
 }
 
+/// The first item to show in a row that fits `fit`, so `active` is in view:
+/// unchanged if it already is, else moved just enough.
+pub fn visible_from(first: usize, active: usize, fit: usize) -> usize {
+    let fit = fit.max(1);
+    if active < first {
+        active
+    } else if active >= first + fit {
+        active + 1 - fit
+    } else {
+        first
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +112,16 @@ mod tests {
         let mut s = Swipe::default();
         s.feed(-50., -50., Phase::Started);
         assert_eq!(s.feed(-50., -50., Phase::Moved), None);
+    }
+
+    #[test]
+    fn the_row_slides_only_as_far_as_it_must() {
+        // Four fit: the first four need no sliding.
+        assert_eq!(visible_from(0, 3, 4), 0);
+        // The fifth: slide by one; back to the first: slide all the way.
+        assert_eq!(visible_from(0, 4, 4), 1);
+        assert_eq!(visible_from(1, 2, 4), 1);
+        assert_eq!(visible_from(2, 0, 4), 0);
     }
 
     #[test]

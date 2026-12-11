@@ -202,7 +202,7 @@ fn focused(layout: &Value) -> Value {
 /// herdr's theme names, in Sidestep's colors.
 fn theme() -> Value {
     let p = crate::palette::p();
-    let hex = crate::widgets::hex;
+    let hex = crate::mods::hex;
     json!({
         "background": hex(p.column), "surface": hex(p.column), "canvas": hex(p.rail), "chrome": hex(p.rail),
         "popover": hex(p.column), "raised": hex(p.wash(0.08)), "hover": hex(p.wash(0.1)), "selected": hex(p.wash(0.16)),

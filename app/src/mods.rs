@@ -1,9 +1,9 @@
-//! Plugins: views written the way herdr mods are, as a folder with a
+//! Mods: views written the way herdr mods are, as a folder with a
 //! `main.js` that exports a `View`, run by herdr's own mod runtime
 //! (herdr-shell). Sidestep's host module, `sidestep`, plays the part herdr's
-//! `herdr` module does: what a plugin can read and do.
+//! `herdr` module does: what a mod can read and do.
 //!
-//! Which plugin goes where is decided by `widgets/routes.json`, read top to
+//! Which mod goes where is decided by `mods/routes.json` (built in) and `~/.config/sidestep/routes.json` (yours, checked first), read top to
 //! bottom like a router's routes: for each place (the rail, the popover), the
 //! first route that matches the app and names that place wins. `*` at the
 //! bottom catches every other app:
@@ -19,12 +19,14 @@
 //! (`"com.microsoft.*"`, `"*Code*"`), checked against the bundle id, the app's
 //! name and its `.app` file name. A place left out falls through to the
 //! routes below; with no route for it, the rail shows the app's icon and the
-//! popover its windows. `"none"` (or `"icon"` in the rail) means no plugin.
-//! A plugin asks `props()` where it is and how big (`place`, `size`: icon,
+//! popover its windows. `"none"` (or `"icon"` in the rail) means no mod.
+//! A mod asks `props()` where it is and how big (`place`, `size`: icon,
 //! tile or card, `width`, `height`, and the `app` it's drawn for).
 //!
-//! Plugins live in the repo's `widgets/` folder (next to `app/`), one folder
-//! each.
+//! Mods live in `~/Library/Application Support/Sidestep/mods/` (yours) and
+//! built into the app (the repo's `mods/` folder); one folder each, yours
+//! overriding a built-in of the same name. Their storage is in
+//! `~/Library/Application Support/Sidestep/storage/`.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,7 +37,7 @@ use herdr_shell::{Capabilities, HostError, HostModule, HostObject, HostValue, Sh
 
 use crate::palette;
 
-/// What a widget sees of the `sidestep` module, for editors.
+/// What a mod sees of the `sidestep` module, for editors.
 const DECLARATIONS: &str = r#"declare module "sidestep" {
   /** Sidestep's colors, as hex strings, for the current appearance. */
   export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string };
@@ -45,31 +47,136 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   /** Calendar events overlapping [from, to), in seconds since 1970, all-day
    * ones first. macOS asks once before Sidestep may read calendars. */
   /** The window the popover is about, when it shows the default window
-   * widget: its window-server id, title and app. */
+   * name: its window-server id, title and app. */
   export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
-  /** Where this copy of the plugin is and how big: place "rail" or
+  /** Where this copy of the name is and how big: place "rail" or
    * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
    * (popover), and its width and height in points. */
   export function props(): { place: string; size: string; width: number; height: number };
+  /** Closes the window this name is in (for chrome mods). */
+  export function closeWindow(): null;
+  /** Starts moving the window with the pointer; call on mouse down. */
+  export function moveWindow(): null;
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
 }
 "#;
 
-/// Where widget folders are: `widgets/` beside the app, found from the running
-/// executable (`app/target/…`) or the source tree.
-pub fn dir(name: &str) -> PathBuf {
-    let from_exe = std::env::current_exe().ok().and_then(|exe| {
-        exe.ancestors().find(|a| a.join("widgets").is_dir() && a.join("app").is_dir()).map(|a| a.join("widgets"))
-    });
-    from_exe
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../widgets"))
-        .join(name)
+/// Sidestep's folder in Application Support (mods you install, mod storage).
+pub fn support() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Sidestep")
 }
 
-/// The window a popover is about, for the default window widget.
+/// Your mods: `~/Library/Application Support/Sidestep/mods/`.
+pub fn user_dir() -> PathBuf {
+    support().join("mods")
+}
+
+/// The built-in mods: the repo's `mods/` for a build run from the repo
+/// (so edits reload live), else the copy inside the app.
+pub fn builtin_dir() -> PathBuf {
+    let exe = std::env::current_exe().ok();
+    let repo = exe.as_ref().and_then(|exe| exe.ancestors().find(|a| a.join("mods").is_dir() && a.join("app").is_dir()).map(|a| a.join("mods")));
+    let bundled = exe.as_ref().and_then(|exe| {
+        exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.join("Contents/Resources/mods"))
+    });
+    repo.or(bundled.filter(|d| d.is_dir()))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods"))
+}
+
+/// A mod's folder: yours, if you have one by that name (it overrides the
+/// built-in), else the built-in one.
+pub fn dir(name: &str) -> PathBuf {
+    let mine = user_dir().join(name);
+    if !name.is_empty() && mine.join("mod.json").is_file() {
+        return mine;
+    }
+    builtin_dir().join(name)
+}
+
+const DISABLED: &str = "disabled_mods";
+
+/// Whether a mod is on (Preferences › Mods).
+pub fn is_enabled(name: &str) -> bool {
+    !crate::state::get_strings(DISABLED).iter().any(|d| d == name)
+}
+
+/// Turns a mod on or off; routes are re-read at once.
+pub fn set_enabled(name: &str, on: bool) {
+    let mut list: Vec<String> = crate::state::get_strings(DISABLED).into_iter().filter(|d| d != name).collect();
+    if !on {
+        list.push(name.to_string());
+    }
+    crate::state::set_strings(DISABLED, &list);
+    ROUTES.with_borrow_mut(|(at, _)| *at = None);
+}
+
+/// Copies the built-in mods you don't have yet into your mods folder, so
+/// they can be worked on there (yours win over the built-ins by name).
+pub fn seed() {
+    let (from, to) = (builtin_dir(), user_dir());
+    let Ok(entries) = std::fs::read_dir(&from) else { return };
+    for e in entries.flatten() {
+        let src = e.path();
+        let dst = to.join(e.file_name());
+        if src.join("mod.json").is_file() && !dst.exists() {
+            if let Err(err) = copy_dir(&src, &dst) {
+                eprintln!("sidestep: cannot copy mod {}: {err}", src.display());
+            }
+        }
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let target = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &target)?;
+        } else {
+            std::fs::copy(e.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a mod is yours (in Application Support) rather than built in.
+pub fn is_yours(name: &str) -> bool {
+    user_dir().join(name).join("mod.json").is_file()
+}
+
+/// Where routes place a mod, in words ("rail for com.apple.Music").
+pub fn placements(name: &str) -> Vec<String> {
+    routes()
+        .iter()
+        .flat_map(|r| {
+            let apps = r.matches.join(", ");
+            [("rail", r.rail.as_deref()), ("popover", r.popover.as_deref())]
+                .into_iter()
+                .filter(|(_, m)| *m == Some(name))
+                .map(move |(place, _)| format!("{place} for {apps}"))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Every mod's name, yours and built in.
+pub fn names() -> Vec<String> {
+    let mut out: Vec<String> = [user_dir(), builtin_dir()]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|e| e.path().join("mod.json").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The window a popover is about, for the default window mod.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub id: u32,
@@ -90,28 +197,72 @@ pub fn set_target(target: Option<Target>) -> bool {
     })
 }
 
-/// Counts popover openings, so a widget can tell a fresh one from a redraw.
+/// Counts popover openings, so a mod can tell a fresh one from a redraw.
 static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 
-/// Where a plugin can go.
+/// Where a mod can go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
     Rail,
     Popover,
 }
 
-/// A plugin's title, from its `mod.json`.
-pub fn title(plugin: &str) -> Option<String> {
-    let text = std::fs::read_to_string(dir(plugin).join("mod.json")).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    v.get("title")?.as_str().map(String::from)
+/// A mod's `mod.json`, or null.
+fn manifest(name: &str) -> serde_json::Value {
+    std::fs::read_to_string(dir(name).join("mod.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
-/// The plugin that pictures an app's biggest window (the usual popover).
+/// A tile's mod, from its window title ("Sidestep · Desk" → "desk"): the
+/// mod whose `mod.json` title matches, else none.
+pub fn by_tile_title(window_title: &str) -> Option<String> {
+    let title = window_title.strip_prefix("Sidestep · ")?;
+    names().into_iter().find(|name| manifest(name).get("title").and_then(|x| x.as_str()) == Some(title))
+}
+
+/// A mod's icon (`"icon"` in its `mod.json`: a Lucide icon name).
+pub fn icon(name: &str) -> Option<String> {
+    manifest(name).get("icon")?.as_str().map(String::from)
+}
+
+/// A mod's title, from its `mod.json`.
+pub fn title(name: &str) -> Option<String> {
+    manifest(name).get("title")?.as_str().map(String::from)
+}
+
+/// A mod made of others, stacked top to bottom (`"stack"` in its
+/// `mod.json`): each runs on its own, with its own permissions and props.
+/// `herdr:<mod>` names one of herdr-app's mods.
+pub fn stack(name: &str) -> Option<Vec<String>> {
+    stack_of(&manifest(name))
+}
+
+fn stack_of(m: &serde_json::Value) -> Option<Vec<String>> {
+    let list: Vec<String> = m.get("stack")?.as_array()?.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    (!list.is_empty()).then_some(list)
+}
+
+/// Mods to offer as "Open <title>" (`"launch": true`), as (name, title).
+pub fn launchable() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = names()
+        .into_iter()
+        .filter_map(|name| {
+            let m = manifest(&name);
+            (m.get("launch").and_then(|x| x.as_bool()) == Some(true) && is_enabled(&name))
+                .then(|| (name.clone(), m.get("title").and_then(|x| x.as_str()).unwrap_or(&name).to_string()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The mod that pictures an app's biggest window (the usual popover).
 pub const WINDOW: &str = "window";
 
-/// One route: which apps, and the plugin for each place it names.
+/// One route: which apps, and the mod for each place it names.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Route {
     pub matches: Vec<String>,
@@ -151,8 +302,8 @@ pub fn parse_routes(text: &str) -> Vec<Route> {
         .collect()
 }
 
-/// The plugin for an app in a place, from the first route that matches and
-/// names that place. None for no plugin (the icon; the window list).
+/// The mod for an app in a place, from the first route that matches and
+/// names that place. None for no mod (the icon; the window list).
 pub fn pick(routes: &[Route], names: &[&str], place: Place) -> Option<String> {
     let chosen = routes.iter().find(|r| r.get(place).is_some() && r.is_for(names))?.get(place)?;
     (!matches!(chosen, "none" | "icon")).then(|| chosen.to_string())
@@ -180,21 +331,40 @@ pub fn glob(pattern: &str, text: &str) -> bool {
     true
 }
 
-/// The routes, re-read every few seconds (so edits apply without restarting).
+// The routes, re-read every few seconds (so edits apply without restarting).
+thread_local! {
+    static ROUTES: std::cell::RefCell<(Option<std::time::Instant>, Vec<Route>)> = const { std::cell::RefCell::new((None, Vec::new())) };
+}
+
+/// The routes, with disabled mods' places left out (so those apps fall
+/// through to the routes below).
 fn routes() -> Vec<Route> {
-    thread_local! {
-        static CACHE: std::cell::RefCell<(Option<std::time::Instant>, Vec<Route>)> = const { std::cell::RefCell::new((None, Vec::new())) };
-    }
-    CACHE.with_borrow_mut(|(at, list)| {
+    ROUTES.with_borrow_mut(|(at, list)| {
         if at.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(3)) {
-            *list = std::fs::read_to_string(dir("routes.json")).map(|t| parse_routes(&t)).unwrap_or_default();
+            // Yours first (~/.config/sidestep/routes.json), then the built-ins.
+            let mine = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/routes.json");
+            *list = [mine, builtin_dir().join("routes.json")]
+                .iter()
+                .filter_map(|path| std::fs::read_to_string(path).ok())
+                .flat_map(|t| parse_routes(&t))
+                .collect();
+            let disabled = crate::state::get_strings(DISABLED);
+            let off = |m: &mut Option<String>| {
+                if m.as_ref().is_some_and(|m| disabled.contains(m)) {
+                    *m = None;
+                }
+            };
+            for r in list.iter_mut() {
+                off(&mut r.rail);
+                off(&mut r.popover);
+            }
             *at = Some(std::time::Instant::now());
         }
         list.clone()
     })
 }
 
-/// The plugin for an app in a place. `name` is the app's name.
+/// The mod for an app in a place. `name` is the app's name.
 pub fn for_app(bundle: &str, name: &str, place: Place) -> Option<String> {
     let file = crate::pin::app_path(bundle)
         .and_then(|p| std::path::Path::new(&p).file_name().map(|f| f.to_string_lossy().into_owned()));
@@ -205,25 +375,25 @@ pub fn for_app(bundle: &str, name: &str, place: Place) -> Option<String> {
     pick(&routes(), &names, place)
 }
 
-/// The runtime, made once; widgets share it.
-pub struct Widgets {
+/// The runtime, made once; mods share it.
+pub struct Mods {
     runtime: Option<Rc<ShellRuntime>>,
-    /// One per loaded widget: reloads it when its files change.
+    /// One per loaded mod: reloads it when its files change.
     watchers: Vec<herdr_shell::Watcher>,
     roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
     props: std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<serde_json::Value>>>,
 }
 
-impl Widgets {
+impl Mods {
     pub fn new(cx: &mut App) -> Self {
         herdr_shell::init(cx);
         apply_theme(cx);
-        let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("sidestep: widgets are off: {e:#}")).ok();
-        Widgets { runtime, watchers: Vec::new(), roots: Default::default(), props: Default::default() }
+        let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("sidestep: mods are off: {e:#}")).ok();
+        Mods { runtime, watchers: Vec::new(), roots: Default::default(), props: Default::default() }
     }
 
-    /// Loads a widget folder as a view to put in the window.
-    /// Loads a plugin as a view, kept as `key` (one plugin can be loaded
+    /// Loads a mod folder as a view to put in the window.
+    /// Loads a mod as a view, kept as `key` (one mod can be loaded
     /// once per place), told where it is through `props`.
     pub fn load(&mut self, name: &str, key: &str, props: serde_json::Value, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
@@ -232,14 +402,14 @@ impl Widgets {
         self.load_from(key, dir(name), policy, window, cx)
     }
 
-    /// Makes a loaded plugin fill its host instead of fitting its content.
+    /// Makes a loaded mod fill its host instead of fitting its content.
     pub fn fill(&self, key: &str, cx: &mut App) {
         if let Some(root) = self.roots.get(key) {
             root.update(cx, |r, cx| r.set_fit_content(false, cx));
         }
     }
 
-    /// Tells a loaded plugin it's somewhere else or another size, and redraws
+    /// Tells a loaded mod it's somewhere else or another size, and redraws
     /// it. False if it isn't loaded.
     pub fn set_props(&mut self, key: &str, props: serde_json::Value, cx: &mut App) -> bool {
         let Some(cell) = self.props.get(key) else { return false };
@@ -253,9 +423,11 @@ impl Widgets {
     /// Loads one of herdr-app's own mods (`~/.config/herdr-app/mods/<name>`),
     /// with Sidestep standing in for herdr's module. Kept as `herdr:<name>`.
     pub fn load_herdr_mod(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
-        let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr mod {name} isn't installed"))?;
+        let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr name {name} isn't installed"))?;
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        let store = home.join(".config/sidestep/widgets").join(format!("herdr-{name}.json"));
+        let _ = &home;
+        let store = support().join("storage").join(format!("herdr-{name}.json"));
+        let _ = std::fs::create_dir_all(store.parent().unwrap_or(&support()));
         let policy = Policy::new()
             .with_application(format!("sidestep.herdr.{name}"))
             .with_capabilities(Capabilities::new().read_roots([dir.clone(), crate::herdr_compat::home()]).storage(true))
@@ -266,22 +438,22 @@ impl Widgets {
     }
 
     fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
-        let runtime = self.runtime.as_ref().ok_or("widgets are off")?;
+        let runtime = self.runtime.as_ref().ok_or("mods are off")?;
         herdr_shell::policy::set_default(policy);
         let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
-        // As tall as the widget draws, not the size of its parent: a popover
+        // As tall as the mod draws, not the size of its parent: a popover
         // grows to fit what's in it.
         root.update(cx, |r, cx| r.set_fit_content(true, cx));
         // Edits show up without restarting, as with herdr's mods.
         match runtime.watch(&root, window, cx) {
             Ok(watcher) => self.watchers.push(watcher),
-            Err(e) => eprintln!("sidestep: widget {name} won't reload on edits: {e:#}"),
+            Err(e) => eprintln!("sidestep: name {name} won't reload on edits: {e:#}"),
         }
         self.roots.insert(name.to_string(), root.clone());
         Ok(root.into())
     }
 
-    /// Draws a widget again, for when what it reads from Sidestep changed.
+    /// Draws a mod again, for when what it reads from Sidestep changed.
     pub fn refresh(&self, name: &str, cx: &mut App) {
         OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let (Some(runtime), Some(root)) = (&self.runtime, self.roots.get(name)) {
@@ -290,11 +462,12 @@ impl Widgets {
     }
 }
 
-/// What a widget may do: read its own folder, keep its own storage, and use
+/// What a mod may do: read its own folder, keep its own storage, and use
 /// the `sidestep` module. No network, no running programs.
 fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let store = home.join(".config/sidestep/widgets").join(format!("{}.json", key.replace(':', "-")));
+    let _ = &home;
+    let store = support().join("storage").join(format!("{}.json", key.replace(':', "-")));
     if let Some(parent) = store.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -308,6 +481,16 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
 fn module(props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
     HostModule::new("sidestep")
         .function("props", move |_| Ok(json_to_host(&props.borrow())))
+        // Window controls, for chrome mods. Closing waits for the current
+        // event to finish: the window can't go away under its own handler.
+        .function("closeWindow", |_| {
+            herdr_shell::with_current(|window, cx| window.defer(cx, |window, _| window.remove_window()));
+            Ok(HostValue::Null)
+        })
+        .function("moveWindow", |_| {
+            herdr_shell::with_current(|window, _| window.start_window_move());
+            Ok(HostValue::Null)
+        })
         .function("theme", |_| {
             let p = palette::p();
             Ok(HostObject::new()
@@ -392,7 +575,7 @@ pub fn apply_theme(cx: &mut App) {
             theme.appearance = if p.dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
             theme.tokens.colors = colors;
         }
-        Err(e) => eprintln!("sidestep: widget theme: {e}"),
+        Err(e) => eprintln!("sidestep: name theme: {e}"),
     }
 }
 
@@ -438,7 +621,7 @@ mod tests {
         let music = ["com.apple.Music", "Music", "Music.app"];
         assert_eq!(pick(&routes, &music, Place::Rail).as_deref(), Some("music"));
         assert_eq!(pick(&routes, &music, Place::Popover).as_deref(), Some("music"));
-        // Code: its own rail plugin; the popover falls through to `*`.
+        // Code: its own rail mod; the popover falls through to `*`.
         let code = ["com.microsoft.VSCode", "Code", "Visual Studio Code.app"];
         assert_eq!(pick(&routes, &code, Place::Rail).as_deref(), Some("code"));
         assert_eq!(pick(&routes, &code, Place::Popover).as_deref(), Some("window"));
@@ -447,6 +630,14 @@ mod tests {
         // Anything else: its icon in the rail, the window picture in the popover.
         assert_eq!(pick(&routes, &["com.hnc.Discord", "Discord"], Place::Rail), None);
         assert_eq!(pick(&routes, &["com.hnc.Discord", "Discord"], Place::Popover).as_deref(), Some("window"));
+    }
+
+    #[test]
+    fn stacks_list_their_plugins() {
+        let m = serde_json::json!({"title": "Desk", "stack": ["chrome", "music", "herdr:asks"]});
+        assert_eq!(stack_of(&m), Some(vec!["chrome".to_string(), "music".into(), "herdr:asks".into()]));
+        assert_eq!(stack_of(&serde_json::json!({"title": "Music"})), None);
+        assert_eq!(stack_of(&serde_json::json!({"stack": []})), None);
     }
 
     #[test]

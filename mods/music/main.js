@@ -102,7 +102,7 @@ export default class Music extends View {
     const stopped = !now || now.state === "stopped";
     const playing = now?.state === "playing";
     const done = !stopped && now.duration > 0 ? Math.min(1, now.position / now.duration) : 0;
-    const width = Math.min(480, p.width - 48);
+    const width = Math.max(160, p.width - 48);
     const button = (id, icon, size) =>
       div()
         .id(`big-${id}`)
@@ -114,10 +114,9 @@ export default class Music extends View {
         .hover((s) => s.bg(t.border))
         .on_click((_e, cx) => this.send(id, cx))
         .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
+    // Its natural size, padded: the tile's window fits itself to this.
     return v_flex()
-      .size_full()
-      .items_center()
-      .justify_center()
+      .p(24)
       .child(
         v_flex()
           .w(width)

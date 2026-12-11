@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { today, clock, rows, next, until } from "../widgets/calendar/day.js";
+import { today, clock, rows, next, until } from "../mods/calendar/day.js";
 
 const at = (h, m = 0) => new Date(2026, 11, 10, h, m).getTime() / 1000;
 
@@ -29,4 +29,16 @@ test("rows know past, now and later", () => {
   assert.equal(next(list, now).title, "Dinner");
   assert.equal(until(at(19), now), "in 5 h");
   assert.equal(until(at(14, 55), now), "in 25 min");
+});
+
+import { shortClock, soon, weekday } from "../mods/calendar/day.js";
+
+test("narrow tiles get short times", () => {
+  assert.equal(shortClock(at(14, 30)), "2:30");
+  assert.equal(shortClock(at(11)), "11");
+  assert.equal(shortClock(at(0, 15)), "12:15");
+  assert.equal(soon(at(14, 55), at(14, 30)), "25m");
+  assert.equal(soon(at(17), at(14, 30)), "3h");
+  assert.equal(soon(at(14, 30), at(14, 30)), "now");
+  assert.equal(weekday(new Date(2026, 11, 11)), "FRI");
 });

@@ -334,6 +334,9 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
 
 /// Running apps that show in the Dock (regular activation policy), as
 /// (name, bundle id), in launch order. Sidestep itself is left out.
+/// Sidestep's bundle id (the rail's, and every tile's).
+pub const SIDESTEP: &str = "dev.irrg.sidestep";
+
 pub fn running_apps() -> Vec<(String, String)> {
     let mut out = Vec::new();
     unsafe {
@@ -358,7 +361,11 @@ pub fn running_apps() -> Vec<(String, String)> {
             let name: *mut AnyObject = msg_send![app, localizedName];
             let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
             if let (Some(name), Some(bundle)) = (text(name), text(bundle)) {
-                out.push((name, bundle));
+                // Sidestep's tiles are their own processes; they show as tiles,
+                // never as a "Sidestep" app.
+                if bundle != SIDESTEP {
+                    out.push((name, bundle));
+                }
             }
         }
     }
@@ -459,5 +466,38 @@ pub fn place_on_side(window: &gpui::Window, right: bool) {
         let mut frame: objc2_foundation::NSRect = msg_send![w, frame];
         frame.origin.x = if right { area.origin.x + area.size.width - frame.size.width } else { area.origin.x };
         let _: () = msg_send![w, setFrame: frame, display: true];
+    }
+}
+
+/// Hides a window's traffic-light buttons (close, minimize, zoom), for
+/// windows that draw their own controls.
+pub fn hide_window_buttons(window: &gpui::Window) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        for kind in 0usize..3 {
+            let button: *mut AnyObject = msg_send![w, standardWindowButton: kind];
+            if !button.is_null() {
+                let _: () = msg_send![button, setHidden: true];
+            }
+        }
+    }
+}
+
+/// An app's name and bundle id, from where it's installed (a `.app` path).
+pub fn app_at(path: &std::path::Path) -> Option<(String, String)> {
+    unsafe {
+        let p = objc2_foundation::NSString::from_str(&path.to_string_lossy());
+        let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), bundleWithPath: &*p];
+        if bundle.is_null() {
+            return None;
+        }
+        let id: *mut AnyObject = msg_send![bundle, bundleIdentifier];
+        if id.is_null() {
+            return None;
+        }
+        let utf8: *const std::ffi::c_char = msg_send![id, UTF8String];
+        let bundle_id = (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())?;
+        let name = path.file_stem()?.to_string_lossy().into_owned();
+        Some((name, bundle_id))
     }
 }

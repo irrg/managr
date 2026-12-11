@@ -16,6 +16,8 @@ mod look;
 mod order;
 mod palette;
 use palette::p;
+mod permissions;
+mod prefs;
 mod pin;
 mod pinned;
 mod signals;
@@ -24,7 +26,7 @@ mod swipe;
 mod tile;
 mod state;
 mod tabs;
-mod widgets;
+mod mods;
 mod wm;
 
 use std::cell::Cell;
@@ -44,7 +46,7 @@ use signals::Signal;
 
 /// Collapsed width. Rift keeps windows this far from the left edge.
 pub const RAIL: f32 = 56.;
-const EXPANDED: f32 = 300.;
+const EXPANDED: f32 = 240.;
 /// The wide rail: room for a widget's tile beside or instead of the icon.
 const WIDE: f32 = 96.;
 /// Transparent room past the open rail so its shadow isn't cut off.
@@ -74,6 +76,8 @@ enum Pop {
     App { name: String, bundle: Option<String> },
     /// An app's right-click menu.
     Menu { name: String, bundle: String, pinned: bool, running: bool },
+    /// A tile's right-click menu.
+    TileMenu { title: String, pid: i32 },
     #[allow(dead_code)] // hidden for now; signals will show with their apps
     Signals,
 }
@@ -108,16 +112,56 @@ enum Group {
     Space,
 }
 
+/// Space between a label (or its shortcut) and the rail's edge, clear of the
+/// running triangles that sit on the screen-side edge.
+const LABEL_MARGIN: f32 = 20.;
+
+/// The wide rail's row of spaces: how many fit beside the gear, and the
+/// distance from one tile to the next.
+const SPACES_FIT: usize = 4;
+const SPACE_PITCH: f32 = TILE + 2.;
+
 /// The height of an app's row in the rail.
 const ROW_H: f32 = TILE;
+
+/// An entry in this space's group: an app, or one of Sidestep's tiles.
+enum SpaceItem {
+    App(AppEntry),
+    Tile(rift_client::WindowData),
+}
+
+impl SpaceItem {
+    /// Its key in the saved order: an app's bundle id, `tile:<plugin>`.
+    fn key(&self) -> Option<String> {
+        match self {
+            SpaceItem::App(e) => e.bundle.clone(),
+            SpaceItem::Tile(w) => Some(tile_key(&w.title)),
+        }
+    }
+}
+
+/// A tile's key in the saved order, from its window title.
+fn tile_key(window_title: &str) -> String {
+    let plugin = mods::by_tile_title(window_title).unwrap_or_else(|| window_title.trim_start_matches("Sidestep · ").to_lowercase());
+    format!("tile:{plugin}")
+}
 
 /// An app being dragged in the rail.
 #[derive(Clone)]
 struct DragApp {
     name: String,
+    /// The bundle id, or `tile:<plugin>` for a tile.
     bundle: String,
     pinned: bool,
     image: Option<std::sync::Arc<gpui::Image>>,
+    /// A tile's icon (a Lucide name), drawn when there's no image.
+    icon: Option<String>,
+}
+
+impl DragApp {
+    fn is_tile(&self) -> bool {
+        self.bundle.starts_with("tile:")
+    }
 }
 
 /// Whether a dragged app is outside the rail now (letting go removes it).
@@ -140,7 +184,10 @@ impl Render for DragGhost {
             .opacity(if out { 0.6 } else { 0.9 })
             .child(match self.app.image.clone() {
                 Some(image) => gpui::img(image).size_8().into_any_element(),
-                None => div().size_8().rounded_lg().bg(app_color(&self.app.name)).into_any_element(),
+                None => match &self.app.icon {
+                    Some(icon) => assets::icon(icon).size_6().text_color(p().fg).into_any_element(),
+                    None => div().size_8().rounded_lg().bg(app_color(&self.app.name)).into_any_element(),
+                },
             })
             .when(out, |el| {
                 el.child(div().px_1p5().rounded_md().bg(p().column).text_xs().text_color(p().fg).child("Remove"))
@@ -149,6 +196,11 @@ impl Render for DragGhost {
 }
 
 struct Rail {
+    /// The first space shown in the bottom row (wide rail), so the current
+    /// one stays in view when there are more than fit.
+    spaces_first: usize,
+    /// The Preferences window, when open.
+    prefs_window: Option<gpui::WindowHandle<prefs::Prefs>>,
     /// The rail is wide (room for widget tiles).
     wide: bool,
     /// The rail is on the screen's right edge (the default), else the left.
@@ -171,7 +223,7 @@ struct Rail {
     space_shown: Vec<String>,
     /// The two-finger swipe in progress on the rail.
     swipe: swipe::Swipe,
-    widgets: widgets::Widgets,
+    mods: mods::Mods,
     /// Loaded widget views by folder name (or why one failed).
     widget_views: HashMap<String, Result<gpui::AnyView, String>>,
     /// Plugins in the rail, in place of an app's icon, by bundle id.
@@ -243,7 +295,7 @@ impl Rail {
         });
         cx.spawn(async move |this, cx| {
             while herdr_rx.recv().await.is_ok() {
-                if this.update(cx, |rail, cx| rail.widgets.refresh("herdr:asks", cx)).is_err() {
+                if this.update(cx, |rail, cx| rail.mods.refresh("herdr:asks", cx)).is_err() {
                     break;
                 }
             }
@@ -290,7 +342,15 @@ impl Rail {
             }
         })
         .detach();
-        Rail { rail_views: HashMap::new(), wide: wide_rail(), right: rail_on_right(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), widgets: widgets::Widgets::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), wide: wide_rail(), right: rail_on_right(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+    }
+
+    /// Saves the spaces (Preferences › Spaces); Rift's config follows.
+    fn save_spaces(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = spaces::save(&self.spaces) {
+            eprintln!("sidestep: cannot save spaces: {e}");
+        }
+        cx.notify();
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -505,8 +565,8 @@ impl Rail {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().flex_1().truncate().text_color(if focused { p().fg } else { p().muted }).child(name.clone()))
-            .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(p().dim)));
+            .child(div().flex_1().truncate().text_color(if focused { p().fg } else { p().muted }).child(name.clone()));
+        let _ = opens;
         // Show the window here, else the one in another space, else launch
         // or reopen the app.
         let action = match (&here, &elsewhere, &bundle) {
@@ -527,18 +587,23 @@ impl Rail {
         let lit = (pop.is_some() && self.popover == pop) || (menu.is_some() && self.popover == menu);
         let col = icon_col(expanded, self.wide);
         let row = row_in(format!("app-{name}").into(), expanded, col, lit, icon, label)
+
             // Running: a small triangle at the rail's left edge, pointing in.
             // Only pinned apps need it; the rest are running by being here.
             .when(running && pinned, |el| {
                 el.child(
-                    if self.right {
+                    if self.right && expanded {
+                        // With labels, the right edge is the label's: the
+                        // triangle moves to the row's left edge, pointing in.
+                        assets::icon("sidestep-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
+                    } else if self.right {
                         assets::icon("sidestep-running-left").absolute().right_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
                     } else {
                         assets::icon("sidestep-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
                     },
                 )
             });
-        let drag = bundle.clone().map(|bundle| DragApp { name: name.clone(), bundle, pinned, image: drag_image });
+        let drag = bundle.clone().map(|bundle| DragApp { name: name.clone(), bundle, pinned, image: drag_image, icon: None });
         self.hoverable_with_menu(row, pop, menu, cx)
             .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
             // Drag to reorder, to pin, or (pinned) out of the rail to remove.
@@ -611,6 +676,11 @@ impl Rail {
         DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
         self.dragging = None;
         self.drop_at = None;
+        // Pinning a tile isn't defined yet: it goes back to its place.
+        if app.is_tile() {
+            cx.notify();
+            return;
+        }
         self.pinned_apps = pinned::inserted(&self.pinned_apps, pinned::App { name: app.name.clone(), bundle: app.bundle.clone() }, index);
         pinned::save(&self.pinned_apps);
         cx.notify();
@@ -618,10 +688,10 @@ impl Rail {
 
     /// The widget an app's popover shows: its own, else a preview when it has
     /// exactly one window (with that window, for the preview).
-    fn widget_for(&self, name: &str, bundle: Option<&str>) -> (Option<String>, Option<widgets::Target>) {
+    fn widget_for(&self, name: &str, bundle: Option<&str>) -> (Option<String>, Option<mods::Target>) {
         // No route for the popover ("none", as for browsers): the window or
         // tab list.
-        let Some(plugin) = bundle.and_then(|b| widgets::for_app(b, name, widgets::Place::Popover)) else {
+        let Some(plugin) = bundle.and_then(|b| mods::for_app(b, name, mods::Place::Popover)) else {
             return (None, None);
         };
         let mine = |x: &&rift_client::WindowData| bundle.is_some_and(|b| x.bundle_id.as_deref() == Some(b)) || x.app_name.as_deref() == Some(name);
@@ -632,12 +702,125 @@ impl Rail {
             .iter()
             .filter(|x| x.window_server_id.is_some())
             .max_by_key(area)
-            .map(|big| widgets::Target { id: big.window_server_id.unwrap_or_default(), title: big.title.clone(), app: name.to_string() });
+            .map(|big| mods::Target { id: big.window_server_id.unwrap_or_default(), title: big.title.clone(), app: name.to_string() });
         // The window picture needs a window; other plugins don't.
-        if target.is_none() && plugin == widgets::WINDOW {
+        if target.is_none() && plugin == mods::WINDOW {
             return (None, None);
         }
         (Some(plugin), target)
+    }
+
+    /// The bottom of the rail: spaces and the Preferences gear.
+    fn bottom(&mut self, spaces: Vec<gpui::Stateful<gpui::Div>>, expanded: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        // Two fingers on the spaces: the next or previous space, along the
+        // way they're laid out.
+        let horizontal = expanded;
+        let swipe = cx.listener(move |rail, e: &gpui::ScrollEvent, _, cx| {
+            let d = e.delta.pixel_delta(px(16.));
+            let phase = match e.touch_phase {
+                gpui::TouchPhase::Started => swipe::Phase::Started,
+                gpui::TouchPhase::Ended => swipe::Phase::Ended,
+                _ => swipe::Phase::Moved,
+            };
+            let (dx, dy) = if horizontal { (d.x.as_f32(), 0.) } else { (0., d.y.as_f32()) };
+            let Some(step) = rail.swipe.feed(dx, dy, phase) else { return };
+            // The highlight moves with the fingers (right goes right, down
+            // goes down), like a slider, not like turning a page.
+            let step = -step;
+            let count = rail.workspaces.len();
+            let active = rail.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
+            if let Some(i) = swipe::target(active, step, count) {
+                let index = rail.workspaces[i].index;
+                rail.run(&items::Do::SwitchSpace(index), cx);
+            }
+        });
+        let gear_pop = Some(Pop::Tag { key: "preferences".into(), title: "Preferences".into(), hint: None });
+        let gear_icon = div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(p().muted));
+        if expanded {
+            let gear = div()
+                .id("settings")
+                .group("rail-row")
+                .size(px(TILE))
+                .flex_none()
+                .rounded_xl()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(|st| st.bg(tile_hovered()))
+                .child(gear_icon);
+            let gear = self.hoverable(gear, gear_pop, cx).on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
+            // More spaces than fit: the row slides to keep the current one in
+            // view. It never scrolls by hand: a two-finger swipe here switches
+            // spaces, and one gesture shouldn't do both. The gear stays put
+            // after a thin line.
+            let active = self.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
+            self.spaces_first = swipe::visible_from(self.spaces_first, active, SPACES_FIT);
+            let shift = self.spaces_first as f32 * SPACE_PITCH;
+            return div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px(px((RAIL - TILE) / 2.))
+                .w(px(EXPANDED))
+                .child(
+                    div()
+                        .id("spaces")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .on_scroll(swipe)
+                        .child(
+                            // Tight enough that four spaces fit beside the gear.
+                            div().flex().gap_0p5().ml(px(-shift)).children(spaces),
+                        ),
+                )
+                .child(div().flex_none().w(px(1.)).h(px(TILE - 16.)).mx_1().bg(p().border))
+                .child(gear)
+                .into_any_element();
+        }
+        let col = icon_col(expanded, self.wide);
+        let gear = self
+            .hoverable(row_in("settings".into(), false, col, false, gear_icon, label_placeholder()), gear_pop, cx)
+            .on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .child(div().id("spaces").flex().flex_col().on_scroll(swipe).children(spaces))
+            .child(group_line_in(rail_width(expanded, self.wide)))
+            .child(gear)
+            .into_any_element()
+    }
+
+    /// A tile in the rail: named and iconed by its plugin, in its space.
+    /// Click brings it forward; right-click offers Close. No popover: the
+    /// tile is already on screen (collapsed, hovering names it).
+    fn tile_row(&mut self, win: rift_client::WindowData, expanded: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let plugin = mods::by_tile_title(&win.title);
+        let title = win.title.strip_prefix("Sidestep · ").unwrap_or(&win.title).to_string();
+        let icon_name = plugin.as_deref().and_then(mods::icon).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "app-window".into());
+        let focused = win.is_focused;
+        let col = icon_col(expanded, self.wide);
+        let tile_w = col - (RAIL - TILE);
+        let icon = div()
+            .w(px(tile_w))
+            .h(px(TILE))
+            .rounded_xl()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(focused, |el| el.bg(tile_current()))
+            .child(assets::icon(&icon_name).size_5().text_color(if focused { p().fg } else { p().muted }));
+        let label = div().truncate().text_color(if focused { p().fg } else { p().muted }).child(title.clone());
+        let pop = (!expanded).then(|| Pop::Tag { key: format!("tile-{}", win.id.idx), title: title.clone(), hint: None });
+        let menu = Some(Pop::TileMenu { title: title.clone(), pid: win.id.pid });
+        let lit = (pop.is_some() && self.popover == pop) || self.popover == menu;
+        let focus = items::Do::FocusWindow { space: None, window: win.id, server_id: win.window_server_id };
+        let row = row_in(format!("tile-{}", win.id.idx).into(), expanded, col, lit, icon, label);
+        let drag = DragApp { name: title.clone(), bundle: tile_key(&win.title), pinned: false, image: None, icon: Some(icon_name.clone()) };
+        self.hoverable_with_menu(row, pop, menu, cx)
+            .on_click(cx.listener(move |rail, _, _, cx| rail.run(&focus, cx)))
+            // Dragged among this space's apps and tiles, in the saved order.
+            .on_drag(drag, |app, _, _, cx| cx.new(|_| DragGhost { app: app.clone() }))
     }
 
     /// An app's popover items: a browser's tabs, otherwise its windows.
@@ -657,6 +840,7 @@ impl Rail {
             Pop::App { name, .. } => items::open_app(name, &self.workspaces),
             Pop::Herdr => items::open_app("Herdr", &self.workspaces),
             Pop::Menu { bundle, .. } => Some(items::Do::OpenApp(bundle.clone())),
+            Pop::TileMenu { .. } => None,
             Pop::Tag { key, .. } if key.starts_with("app-") => items::open_app(&key["app-".len()..], &self.workspaces),
             Pop::Tag { key, .. } if key.starts_with("ws-") => {
                 let w = self.workspaces.iter().find(|w| format!("ws-{}", w.id) == *key)?;
@@ -747,8 +931,118 @@ impl Rail {
                 cx.notify();
             }
             Do::ToggleLabels => self.toggle_pinned(cx),
+            Do::CloseTile(pid) => {
+                let _ = Command::new("kill").arg(pid.to_string()).spawn();
+                self.close_popover();
+                cx.notify();
+            }
             Do::OpenTile(plugin) => {
                 tile::open(plugin);
+                self.close_popover();
+                cx.notify();
+            }
+            Do::OpenPreferences => {
+                self.close_popover();
+                // Opened once this update is over: Preferences reads the rail
+                // as it draws, which it can't while the rail is mid-update.
+                let rail = cx.entity().downgrade();
+                let existing = self.prefs_window;
+                cx.defer(move |cx| {
+                    let handle = prefs::open(rail.clone(), existing, cx);
+                    let _ = rail.update(cx, |r, _| r.prefs_window = handle);
+                });
+                cx.notify();
+            }
+            Do::MoveWindows { windows, to } => {
+                wm::commands(
+                    windows
+                        .iter()
+                        .map(|id| {
+                            RiftCommand::Layout(rift_client::LayoutCommand::MoveWindowToWorkspace {
+                                workspace: rift_client::WorkspaceSelector::Index(*to),
+                                follow: false,
+                                window_id: Some(*id),
+                            })
+                        })
+                        .collect(),
+                );
+                self.close_popover();
+                cx.notify();
+            }
+            Do::AddSpace => {
+                if self.spaces.len() < 9 {
+                    let n = self.spaces.len() + 1;
+                    self.spaces.push(spaces::Space { name: format!("Space {n}"), icon: "circle".into(), apps: Vec::new() });
+                    self.save_spaces(cx);
+                }
+            }
+            Do::RemoveSpace(i) => {
+                // There's always at least one.
+                if self.spaces.len() > 1 && *i < self.spaces.len() {
+                    self.spaces.remove(*i);
+                    self.save_spaces(cx);
+                }
+            }
+            Do::MoveSpace(i, by) => {
+                let j = *i as i64 + *by as i64;
+                if *i < self.spaces.len() && j >= 0 && (j as usize) < self.spaces.len() {
+                    self.spaces.swap(*i, j as usize);
+                    self.save_spaces(cx);
+                }
+            }
+            Do::AssignApp { space, bundle } => {
+                // One space per app.
+                for s in self.spaces.iter_mut() {
+                    s.apps.retain(|a| a != bundle);
+                }
+                if let Some(s) = self.spaces.get_mut(*space) {
+                    s.apps.push(bundle.clone());
+                }
+                self.save_spaces(cx);
+                // Its windows open now go there too: that's usually the point.
+                let windows: Vec<u32> = self
+                    .workspaces
+                    .iter()
+                    .filter(|w| w.index != *space)
+                    .flat_map(|w| &w.windows)
+                    .filter(|x| x.bundle_id.as_deref() == Some(bundle.as_str()))
+                    .filter_map(|x| x.window_server_id)
+                    .collect();
+                if !windows.is_empty() {
+                    self.run(&items::Do::MoveWindows { windows, to: *space }, cx);
+                }
+                self.close_popover();
+            }
+            Do::UnassignApp { space, bundle } => {
+                if let Some(s) = self.spaces.get_mut(*space) {
+                    s.apps.retain(|a| a != bundle);
+                }
+                self.save_spaces(cx);
+            }
+            Do::MovePinned { bundle, by } => {
+                if let Some(i) = self.pinned_apps.iter().position(|a| &a.bundle == bundle) {
+                    let j = i as i64 + *by as i64;
+                    if j >= 0 && (j as usize) < self.pinned_apps.len() {
+                        self.pinned_apps.swap(i, j as usize);
+                        pinned::save(&self.pinned_apps);
+                        cx.notify();
+                    }
+                }
+            }
+            Do::SetRailWidth(width) => {
+                // Wide is the rail with names; the 96-point middle width is gone.
+                let (labels, wide) = match width {
+                    items::RailWidth::Narrow => (false, false),
+                    items::RailWidth::Wide => (true, false),
+                };
+                if labels != self.pinned {
+                    self.toggle_pinned(cx);
+                }
+                if wide != self.wide {
+                    self.wide = wide;
+                    state::set_bool("rail_wide", wide);
+                }
+                spaces::set_side_gap(self.right, rail_width(self.pinned, self.wide) as u32);
                 self.close_popover();
                 cx.notify();
             }
@@ -968,7 +1262,9 @@ fn icon_col(expanded: bool, wide: bool) -> f32 {
 
 /// Whether the rail is wide (`rail_wide` in state.json, the Settings switch).
 fn wide_rail() -> bool {
-    state::get_bool("rail_wide").unwrap_or(false)
+    // The 96-point middle width is retired: "Wide" is now the rail with
+    // names. An old saved `rail_wide` no longer applies.
+    false
 }
 
 /// One rail row: a fixed 56px icon column, then a label shown when expanded.
@@ -1005,7 +1301,12 @@ fn row_in(id: SharedString, expanded: bool, col: f32, lit: bool, icon: impl Into
                     .child(icon),
             ),
         )
-        .child(div().flex_1().min_w_0().pr_2().when(!expanded, |el| el.opacity(0.)).child(label))
+        .child(div().flex_1().min_w_0().pr(px(LABEL_MARGIN)).when(!expanded, |el| el.opacity(0.)).child(label))
+}
+
+/// An empty label, for rows that never show one.
+fn label_placeholder() -> impl IntoElement {
+    div()
 }
 
 /// The line between groups of icons with labels off: nearly edge to edge,
@@ -1056,7 +1357,7 @@ impl Render for Rail {
             _ => (None, None),
         };
         HERDR_OPEN.store(self.popover == Some(Pop::Herdr), std::sync::atomic::Ordering::Relaxed);
-        let retarget = widgets::set_target(target);
+        let retarget = mods::set_target(target);
         let opened = self.popover != self.widget_popover;
         self.widget_popover = self.popover.clone();
         // Which app the popover's plugin is for (one plugin can match many).
@@ -1067,8 +1368,8 @@ impl Render for Rail {
         let widget = widget_name.map(|name| {
             if !self.widget_views.contains_key(&name) {
                 let loaded = match name.strip_prefix("herdr:") {
-                    Some(m) => self.widgets.load_herdr_mod(m, window, cx),
-                    None => self.widgets.load(&name, &name, popover_props.clone(), window, cx),
+                    Some(m) => self.mods.load_herdr_mod(m, window, cx),
+                    None => self.mods.load(&name, &name, popover_props.clone(), window, cx),
                 };
                 if let Err(e) = &loaded {
                     eprintln!("sidestep: widget {name}: {e}");
@@ -1078,8 +1379,8 @@ impl Render for Rail {
             // Opening the popover (or a new window) redraws the widget, so a
             // preview is taken fresh.
             if retarget || opened {
-                self.widgets.set_props(&name, popover_props.clone(), cx);
-                self.widgets.refresh(&name, cx);
+                self.mods.set_props(&name, popover_props.clone(), cx);
+                self.mods.refresh(&name, cx);
             }
             self.widget_views[&name].clone()
         });
@@ -1119,17 +1420,32 @@ impl Render for Rail {
                     self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
                 ))
                 .child(div().text_xs().text_color(p().dim).when(w.index < 9, |el| el.child(format!("⌥{}", w.index + 1))));
-            let pop = (!expanded).then(|| Pop::Tag {
+            // Hovering names it, with its shortcut, in every mode.
+            let pop = Some(Pop::Tag {
                 key: format!("ws-{}", w.id),
                 title: self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone()),
                 hint: (w.index < 9).then(|| format!("⌥{}", w.index + 1)),
             });
-            let lit = pop.is_some() && self.popover == pop;
+            let lit = self.popover == pop;
+            let switch = move |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {
+                wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
+            };
+            let _ = label;
+            if expanded {
+                // Labels on: a tile in the bottom row, side by side.
+                let tile = div()
+                    .id(SharedString::from(format!("ws-{}", w.id)))
+                    .group("rail-row")
+                    .size(px(TILE))
+                    .flex_none()
+                    .rounded_xl()
+                    .when(lit, |el| el.bg(tile_current()))
+                    .hover(|st| st.bg(tile_hovered()))
+                    .child(icon);
+                return self.hoverable(tile, pop, cx).on_click(switch);
+            }
             let col = icon_col(expanded, self.wide);
-            self.hoverable(row_in(format!("ws-{}", w.id).into(), expanded, col, lit, icon, label), pop, cx)
-                .on_click(move |_, _, _| {
-                    wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
-                })
+            self.hoverable(row_in(format!("ws-{}", w.id).into(), false, col, lit, icon, label_placeholder()), pop, cx).on_click(switch)
         }).collect::<Vec<_>>();
 
         // Apps, Dock-style: the pinned ones in every space, then the rest of
@@ -1160,7 +1476,14 @@ impl Render for Rail {
             self.pinned_apps.iter().any(|a| Some(a.bundle.as_str()) == bundle || a.name == name)
         };
         let mut space_entries: Vec<AppEntry> = Vec::new();
+        // Sidestep's own windows here are tiles: listed as themselves below.
+        let tiles: Vec<rift_client::WindowData> = active
+            .map(|w| w.windows.iter().filter(|x| x.bundle_id.as_deref() == Some(pin::SIDESTEP)).cloned().collect())
+            .unwrap_or_default();
         for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
+            if win.bundle_id.as_deref() == Some(pin::SIDESTEP) {
+                continue;
+            }
             let name = win.app_name.clone().unwrap_or_else(|| "?".into());
             let helper = win.bundle_id.as_deref().is_some_and(pin::is_system_helper);
             if !helper && !is_pinned(&name, win.bundle_id.as_deref()) && !space_entries.iter().any(|e| e.name == name) {
@@ -1176,23 +1499,33 @@ impl Render for Rail {
         }
         // Unpinned apps in the order kept by dragging; one being dragged
         // leaves its place.
-        order::sort(&mut space_entries, |e| e.bundle.as_deref(), &self.space_order);
+        // Apps and tiles share one order.
+        let mut space_items: Vec<SpaceItem> =
+            space_entries.into_iter().map(SpaceItem::App).chain(tiles.into_iter().map(SpaceItem::Tile)).collect();
+        let keys: Vec<Option<String>> = space_items.iter().map(SpaceItem::key).collect();
+        let mut indexed: Vec<(Option<String>, SpaceItem)> = keys.into_iter().zip(space_items.drain(..)).collect();
+        order::sort(&mut indexed, |(k, _)| k.as_deref(), &self.space_order);
         let lifted_here = self.dragging.as_ref().filter(|d| !d.pinned).map(|d| d.bundle.clone());
-        space_entries.retain(|e| e.bundle.is_none() || e.bundle != lifted_here);
-        self.space_shown = space_entries.iter().filter_map(|e| e.bundle.clone()).collect();
+        indexed.retain(|(k, _)| k.is_none() || *k != lifted_here);
+        self.space_shown = indexed.iter().filter_map(|(k, _)| k.clone()).collect();
+        let space_items: Vec<SpaceItem> = indexed.into_iter().map(|(_, item)| item).collect();
         // Plugins that take an app's place in the rail, told their size.
         let (size, col) = if self.wide && !expanded { ("tile", WIDE) } else { ("icon", RAIL) };
         let tile_w = col - (RAIL - TILE);
-        for e in pinned_entries.iter().chain(space_entries.iter()) {
+        let space_apps = space_items.iter().filter_map(|i| match i {
+            SpaceItem::App(e) => Some(e),
+            SpaceItem::Tile(_) => None,
+        });
+        for e in pinned_entries.iter().chain(space_apps) {
             let Some(bundle) = e.bundle.clone() else { continue };
-            let Some(plugin) = widgets::for_app(&bundle, &e.name, widgets::Place::Rail) else {
+            let Some(plugin) = mods::for_app(&bundle, &e.name, mods::Place::Rail) else {
                 self.rail_views.remove(&bundle);
                 continue;
             };
             let props = serde_json::json!({"place": "rail", "size": size, "width": tile_w, "height": TILE, "app": bundle, "name": e.name});
             let key = format!("rail:{bundle}");
-            if !self.widgets.set_props(&key, props.clone(), cx) || !self.rail_views.contains_key(&bundle) {
-                let loaded = self.widgets.load(&plugin, &key, props, window, cx);
+            if !self.mods.set_props(&key, props.clone(), cx) || !self.rail_views.contains_key(&bundle) {
+                let loaded = self.mods.load(&plugin, &key, props, window, cx);
                 if let Err(err) = &loaded {
                     eprintln!("sidestep: plugin {plugin} for {bundle}: {err}");
                 }
@@ -1200,7 +1533,14 @@ impl Render for Rail {
             }
         }
         let pinned_rows: Vec<_> = pinned_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
-        let space_rows: Vec<_> = space_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
+        let has_pinned = !pinned_rows.is_empty();
+        let space_rows: Vec<_> = space_items
+            .into_iter()
+            .map(|item| match item {
+                SpaceItem::App(e) => self.app_row(e, expanded, cx),
+                SpaceItem::Tile(w) => self.tile_row(w, expanded, cx),
+            })
+            .collect();
 
         // Signals: a count badge collapsed, the list expanded.
         let shown = self.shown_signals();
@@ -1374,6 +1714,7 @@ impl Render for Rail {
                     ("Herdr".into(), Some(hint))
                 }
                 Pop::Menu { name, .. } => (name.clone(), None),
+                Pop::TileMenu { title, .. } => (title.clone(), None),
                 Pop::App { name, bundle } => {
                     let tabs = bundle.as_ref().and_then(|b| self.tabs.get(b));
                     let hint = match tabs {
@@ -1425,7 +1766,7 @@ impl Render for Rail {
                 )
                 .when_some(hint, |el, h| el.child(div().text_xs().text_color(p().muted).child(h)));
             let body: Vec<gpui::AnyElement> = match pop {
-                Pop::Settings => items::settings(self.pinned, self.wide, !self.right).into_iter().map(|i| self.item_row(i, cx)).collect(),
+                Pop::Settings => items::settings(self.pinned, self.wide, !self.right, &mods::launchable()).into_iter().map(|i| self.item_row(i, cx)).collect(),
                 Pop::Tag { .. } => Vec::new(),
                 Pop::Herdr => {
                     // A line between the agents and the plain terminals.
@@ -1444,12 +1785,28 @@ impl Render for Rail {
                     }
                     rows
                 }
+                Pop::TileMenu { pid, .. } => items::tile_menu(pid).into_iter().map(|i| self.item_row(i, cx)).collect(),
                 Pop::Menu { name, bundle, pinned, running } => {
                     let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).map(|x| x.id.pid);
                     let windows = items::windows(&name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of));
                     // Only a plugin of its own can be a tile (not the window picture).
-                    let tile = widgets::for_app(&bundle, &name, widgets::Place::Popover).filter(|p| p != widgets::WINDOW);
-                    items::app_menu(&name, &bundle, windows, pinned, running, tile).into_iter().map(|i| self.item_row(i, cx)).collect()
+                    let tile = mods::for_app(&bundle, &name, mods::Place::Popover).filter(|p| p != mods::WINDOW);
+                    // Its windows in this space can move to the others.
+                    let active = self.workspaces.iter().find(|w| w.is_active);
+                    let moves = items::Moves {
+                        spaces: self
+                            .workspaces
+                            .iter()
+                            .filter(|w| !w.is_active)
+                            .map(|w| (w.index, self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone())))
+                            .collect(),
+                        windows: active
+                            .map(|w| w.windows.iter().filter(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).filter_map(|x| x.window_server_id).collect())
+                            .unwrap_or_default(),
+                        all: self.spaces.iter().enumerate().map(|(i, s)| (i, s.name.clone())).collect(),
+                        assigned: self.spaces.iter().position(|s| s.apps.contains(&bundle)),
+                    };
+                    items::app_menu(&name, &bundle, windows, pinned, running, tile, moves).into_iter().map(|i| self.item_row(i, cx)).collect()
                 }
                 Pop::App { name, bundle } => {
                     let mut rows: Vec<gpui::AnyElement> = match widget {
@@ -1666,30 +2023,6 @@ impl Render for Rail {
             .flex_col()
             // Spaces start at the top; their heading only shows with labels.
             .child(div().h_1p5())
-            .when(expanded, |el| el.child(section("Workspaces", true)))
-            .child(
-                div()
-                    .id("spaces")
-                    .flex()
-                    .flex_col()
-                    // Two fingers on the space icons: the next or previous space.
-                    .on_scroll_wheel(cx.listener(|rail, e: &gpui::ScrollEvent, _, cx| {
-                        let d = e.delta.pixel_delta(px(16.));
-                        let phase = match e.touch_phase {
-                            gpui::TouchPhase::Started => swipe::Phase::Started,
-                            gpui::TouchPhase::Ended => swipe::Phase::Ended,
-                            _ => swipe::Phase::Moved,
-                        };
-                        let Some(step) = rail.swipe.feed(d.x.as_f32(), d.y.as_f32(), phase) else { return };
-                        let count = rail.workspaces.len();
-                        let active = rail.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
-                        if let Some(i) = swipe::target(active, step, count) {
-                            let index = rail.workspaces[i].index;
-                            rail.run(&items::Do::SwitchSpace(index), cx);
-                        }
-                    }))
-                    .children(workspaces),
-            )
             .child(
                 div()
                     .id("apps")
@@ -1699,35 +2032,21 @@ impl Render for Rail {
                     .overflow_y_scroll()
                     .when(!pinned_rows.is_empty() || self.dragging.is_some(), |el| {
                         let rows = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
-                        el.child(if expanded { section("Pinned", true).into_any_element() } else { group_line_in(rail_width(expanded, self.wide)).into_any_element() })
+                        el
                             .child(self.drop_group(Group::Pinned, rows, cx))
                     })
                     .when(!space_rows.is_empty() || self.dragging.is_some(), |el| {
-                        let name = active.map(|w| w.name.as_str()).unwrap_or("Apps");
-                        el.child(if expanded {
-                            section(name, true).into_any_element()
-                        } else {
-                            // Nearly edge to edge, unlike the short section
-                            // marks: the apps below belong to this space.
-                            group_line_in(rail_width(expanded, self.wide)).into_any_element()
-                        })
+                        // A line after the pinned apps, labels or not: the apps
+                        // below belong to this space. None when they lead.
+                        el.when(has_pinned, |el| el.child(group_line_in(rail_width(expanded, self.wide))))
                         .child(self.drop_group(Group::Space, space_rows.into_iter().map(|r| r.into_any_element()).collect(), cx))
                     }),
             )
-            // Signals are hidden here for now: they'll show with their apps.
-            .child(if expanded { section("", true).into_any_element() } else { group_line_in(rail_width(expanded, self.wide)).into_any_element() })
-            .child(self.hoverable(
-                row_in(
-                    "settings".into(),
-                    expanded,
-                    icon_col(expanded, self.wide),
-                    self.popover == Some(Pop::Settings),
-                    div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(p().muted)),
-                    div().text_color(p().muted).child("Settings"),
-                ),
-                Some(Pop::Settings),
-                cx,
-            ))
+            // At the bottom: the spaces, then Preferences. With labels, side
+            // by side (swipe left or right); without, stacked (swipe up or
+            // down), the gear after a line.
+            .child(group_line_in(rail_width(expanded, self.wide)))
+            .child(self.bottom(workspaces, expanded, cx))
             .when_some(status, |el, s| {
                 el.child(div().px_4().py_2().text_xs().text_color(p().dim).when(!expanded, |el| el.opacity(0.)).child(s))
             })
@@ -1751,6 +2070,14 @@ fn move_old_config() {
             eprintln!("sidestep: cannot move {} to {}: {e}", old.display(), new.display());
         }
     }
+    // Mod storage moved to Application Support when widgets became mods.
+    let (old, new) = (home.join(".config/sidestep/widgets"), mods::support().join("storage"));
+    if old.is_dir() && !new.exists() {
+        let _ = std::fs::create_dir_all(mods::support());
+        if let Err(e) = std::fs::rename(&old, &new) {
+            eprintln!("sidestep: cannot move {} to {}: {e}", old.display(), new.display());
+        }
+    }
 }
 
 fn main() {
@@ -1765,6 +2092,8 @@ fn main() {
         return;
     }
     move_old_config();
+    // The built-in mods, copied into your mods folder to work on there.
+    mods::seed();
     // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
     // `sidestep --agents`: print the first agent lists herdr-core gives.
@@ -1828,7 +2157,7 @@ fn main() {
                     // Repaint in the other palette when the system switches.
                     cx.observe_window_appearance(window, |_, window, cx| {
                         follow_appearance(window);
-                        widgets::apply_theme(cx);
+                        mods::apply_theme(cx);
                         cx.refresh_windows();
                         cx.notify();
                     })

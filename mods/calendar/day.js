@@ -45,3 +45,19 @@ export function until(seconds, nowSeconds) {
 export function weekday(date) {
   return ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][date.getDay()];
 }
+
+/** "2:30", "11": a time for a narrow tile, without AM/PM. */
+export function shortClock(seconds) {
+  const d = new Date(seconds * 1000);
+  const h = d.getHours() % 12 === 0 ? 12 : d.getHours() % 12;
+  const m = d.getMinutes();
+  return m === 0 ? `${h}` : `${h}:${String(m).padStart(2, "0")}`;
+}
+
+/** "now", "25m", "2h": how soon, in a narrow tile's few characters. */
+export function soon(seconds, nowSeconds) {
+  const min = Math.round((seconds - nowSeconds) / 60);
+  if (min < 1) return "now";
+  if (min < 60) return `${min}m`;
+  return `${Math.round(min / 60)}h`;
+}
