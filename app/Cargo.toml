@@ -23,4 +23,23 @@ raw-window-handle = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
 toml = "0.8"
 regex = "1"
+block2 = "0.6"
 rust-embed = { version = "8", features = ["include-exclude"] }
+# herdr's mod runtime, so widgets are written the way herdr mods are (JS views).
+# From herdr-app, checked out next to this repo; Apache-2.0.
+herdr-shell = { path = "../../herdr-app/crates/herdr-shell" }
+gpui-base = { path = "../../herdr-app/vendor/gpui-kit/crates/base" }
+
+# herdr-shell is built against herdr-app's patched crates; use the same ones.
+[patch.crates-io]
+gpui-pre = { path = "../../herdr-app/vendor/gpui-pre" }
+gpui-pre-wgpu = { path = "../../herdr-app/vendor/gpui-pre-wgpu" }
+gpui-pre-apple = { path = "../../herdr-app/vendor/gpui-pre-apple" }
+gpui-pre-macos = { path = "../../herdr-app/vendor/gpui-pre-macos" }
+rquickjs = { path = "../../herdr-app/crates/herdr-shell/rquickjs-compat" }
+
+[patch."https://github.com/longbridge/quickjs-jit"]
+quickjs-jit-runtime = { path = "../../herdr-app/vendor/quickjs-jit-runtime" }
+
+[profile.dev.package."*"]
+opt-level = 2

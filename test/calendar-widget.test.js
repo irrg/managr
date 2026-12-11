@@ -1,0 +1,32 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { today, clock, rows, next, until } from "../widgets/calendar/day.js";
+
+const at = (h, m = 0) => new Date(2026, 11, 10, h, m).getTime() / 1000;
+
+test("today runs midnight to midnight", () => {
+  const { from, to } = today(new Date(2026, 11, 10, 15, 30));
+  assert.equal(from, at(0));
+  assert.equal(to - from, 24 * 3600);
+});
+
+test("clock is short", () => {
+  assert.equal(clock(at(9, 30)), "9:30 AM");
+  assert.equal(clock(at(12)), "12 PM");
+  assert.equal(clock(at(0, 5)), "12:05 AM");
+});
+
+test("rows know past, now and later", () => {
+  const list = [
+    { title: "Holiday", allDay: true, start: at(0), end: at(24) },
+    { title: "Standup", allDay: false, start: at(9), end: at(9, 15) },
+    { title: "Review", allDay: false, start: at(14), end: at(15) },
+    { title: "Dinner", allDay: false, start: at(19), end: at(21) },
+  ];
+  const now = at(14, 30);
+  assert.deepEqual(rows(list, now).map((r) => r.when), ["allDay", "past", "now", "later"]);
+  assert.equal(rows(list, now)[0].time, "All day");
+  assert.equal(next(list, now).title, "Dinner");
+  assert.equal(until(at(19), now), "in 5 h");
+  assert.equal(until(at(14, 55), now), "in 25 min");
+});

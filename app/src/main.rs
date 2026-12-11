@@ -5,6 +5,7 @@
 
 mod agents;
 mod assets;
+mod calendar;
 mod core;
 mod icons;
 mod items;
@@ -17,6 +18,7 @@ mod signals;
 mod spaces;
 mod state;
 mod tabs;
+mod widgets;
 mod wm;
 
 use std::cell::Cell;
@@ -81,6 +83,9 @@ struct AppEntry {
 }
 
 struct Rail {
+    widgets: widgets::Widgets,
+    /// Loaded widget views by folder name (or why one failed).
+    widget_views: HashMap<String, Result<gpui::AnyView, String>>,
     /// Apps kept in the rail, Dock-style.
     pinned_apps: Vec<pinned::App>,
     signals: Vec<Signal>,
@@ -174,7 +179,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { widgets: widgets::Widgets::new(cx), widget_views: HashMap::new(), pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
@@ -369,9 +374,10 @@ impl Rail {
             .count();
         let browser = bundle.as_deref().is_some_and(tabs::is_browser);
         let has_windows = window_count > 0;
+        let has_widget = bundle.as_deref().and_then(widgets::for_app).is_some();
         let pop = if is_herdr && !self.agents.is_empty() {
             Some(Pop::Herdr)
-        } else if has_windows && (browser || window_count > 1) {
+        } else if has_widget || (has_windows && (browser || window_count > 1)) {
             Some(Pop::App { name: name.clone(), bundle: bundle.clone() })
         } else {
             (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
@@ -703,6 +709,21 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An app's widget, loaded the first time its popover opens.
+        let widget = match &self.popover {
+            Some(Pop::App { bundle: Some(bundle), .. }) => widgets::for_app(bundle),
+            _ => None,
+        }
+        .map(|name| {
+            if !self.widget_views.contains_key(&name) {
+                let loaded = self.widgets.load(&name, window, cx);
+                if let Err(e) = &loaded {
+                    eprintln!("sidestep: widget {name}: {e}");
+                }
+                self.widget_views.insert(name.clone(), loaded);
+            }
+            self.widget_views[&name].clone()
+        });
         let expanded = self.expanded;
         // Owned, so drawing rows (which caches icons) can borrow self.
         let active_space = self.workspaces.iter().find(|w| w.is_active).cloned();
@@ -952,12 +973,14 @@ impl Render for Rail {
                     let hint = match tabs {
                         Some(t) => format!("{} tabs", t.len()),
                         None if bundle.as_deref().is_some_and(tabs::is_browser) => "…".into(),
-                        None => format!(
-                            "{} windows",
-                            self.workspaces.iter().flat_map(|w| &w.windows).filter(|x| x.app_name.as_deref() == Some(name)).count()
-                        ),
+                        None => {
+                            let n = self.workspaces.iter().flat_map(|w| &w.windows).filter(|x| x.app_name.as_deref() == Some(name)).count();
+                            format!("{n} {}", if n == 1 { "window" } else { "windows" })
+                        }
                     };
-                    (name.clone(), Some(hint))
+                    // A widget says what matters itself; a count would be noise.
+                    let has_widget = bundle.as_deref().and_then(widgets::for_app).is_some();
+                    (name.clone(), Some(hint).filter(|_| !has_widget))
                 }
                 Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
             };
@@ -984,7 +1007,16 @@ impl Render for Rail {
                     items::app_menu(&name, &bundle, windows, pinned, running).into_iter().map(|i| self.item_row(i, cx)).collect()
                 }
                 Pop::App { name, bundle } => {
-                    self.app_items(&name, bundle.as_deref()).into_iter().map(|i| self.item_row(i, cx)).collect()
+                    let mut rows: Vec<gpui::AnyElement> = match widget {
+                        Some(Ok(view)) => vec![view.into_any_element()],
+                        Some(Err(e)) => vec![div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()],
+                        None => Vec::new(),
+                    };
+                    let items = self.app_items(&name, bundle.as_deref());
+                    // With a widget, one window needs no row: the title opens it.
+                    let items = if rows.is_empty() || items.len() > 1 { items } else { Vec::new() };
+                    rows.extend(items.into_iter().map(|i| self.item_row(i, cx)));
+                    rows
                 }
                 Pop::Signals if signal_rows.is_empty() => vec![
                     div().px_3().pb_1().text_xs().text_color(p().muted).child("Nothing needs you").into_any_element(),
@@ -1217,6 +1249,8 @@ fn main() {
                     // Repaint in the other palette when the system switches.
                     cx.observe_window_appearance(window, |_, window, cx| {
                         follow_appearance(window);
+                        widgets::apply_theme(cx);
+                        cx.refresh_windows();
                         cx.notify();
                     })
                     .detach();

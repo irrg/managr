@@ -46,6 +46,8 @@ pub struct Tab {
 enum Job {
     List(String, mpsc::Sender<Result<Vec<Tab>, String>>),
     Run(String),
+    /// Runs a script and sends back its result as text.
+    Text(String, mpsc::Sender<Result<String, String>>),
 }
 
 fn worker() -> &'static mpsc::Sender<Job> {
@@ -59,6 +61,12 @@ fn worker() -> &'static mpsc::Sender<Job> {
                     objc2::rc::autoreleasepool(|_| match job {
                         Job::List(bundle, reply) => {
                             let _ = reply.send(read(&bundle));
+                        }
+                        Job::Text(source, reply) => {
+                            let _ = reply.send(run(&source).map(|r| unsafe {
+                                let text: *mut AnyObject = msg_send![r, stringValue];
+                                string_of(text)
+                            }));
                         }
                         Job::Run(source) => {
                             if let Err(e) = run(&source) {
@@ -78,6 +86,14 @@ fn worker() -> &'static mpsc::Sender<Job> {
 pub fn list(bundle: &str) -> Result<Vec<Tab>, String> {
     let (tx, rx) = mpsc::channel();
     worker().send(Job::List(bundle.to_string(), tx)).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+/// Runs AppleScript on the scripting thread and returns its result as text
+/// (empty when it has none). Blocks; call it off the main thread.
+pub fn script_text(source: &str) -> Result<String, String> {
+    let (tx, rx) = mpsc::channel();
+    worker().send(Job::Text(source.to_string(), tx)).map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
 }
 

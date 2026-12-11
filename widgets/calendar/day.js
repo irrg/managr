@@ -1,0 +1,42 @@
+// Today's events as rows to draw. Kept apart from the view so it can be
+// tested without herdr's runtime. Times are seconds since 1970.
+
+/** Midnight to midnight around `now`, local time. */
+export function today(now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return { from: start.getTime() / 1000, to: end.getTime() / 1000 };
+}
+
+/** "9:30", "12 PM": short, the hour alone when it's on the hour. */
+export function clock(seconds) {
+  const d = new Date(seconds * 1000);
+  const h = d.getHours(), m = d.getMinutes();
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  const half = h < 12 ? "AM" : "PM";
+  return m === 0 ? `${h12} ${half}` : `${h12}:${String(m).padStart(2, "0")} ${half}`;
+}
+
+/** Each event with when it is relative to now: past, now or later. All-day
+ * events come first and are never past. */
+export function rows(events, nowSeconds) {
+  return (events ?? []).map((e) => ({
+    ...e,
+    when: e.allDay ? "allDay" : e.end <= nowSeconds ? "past" : e.start <= nowSeconds ? "now" : "later",
+    time: e.allDay ? "All day" : clock(e.start),
+  }));
+}
+
+/** The next event that hasn't started, for the title's hint. */
+export function next(events, nowSeconds) {
+  return (events ?? []).find((e) => !e.allDay && e.start > nowSeconds) ?? null;
+}
+
+/** "in 25 min", "in 2 h", or null past a day. */
+export function until(seconds, nowSeconds) {
+  const min = Math.round((seconds - nowSeconds) / 60);
+  if (min < 1) return "now";
+  if (min < 60) return `in ${min} min`;
+  const h = Math.round(min / 60);
+  return h < 24 ? `in ${h} h` : null;
+}
