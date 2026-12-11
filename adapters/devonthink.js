@@ -5,7 +5,7 @@
 //   node adapters/devonthink.js            sync once and exit
 //   node adapters/devonthink.js --every 300   sync every 300 seconds
 //
-// The smart rule script (devonthink/marmot-sync.scpt) runs a sync the moment
+// The smart rule script (devonthink/sidestep-sync.scpt) runs a sync the moment
 // something lands in the inbox; --every catches items filed away later.
 
 import { execFile } from "node:child_process";

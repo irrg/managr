@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::core::Core;
 
-const INDEX: &str = "marmot.index";
+const INDEX: &str = "sidestep.index";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Action {
@@ -177,7 +177,7 @@ fn change_state(sig: &Signal, change: impl Fn(&mut Value) + Send + 'static) {
                 Ok(_) => return,
                 Err(e) if e.kind.as_deref() == Some("conflict") => continue,
                 Err(e) => {
-                    eprintln!("marmot: cannot write {name}: {e}");
+                    eprintln!("sidestep: cannot write {name}: {e}");
                     return;
                 }
             }

@@ -1,4 +1,4 @@
-//! marmot's colors, light and dark, following the system appearance.
+//! Sidestep's colors, light and dark, following the system appearance.
 //!
 //! Light is taken from Claude's light sidebar: warm stone grays, a white
 //! content area, near-black text. Dark keeps the same warmth at the

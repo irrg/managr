@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// marmot-signal: write, read and settle marmot signals in herdr-core.
+// sidestep-signal: write, read and settle Sidestep signals in herdr-core.
 // Format: docs/signal-format.md
 
 import { readFileSync } from "node:fs";
 import { INDEX, connect, done, list, put, setState, sigName, stName } from "../lib/signals.js";
 
-const USAGE = `marmot-signal: marmot signals in herdr-core
+const USAGE = `sidestep-signal: sidestep signals in herdr-core
 
   put [file]                        write a signal (JSON from file or stdin)
   done <source> <id>                settle it: delete signal, state, index entry
@@ -73,6 +73,6 @@ function waitForChange(seconds) {
 }
 
 main(process.argv.slice(2)).catch((e) => {
-  console.error(`marmot-signal: ${e.message}`);
+  console.error(`sidestep-signal: ${e.message}`);
   process.exit(1);
 });

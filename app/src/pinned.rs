@@ -1,6 +1,6 @@
 //! Apps kept in the rail, Dock-style: shown in every space whether or not
-//! they're running. Kept in `~/.config/marmot/pinned.toml`, seeded from the
-//! Dock's own kept apps the first time, then marmot's alone (changing it
+//! they're running. Kept in `~/.config/sidestep/pinned.toml`, seeded from the
+//! Dock's own kept apps the first time, then Sidestep's alone (changing it
 //! never touches the Dock).
 
 use objc2::msg_send;
@@ -19,11 +19,11 @@ struct File {
     app: Vec<App>,
 }
 
-const HEADER: &str = "# Apps kept in marmot's rail, in order, shown in every space.\n\
+const HEADER: &str = "# Apps kept in sidestep's rail, in order, shown in every space.\n\
 # Seeded from your Dock on first run; edit freely (or right-click in the rail).\n\n";
 
 fn path() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/marmot/pinned.toml")
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/pinned.toml")
 }
 
 /// The pinned apps, creating the file from the Dock the first time.
@@ -44,7 +44,7 @@ pub fn save(list: &[App]) {
 
 fn parse(text: &str) -> Vec<App> {
     toml::from_str::<File>(text).map(|f| f.app).unwrap_or_else(|e| {
-        eprintln!("marmot: pinned.toml: {e}");
+        eprintln!("sidestep: pinned.toml: {e}");
         Vec::new()
     })
 }

@@ -1,4 +1,4 @@
-//! Items: everything marmot shows (apps, windows, tabs, spaces, agents,
+//! Items: everything Sidestep shows (apps, windows, tabs, spaces, agents,
 //! commands) as one kind of thing, with one set of actions. Places (the rail,
 //! popovers, a launcher, tiles) draw items; they don't each invent their own.
 //!
@@ -190,7 +190,7 @@ pub fn agents(list: &[Agent]) -> Vec<Item> {
         .collect()
 }
 
-/// marmot's own settings.
+/// Sidestep's own settings.
 pub fn settings(labels: bool) -> Vec<Item> {
     vec![Item {
         id: "labels".into(),
@@ -331,11 +331,11 @@ mod tests {
             terminal: "w1:p2".into(),
             name: "Claude".into(),
             detail: "Allow edit?".into(),
-            folder: Some("marmot".into()),
+            folder: Some("sidestep".into()),
             activity: Activity::Blocked,
         };
         let items = agents(&[a]);
-        assert_eq!(items[0].subtitle.as_deref(), Some("Allow edit? · marmot"));
+        assert_eq!(items[0].subtitle.as_deref(), Some("Allow edit? · sidestep"));
         assert_eq!(items[0].glyph, Glyph::Badged { icon: "bot", badge: "circle-alert", tone: Tone::High });
         assert_eq!(items[0].main_action(), Some(&Do::FocusPane("w1:p2".into())));
     }

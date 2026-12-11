@@ -1,5 +1,5 @@
 //! Spaces, Arc-style: each Rift workspace has a name and an icon, kept in
-//! `~/.config/marmot/spaces.toml`. At startup marmot writes the names, the
+//! `~/.config/sidestep/spaces.toml`. At startup Sidestep writes the names, the
 //! count and the shortcuts (⌥1 is the first space, ⌥⇧1 moves a window there)
 //! into its Rift config, so this file is the only one to edit.
 
@@ -19,15 +19,15 @@ struct File {
 }
 
 fn dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/marmot")
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep")
 }
 
 pub fn rift_config() -> PathBuf {
     dir().join("rift.toml")
 }
 
-const DEFAULT: &str = r#"# marmot spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.
-# icon is a Lucide icon name (https://lucide.dev/icons), or any text. marmot copies names and shortcuts into rift.toml on launch.
+const DEFAULT: &str = r#"# sidestep spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.
+# icon is a Lucide icon name (https://lucide.dev/icons), or any text. Sidestep copies names and shortcuts into rift.toml on launch.
 
 [[space]]
 name = "Home"
@@ -64,14 +64,14 @@ fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
         Ok(f) if !f.space.is_empty() => f.space.into_iter().take(9).collect(),
         Ok(_) => toml::from_str::<File>(DEFAULT).unwrap().space,
         Err(e) => {
-            eprintln!("marmot: {}: {e}", path.display());
+            eprintln!("sidestep: {}: {e}", path.display());
             toml::from_str::<File>(DEFAULT).unwrap().space
         }
     }
 }
 
 /// Writes the spaces' count, names and shortcuts into Rift's config, and
-/// keeps the pointer settings marmot depends on.
+/// keeps the pointer settings Sidestep depends on.
 pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     let path = rift_config();
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -82,7 +82,7 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     Ok(())
 }
 
-/// Rift's config text with marmot's spaces and settings written in.
+/// Rift's config text with Sidestep's spaces and settings written in.
 fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();
@@ -91,7 +91,7 @@ fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     let workspace_key = regex::Regex::new(r#"^"(Alt|comb1) \+ \d" = .*workspace"#).unwrap();
     while let Some(line) = lines.next() {
         if line == "[settings.ui.stack_line]" {
-            // marmot doesn't draw Rift's stack bar, and Rift reserves its
+            // Sidestep doesn't draw Rift's stack bar, and Rift reserves its
             // thickness beside windows while it is enabled.
             out.push(line.to_string());
             in_stack_line = true;

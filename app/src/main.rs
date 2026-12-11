@@ -1,4 +1,4 @@
-//! marmot: a rail pinned to the left edge of the screen: workspaces, the
+//! sidestep: a rail pinned to the left edge of the screen: workspaces, the
 //! current workspace's apps and signals (docs/signal-format.md) as icons.
 //! Hovering an icon opens a popover with its name and what's inside it;
 //! pinned, the rail widens to show labels.
@@ -55,7 +55,7 @@ const HOVER_DELAY: Duration = Duration::from_millis(150);
 /// What a popover shows.
 #[derive(Clone, PartialEq)]
 enum Pop {
-    /// marmot's settings.
+    /// Sidestep's settings.
     Settings,
     /// Just a name (and a hint, like a shortcut).
     Tag { key: String, title: String, hint: Option<String> },
@@ -231,7 +231,7 @@ impl Rail {
                                 Ok(list) => {
                                     rail.tabs.insert(bundle, list);
                                 }
-                                Err(e) => eprintln!("marmot: cannot read tabs of {bundle}: {e}"),
+                                Err(e) => eprintln!("sidestep: cannot read tabs of {bundle}: {e}"),
                             }
                             cx.notify();
                         });
@@ -399,7 +399,7 @@ impl Rail {
             // Only pinned apps need it; the rest are running by being here.
             .when(running && pinned, |el| {
                 el.child(
-                    assets::icon("marmot-running").absolute().left_0().top(px(14.)).w(px(4.)).h(px(8.)).text_color(p().dim),
+                    assets::icon("sidestep-running").absolute().left_0().top(px(14.)).w(px(4.)).h(px(8.)).text_color(p().dim),
                 )
             });
         self.hoverable_with_menu(row, pop, menu, cx)
@@ -1151,10 +1151,22 @@ fn follow_appearance(window: &gpui::Window) {
     palette::set_dark(matches!(window.appearance(), Dark | VibrantDark));
 }
 
+/// Sidestep was called marmot: move its settings folder over once.
+fn move_old_config() {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let (old, new) = (home.join(".config/marmot"), home.join(".config/sidestep"));
+    if old.is_dir() && !new.exists() {
+        if let Err(e) = std::fs::rename(&old, &new) {
+            eprintln!("sidestep: cannot move {} to {}: {e}", old.display(), new.display());
+        }
+    }
+}
+
 fn main() {
     // Rift's crash-recovery helper re-runs this executable.
     rift_wm::embed::handle_recovery_arg();
-    // `marmot --tabs <bundle id>`: print a browser's tabs and how long reading took.
+    move_old_config();
+    // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--tabs") {
         let bundle = args.get(2).map(String::as_str).unwrap_or("com.apple.Safari");
@@ -1174,7 +1186,7 @@ fn main() {
     gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {
-            eprintln!("marmot: cannot update Rift's config: {e}");
+            eprintln!("sidestep: cannot update Rift's config: {e}");
         }
         let screen = cx
             .primary_display()
@@ -1186,7 +1198,7 @@ fn main() {
         spaces::set_left_gap(gap(pinned));
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
-            eprintln!("marmot: window engine not started: {e}");
+            eprintln!("sidestep: window engine not started: {e}");
         }
         let height = screen.size.height;
         let options = WindowOptions {
@@ -1211,7 +1223,7 @@ fn main() {
                     Rail::new(wm_started, spaces, pinned, height, cx)
                 })
             })
-            .expect("cannot open the marmot rail");
+            .expect("cannot open the sidestep rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
         // Close the gap macOS leaves under the menu bar: start where the menu
         // bar ends, not where the usable area does.

@@ -1,10 +1,10 @@
 [package]
-name = "marmot"
+name = "sidestep"
 version = "0.0.1"
 edition = "2024"
 license = "UNLICENSED"
 publish = false
-description = "marmot: signal management on top of herdr"
+description = "sidestep: signal management on top of herdr"
 
 [dependencies]
 # The same GPUI build herdr-app uses. runtime_shaders: no Xcode Metal compiler needed.

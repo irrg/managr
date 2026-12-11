@@ -1,7 +1,7 @@
-//! Browser tabs, read and focused with Apple Events sent from inside marmot
+//! Browser tabs, read and focused with Apple Events sent from inside Sidestep
 //! (NSAppleScript on one dedicated thread; scripting isn't safe to run from
 //! several threads at once). macOS asks once per browser before letting
-//! marmot script it.
+//! Sidestep script it.
 //!
 //! Each property is read for every tab at once ("title of every tab of every
 //! window"): one request per tab takes close to a minute for a few hundred.
@@ -53,7 +53,7 @@ fn worker() -> &'static mpsc::Sender<Job> {
     TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::Builder::new()
-            .name("marmot-scripting".into())
+            .name("sidestep-scripting".into())
             .spawn(move || {
                 for job in rx {
                     objc2::rc::autoreleasepool(|_| match job {
@@ -62,7 +62,7 @@ fn worker() -> &'static mpsc::Sender<Job> {
                         }
                         Job::Run(source) => {
                             if let Err(e) = run(&source) {
-                                eprintln!("marmot: script failed: {e}");
+                                eprintln!("sidestep: script failed: {e}");
                             }
                         }
                     });

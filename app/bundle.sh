@@ -1,26 +1,26 @@
 #!/bin/sh
-# Builds marmot.app in target/, signed with a stable identity so macOS keeps
+# Builds Sidestep.app in target/, signed with a stable identity so macOS keeps
 # its Accessibility permission across rebuilds.
-#   MARMOT_SIGN="<identity>" ./bundle.sh   (default: futureproof-dev)
+#   SIDESTEP_SIGN="<identity>" ./bundle.sh   (default: futureproof-dev)
 set -e
 cd "$(dirname "$0")"
 cargo build --release
-app=target/marmot.app
+app=target/Sidestep.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp target/release/marmot "$app/Contents/MacOS/marmot"
+cp target/release/sidestep "$app/Contents/MacOS/sidestep"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>dev.irrg.marmot</string>
-  <key>CFBundleName</key><string>marmot</string>
-  <key>CFBundleExecutable</key><string>marmot</string>
+  <key>CFBundleIdentifier</key><string>dev.irrg.sidestep</string>
+  <key>CFBundleName</key><string>Sidestep</string>
+  <key>CFBundleExecutable</key><string>sidestep</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.0.1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign "${MARMOT_SIGN:-futureproof-dev}" --identifier dev.irrg.marmot "$app"
+codesign --force --sign "${SIDESTEP_SIGN:-futureproof-dev}" --identifier dev.irrg.sidestep "$app"
 echo "built $PWD/$app"

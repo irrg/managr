@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "marmot/signal.v1",
-  "title": "marmot signal, v1",
+  "$id": "sidestep/signal.v1",
+  "title": "sidestep signal, v1",
   "type": "object",
   "required": ["v", "source", "id", "kind", "title", "created", "updated"],
   "additionalProperties": false,

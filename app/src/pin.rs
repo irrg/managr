@@ -321,7 +321,7 @@ pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
 }
 
 /// Running apps that show in the Dock (regular activation policy), as
-/// (name, bundle id), in launch order. marmot itself is left out.
+/// (name, bundle id), in launch order. Sidestep itself is left out.
 pub fn running_apps() -> Vec<(String, String)> {
     let mut out = Vec::new();
     unsafe {

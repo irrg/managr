@@ -1,10 +1,10 @@
-//! Small things marmot remembers between launches, in
-//! `~/.config/marmot/state.json`: whether ⌥Z was on, whether the rail is pinned.
+//! Small things Sidestep remembers between launches, in
+//! `~/.config/sidestep/state.json`: whether ⌥Z was on, whether the rail is pinned.
 
 use serde_json::{Map, Value};
 
 fn path() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/marmot/state.json")
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/state.json")
 }
 
 fn read() -> Map<String, Value> {
@@ -39,7 +39,7 @@ mod tests {
 
     #[test]
     fn remembers_and_keeps_other_keys() {
-        let path = std::env::temp_dir().join(format!("marmot-state-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("sidestep-state-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         assert!(read_at(&path).is_empty());
         set_at(&path, "managed", true);

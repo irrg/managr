@@ -1,9 +1,9 @@
 {
-  "name": "marmot",
+  "name": "sidestep",
   "private": true,
   "type": "module",
   "bin": {
-    "marmot-signal": "bin/marmot-signal"
+    "sidestep-signal": "bin/sidestep-signal"
   },
   "scripts": {
     "test": "node --test 'test/*.test.js' && cd app && cargo test"

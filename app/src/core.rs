@@ -36,7 +36,7 @@ impl Core {
     /// Connects. `on_notify` hears every message without an id (events,
     /// heartbeats, `missed`) on the reader thread.
     pub fn connect(on_notify: impl Fn(Value) + Send + 'static) -> Result<Arc<Core>> {
-        let hc = std::env::var("MARMOT_HC").unwrap_or_else(|_| "hc".into());
+        let hc = std::env::var("SIDESTEP_HC").unwrap_or_else(|_| "hc".into());
         let mut child = Command::new(&hc)
             .arg("connect")
             .stdin(Stdio::piped())
