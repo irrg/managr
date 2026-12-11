@@ -80,10 +80,33 @@ export default class Today extends View {
       );
   }
 
+  // As a tile among windows: the day, at a readable size, in a centered
+  // column (a list stretched across a wide window is hard to read).
+  big(p, t) {
+    const d = new Date();
+    const heading = d.toDateString();
+    const now = Date.now() / 1000;
+    const list = this.events ? rows(this.events, now) : [];
+    return v_flex()
+      .size_full()
+      .items_center()
+      .pt(32)
+      .child(
+        v_flex()
+          .w(Math.min(560, p.width - 48))
+          .gap(4)
+          .child(div().text_size(22).font_weight(600).text_color(t.fg).pb(12).child(heading))
+          .when(Boolean(this.error), (el) => el.child(div().text_size(13).text_color(t.dim).child(this.error)))
+          .when(!this.error && list.length === 0, (el) => el.child(div().text_size(15).text_color(t.muted).child("Nothing today")))
+          .children(list.map((e) => this.row(e, t))),
+      );
+  }
+
   render() {
     const t = theme();
     const p = props();
     if (p.place === "rail") return this.rail(p, t);
+    if (p.place === "tile") return this.big(p, t);
     if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child(this.error);
     if (!this.events) return div().h(40);
     const now = Date.now() / 1000;

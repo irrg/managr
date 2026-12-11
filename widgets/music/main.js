@@ -96,10 +96,53 @@ export default class Music extends View {
       );
   }
 
+  // As a tile among windows: the player, large and centered in its space.
+  big(p, t) {
+    const now = this.now;
+    const stopped = !now || now.state === "stopped";
+    const playing = now?.state === "playing";
+    const done = !stopped && now.duration > 0 ? Math.min(1, now.position / now.duration) : 0;
+    const width = Math.min(480, p.width - 48);
+    const button = (id, icon, size) =>
+      div()
+        .id(`big-${id}`)
+        .size(size + 24)
+        .rounded((size + 24) / 2)
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover((s) => s.bg(t.border))
+        .on_click((_e, cx) => this.send(id, cx))
+        .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
+    return v_flex()
+      .size_full()
+      .items_center()
+      .justify_center()
+      .child(
+        v_flex()
+          .w(width)
+          .gap(14)
+          .child(div().text_size(26).font_weight(600).text_color(t.fg).truncate().child(stopped ? "Nothing playing" : now.title))
+          .when(!stopped && Boolean(now.artist), (el) => el.child(div().text_size(16).text_color(t.muted).truncate().child(now.artist)))
+          .when(!stopped, (el) =>
+            el.child(div().h(4).w_full().rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.muted).w(`${(done * 100).toFixed(1)}%`))),
+          )
+          .child(
+            h_flex()
+              .justify_center()
+              .gap(16)
+              .child(button("previous", "skip-back", 22))
+              .child(button("toggle", playing ? "pause" : "play", 30))
+              .child(button("next", "skip-forward", 22)),
+          ),
+      );
+  }
+
   render() {
     const t = theme();
     const p = props();
     if (p.place === "rail") return this.rail(p, t);
+    if (p.place === "tile") return this.big(p, t);
     const now = this.now;
     if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child("Music can't be read. Allow Sidestep to control Music when asked.");
     if (!now) return div().h(64);

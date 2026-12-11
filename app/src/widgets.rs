@@ -101,6 +101,13 @@ pub enum Place {
     Popover,
 }
 
+/// A plugin's title, from its `mod.json`.
+pub fn title(plugin: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir(plugin).join("mod.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("title")?.as_str().map(String::from)
+}
+
 /// The plugin that pictures an app's biggest window (the usual popover).
 pub const WINDOW: &str = "window";
 
@@ -223,6 +230,13 @@ impl Widgets {
         self.props.insert(key.to_string(), cell.clone());
         let policy = policy(name, key, cell).map_err(|e| e.to_string())?;
         self.load_from(key, dir(name), policy, window, cx)
+    }
+
+    /// Makes a loaded plugin fill its host instead of fitting its content.
+    pub fn fill(&self, key: &str, cx: &mut App) {
+        if let Some(root) = self.roots.get(key) {
+            root.update(cx, |r, cx| r.set_fit_content(false, cx));
+        }
     }
 
     /// Tells a loaded plugin it's somewhere else or another size, and redraws

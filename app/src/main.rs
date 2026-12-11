@@ -21,6 +21,7 @@ mod pinned;
 mod signals;
 mod spaces;
 mod swipe;
+mod tile;
 mod state;
 mod tabs;
 mod widgets;
@@ -746,6 +747,11 @@ impl Rail {
                 cx.notify();
             }
             Do::ToggleLabels => self.toggle_pinned(cx),
+            Do::OpenTile(plugin) => {
+                tile::open(plugin);
+                self.close_popover();
+                cx.notify();
+            }
             Do::ToggleWide => {
                 self.wide = !self.wide;
                 state::set_bool("rail_wide", self.wide);
@@ -1441,7 +1447,9 @@ impl Render for Rail {
                 Pop::Menu { name, bundle, pinned, running } => {
                     let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).map(|x| x.id.pid);
                     let windows = items::windows(&name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of));
-                    items::app_menu(&name, &bundle, windows, pinned, running).into_iter().map(|i| self.item_row(i, cx)).collect()
+                    // Only a plugin of its own can be a tile (not the window picture).
+                    let tile = widgets::for_app(&bundle, &name, widgets::Place::Popover).filter(|p| p != widgets::WINDOW);
+                    items::app_menu(&name, &bundle, windows, pinned, running, tile).into_iter().map(|i| self.item_row(i, cx)).collect()
                 }
                 Pop::App { name, bundle } => {
                     let mut rows: Vec<gpui::AnyElement> = match widget {
@@ -1729,7 +1737,7 @@ impl Render for Rail {
 }
 
 /// Picks the palette for the window's current appearance.
-fn follow_appearance(window: &gpui::Window) {
+pub(crate) fn follow_appearance(window: &gpui::Window) {
     use gpui::WindowAppearance::*;
     palette::set_dark(matches!(window.appearance(), Dark | VibrantDark));
 }
@@ -1748,6 +1756,14 @@ fn move_old_config() {
 fn main() {
     // Rift's crash-recovery helper re-runs this executable.
     rift_wm::embed::handle_recovery_arg();
+    // `Sidestep --tile <plugin>`: the plugin alone in an ordinary window,
+    // for Rift to tile among app windows (no rail, no second Rift).
+    if let [_, flag, plugin, ..] = std::env::args().collect::<Vec<_>>().as_slice()
+        && flag == "--tile"
+    {
+        tile::run(plugin.clone());
+        return;
+    }
     move_old_config();
     // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
@@ -1782,6 +1798,7 @@ fn main() {
         if let Err(e) = spaces::sync_rift_config(&spaces) {
             eprintln!("sidestep: cannot update Rift's config: {e}");
         }
+        spaces::ensure_tile_rule();
         let screen = cx
             .primary_display()
             .map(|d| d.visible_bounds())

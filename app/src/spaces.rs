@@ -173,6 +173,43 @@ fn with_outer_gaps(text: &str, left: u32, right: u32) -> String {
     new.join("\n") + "\n"
 }
 
+/// Rift's config text with the rule that lets Rift tile plugin tiles
+/// ("Sidestep · <plugin>" windows), put just before the rule that ignores
+/// Sidestep's rail. Unchanged if it's already there or there's no rail rule.
+pub fn with_tile_rule(text: &str) -> String {
+    const RAIL: &str = "{ app_id = \"dev.irrg.sidestep\", manage = false },";
+    const TILE: &str = "{ app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true },";
+    if text.contains(TILE) {
+        return text.to_string();
+    }
+    let lines: Vec<String> = text
+        .lines()
+        .flat_map(|line| {
+            if line.trim() == RAIL {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                vec![
+                    format!("{indent}# Plugin tiles: tiled like app windows (the more specific rule wins)."),
+                    format!("{indent}{TILE}"),
+                    line.to_string(),
+                ]
+            } else {
+                vec![line.to_string()]
+            }
+        })
+        .collect();
+    lines.join("\n") + "\n"
+}
+
+/// Makes sure Rift tiles plugin tiles (see [`with_tile_rule`]).
+pub fn ensure_tile_rule() {
+    let path = rift_config();
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let new = with_tile_rule(&text);
+    if new != text {
+        let _ = std::fs::write(&path, new);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +258,17 @@ left = 9
         assert!(out.contains("\"comb1 + 2\" = { move_window_to_workspace = 1 }"));
         assert_eq!(out.matches("\"Alt + 1\"").count(), 1);
         assert!(out.contains("\"Alt + H\" = { move_focus = \"left\" }"));
+    }
+
+    #[test]
+    fn the_tile_rule_goes_before_the_rail_rule_once() {
+        let text = "app_rules = [\n  { app_id = \"dev.irrg.sidestep\", manage = false },\n]\n";
+        let out = with_tile_rule(text);
+        let tile = out.find("title_substring = \"Sidestep · \"").unwrap();
+        let rail = out.find("manage = false").unwrap();
+        assert!(tile < rail);
+        assert_eq!(with_tile_rule(&out), out);
+        assert_eq!(with_tile_rule("nothing here\n"), "nothing here\n");
     }
 
     #[test]

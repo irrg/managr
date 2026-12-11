@@ -67,6 +67,8 @@ pub enum Do {
     ToggleLabels,
     /// Moves the rail to the other edge of the screen.
     ToggleSide,
+    /// Opens a plugin as a tile among the windows of this space.
+    OpenTile(String),
     /// Switches between the narrow and the wide rail.
     ToggleWide,
 }
@@ -246,7 +248,7 @@ pub fn settings(labels: bool, wide: bool, rail_left: bool) -> Vec<Item> {
 
 /// An app's right-click menu, Dock-style: its windows, then what you can do
 /// with the app itself.
-pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, running: bool) -> Vec<Item> {
+pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, running: bool, tile: Option<String>) -> Vec<Item> {
     let command = |id: &str, title: &str, icon: &'static str, label: &'static str, run: Do| Item {
         id: format!("menu-{id}"),
         kind: Kind::Command,
@@ -266,6 +268,10 @@ pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, runn
     } else {
         command("pin", "Pin to All Spaces", "pin", "Keep", Do::Pin { name: name.into(), bundle: bundle.into() })
     });
+    // A plugin of its own (Music, Calendar): it can sit among the windows.
+    if let Some(plugin) = tile {
+        out.push(command("tile", "Show as Tile", "app-window", "Show", Do::OpenTile(plugin)));
+    }
     out.push(command("reveal", "Show in Finder", "folder-search", "Show", Do::RevealApp(bundle.into())));
     if running {
         out.push(command("hide", "Hide", "eye-off", "Hide", Do::HideApp(bundle.into())));
@@ -396,11 +402,11 @@ mod tests {
     #[test]
     fn app_menu_follows_state() {
         let menu = |pinned, running| -> Vec<String> {
-            app_menu("Music", "com.apple.Music", Vec::new(), pinned, running).into_iter().map(|i| i.title).collect()
+            app_menu("Music", "com.apple.Music", Vec::new(), pinned, running, None).into_iter().map(|i| i.title).collect()
         };
         assert_eq!(menu(true, true), ["Unpin from All Spaces", "Show in Finder", "Hide", "Quit"]);
         assert_eq!(menu(false, false), ["Open Music", "Pin to All Spaces", "Show in Finder"]);
-        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true);
+        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true, None);
         assert_eq!(with_windows[0].kind, Kind::Window);
     }
 

@@ -22373,6 +22373,10 @@ declare module "sidestep" {
     /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
      * `image()` and its size in pixels. Needs Screen Recording permission. */
     export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
+    /** Where this copy of the plugin is and how big: place "rail" or
+     * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
+     * (popover), and its width and height in points. */
+    export function props(): { place: string; size: string; width: number; height: number };
     export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
   }
 }
