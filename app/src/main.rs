@@ -7,6 +7,7 @@ mod agents;
 mod assets;
 mod core;
 mod icons;
+mod items;
 mod look;
 mod palette;
 use palette::p;
@@ -261,97 +262,128 @@ impl Rail {
 
     /// An app popover's rows: a browser's tabs, otherwise its windows in
     /// every workspace.
-    fn app_rows(&self, name: &str, bundle: Option<&str>) -> Vec<gpui::AnyElement> {
-        let item = |id: String, icon: &'static str, title: String, sub: Option<String>, current: bool| {
-            div()
-                .id(SharedString::from(id))
-                .mx_1p5()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .flex()
-                .items_center()
-                .gap_2p5()
-                .when(current, |el| el.bg(raised()))
-                .hover(|s| s.bg(raised()))
-                .child(assets::icon(icon).size_4().flex_none().text_color(if current { p().fg } else { p().muted }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().text_color(p().fg).child(if title.is_empty() { "Untitled".into() } else { title }))
-                        .when_some(sub, |el, s| el.child(div().truncate().text_xs().text_color(p().dim).child(s))),
-                )
-        };
+    /// An app's popover items: a browser's tabs, otherwise its windows.
+    fn app_items(&self, name: &str, bundle: Option<&str>) -> Vec<items::Item> {
         if let Some(bundle) = bundle.filter(|b| tabs::is_browser(b)) {
-            let Some(list) = self.tabs.get(bundle) else { return Vec::new() };
-            return list
-                .iter()
-                .map(|t| {
-                    let host = t.url.split("://").nth(1).and_then(|r| r.split('/').next()).map(|h| h.trim_start_matches("www.").to_string());
-                    let (bundle, tab) = (bundle.to_string(), t.clone());
-                    item(format!("tab-{}-{}", t.window, t.index), "globe", t.title.clone(), host, t.active)
-                        .on_click(move |_, _, _| tabs::focus(&bundle, &tab))
-                        .into_any_element()
-                })
-                .collect();
+            return self.tabs.get(bundle).map(|list| items::tabs(bundle, list)).unwrap_or_default();
         }
         // Which of the app's windows is in front, from the window server.
         let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.app_name.as_deref() == Some(name)).map(|x| x.id.pid);
-        let front = pid.and_then(pin::front_window_of);
-        self.workspaces
-            .iter()
-            .flat_map(|w| w.windows.iter().map(move |x| (w, x)))
-            .filter(|(_, x)| x.app_name.as_deref() == Some(name))
-            .map(|(w, x)| {
-                let space = self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone());
-                let (index, window_id, server_id, active) = (w.index, x.id, x.window_server_id, w.is_active);
-                let current = match (front, x.window_server_id) {
-                    (Some(f), Some(id)) => f == id,
-                    _ => x.is_focused,
-                };
-                item(format!("win-{:?}", x.id), "app-window", x.title.clone(), (!active).then_some(space), current)
-                    .on_click(move |_, _, cx| {
-                        // Redraw once the window has come forward.
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(Duration::from_millis(200)).await;
-                            cx.update(|cx| cx.refresh_windows());
-                        })
-                        .detach();
-                        let mut cmds = Vec::new();
-                        if !active {
-                            cmds.push(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)));
-                        }
-                        cmds.push(RiftCommand::Reactor(ReactorCommand::FocusWindow { window_id, window_server_id: server_id }));
-                        wm::commands(cmds);
-                    })
-                    .into_any_element()
-            })
-            .collect()
+        items::windows(name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of))
     }
 
-    /// What clicking an icon does, for the column showing it: focus the
-    /// app's window, or switch to the space.
-    fn open_action(&self, pop: &Pop) -> Option<Box<dyn Fn()>> {
-        let app = match pop {
-            Pop::App { name, .. } => Some(name.clone()),
-            Pop::Herdr => Some("Herdr".to_string()),
-            Pop::Tag { key, .. } if key.starts_with("app-") => Some(key["app-".len()..].to_string()),
+    /// What clicking an icon does, for the popover showing it: show the app's
+    /// window, or switch to the space.
+    fn open_action(&self, pop: &Pop) -> Option<items::Do> {
+        match pop {
+            Pop::App { name, .. } => items::open_app(name, &self.workspaces),
+            Pop::Herdr => items::open_app("Herdr", &self.workspaces),
+            Pop::Tag { key, .. } if key.starts_with("app-") => items::open_app(&key["app-".len()..], &self.workspaces),
             Pop::Tag { key, .. } if key.starts_with("ws-") => {
                 let w = self.workspaces.iter().find(|w| format!("ws-{}", w.id) == *key)?;
-                let index = w.index;
-                return Some(Box::new(move || {
-                    wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
-                }));
+                Some(items::Do::SwitchSpace(w.index))
             }
             _ => None,
-        }?;
-        let active = self.workspaces.iter().find(|w| w.is_active)?;
-        let win = active.windows.iter().find(|x| x.app_name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&app)))?;
-        let (window_id, window_server_id) = (win.id, win.window_server_id);
-        Some(Box::new(move || {
-            wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow { window_id, window_server_id }))
-        }))
+        }
+    }
+
+    /// Runs an item's action, the same from every place.
+    fn run(&mut self, action: &items::Do, cx: &mut Context<Self>) {
+        use items::Do;
+        match action {
+            Do::FocusWindow { space, window, server_id } => {
+                let mut cmds = Vec::new();
+                if let Some(index) = space {
+                    cmds.push(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(*index)));
+                }
+                cmds.push(RiftCommand::Reactor(ReactorCommand::FocusWindow { window_id: *window, window_server_id: *server_id }));
+                wm::commands(cmds);
+                // Rift may not announce a switch between one app's windows;
+                // redraw once the window has come forward.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            Do::SwitchSpace(index) => {
+                wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(*index)))
+            }
+            Do::FocusTab { bundle, tab } => {
+                let tab = tabs::Tab { window: tab.window, index: tab.index, title: String::new(), url: String::new(), active: false };
+                tabs::focus(bundle, &tab);
+            }
+            Do::FocusPane(terminal) => act(&signals::Action::focus_pane(terminal)),
+            Do::OpenApp(bundle) => {
+                // `open` sends the reopen event, so an app with no windows opens one.
+                let _ = Command::new("open").args(["-b", bundle]).spawn();
+            }
+            Do::ToggleLabels => self.toggle_pinned(cx),
+        }
+    }
+
+    /// An item drawn as a row: its glyph, title and subtitle, and a switch
+    /// for on/off items. A click runs its main action.
+    fn item_row(&self, item: items::Item, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use items::{Glyph, Tone};
+        let tone = |t: Tone| -> Hsla {
+            match t {
+                Tone::High => rgb(HIGH).into(),
+                Tone::Normal => rgb(NORMAL).into(),
+                Tone::Plain => p().fg,
+                Tone::Dim => p().dim,
+            }
+        };
+        let glyph = match &item.glyph {
+            Glyph::Icon(name) => assets::icon(name)
+                .size_4()
+                .flex_none()
+                .text_color(if item.current { p().fg } else { p().muted })
+                .into_any_element(),
+            Glyph::Badged { icon, badge, tone: t } => div()
+                .relative()
+                .flex_none()
+                .size_7()
+                .rounded_md()
+                .bg(raised())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(assets::icon(icon).size_4().text_color(p().muted))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(-3.))
+                        .right(px(-3.))
+                        .rounded_full()
+                        .bg(p().column)
+                        .child(assets::icon(badge).size_3p5().text_color(tone(*t))),
+                )
+                .into_any_element(),
+        };
+        let action = item.main_action().cloned();
+        div()
+            .id(SharedString::from(item.id.clone()))
+            .mx_1p5()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .when(item.current, |el| el.bg(raised()))
+            .hover(|s| s.bg(raised()))
+            .child(glyph)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_color(p().fg).child(item.title.clone()))
+                    .when_some(item.subtitle.clone(), |el, s| el.child(div().truncate().text_xs().text_color(p().dim).child(s))),
+            )
+            .when_some(item.switch, |el, on| el.child(switch(on)))
+            .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
+            .into_any_element()
     }
 
     fn shown_signals(&self) -> Vec<&Signal> {
@@ -529,18 +561,27 @@ impl Render for Rail {
         }).collect::<Vec<_>>();
 
         // The active workspace's apps, one icon each.
-        let mut apps: Vec<(String, rift_client::WindowData, Option<std::sync::Arc<gpui::Image>>)> = Vec::new();
+        // Each entry: name, bundle id, a window to show (none for an app
+        // that's running without windows), icon.
+        type AppEntry = (String, Option<String>, Option<rift_client::WindowData>, Option<std::sync::Arc<gpui::Image>>);
+        let mut apps: Vec<AppEntry> = Vec::new();
         for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
             let name = win.app_name.clone().unwrap_or_else(|| "?".into());
-            if !apps.iter().any(|(n, _, _)| *n == name) {
+            if !apps.iter().any(|(n, ..)| *n == name) {
                 let image = win.bundle_id.as_deref().and_then(|b| self.icons.get(b));
-                apps.push((name, win.clone(), image));
+                apps.push((name, win.bundle_id.clone(), Some(win.clone()), image));
             }
+        }
+        // Then apps running with no windows at all, as the Dock keeps them.
+        for (name, bundle) in items::windowless(&pin::running_apps(), &self.workspaces) {
+            let image = self.icons.get(&bundle);
+            apps.push((name, Some(bundle), None, image));
         }
         // The most pressing agent state, for a badge on Herdr's icon.
         let herdr_state = self.agents.iter().map(|a| a.activity).min();
         let has_agents = !self.agents.is_empty();
-        let apps: Vec<_> = apps.into_iter().map(|(name, win, image): (String, rift_client::WindowData, Option<std::sync::Arc<gpui::Image>>)| {
+        let apps: Vec<_> = apps.into_iter().map(|(name, bundle, win, image): AppEntry| {
+            let windowless = win.is_none();
             let is_herdr = name.eq_ignore_ascii_case("herdr");
             let focused = active.is_some_and(|w| w.windows.iter().any(|x| x.is_focused && x.app_name.as_deref() == Some(&name)));
             let icon = div()
@@ -588,76 +629,32 @@ impl Render for Rail {
             });
             let opens = is_herdr && has_agents;
             let window_count = self.workspaces.iter().flat_map(|w| &w.windows).filter(|x| x.app_name.as_deref() == Some(&name)).count();
-            let browser = win.bundle_id.as_deref().is_some_and(tabs::is_browser);
+            let browser = bundle.as_deref().is_some_and(tabs::is_browser);
             let pop = if opens {
                 Some(Pop::Herdr)
-            } else if browser || window_count > 1 {
-                Some(Pop::App { name: name.clone(), bundle: win.bundle_id.clone() })
+            } else if !windowless && (browser || window_count > 1) {
+                Some(Pop::App { name: name.clone(), bundle: bundle.clone() })
             } else {
                 (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
             };
-            let opens = opens || browser || window_count > 1;
+            let opens = opens || (!windowless && (browser || window_count > 1));
             let label = div()
                 .flex()
                 .items_center()
                 .gap_1()
                 .child(div().flex_1().truncate().text_color(if focused { p().fg } else { p().muted }).child(name.clone()))
                 .when(opens, |el| el.child(assets::icon("chevron-right").size_3p5().text_color(p().dim)));
-            let (window_id, server_id) = (win.id, win.window_server_id);
+            let action = match (&win, &bundle) {
+                (Some(win), _) => Some(items::Do::FocusWindow { space: None, window: win.id, server_id: win.window_server_id }),
+                (None, Some(bundle)) => Some(items::Do::OpenApp(bundle.clone())),
+                (None, None) => None,
+            };
             self.hoverable(row(format!("app-{name}").into(), expanded, icon, label), pop, cx)
-
-                .on_click(move |_, _, _| {
-                    wm::command(RiftCommand::Reactor(ReactorCommand::FocusWindow {
-                        window_id,
-                        window_server_id: server_id,
-                    }))
-                })
+                // No window: dimmed, like a closed app in the Dock.
+                .when(windowless, |el| el.opacity(0.55))
+                .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
         }).collect();
 
-        // Herdr's agents, shown in the second column: one row each, with a state icon.
-        let agent_rows = self.agents.iter().map(|a| {
-            let (icon, color) = match a.activity {
-                agents::Activity::Blocked => ("circle-alert", Hsla::from(rgb(HIGH))),
-                agents::Activity::Error => ("circle-x", rgb(HIGH).into()),
-                agents::Activity::Working => ("loader", rgb(NORMAL).into()),
-                agents::Activity::Done => ("circle-check", p().fg),
-                agents::Activity::Idle => ("circle-pause", p().dim),
-            };
-            let tile = div()
-                .relative()
-                .size_7()
-                .rounded_md()
-                .bg(raised())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(assets::icon("bot").size_4().text_color(p().muted))
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(-3.))
-                        .right(px(-3.))
-                        .rounded_full()
-                        .bg(p().rail)
-                        .child(assets::icon(icon).size_3p5().text_color(color)),
-                );
-            let sub = [Some(a.detail.clone()).filter(|d| !d.is_empty()), a.folder.clone()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let label = div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(div().truncate().text_color(p().fg).child(a.name.clone()))
-                .when(!sub.is_empty(), |el| el.child(div().truncate().text_xs().text_color(p().muted).child(sub)));
-            let terminal = a.terminal.clone();
-            row(format!("agent-{}", a.terminal).into(), true, tile, label).h_12().on_click(move |_, _, _| {
-                act(&signals::Action::focus_pane(&terminal))
-            })
-        });
-        let agent_rows: Vec<_> = agent_rows.collect();
 
         // Signals: a count badge collapsed, the list expanded.
         let shown = self.shown_signals();
@@ -838,9 +835,9 @@ impl Render for Rail {
             // Clicking the title does what clicking the icon does.
             let open = self.open_action(&pop);
             let header = div()
-                .id("column-title")
+                .id("popover-title")
                 .when(open.is_some(), |el| el.hover(|s| s.bg(raised())))
-                .when_some(open, |el, open| el.on_click(move |_, _, _| open()))
+                .when_some(open, |el, open| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&open, cx))))
                 .flex()
                 .items_center()
                 .gap_3()
@@ -849,23 +846,12 @@ impl Render for Rail {
                 .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
                 .when_some(hint, |el, h| el.child(div().text_xs().text_color(p().muted).child(h)));
             let body: Vec<gpui::AnyElement> = match pop {
-                Pop::Settings => vec![
-                    div()
-                        .id("labels-toggle")
-                        .px_3()
-                        .h_8()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .hover(|s| s.bg(raised()))
-                        .on_click(cx.listener(|rail, _, _, cx| rail.toggle_pinned(cx)))
-                        .child(div().text_color(p().fg).child("Show labels"))
-                        .child(switch(self.pinned))
-                        .into_any_element(),
-                ],
+                Pop::Settings => items::settings(self.pinned).into_iter().map(|i| self.item_row(i, cx)).collect(),
                 Pop::Tag { .. } => Vec::new(),
-                Pop::Herdr => agent_rows.into_iter().map(IntoElement::into_any_element).collect(),
-                Pop::App { name, bundle } => self.app_rows(&name, bundle.as_deref()),
+                Pop::Herdr => items::agents(&self.agents).into_iter().map(|i| self.item_row(i, cx)).collect(),
+                Pop::App { name, bundle } => {
+                    self.app_items(&name, bundle.as_deref()).into_iter().map(|i| self.item_row(i, cx)).collect()
+                }
                 Pop::Signals if signal_rows.is_empty() => vec![
                     div().px_3().pb_1().text_xs().text_color(p().muted).child("Nothing needs you").into_any_element(),
                 ],

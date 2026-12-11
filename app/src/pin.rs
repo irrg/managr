@@ -319,3 +319,36 @@ pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
         POPOVER_GLASS.set((new, rect.unwrap_or([f64::NAN; 5])));
     }
 }
+
+/// Running apps that show in the Dock (regular activation policy), as
+/// (name, bundle id), in launch order. marmot itself is left out.
+pub fn running_apps() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    unsafe {
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let apps: *mut AnyObject = msg_send![ws, runningApplications];
+        let n: usize = msg_send![apps, count];
+        let me = std::process::id() as i32;
+        for i in 0..n {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            let policy: isize = msg_send![app, activationPolicy];
+            let pid: i32 = msg_send![app, processIdentifier];
+            if policy != 0 || pid == me {
+                continue;
+            }
+            let text = |s: *mut AnyObject| -> Option<String> {
+                if s.is_null() {
+                    return None;
+                }
+                let utf8: *const std::ffi::c_char = msg_send![s, UTF8String];
+                (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
+            };
+            let name: *mut AnyObject = msg_send![app, localizedName];
+            let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
+            if let (Some(name), Some(bundle)) = (text(name), text(bundle)) {
+                out.push((name, bundle));
+            }
+        }
+    }
+    out
+}
