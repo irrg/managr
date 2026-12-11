@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { signalFor } from "../lib/herdr.js";
 import { check } from "../lib/signals.js";
 
-const term = (status, extra = {}) => ({ address: "w1:p2", state: "live", status, cwd: "/Users/x/src/marmot", ...extra });
+const term = (status, extra = {}) => ({ address: "w1:p2", state: "live", status, cwd: "/Users/x/src/sidestep", ...extra });
 
 test("no status, no signal", () => {
   assert.equal(signalFor(term(undefined)), null);
@@ -23,7 +23,7 @@ test("blocked is urgent, keeps its kind", () => {
   assert.equal(s.urgency, "high");
   assert.equal(s.kind, "permission");
   assert.equal(s.title, "claude needs you");
-  assert.equal(s.detail, "Allow edit? · marmot");
+  assert.equal(s.detail, "Allow edit? · sidestep");
   assert.deepEqual(s.actions, [{ type: "focus-pane", label: "Open", terminal: "w1:p2" }]);
   check(s);
 });

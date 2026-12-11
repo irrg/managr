@@ -175,7 +175,7 @@ mod tests {
     use super::*;
 
     fn term(v: Value) -> Value {
-        let mut base = json!({"address": "t1", "state": "live", "foreground": {"name": "zsh", "cwd": "/Users/x/src/marmot"}});
+        let mut base = json!({"address": "t1", "state": "live", "foreground": {"name": "zsh", "cwd": "/Users/x/src/sidestep"}});
         for (k, val) in v.as_object().unwrap() {
             base[k] = val.clone();
         }

@@ -36,7 +36,7 @@ pane.focus`), or use its buttons, Snooze 1h and Dismiss. Set `SIDESTEP_HC` if
    the panel on the right of the shown layout:
 
    ```sh
-   ln -s ~/src/marmot/herdr-mod/sidestep-inbox ~/.config/herdr-app/mods/sidestep-inbox
+   ln -s ~/src/sidestep/herdr-mod/sidestep-inbox ~/.config/herdr-app/mods/sidestep-inbox
    ```
 
    If herdr-app doesn't pick up the link, copy the folder instead
@@ -45,13 +45,13 @@ pane.focus`), or use its buttons, Snooze 1h and Dismiss. Set `SIDESTEP_HC` if
 2. Run the agents adapter in a herdr terminal, so it outlives the window:
 
    ```sh
-   hc run --bg --name sidestep-agents node ~/src/marmot/adapters/herdr-agents.js
+   hc run --bg --name sidestep-agents node ~/src/sidestep/adapters/herdr-agents.js
    ```
 
 The panel lists live signals, most urgent first. Click a signal for its first
 action, or use its buttons: its actions, Snooze 1h, Dismiss. It updates as
 signals change (it long-polls `sidestep-signal wait`). It expects the repo at
-`~/src/marmot` and `node` on your login shell's PATH.
+`~/src/sidestep` and `node` on your login shell's PATH.
 
 ## Sources
 
@@ -96,7 +96,7 @@ Groups in the inbox are ignored. Nothing runs if DEVONthink is closed.
 3. Catch items filed away later with a periodic sync:
 
    ```sh
-   hc run --bg --name sidestep-devonthink node ~/src/marmot/adapters/devonthink.js --every 300
+   hc run --bg --name sidestep-devonthink node ~/src/sidestep/adapters/devonthink.js --every 300
    ```
 
 `node adapters/devonthink.js` syncs once by hand.

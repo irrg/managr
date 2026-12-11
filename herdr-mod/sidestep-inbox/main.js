@@ -9,7 +9,7 @@ import { checking, exec, home, nextCommand, run, theme } from "herdr";
 const WAIT_SECONDS = 300;
 const SNOOZE_MS = 60 * 60 * 1000;
 
-const cli = () => `${home()}/src/marmot/bin/sidestep-signal`;
+const cli = () => `${home()}/src/sidestep/bin/sidestep-signal`;
 const sidestep = (args, timeout) => exec("node", [cli(), ...args], timeout ? { timeout } : undefined);
 
 function age(iso) {
