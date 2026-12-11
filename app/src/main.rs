@@ -966,7 +966,10 @@ impl Render for Rail {
             let (title, hint): (String, Option<String>) = match &pop {
                 Pop::Settings => ("Settings".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
-                Pop::Herdr => ("Herdr".into(), Some(format!("{} agents", self.agents.len()))),
+                Pop::Herdr => {
+                    let n = self.agents.len();
+                    ("Herdr".into(), Some(format!("{n} {}", if n == 1 { "agent" } else { "agents" })))
+                }
                 Pop::Menu { name, .. } => (name.clone(), None),
                 Pop::App { name, bundle } => {
                     let tabs = bundle.as_ref().and_then(|b| self.tabs.get(b));
@@ -1200,6 +1203,17 @@ fn main() {
     move_old_config();
     // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
+    // `sidestep --agents`: print the first agent lists herdr-core gives.
+    if args.get(1).map(String::as_str) == Some("--agents") {
+        let rx = agents::watch();
+        for _ in 0..2 {
+            match rx.recv_blocking() {
+                Ok(list) => println!("{} agents: {:?}", list.len(), list.iter().map(|a| (&a.terminal, &a.name, &a.folder)).collect::<Vec<_>>()),
+                Err(e) => println!("closed: {e}"),
+            }
+        }
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--tabs") {
         let bundle = args.get(2).map(String::as_str).unwrap_or("com.apple.Safari");
         let start = std::time::Instant::now();

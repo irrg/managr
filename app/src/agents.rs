@@ -62,8 +62,7 @@ fn agent(t: &Value) -> Option<Agent> {
         .as_str()
         .or_else(|| status.and_then(|s| s.get("app")).and_then(Value::as_str))
         .unwrap_or(program);
-    let mut chars = name.chars();
-    let name = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_else(|| "Agent".into());
+    let name = display_name(name);
     let msg = status.and_then(|s| s.get("msg")).and_then(Value::as_str).filter(|m| !m.is_empty());
     let cwd = t["foreground"]["cwd"].as_str().or(t["cwd"].as_str());
     Some(Agent {
@@ -79,6 +78,54 @@ fn list(terminals: &BTreeMap<String, Value>) -> Vec<Agent> {
     let mut out: Vec<Agent> = terminals.values().filter_map(agent).collect();
     out.sort_by(|a, b| a.activity.cmp(&b.activity).then_with(|| a.name.cmp(&b.name)));
     out
+}
+
+/// How an agent is called: known ones by their product name, others
+/// capitalized ("claude-code" → "Claude Code", "my-bot" → "My-bot").
+fn display_name(name: &str) -> String {
+    match name {
+        "claude" | "claude-code" => "Claude Code".into(),
+        "codex" => "Codex".into(),
+        "gemini" => "Gemini CLI".into(),
+        "cursor-agent" => "Cursor Agent".into(),
+        "" => "Agent".into(),
+        _ => {
+            let mut chars = name.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
+}
+
+/// Applies one herdr-core event to a terminal record, as herdr-core's
+/// schema says (`schema/README.md`, "Events").
+fn apply(t: &mut Value, kind: &str, data: &Value) {
+    let Some(t) = t.as_object_mut() else { return };
+    match kind {
+        // The data is the foreground process itself (or null), not a patch.
+        "foreground" => {
+            t.insert("foreground".into(), data.clone());
+        }
+        // `state` here is the word the turn ended on ("done"), not the
+        // terminal's state: only the counter applies.
+        "turn" => {
+            t.insert("turn".into(), data["turn"].clone());
+        }
+        // Newly matching terminals come with their whole record.
+        "labels" if data.get("record").is_some_and(Value::is_object) => {
+            *t = data["record"].as_object().cloned().unwrap_or_default();
+        }
+        _ => {
+            for (k, v) in data.as_object().into_iter().flatten() {
+                t.insert(k.clone(), v.clone());
+            }
+            if matches!(kind, "finished" | "lost") {
+                t.remove("foreground");
+            }
+            if kind == "finished" {
+                t.insert("state".into(), json!("finished"));
+            }
+        }
+    }
 }
 
 /// Follows herdr-core on a thread, sending the agent list after every change.
@@ -111,14 +158,7 @@ pub fn watch() -> async_channel::Receiver<Vec<Agent>> {
                             }
                             kind => {
                                 let Some(t) = map.get_mut(address) else { return };
-                                if let (Some(t), Some(d)) = (t.as_object_mut(), p["data"].as_object()) {
-                                    for (k, v) in d {
-                                        t.insert(k.clone(), v.clone());
-                                    }
-                                    if kind == Some("finished") {
-                                        t.insert("state".into(), json!("finished"));
-                                    }
-                                }
+                                apply(t, kind.unwrap_or_default(), &p["data"]);
                             }
                         }
                     }
@@ -221,7 +261,7 @@ mod tests {
         })))
         .unwrap();
         assert!(a.activity == Activity::Blocked);
-        assert_eq!(a.name, "Claude");
+        assert_eq!(a.name, "Claude Code");
         assert_eq!(a.detail, "Allow edit?");
     }
 
@@ -229,6 +269,24 @@ mod tests {
     fn terminal_name_wins() {
         let a = agent(&term(json!({"name": "reviewer", "foreground": {"name": "claude"}}))).unwrap();
         assert_eq!(a.name, "Reviewer");
+    }
+
+    #[test]
+    fn events_apply_as_herdr_core_documents() {
+        let mut t = json!({"address": "t5", "state": "live", "foreground": {"name": "zsh", "cwd": "/x"}});
+        apply(&mut t, "foreground", &json!({"pid": 9, "name": "claude", "argv": ["claude"], "cwd": "/Users/x/src/sidestep"}));
+        assert_eq!(t["foreground"]["name"], "claude");
+        assert!(t.get("name").is_none(), "foreground fields stay inside foreground");
+        apply(&mut t, "status", &json!({"status": {"app": "claude-code", "state": "working"}, "reported": true}));
+        assert_eq!(agent(&t).unwrap().folder.as_deref(), Some("sidestep"));
+        // A finished turn leaves the terminal live.
+        apply(&mut t, "turn", &json!({"turn": 3, "state": "done"}));
+        assert_eq!(t["state"], "live");
+        assert_eq!(t["turn"], 3);
+        assert!(agent(&t).is_some());
+        apply(&mut t, "finished", &json!({"reason": "exited", "exit_code": 0}));
+        assert!(agent(&t).is_none());
+        assert!(t.get("foreground").is_none());
     }
 
     #[test]
