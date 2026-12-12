@@ -1,0 +1,459 @@
+# Writing a Sidestep mod
+
+**Mod spec 0.2**
+
+This is everything needed to write a Sidestep mod from scratch, without reading Sidestep's code. It is written to be handed to a person or a language model as the whole brief.
+
+Sidestep is a macOS rail: a thin glass bar at the edge of the screen holding spaces and apps, Dock-style. A **mod** is a small piece of UI written in JavaScript that Sidestep draws in one of its **places**:
+
+| Place | What it is | Typical size |
+| --- | --- | --- |
+| `rail` | In place of an app's icon in the rail | 40 × 40 (narrow rail), about 200 × 40 (wide rail) |
+| `popover` | The card that opens when you hover an app in the rail | 276 wide, height up to you |
+| `tile` | A window of its own, among your other windows | Fits your content first, then whatever the window is resized to |
+
+Mods run in herdr's mod runtime: QuickJS driving GPUI, Zed's native UI framework. There is no DOM, no HTML and no CSS. You build an element tree with chained method calls, in the style of Tailwind class names.
+
+## Versions
+
+This spec is versioned, and a mod says which version it was written for (`"spec"` in `mod.json`).
+
+- **0.x (now):** the format is still settling. Any 0.x release may change or remove something, and the changes are listed at the end of this file.
+- **From 1.0:** every 1.x release is backwards compatible. A 1.x release only adds; a mod written for 1.0 keeps working in every 1.x. Anything that breaks a mod waits for 2.0.
+
+Sidestep loads mods written for its own spec or an older one. A mod written for a newer spec still loads, with a note in Preferences and in the log, since it may use something this Sidestep doesn't have.
+
+## 1. Files
+
+A mod is a folder:
+
+```
+my-mod/
+  mod.json      required: what the mod is
+  main.js       required: the view
+  logic.js      optional: pure functions, testable in Node
+```
+
+The folder's name is the mod's name: lowercase, with dashes, such as `pomodoro` or `next-meeting`. Routes and stacks refer to it by that name.
+
+Where mods live:
+
+- **Your mods:** `~/Library/Application Support/Sidestep/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it.
+- **Built-in mods:** inside the app, at `Sidestep.app/Contents/Resources/mods/`. Don't edit these.
+
+Mods reload when you save, once they have loaded. A new folder is picked up the next time a place asks for it.
+
+## 2. `mod.json`
+
+```json
+{
+  "spec": "0.2",
+  "title": "Pomodoro",
+  "icon": "timer",
+  "launch": true,
+  "stack": ["chrome", "pomodoro"]
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `spec` | yes | The spec version the mod was written for, as a string: `"0.2"`. |
+| `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
+| `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
+| `launch` | no | `true` if the mod can be opened by itself as a tile (Preferences › Places › Tiles offers an Open button). |
+| `surface` | no | How the mod's own box looks. See section 6a. |
+| `settings` | no | What the user can change, with defaults. See section 2a. |
+| `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `chrome` first to give the tile a title strip you can drag. |
+
+## 2a. Settings
+
+A mod declares what the user can change under `"settings"` in `mod.json`, each with a default:
+
+```json
+"settings": {
+  "refresh": { "type": "number", "default": 30, "unit": "s", "min": 5, "title": "Refresh every" },
+  "calendars": { "type": "list", "default": [], "title": "Calendars to show, by name; empty shows all" },
+  "layout": { "type": "choice", "options": ["compact", "roomy"], "default": "roomy", "title": "Layout" },
+  "seconds": { "type": "boolean", "default": false, "title": "Show seconds" }
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `type` | yes | `boolean`, `number`, `string`, `choice` (one of `options`), `list` (of strings) or `object`. |
+| `default` | yes | The value when the user hasn't set one. `null` is allowed and means "none"; say what that does in `title`. |
+| `title` | yes | What it does, in one short sentence-case phrase. Preferences shows it. |
+| `options` | for `choice` | The allowed values. |
+| `unit`, `min`, `max` | no | For numbers. |
+
+The user's values live in `~/.config/sidestep/settings.json`, one block per mod by its folder name, holding only what they changed:
+
+```json
+{
+  "rail": { "side": "bottom", "margin": 10 },
+  "calendar": { "refresh": 60 }
+}
+```
+
+Read them with `settings()` from the `sidestep` module. It returns every key in your schema, defaults filled in. Call it in `render` (it's cheap), so a change shows the next time the mod draws; Sidestep redraws mods within a second of the file changing. Treat the values as untrusted: the file is hand-edited, so check types and fall back to your default.
+
+A `surface` block in a mod's settings overrides its `mod.json` surface, key by key. That's how users restyle the rail and popovers.
+
+## 3. `main.js`
+
+`main.js` default-exports a class that extends `View`:
+
+```js
+import { View, div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { theme, props } from "sidestep";
+
+export default class Hello extends View {
+  // Called once, when the mod loads. Set up state here, not in a constructor.
+  init(_props, cx) {
+    this.count = 0;
+  }
+
+  // Called whenever the view needs drawing. Return one element tree.
+  // Keep it pure: read state, build elements, change nothing.
+  render(cx) {
+    const t = theme();
+    const p = props();
+    return div()
+      .id("hello")
+      .w(p.width)
+      .px(12)
+      .py(10)
+      .text_size(13)
+      .text_color(t.fg)
+      .hover((s) => s.bg(t.border))
+      .on_click((_e, cx) => {
+        this.count += 1;
+        cx.notify();
+      })
+      .child(`Clicked ${this.count} times`);
+  }
+}
+```
+
+### The lifecycle
+
+- **`init(props, cx)`** runs once. Set fields, start timers and kick off the first read here.
+- **`render(cx)`** builds the tree. Sidestep calls it again after `cx.notify()`, after a reload, a theme change, or when the place's size changes.
+- **State is plain fields** on `this`. After changing state, call `cx.notify()` to redraw. Never call `cx.notify()` inside `render`: that loops.
+
+### Async work and timers
+
+```js
+init(_props, cx) {
+  this.data = null;
+  this.refresh(cx);
+  cx.timer.every(30_000, (cx) => this.refresh(cx));   // poll every 30 s
+}
+
+refresh(cx) {
+  cx.spawn(async (cx) => {
+    try {
+      this.data = await appleScript(`tell application "Finder" to get name of front window`);
+      this.error = null;
+    } catch (e) {
+      this.error = String(e.message ?? e);
+    }
+    cx.notify();
+  });
+}
+```
+
+- **`cx.spawn(async (cx) => …)`** runs async work. Call `cx.notify()` at the end.
+- **`cx.timer.every(ms, (cx) => …)`** repeats, and **`cx.timer.after(ms, (cx) => …)`** runs once. Timers stop when the view goes away.
+- Poll no more often than the data changes. Once a second is the most a mod should need (Music uses that for its progress bar).
+
+### Events
+
+- **Handlers take `(event, cx)`:** `.on_click((e, cx) => …)`, `.on_mouse_down("left", (e, cx) => …)`.
+- **Give every element that handles events a unique `.id("…")`.** Without an id, clicks and hover don't work.
+- **In the rail, call `cx.stop_propagation()`** in your click handler if the click shouldn't also count as clicking the app's row, which switches to that app.
+
+## 4. The `sidestep` module
+
+Import what you use: `import { theme, props, appleScript } from "sidestep";`
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `theme()` | `{ dark, rail, column, fg, muted, dim, border }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks. Use these, never hard-coded colors, so light and dark both work. |
+| `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
+| `props()` | `{ place, size, width, height, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
+| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Sidestep may control it. Rejects if the user refuses. |
+| `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. |
+| `popoverWindow()` | `{ id, title, app, opened } \| null` | In a popover: the window it's about. `opened` changes each time the popover opens; use it to know when to refresh. |
+| `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs Screen Recording permission. |
+| `closeWindow()` | `null` | In a tile: closes the tile's window. |
+| `moveWindow()` | `null` | In a tile: starts dragging the window. Call it from `on_mouse_down`. |
+
+### `props()` in each place
+
+| `place` | `size` | `width` × `height` | Extra fields |
+| --- | --- | --- | --- |
+| `rail` | `"icon"` (narrow rail) or `"tile"` (wide rail) | The row's box, 40 tall | `app` (bundle id), `name` (app name) |
+| `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app |
+| `tile` | `"card"` (or `"chrome"` for the chrome mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
+
+One mod can serve every place. Branch on `props().place`:
+
+```js
+render(cx) {
+  const p = props();
+  if (p.place === "rail") return this.rail(p);
+  if (p.place === "tile") return this.big(p);
+  return this.card(p);   // popover
+}
+```
+
+## 5. Building elements
+
+From `gpui-kit`: `div()`, `svg(path)`, `image(path)`. From `gpui-base`: `h_flex()` (a row) and `v_flex()` (a column), which are `div()` with flex already set.
+
+Numbers are points. Common methods:
+
+- **Layout:** `.flex()`, `.flex_col()`, `.flex_1()`, `.flex_none()`, `.items_center()`, `.justify_center()`, `.justify_between()`, `.gap(n)`, `.w(n)`, `.h(n)`, `.size(n)`, `.w_full()`, `.h_full()`, `.min_w(0)`, `.p(n)`, `.px(n)`, `.py(n)`, `.pt(n)`, `.pb(n)`, `.pl(n)`, `.pr(n)`, `.m…` likewise, `.absolute()`, `.relative()`, `.top(n)`, `.left(n)`, `.overflow_hidden()`.
+- **Look:** `.bg(color)`, `.text_color(color)`, `.text_size(n)`, `.font_weight(600)`, `.line_height(1.2)`, `.rounded(n)`, `.border(1)`, `.border_b(1)`, `.border_color(color)`, `.opacity(0.5)`, `.truncate()`.
+- **Interaction:** `.id("…")`, `.hover((s) => s.bg(…))`, `.on_click((e, cx) => …)`, `.on_mouse_down("left", (e, cx) => …)`.
+- **Content:** `.child(elementOrString)`, `.children([…])`.
+- **Conditionals:** `.when(condition, (el) => el.child(…))` keeps one chain instead of branching.
+- **Widths in percent:** `.w("40%")` works, handy for progress bars.
+
+Icons: `svg("icons/<lucide-name>.svg").size(16).text_color(t.fg)`. Sidestep ships the whole Lucide set. The SVG is tinted by `text_color`.
+
+The full API, every method with its documentation, is in `gpui-kit.d.ts`. The runtime writes a copy into your mod's folder the first time it loads the mod, with a `jsconfig.json`, so an editor can check your code. Don't edit `gpui-kit.d.ts`.
+
+## 6. Design rules
+
+Mods should look like part of Sidestep:
+
+- **Colors only from `theme()`.** The rail and popovers are translucent glass, so a mod has no background of its own unless it needs one (a progress track, a hovered button).
+- **Text:** 13 for primary text in popovers, 12 for secondary, 11 and 10 in the rail. `font_weight(600)` for titles only. The system font is San Francisco; don't set a font.
+- **The rail is small.** At 40 × 40 (`size: "icon"`), show one glyph or one button, centered. With `size: "tile"`, add one or two short lines beside it, each with `.truncate()`, and `min_w(0)` on their column so they can shrink.
+- **Popovers:** padding `px(12)`, `py(10)`. Never wider than `props().width`. Let height follow your content.
+- **Tiles:** pad your content (24 works) and give it a natural size when first drawn, because the window fits itself to that. After the tile settles, fill `props().width` and `props().height`.
+- **Hover:** clickable things get `.hover((s) => s.bg(t.border))` and rounded corners.
+- **Empty and error states** are a short sentence in `t.dim`, in plain words that say what to do: "Allow Sidestep to control Music when asked." Never show a raw exception as the only content if you can explain it.
+- **Words:** sentence case everywhere ("Nothing playing", not "Nothing Playing"). No exclamation marks, no emoji.
+
+## 6a. Your box, and only your box
+
+Every mod owns its box: how it looks, and everything inside it. Nothing outside reaches in, and a mod never reaches out. A mod that hosts others (the rail, a popover, a tile) gives each child a slot, the way a page hosts an iframe.
+
+Declare your box's look in `mod.json`:
+
+```json
+"surface": { "glass": false, "tint": 0.9, "radius": 10, "edge": true, "shadow": false }
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `glass` | `true` | Liquid Glass behind the box. Only hosts (the rail, popovers) get real glass; inside another mod it counts as `false`. |
+| `tint` | `0.2` | How much of the palette's surface color covers the box, from 0 (clear) to 1 (solid). |
+| `radius` | `12` | Corner radius in points. |
+| `edge` | `true` | A thin border. |
+| `shadow` | `true` | A soft shadow. |
+
+Without `surface`, your mod has no box of its own and draws straight onto its host's surface. That's right for most mods.
+
+`theme()` gives you text colors that read on the surface you're drawn on. They already account for how clear the host's glass is, so use them as they come rather than picking your own.
+
+The rail and popovers are mods like this too: `rail` and `popover` in the mods folder, with `"host": true`. They have a surface and no script. To change how the rail and popovers look, override their `surface` in `settings.json`.
+
+The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
+
+### Coming: talking to your host
+
+These aren't built yet. They're listed so mods written today fit them:
+
+- **`emit(name, payload)`:** a child asks its host for something (open, close, more room); the host decides.
+- **`store`:** shared state by key (the current space, the agent list), read and subscribed to, instead of every mod polling for it.
+- **`slot(name)`:** a host mod placing children, the way routes place mods in the rail and popovers.
+
+Until then, keep a mod self-contained: everything it shows comes from its own state, `props()`, `theme()` and the `sidestep` calls.
+
+## 7. Rules that bite
+
+- **`line_height` is a multiplier.** `.line_height(1.1)`, not `.line_height(14)`; 14 means fourteen times the font size.
+- **No browser APIs.** There's no `document`, no `fetch` you can count on, and no DOM events. `localStorage` exists and survives restarts (values are strings: `JSON.stringify` objects). For anything on the Mac, use `appleScript()` or the `sidestep` calls.
+- **Times from `events()` are in seconds,** while JavaScript `Date` uses milliseconds: `new Date(e.start * 1000)`.
+- **Don't do work in `render`.** No `appleScript`, no `spawn`, no timers there. One exception: kicking off a fetch when something it depends on changed, guarded so it happens once (see how the Window mod takes a new picture only when `popoverWindow().opened` changes).
+- **AppleScript launches apps** if you `tell` one that isn't running. Check first: `if application "Music" is not running then return "stopped"`.
+- **Clicks without an `.id()` do nothing.**
+- **A thrown error in `render`** shows the error in place of your mod. Wrap anything uncertain and keep the last good state.
+
+## 8. Putting a mod somewhere: routes
+
+Routes decide which mod an app gets in each place. They're a JSON list; for each place, the **first** route that matches the app and names that place wins. Keep the catch-all `"*"` last.
+
+Your routes: `~/.config/sidestep/routes.json`. Sidestep reads it before its built-in routes, and Preferences › Places edits it for you.
+
+```json
+[
+  { "match": ["com.apple.Music"], "rail": "music", "popover": "music" },
+  { "match": ["com.apple.iCal"], "rail": "calendar", "popover": "calendar" },
+  { "match": ["com.apple.Safari", "com.google.Chrome*"], "popover": "none" },
+  { "match": ["*"], "popover": "window" }
+]
+```
+
+- **`match`:** one string or a list. Each entry is compared, ignoring case, with the app's bundle id, its name and its `.app` file name. `*` matches any run of characters.
+- **`rail`, `popover`:** a mod's name. `"icon"` (rail) or `"none"` (popover) means no mod: the app's own icon, or the built-in list of its windows and tabs.
+- A route may name one place or both.
+
+Tiles don't need a route: a mod with `"launch": true` is opened from Preferences › Places › Tiles.
+
+## 9. Testing
+
+Keep logic that doesn't draw (parsing AppleScript output, formatting times) in a sibling file such as `logic.js`, with plain exports and no imports from `gpui-kit` or `sidestep`. Then Node can test it:
+
+```js
+// logic.js
+export function shortClock(date) { /* … */ }
+```
+
+```js
+// main.js
+import { shortClock } from "./logic.js";
+```
+
+In Sidestep's repo, tests live in `test/<mod>-widget.test.js` and run with `npm test`.
+
+To try a mod: save it into your mods folder, then route an app to it (Preferences › Places), or set `"launch": true` and open it as a tile. Sidestep's log is at `/tmp/sidestep.log` when it's started with `open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`; load errors appear there and in place of the mod.
+
+## 10. A complete example
+
+A countdown mod. In the rail, a ring shows the time left; in a popover, Start, Pause and Reset; as a tile, a large clock.
+
+`pomodoro/mod.json`:
+
+```json
+{
+  "spec": "0.2",
+  "title": "Pomodoro",
+  "icon": "timer",
+  "launch": true,
+  "settings": {
+    "minutes": { "type": "number", "default": 25, "unit": "min", "min": 1, "title": "Length of one run" }
+  }
+}
+```
+
+`pomodoro/clock.js`:
+
+```js
+// Seconds as m:ss.
+export function clock(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+```
+
+`pomodoro/main.js`:
+
+```js
+import { View, div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { theme, props, settings } from "sidestep";
+import { clock } from "./clock.js";
+
+// The run's length from settings, checked: the file is hand-edited.
+function length() {
+  const m = Number(settings().minutes);
+  return (Number.isFinite(m) && m >= 1 ? m : 25) * 60;
+}
+
+export default class Pomodoro extends View {
+  init(_props, cx) {
+    // Survives restarts: when the current run ends, or null.
+    this.endsAt = Number(localStorage.getItem("endsAt")) || null;
+    this.left = length();
+    cx.timer.every(1000, (cx) => {
+      if (!this.endsAt) return;
+      this.left = Math.max(0, (this.endsAt - Date.now()) / 1000);
+      if (this.left === 0) this.stop();
+      cx.notify();
+    });
+  }
+
+  start() {
+    this.endsAt = Date.now() + this.left * 1000;
+    localStorage.setItem("endsAt", String(this.endsAt));
+  }
+
+  stop() {
+    this.endsAt = null;
+    localStorage.removeItem("endsAt");
+  }
+
+  button(id, label, t, action) {
+    return div()
+      .id(id)
+      .px(10)
+      .py(4)
+      .rounded(6)
+      .text_size(12)
+      .text_color(t.fg)
+      .hover((s) => s.bg(t.border))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        action();
+        cx.notify();
+      })
+      .child(label);
+  }
+
+  render() {
+    const t = theme();
+    const p = props();
+    const running = Boolean(this.endsAt);
+    if (p.place === "rail") {
+      return h_flex()
+        .w(p.width)
+        .h(p.height)
+        .justify_center()
+        .items_center()
+        .gap(6)
+        .child(svg("icons/timer.svg").size(16).text_color(running ? t.fg : t.muted))
+        .when(p.size === "tile", (el) => el.child(div().text_size(11).text_color(t.fg).child(clock(this.left))));
+    }
+    const big = p.place === "tile";
+    return v_flex()
+      .when(big, (el) => el.p(24))
+      .when(!big, (el) => el.px(12).py(10))
+      .gap(8)
+      .items_center()
+      .child(div().text_size(big ? 40 : 22).font_weight(600).text_color(t.fg).child(clock(this.left)))
+      .child(
+        h_flex()
+          .gap(4)
+          .child(running ? this.button("pause", "Pause", t, () => this.stop()) : this.button("start", "Start", t, () => this.start()))
+          .child(this.button("reset", "Reset", t, () => { this.stop(); this.left = length(); })),
+      );
+  }
+}
+```
+
+To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pomodoro/`, then in Preferences › Places add an app to the Rail or Popovers and choose Pomodoro, or open it from Places › Tiles.
+
+## 11. Checklist before you're done
+
+- `mod.json` has `spec` (`"0.2"`), `title` and `icon`; the folder name is lowercase with dashes.
+- `main.js` default-exports a class extending `View`, with state set in `init`.
+- Every color comes from `theme()`; every size fits `props()`.
+- Anything a user might want different is a setting with a default, read through `settings()`.
+- Every clickable element has a unique `.id()` and a hover state.
+- Async work runs in `cx.spawn` and ends with `cx.notify()`; nothing async in `render`.
+- The rail version is one glyph at 40 × 40, and click handlers there stop propagation.
+- Empty and error states say what to do, in sentence case.
+- Pure logic sits in its own file, with a Node test if it's in Sidestep's repo.
+
+## Changes
+
+| Version | Changes |
+| --- | --- |
+| 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/sidestep/settings.json` (with `surface` overrides). Adds only; 0.1 mods work unchanged. |
+| 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `sidestep` module, places and `props()`, routes. |

@@ -1,0 +1,11 @@
+{
+  "spec": "0.2",
+  "title": "Windows",
+  "icon": "app-window-mac",
+  "host": true,
+  "service": true,
+  "settings": {
+    "spaces": { "type": "list", "default": [{ "name": "Home", "icon": "house" }], "title": "Spaces in order (⌥1 is the first): each { name, icon, apps }; icon is a Lucide name, apps are bundle ids that always open there" },
+    "pinned": { "type": "list", "default": [], "title": "Apps on every space, by bundle id, in order" }
+  }
+}

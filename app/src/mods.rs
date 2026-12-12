@@ -55,6 +55,9 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   /** Where this copy of the name is and how big: place "rail" or
    * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
    * (popover), and its width and height in points. */
+  /** This mod's settings: the defaults from its mod.json `settings`, then
+   * what the user set in ~/.config/sidestep/settings.json. */
+  export function settings(): Record<string, any>;
   export function props(): { place: string; size: string; width: number; height: number };
   /** Closes the window this name is in (for chrome mods). */
   export function closeWindow(): null;
@@ -348,6 +351,121 @@ fn manifest(name: &str) -> serde_json::Value {
         .unwrap_or_default()
 }
 
+/// How a mod's own box looks: `"surface"` in its `mod.json`. Rust draws
+/// it (native glass can't come from a script); the mod decides it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    /// Liquid Glass behind it (where macOS has it), else a solid fill.
+    pub glass: bool,
+    /// How much of the palette's color lies over the glass, 0 to 1.
+    pub tint: f32,
+    pub radius: f32,
+    /// A thin bright edge.
+    pub edge: bool,
+    pub shadow: bool,
+}
+
+impl Surface {
+    fn from(v: &serde_json::Value) -> Option<Surface> {
+        let v = v.get("surface")?;
+        let d = Surface::default();
+        let num = |k: &str, or: f32| v.get(k).and_then(|x| x.as_f64()).map_or(or, |x| x as f32);
+        let flag = |k: &str, or: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(or);
+        Some(Surface {
+            glass: flag("glass", d.glass),
+            tint: num("tint", d.tint).clamp(0., 1.),
+            radius: num("radius", d.radius).max(0.),
+            edge: flag("edge", d.edge),
+            shadow: flag("shadow", d.shadow),
+        })
+    }
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface { glass: true, tint: 0.2, radius: 12., edge: true, shadow: true }
+    }
+}
+
+thread_local! {
+    /// Surfaces as last read, for a second: they're asked for every frame.
+    static SURFACES: std::cell::RefCell<std::collections::HashMap<String, (std::time::Instant, Option<Surface>)>> = Default::default();
+}
+
+/// A mod's surface, if it declares one. Read again within a second of an
+/// edit, so a changed `mod.json` shows without a restart.
+pub fn surface(name: &str) -> Option<Surface> {
+    SURFACES.with_borrow_mut(|cache| {
+        if let Some((at, s)) = cache.get(name)
+            && at.elapsed() < std::time::Duration::from_secs(1)
+        {
+            return *s;
+        }
+        // The mod's own surface, then yours from settings.json on top.
+        let mut m = manifest(name);
+        if let Some(serde_json::Value::Object(mine)) = crate::settings::get(name, "surface") {
+            if !m.is_object() {
+                m = serde_json::json!({});
+            }
+            let base = m.as_object_mut().unwrap().entry("surface").or_insert_with(|| serde_json::json!({}));
+            if let serde_json::Value::Object(base) = base {
+                base.extend(mine);
+            }
+        }
+        let s = Surface::from(&m);
+        cache.insert(name.to_string(), (std::time::Instant::now(), s));
+        s
+    })
+}
+
+/// A mod's settings as its `mod.json` declares them: each key, what it's
+/// for, and its default (as JSON text), for Preferences to list.
+pub fn settings_schema(name: &str) -> Vec<(String, String, String)> {
+    let m = manifest(name);
+    let Some(fields) = m.get("settings").and_then(|x| x.as_object()) else { return Vec::new() };
+    fields
+        .iter()
+        .map(|(key, f)| {
+            let mut title = f.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if let Some(opts) = f.get("options").and_then(|x| x.as_array()) {
+                let opts: Vec<String> = opts.iter().map(|o| o.to_string()).collect();
+                title = format!("{title} ({})", opts.join(", "));
+            }
+            let default = f.get("default").map(|d| d.to_string()).unwrap_or_else(|| "null".into());
+            (key.clone(), title, default)
+        })
+        .collect()
+}
+
+/// A service: a built-in mod that draws nothing (the window manager), only
+/// keeps its settings.
+pub fn is_service(name: &str) -> bool {
+    manifest(name).get("service").and_then(|x| x.as_bool()).unwrap_or(false)
+}
+
+/// A host: a mod that's a place others go (the rail, popovers), drawn by
+/// Sidestep. It has a surface but no script, and can't be routed to.
+pub fn is_host(name: &str) -> bool {
+    manifest(name).get("host").and_then(|x| x.as_bool()).unwrap_or(false)
+}
+
+/// The mod spec this Sidestep implements (mods/README.md). 0.x may break
+/// between versions; from 1.0, every 1.x only adds.
+pub const SPEC: (u32, u32) = (0, 2);
+
+/// A spec version, "0.1" → (0, 1).
+fn parse_spec(v: &str) -> Option<(u32, u32)> {
+    let (major, minor) = v.trim().split_once('.').unwrap_or((v.trim(), "0"));
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// The spec a mod was written for, when it's newer than this Sidestep's:
+/// it may use something not here yet.
+pub fn newer_spec(name: &str) -> Option<String> {
+    let v = manifest(name).get("spec")?.as_str()?.to_string();
+    (parse_spec(&v)? > SPEC).then_some(v)
+}
+
 /// A tile's mod, from its window title ("Sidestep · Desk" → "desk"): the
 /// mod whose `mod.json` title matches, else none.
 pub fn by_tile_title(window_title: &str) -> Option<String> {
@@ -540,6 +658,9 @@ impl Mods {
     pub fn load(&mut self, name: &str, key: &str, props: serde_json::Value, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
         self.props.insert(key.to_string(), cell.clone());
+        if let Some(v) = newer_spec(name) {
+            eprintln!("sidestep: mod {name} is written for spec {v}, newer than this Sidestep's {}.{}", SPEC.0, SPEC.1);
+        }
         let policy = policy(name, key, cell).map_err(|e| e.to_string())?;
         self.load_from(key, dir(name), policy, window, cx)
     }
@@ -617,12 +738,18 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
         .with_application(format!("sidestep.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true))
         .with_shared_storage_path(store)
-        .with_host_module(module(props))
+        .with_host_module(module(name.to_string(), props))
 }
 
-fn module(props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
+fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
     HostModule::new("sidestep")
         .function("props", move |_| Ok(json_to_host(&props.borrow())))
+        // This mod's settings: its schema's defaults, then what you set in
+        // settings.json.
+        .function("settings", move |_| {
+            let schema = manifest(&name).get("settings").cloned().unwrap_or_default();
+            Ok(json_to_host(&serde_json::Value::Object(crate::settings::values(&name, &schema))))
+        })
         // Window controls, for chrome mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
         .function("closeWindow", |_| {
@@ -742,6 +869,15 @@ pub fn hex(c: Hsla) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spec_versions_compare() {
+        assert_eq!(parse_spec("0.1"), Some((0, 1)));
+        assert_eq!(parse_spec("1"), Some((1, 0)));
+        assert!(parse_spec("0.3").unwrap() > SPEC);
+        assert!(parse_spec("0.2").unwrap() <= SPEC);
+        assert_eq!(parse_spec("x"), None);
+    }
 
     #[test]
     fn globs_match_names() {

@@ -1,7 +1,8 @@
 //! Spaces, Arc-style: each Rift workspace has a name and an icon, kept in
-//! `~/.config/sidestep/spaces.toml`. At startup Sidestep writes the names, the
-//! count and the shortcuts (⌥1 is the first space, ⌥⇧1 moves a window there)
-//! into its Rift config, so this file is the only one to edit.
+//! settings.json as the `windows` mod's `spaces` (spaces.toml before mod spec
+//! 0.2, moved over once). Sidestep writes the names, the count and the
+//! shortcuts (⌥1 is the first space, ⌥⇧1 moves a window there) into its Rift
+//! config, so settings.json is the only file to edit.
 
 use std::path::PathBuf;
 
@@ -50,15 +51,30 @@ name = "Reading"
 icon = "book-open"
 "#;
 
-/// Reads spaces.toml, creating it the first time.
+/// The spaces, from settings.json; the first time, moved over from
+/// spaces.toml (renamed spaces.toml.moved) or the defaults.
 pub fn load() -> Vec<Space> {
-    let path = dir().join("spaces.toml");
-    if !path.exists() {
-        let _ = std::fs::create_dir_all(dir());
-        let _ = std::fs::write(&path, DEFAULT);
+    if let Some(list) = crate::settings::get("windows", "spaces")
+        && let Ok(spaces) = serde_json::from_value::<Vec<Space>>(list.clone())
+    {
+        if !spaces.is_empty() {
+            return spaces.into_iter().take(9).collect();
+        }
     }
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT.into());
-    parse(&text, &path)
+    let old = dir().join("spaces.toml");
+    let spaces = match std::fs::read_to_string(&old) {
+        Ok(text) => parse(&text, &old),
+        Err(_) => toml::from_str::<File>(DEFAULT).unwrap().space,
+    };
+    store(&spaces);
+    if old.exists() {
+        let _ = std::fs::rename(&old, dir().join("spaces.toml.moved"));
+    }
+    spaces
+}
+
+fn store(spaces: &[Space]) {
+    crate::settings::set("windows", "spaces", serde_json::to_value(spaces).unwrap_or_default());
 }
 
 /// Spaces from spaces.toml's text: at most nine, or the defaults when it's
@@ -74,14 +90,9 @@ fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
     }
 }
 
-/// Saves spaces.toml (from Preferences) and re-syncs Rift's config at once.
+/// Saves the spaces (from Preferences) and re-syncs Rift's config at once.
 pub fn save(spaces: &[Space]) -> Result<(), String> {
-    let path = dir().join("spaces.toml");
-    let body = toml::to_string(&File { space: spaces.to_vec() }).map_err(|e| e.to_string())?;
-    let header = "# sidestep spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.\n\
-# icon is a Lucide icon name (https://lucide.dev/icons), or any text. apps: bundle ids whose\n\
-# windows always open in that space. Edited in Preferences › Spaces, or here.\n\n";
-    std::fs::write(&path, format!("{header}{body}")).map_err(|e| format!("{}: {e}", path.display()))?;
+    store(spaces);
     sync_rift_config(spaces)
 }
 
@@ -169,20 +180,19 @@ fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
 /// Sets how far Rift keeps windows from the edge the rail is on (the
 /// rail's width), and the other edge to 0. Rift reloads its config when the
 /// file changes, so this applies live.
-pub fn set_side_gap(right: bool, points: u32) {
+pub fn set_rail_gap(left: u32, right: u32, bottom: u32) {
     let path = rift_config();
     let Ok(text) = std::fs::read_to_string(&path) else { return };
-    let (left, right) = if right { (0, points) } else { (points, 0) };
-    let new = with_outer_gaps(&text, left, right);
+    let new = with_outer_gaps(&text, left, right, bottom);
     if new != text {
         let _ = std::fs::write(&path, new);
     }
 }
 
-/// Rift's config text with the outer left and right gaps set.
-fn with_outer_gaps(text: &str, left: u32, right: u32) -> String {
+/// Rift's config text with the outer left, right and bottom gaps set.
+fn with_outer_gaps(text: &str, left: u32, right: u32, bottom: u32) -> String {
     let mut in_outer = false;
-    let (mut did_left, mut did_right) = (false, false);
+    let (mut did_left, mut did_right, mut did_bottom) = (false, false, false);
     let new: Vec<String> = text
         .lines()
         .map(|line| {
@@ -194,6 +204,9 @@ fn with_outer_gaps(text: &str, left: u32, right: u32) -> String {
             } else if in_outer && !did_right && line.starts_with("right = ") {
                 did_right = true;
                 return format!("right = {right}");
+            } else if in_outer && !did_bottom && line.starts_with("bottom = ") {
+                did_bottom = true;
+                return format!("bottom = {bottom}");
             }
             line.to_string()
         })
@@ -337,7 +350,7 @@ left = 9
 
     #[test]
     fn left_gap_only_touches_outer() {
-        let out = with_outer_gaps(RIFT, 300, 0);
+        let out = with_outer_gaps(RIFT, 300, 0, 0);
         assert!(out.contains("[settings.layout.gaps.outer]\ntop = 0\nleft = 300"));
         assert!(out.contains("[settings.layout.gaps.inner]\nleft = 9"));
     }

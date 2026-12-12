@@ -1,7 +1,8 @@
-//! Apps kept in the rail, Dock-style: shown in every space whether or not
-//! they're running. Kept in `~/.config/sidestep/pinned.toml`, seeded from the
-//! Dock's own kept apps the first time, then Sidestep's alone (changing it
-//! never touches the Dock).
+//! Apps pinned to all spaces, Dock-style: shown in every space whether or
+//! not they're running. Kept in settings.json as the `windows` mod's `pinned`
+//! (bundle ids, in order); pinned.toml before mod spec 0.2, moved over once.
+//! Seeded from the Dock's own kept apps the first time, then Sidestep's
+//! alone (changing it never touches the Dock).
 
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
@@ -26,20 +27,34 @@ fn path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/pinned.toml")
 }
 
-/// The pinned apps, creating the file from the Dock the first time.
+/// The pinned apps; the first time, moved over from pinned.toml (renamed
+/// pinned.toml.moved) or seeded from the Dock.
 pub fn load() -> Vec<App> {
-    match std::fs::read_to_string(path()) {
-        Ok(text) => parse(&text),
-        Err(_) => {
-            let list = from_dock();
-            save(&list);
-            list
-        }
+    if let Some(serde_json::Value::Array(list)) = crate::settings::get("windows", "pinned") {
+        return list.iter().filter_map(|b| b.as_str()).map(app).collect();
     }
+    let list = match std::fs::read_to_string(path()) {
+        Ok(text) => parse(&text),
+        Err(_) => from_dock(),
+    };
+    save(&list);
+    if path().exists() {
+        let _ = std::fs::rename(path(), path().with_extension("toml.moved"));
+    }
+    list
+}
+
+/// An app by bundle id, named after where it's installed.
+fn app(bundle: &str) -> App {
+    let name = crate::pin::app_path(bundle)
+        .and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| bundle.to_string());
+    App { name, bundle: bundle.to_string() }
 }
 
 pub fn save(list: &[App]) {
-    let _ = std::fs::write(path(), render(list));
+    let bundles: Vec<serde_json::Value> = list.iter().map(|a| serde_json::Value::from(a.bundle.clone())).collect();
+    crate::settings::set("windows", "pinned", serde_json::Value::Array(bundles));
 }
 
 fn parse(text: &str) -> Vec<App> {

@@ -74,6 +74,10 @@ pub struct Prefs {
     choosing: Option<(mods::Place, usize)>,
     perms: Vec<permissions::Permission>,
     checked: Option<Instant>,
+    /// settings.json, being edited on the Mods page; made when first shown.
+    editor: Option<gpui::Entity<gpui_base::input::EditorState>>,
+    /// After Save: saved, or what's wrong with the text.
+    editor_note: Option<Result<(), String>>,
 }
 
 /// How often the Permissions section re-checks (changes made in System
@@ -151,10 +155,12 @@ impl Prefs {
         let Some(rail) = self.rail.upgrade() else {
             return div().child("Sidestep isn't running.").into_any_element();
         };
-        let (labels, right, shown) = {
+        let (labels, side, anchor, full, margin, shown) = {
             let r = rail.read(cx);
-            (r.pinned, r.right, !r.rail_hidden)
+            (r.pinned, r.side(), r.anchor, r.length.is_none(), r.margin as u32, !r.rail_hidden)
         };
+        use items::{Anchor, Side};
+        let bottom = side == Side::Bottom;
         // Only the switch itself flips a setting, not the whole row: a stray
         // click near it shouldn't move the rail.
         let setting = |id: &str, title: &str, why: &str, on: bool, action: items::Do, cx: &mut Context<Self>| {
@@ -166,29 +172,79 @@ impl Prefs {
             }));
             Self::row(id.into(), title.into(), why.to_string(), toggle)
         };
+        // Along a side: top, middle, bottom. Along the bottom: left, center,
+        // right.
+        let (a, b, c) = if bottom { ("Left", "Center", "Right") } else { ("Top", "Middle", "Bottom") };
         div()
             .flex()
             .flex_col()
             .pl(px(28.))
             .child(setting("shown", "Show the rail", "Sidestep stays in the menu bar either way", shown, items::Do::ToggleRail, cx))
             .child(Self::row(
-                "width".into(),
-                "Width".into(),
-                "Wide shows names beside icons. You can also drag the rail's inner edge",
+                "side".into(),
+                "Edge".into(),
+                "Which edge of the screen it sits on",
                 self.segmented(
-                    "width",
+                    "side",
                     vec![
-                        ("Narrow", !labels, items::Do::SetRailWidth(items::RailWidth::Narrow)),
-                        ("Wide", labels, items::Do::SetRailWidth(items::RailWidth::Wide)),
+                        ("Left", side == Side::Left, items::Do::SetSide(Side::Left)),
+                        ("Bottom", bottom, items::Do::SetSide(Side::Bottom)),
+                        ("Right", side == Side::Right, items::Do::SetSide(Side::Right)),
                     ],
                     cx,
                 ),
             ))
             .child(Self::row(
-                "side".into(),
-                "Side".into(),
-                "Which edge of the screen it sits on",
-                self.segmented("side", vec![("Left", !right, items::Do::SetSide(false)), ("Right", right, items::Do::SetSide(true))], cx),
+                "anchor".into(),
+                "Position".into(),
+                "Where along the edge it sits when it's shorter than the edge",
+                self.segmented(
+                    "anchor",
+                    vec![
+                        (a, anchor == Anchor::Start, items::Do::SetAnchor(Anchor::Start)),
+                        (b, anchor == Anchor::Center, items::Do::SetAnchor(Anchor::Center)),
+                        (c, anchor == Anchor::End, items::Do::SetAnchor(Anchor::End)),
+                    ],
+                    cx,
+                ),
+            ))
+            .child(setting(
+                "full",
+                "Fill the edge",
+                "Off, drag the rail's free end to size it; apps scroll when they don't fit",
+                full,
+                items::Do::SetLength(if full { Some(480.) } else { None }),
+                cx,
+            ))
+            .when(!bottom, |el| {
+                el.child(Self::row(
+                    "width".into(),
+                    "Width".into(),
+                    "Wide shows names beside icons. You can also drag the rail's inner edge",
+                    self.segmented(
+                        "width",
+                        vec![
+                            ("Narrow", !labels, items::Do::SetRailWidth(items::RailWidth::Narrow)),
+                            ("Wide", labels, items::Do::SetRailWidth(items::RailWidth::Wide)),
+                        ],
+                        cx,
+                    ),
+                ))
+            })
+            .child(Self::row(
+                "margin".into(),
+                "Spacing".into(),
+                "Space between the rail and the screen's edges, in points",
+                self.segmented(
+                    "margin",
+                    vec![
+                        ("None", margin == 0, items::Do::SetMargin(0)),
+                        ("5", margin == 5, items::Do::SetMargin(5)),
+                        ("10", margin == 10, items::Do::SetMargin(10)),
+                        ("15", margin == 15, items::Do::SetMargin(15)),
+                    ],
+                    cx,
+                ),
             ))
             .into_any_element()
     }
@@ -218,6 +274,7 @@ impl Prefs {
         let routes = mods::editable(place);
         let all_mods: Vec<(String, String)> = mods::names()
             .into_iter()
+            .filter(|n| !mods::is_host(n))
             .filter(|n| mods::is_enabled(n))
             .map(|n| (n.clone(), mods::title(&n).unwrap_or(n)))
             .collect();
@@ -667,13 +724,67 @@ impl Prefs {
             }))
     }
 
-    fn mods(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The settings editor: settings.json as text, saved when it's valid.
+    fn settings_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = self
+            .editor
+            .get_or_insert_with(|| {
+                let state = cx.new(|cx| gpui_base::input::EditorState::new(window, cx).line_number(true).soft_wrap(true));
+                state.update(cx, |st, cx| st.set_value(crate::settings::text(), window, cx));
+                state
+            })
+            .clone();
+        let note = match &self.editor_note {
+            Some(Ok(())) => div().text_xs().text_color(p().muted).child("Saved. Changes apply within a second."),
+            Some(Err(e)) => div().text_xs().text_color(gpui::rgb(0xe5484d)).child(e.clone()),
+            None => div().text_xs().text_color(p().dim).child("Only what you change from a mod's defaults belongs here."),
+        };
+        let (save, revert) = (editor.clone(), editor.clone());
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .h(px(240.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p().border)
+                    .bg(p().wash(0.03))
+                    .overflow_hidden()
+                    .text_xs()
+                    .child(gpui_base::input::Editor::new(&editor)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(note))
+                    .child(Self::button("settings-revert".into(), "Revert").on_click(cx.listener(move |prefs, _, window, cx| {
+                        revert.update(cx, |st, cx| st.set_value(crate::settings::text(), window, cx));
+                        prefs.editor_note = None;
+                        cx.notify();
+                    })))
+                    .child(Self::button("settings-save".into(), "Save").on_click(cx.listener(move |prefs, _, _, cx| {
+                        let text = save.read(cx).value().to_string();
+                        prefs.editor_note = Some(crate::settings::save_text(&text));
+                        cx.notify();
+                    }))),
+            )
+    }
+
+    fn mods(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let names = mods::names();
         let rail = self.rail.clone();
+        let editor = self.settings_editor(window, cx);
         div()
             .flex()
             .flex_col()
             .child(Self::heading("Mods"))
+            .child(div().text_xs().text_color(p().muted).pb_2().child("Settings for every mod, in ~/.config/sidestep/settings.json: one block per mod, by its name."))
+            .child(editor)
+            .child(div().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Installed"))
             .child(
                 div()
                     .id("reveal-mods")
@@ -696,7 +807,18 @@ impl Prefs {
                     (true, false) => "Yours",
                     _ => "Built in",
                 };
+                let host = mods::is_host(&name);
                 let mut notes = vec![source.to_string()];
+                if mods::is_service(&name) {
+                    // The window manager: settings, nothing drawn.
+                    notes.push("Runs without drawing anything".into());
+                } else if host {
+                    // A place others go: its mod.json sets only its look.
+                    notes.push("A place mods go; its surface sets how it looks".into());
+                }
+                if let Some(v) = mods::newer_spec(&name) {
+                    notes.push(format!("Written for mod spec {v}, newer than this Sidestep"));
+                }
                 if let Some(stack) = mods::stack(&name) {
                     notes.push(format!("Made of {}", stack.join(", ")));
                 }
@@ -733,25 +855,41 @@ impl Prefs {
                         )
                     })
                     .child(assets::icon(&icon).size_4().text_color(p().muted))
-                    .child(crate::switch(on));
+                    // Hosts can't be switched off: they're how Sidestep is reached.
+                    .when(!host, |el| el.child(crate::switch(on)));
                 let rail = rail.clone();
-                Self::row(format!("mod-{name}"), title, notes.join(" · "), control).on_click(cx.listener(move |_, _, _, cx| {
+                let schema = mods::settings_schema(&name);
+                let keys = (!schema.is_empty()).then(|| {
+                    div().flex().flex_col().pl(px(28.)).pb_2().children(schema.into_iter().map(|(key, what, default)| {
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_xs()
+                            .child(div().flex_none().font_family("Menlo").text_color(p().fg).child(key))
+                            .child(div().flex_1().min_w_0().text_color(p().muted).child(format!("{what} · default {default}")))
+                    }))
+                });
+                div().flex().flex_col().child(Self::row(format!("mod-{name}"), title, format!("{} · in settings.json as \"{name}\"", notes.join(" · ")), control).on_click(cx.listener(move |_, _, _, cx| {
+                    if host {
+                        return;
+                    }
                     mods::set_enabled(&name, !on);
                     // The rail redraws with the mod on or off.
                     let _ = rail.update(cx, |_, cx| cx.notify());
                     cx.notify();
-                }))
+                })))
+                .children(keys)
             }))
     }
 }
 
 impl Render for Prefs {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.section {
             Section::Spaces => self.spaces(cx).into_any_element(),
             Section::Places => self.places(cx).into_any_element(),
             Section::Permissions => self.permissions().into_any_element(),
-            Section::Mods => self.mods(cx).into_any_element(),
+            Section::Mods => self.mods(window, cx).into_any_element(),
         };
         div()
             .size_full()
@@ -808,7 +946,7 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
                     cx.notify();
                 })
                 .detach();
-                Prefs { rail, section: Section::Spaces, picker: None, choosing: None, perms: Vec::new(), checked: None }
+                Prefs { rail, section: Section::Spaces, picker: None, choosing: None, perms: Vec::new(), checked: None, editor: None, editor_note: None }
             })
         })
         .ok()?;

@@ -1,1 +1,5 @@
-{"title": "Music", "icon": "music"}
+{
+  "spec": "0.1",
+  "title": "Music",
+  "icon": "music"
+}

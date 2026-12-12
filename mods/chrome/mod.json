@@ -1,1 +1,5 @@
-{"title": "Chrome", "icon": "panel-top"}
+{
+  "spec": "0.1",
+  "title": "Chrome",
+  "icon": "panel-top"
+}

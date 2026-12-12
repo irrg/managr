@@ -1,0 +1,20 @@
+{
+  "spec": "0.1",
+  "title": "Popover",
+  "icon": "message-square",
+  "host": true,
+  "surface": {
+    "glass": true,
+    "tint": 0.2,
+    "radius": 14,
+    "edge": true,
+    "shadow": true
+  },
+  "settings": {
+    "surface": {
+      "type": "object",
+      "default": null,
+      "title": "Overrides for the surface: glass, tint, radius, edge, shadow"
+    }
+  }
+}

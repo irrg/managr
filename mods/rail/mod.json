@@ -1,0 +1,18 @@
+{
+  "spec": "0.2",
+  "title": "Rail",
+  "icon": "panel-right",
+  "host": true,
+  "surface": { "glass": true, "tint": 0.2, "radius": 12, "edge": true, "shadow": true },
+  "settings": {
+    "side": { "type": "choice", "options": ["left", "right", "bottom"], "default": "right", "title": "Edge of the screen it sits on" },
+    "anchor": { "type": "choice", "options": ["start", "center", "end"], "default": "center", "title": "Where along the edge, when shorter than it (start is the top or left)" },
+    "length": { "type": "number", "default": null, "unit": "pt", "min": 160, "title": "Length along the edge; null fills the edge" },
+    "margin": { "type": "number", "default": 5, "unit": "pt", "min": 0, "title": "Space between the rail and the screen's edges" },
+    "wide": { "type": "boolean", "default": false, "title": "Names beside icons (sides only)" },
+    "hidden": { "type": "boolean", "default": false, "title": "Rail switched off; Sidestep stays in the menu bar" },
+    "pinned_size": { "type": "number", "default": null, "unit": "pt", "title": "Pinned apps' section size; null fits them" },
+    "spaces_size": { "type": "number", "default": null, "unit": "pt", "title": "Spaces section size; null fits them" },
+    "surface": { "type": "object", "default": null, "title": "Overrides for the surface: glass, tint, radius, edge, shadow" }
+  }
+}

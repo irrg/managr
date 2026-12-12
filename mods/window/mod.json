@@ -1,1 +1,5 @@
-{"title": "Window", "icon": "app-window"}
+{
+  "spec": "0.1",
+  "title": "Window",
+  "icon": "app-window"
+}

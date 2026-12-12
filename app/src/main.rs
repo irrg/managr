@@ -25,6 +25,7 @@ mod spaces;
 mod swipe;
 mod tile;
 mod state;
+mod settings;
 mod tabs;
 mod menubar;
 mod mods;
@@ -59,8 +60,6 @@ const POPOVER: f32 = 300.;
 const POPOVER_GAP: f32 = 6.;
 /// Tallest a popover gets; longer lists (a browser's tabs) scroll inside.
 const POPOVER_MAX: f32 = 460.;
-const POPOVER_RADIUS: f32 = 14.;
-const RAIL_RADIUS: f32 = 12.;
 /// How long the pointer rests on an icon before its popover opens. Once one
 /// is open, moving to another icon switches at once.
 const HOVER_DELAY: Duration = Duration::from_millis(150);
@@ -100,10 +99,102 @@ struct AppEntry {
     slot: Option<usize>,
 }
 
-/// Which edge the rail is on: right unless set to left (`rail_side` in
-/// state.json, the Settings switch).
-fn rail_on_right() -> bool {
-    state::get("rail_side").and_then(|v| v.as_str().map(String::from)).as_deref() != Some("left")
+/// Which edge the rail is on (`rail_side` in state.json): right unless set
+/// otherwise, a nod to LiteStep.
+fn saved_side() -> items::Side {
+    match settings::get("rail", "side").and_then(|v| v.as_str().map(String::from)).as_deref() {
+        Some("left") => items::Side::Left,
+        Some("bottom") => items::Side::Bottom,
+        _ => items::Side::Right,
+    }
+}
+
+/// Where along its edge the rail sits (`rail_anchor`): the middle unless set.
+fn saved_anchor() -> items::Anchor {
+    match settings::get("rail", "anchor").and_then(|v| v.as_str().map(String::from)).as_deref() {
+        Some("start") => items::Anchor::Start,
+        Some("end") => items::Anchor::End,
+        _ => items::Anchor::Center,
+    }
+}
+
+/// The rail's length along its edge (`rail_length`); none fills the edge.
+fn saved_length() -> Option<f32> {
+    settings::get("rail", "length").and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+/// Whether the rail is switched off (`hidden`).
+fn saved_hidden() -> bool {
+    settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// Space around the rail (`rail_margin`), 5 points unless set.
+fn saved_margin() -> f32 {
+    settings::get("rail", "margin").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(5.)
+}
+
+/// Rift's outer gaps: room for the rail and the space around it, on its
+/// edge; none when it's hidden.
+fn rail_gaps(side: items::Side, labels: bool, margin: f32, hidden: bool) {
+    if hidden {
+        spaces::set_rail_gap(0, 0, 0);
+        return;
+    }
+    let across = (rail_width(labels && side != items::Side::Bottom, false) + 2. * margin) as u32;
+    match side {
+        items::Side::Left => spaces::set_rail_gap(across, 0, 0),
+        items::Side::Right => spaces::set_rail_gap(0, across, 0),
+        items::Side::Bottom => spaces::set_rail_gap(0, 0, (RAIL + 2. * margin) as u32),
+    }
+}
+
+/// The shortest the rail can be dragged.
+const MIN_LENGTH: f32 = 160.;
+
+/// The rail window on a side: the widest rail, a popover beside it, room
+/// for shadows and the most space around it.
+const SIDE_WINDOW: f32 = EXPANDED + POPOVER_GAP + POPOVER + SHADOW_ROOM + 16.;
+/// The rail window on the bottom: the rail, a popover above it, and room.
+const BOTTOM_WINDOW: f32 = RAIL + POPOVER_GAP + POPOVER_MAX + SHADOW_ROOM + 16.;
+
+/// Resizing one of the rail's scrolling sections by the divider after the
+/// pinned apps (`pinned`) or the one before the spaces.
+struct ResizeSection {
+    pinned: bool,
+}
+
+impl Render for ResizeSection {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A section's saved size along the rail (`pinned_size`, `spaces_size`);
+/// none fits its contents.
+fn saved_size(key: &str) -> Option<f32> {
+    settings::get("rail", key).and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+/// Resizing the rail's length: dragging its start end (top or left) or its
+/// other end.
+struct ResizeLength {
+    end: bool,
+}
+
+impl Render for ResizeLength {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A row's place along the rail, for lining a popover up with it: its top
+/// and height on a side, its left and width on the bottom.
+fn along(bottom: bool, b: Bounds<Pixels>) -> (f32, f32) {
+    if bottom {
+        (b.origin.x.as_f32(), b.size.width.as_f32())
+    } else {
+        (b.origin.y.as_f32(), b.size.height.as_f32())
+    }
 }
 
 /// The rail's two groups of apps.
@@ -249,8 +340,23 @@ struct Rail {
     widget_views: HashMap<String, Result<gpui::AnyView, String>>,
     /// Plugins in the rail, in place of an app's icon, by bundle id.
     rail_views: HashMap<String, Result<gpui::AnyView, String>>,
+    /// On the bottom edge (else on the side `right` says).
+    at_bottom: bool,
+    /// Where along its edge; how long (None: the whole edge); the space
+    /// around it.
+    anchor: items::Anchor,
+    length: Option<f32>,
+    margin: f32,
     /// Which mod each of those is.
     rail_mod: HashMap<String, String>,
+    /// The apps area's scroll, and how far it could scroll when last logged.
+    apps_scroll: gpui::ScrollHandle,
+    apps_overflow: f32,
+    /// The pinned apps' and the spaces' sizes along the rail (None: fit
+    /// their contents), and where a divider drag started (pointer, size).
+    pinned_size: Option<f32>,
+    spaces_size: Option<f32>,
+    section_from: Option<(f32, f32)>,
     /// The popover the widget was last drawn for.
     widget_popover: Option<Pop>,
     /// Apps kept in the rail, Dock-style.
@@ -384,7 +490,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { resize_from: None, rail_hidden: state::get_bool("rail_hidden").unwrap_or(false), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), wide: wide_rail(), right: rail_on_right(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), apps_scroll: gpui::ScrollHandle::new(), apps_overflow: -1., pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, wide: wide_rail(), right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -399,8 +505,8 @@ impl Rail {
         self.pinned = !self.pinned;
         self.expanded = self.pinned;
         self.close_popover();
-        state::set_bool("pinned", self.pinned);
-        spaces::set_side_gap(self.right, rift_gap(self.pinned, self.wide));
+        settings::set("rail", "wide", serde_json::Value::from(self.pinned));
+        self.sync_gap();
         cx.notify();
     }
 
@@ -463,8 +569,99 @@ impl Rail {
 
     fn close_popover(&mut self) {
         self.popover = None;
-        self.pending = None;
         self.popover_bounds.set(None);
+        self.pending = None;
+    }
+
+    /// Names beside icons: the Wide setting, on a side (the bottom rail is
+    /// icons only).
+    fn labels(&self) -> bool {
+        self.expanded && !self.at_bottom
+    }
+
+    fn side(&self) -> items::Side {
+        if self.at_bottom {
+            items::Side::Bottom
+        } else if self.right {
+            items::Side::Right
+        } else {
+            items::Side::Left
+        }
+    }
+
+    /// The size along the rail of one row: its height on a side, its width
+    /// on the bottom.
+    fn pitch(&self) -> f32 {
+        if self.at_bottom { RAIL } else { TILE }
+    }
+
+    /// A divider between sections that drags to resize them.
+    fn divider(&self, pinned: bool, line: gpui::AnyElement) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(if pinned { "divider-pinned" } else { "divider-spaces" })
+            .flex_none()
+            .cursor(if self.at_bottom { gpui::CursorStyle::ResizeLeftRight } else { gpui::CursorStyle::ResizeUpDown })
+            .child(line)
+            .on_drag(ResizeSection { pinned }, |d, _, _, cx| cx.new(|_| ResizeSection { pinned: d.pinned }))
+    }
+
+    /// Reads the rail's settings again (settings.json changed: edited in
+    /// Preferences or by hand) and applies them.
+    fn reload_settings(&mut self, cx: &mut Context<Self>) {
+        let side = saved_side();
+        self.at_bottom = side == items::Side::Bottom;
+        if !self.at_bottom {
+            self.right = side == items::Side::Right;
+        }
+        self.anchor = saved_anchor();
+        self.length = saved_length();
+        self.margin = saved_margin();
+        self.pinned_size = saved_size("pinned_size");
+        self.spaces_size = saved_size("spaces_size");
+        if let Some(wide) = settings::get("rail", "wide").and_then(|v| v.as_bool()) {
+            self.pinned = wide;
+            self.expanded = wide;
+        }
+        self.rail_hidden = saved_hidden();
+        // The windows mod's settings: spaces (and Rift's copy of them) and
+        // the apps pinned to all spaces.
+        let spaces = spaces::load();
+        if spaces != self.spaces {
+            if let Err(e) = spaces::sync_rift_config(&spaces) {
+                eprintln!("sidestep: cannot update Rift's config: {e}");
+            }
+            self.spaces = spaces;
+        }
+        self.pinned_apps = pinned::load();
+        self.reposition = true;
+        self.sync_gap();
+        // Mods read their settings as they draw.
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    /// Tells Rift how much room the rail takes.
+    fn sync_gap(&self) {
+        rail_gaps(self.side(), self.pinned, self.margin, self.rail_hidden);
+    }
+
+    /// The rail's rectangle in its window: x, y, width, height.
+    fn rect(&self, win: gpui::Size<Pixels>) -> (f32, f32, f32, f32) {
+        let (ww, wh) = (win.width.as_f32(), win.height.as_f32());
+        let m = self.margin;
+        let thick = if self.at_bottom { RAIL } else { rail_width(self.labels(), self.wide) };
+        let avail = if self.at_bottom { ww - 2. * m } else { wh - 2. * m };
+        let len = self.length.map_or(avail, |l| l.clamp(MIN_LENGTH.min(avail), avail.max(0.)));
+        let start = m + match self.anchor {
+            items::Anchor::Start => 0.,
+            items::Anchor::Center => (avail - len) / 2.,
+            items::Anchor::End => avail - len,
+        };
+        if self.at_bottom {
+            (start, wh - thick - m, len, thick)
+        } else {
+            (if self.right { ww - thick - m } else { m }, start, thick, len)
+        }
     }
 
     /// Makes a row open `pop` on hover. The popover lines up with the row's
@@ -489,10 +686,8 @@ impl Rail {
             el.on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |rail, _, window, cx| {
-                    let (y, h) = menu_bounds
-                        .get()
-                        .map(|b| (b.origin.y.as_f32(), b.size.height.as_f32()))
-                        .unwrap_or((window.mouse_position().y.as_f32() - 18., 36.));
+                    let mouse = if rail.at_bottom { window.mouse_position().x } else { window.mouse_position().y };
+                    let (y, h) = menu_bounds.get().map(|b| along(rail.at_bottom, b)).unwrap_or((mouse.as_f32() - 18., 36.));
                     rail.pending = None;
                     rail.popover = Some(menu.clone());
                     rail.popover_y = y;
@@ -515,10 +710,8 @@ impl Rail {
             )
             .on_hover(cx.listener(move |rail, hovered: &bool, window, cx| {
                 if *hovered && !cx.has_active_drag() {
-                    let (y, h) = bounds
-                        .get()
-                        .map(|b| (b.origin.y.as_f32(), b.size.height.as_f32()))
-                        .unwrap_or((window.mouse_position().y.as_f32() - 18., 36.));
+                    let mouse = if rail.at_bottom { window.mouse_position().x } else { window.mouse_position().y };
+                    let (y, h) = bounds.get().map(|b| along(rail.at_bottom, b)).unwrap_or((mouse.as_f32() - 18., 36.));
                     rail.popover_row_h = h;
                     rail.hover(pop.clone(), y, cx);
                 }
@@ -634,7 +827,10 @@ impl Rail {
             // Only pinned apps need it; the rest are running by being here.
             .when(running && pinned, |el| {
                 el.child(
-                    if self.right && expanded {
+                    if self.at_bottom {
+                        // On the bottom: under the icon, pointing up.
+                        assets::icon("sidestep-running-up").absolute().bottom(px(-6.)).left(px((RAIL - 8.) / 2.)).w(px(8.)).h(px(4.)).text_color(p().dim)
+                    } else if self.right && expanded {
                         // With labels, the right edge is the label's: the
                         // triangle moves to the row's left edge, pointing in.
                         assets::icon("sidestep-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
@@ -676,8 +872,12 @@ impl Rail {
         if let Some((g, i)) = self.drop_at
             && g == group
         {
-            rows.insert(i.min(rows.len()), div().h(px(TILE)).flex_none().into_any_element());
+            let room = if self.at_bottom { div().w(px(RAIL)).h(px(TILE)) } else { div().h(px(TILE)) };
+            rows.insert(i.min(rows.len()), room.flex_none().into_any_element());
         }
+        let bottom = self.at_bottom;
+        let rows: Vec<gpui::AnyElement> =
+            if bottom { rows.into_iter().map(|r| div().flex_none().child(r).into_any_element()).collect() } else { rows };
         let measured = match group {
             Group::Pinned => self.pinned_box.clone(),
             Group::Space => self.space_box.clone(),
@@ -689,9 +889,12 @@ impl Rail {
             })
             .relative()
             .flex()
-            .flex_col()
+            // Never squeezed: in a short rail the group keeps its rows' size
+            // and the apps area around it scrolls.
+            .flex_none()
+            .when(!bottom, |el| el.flex_col().min_h_4())
             // Room to drop into when the group is empty.
-            .min_h_4()
+            .when(bottom, |el| el.items_center().h_full().min_w_4())
             .child(
                 gpui::canvas(move |b, _, _| measured.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -752,11 +955,24 @@ impl Rail {
         (Some(plugin), target)
     }
 
+    /// The spaces section, sized: its size along the rail (None: all of
+    /// them), and how far its list slides to keep the current space in view.
+    /// It never scrolls by hand: a two-finger swipe switches spaces, and the
+    /// list follows.
+    fn spaces_window(&mut self, pitch: f32) -> (Option<f32>, f32) {
+        let count = self.workspaces.len().max(1);
+        let size = self.spaces_size.map(|s| s.min(pitch * count as f32));
+        let fit = size.map_or(count, |s| ((s / pitch).floor() as usize).max(1));
+        let active = self.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
+        self.spaces_first = swipe::visible_from(self.spaces_first, active, fit);
+        (size, self.spaces_first as f32 * pitch)
+    }
+
     /// The bottom of the rail: spaces and the Preferences gear.
     fn bottom(&mut self, spaces: Vec<gpui::Stateful<gpui::Div>>, expanded: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Two fingers on the spaces: the next or previous space, along the
         // way they're laid out.
-        let horizontal = expanded;
+        let horizontal = expanded || self.at_bottom;
         let swipe = cx.listener(move |rail, e: &gpui::ScrollEvent, _, cx| {
             let d = e.delta.pixel_delta(px(16.));
             let phase = match e.touch_phase {
@@ -778,6 +994,29 @@ impl Rail {
         });
         let gear_pop = Some(Pop::Tag { key: "preferences".into(), title: "Preferences".into(), hint: None });
         let gear_icon = div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(p().muted));
+        if self.at_bottom {
+            // On the bottom rail: the spaces side by side, a line, the gear.
+            let gear = self
+                .hoverable(row_in("settings".into(), false, RAIL, false, gear_icon, label_placeholder()), gear_pop, cx)
+                .on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
+            let (size, shift) = self.spaces_window(RAIL);
+            return div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .id("spaces")
+                        .min_w_0()
+                        .overflow_hidden()
+                        .when_some(size, |el, w| el.w(px(w)).flex_none())
+                        .on_scroll(swipe)
+                        .child(div().flex().items_center().ml(px(-shift)).children(spaces)),
+                )
+                .child(div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border))
+                .child(gear)
+                .into_any_element();
+        }
         if expanded {
             let gear = div()
                 .id("settings")
@@ -824,10 +1063,20 @@ impl Rail {
         let gear = self
             .hoverable(row_in("settings".into(), false, col, false, gear_icon, label_placeholder()), gear_pop, cx)
             .on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
+        let (size, shift) = self.spaces_window(TILE);
         div()
+            .min_h_0()
             .flex()
             .flex_col()
-            .child(div().id("spaces").flex().flex_col().on_scroll(swipe).children(spaces))
+            .child(
+                div()
+                    .id("spaces")
+                    .min_h_0()
+                    .overflow_hidden()
+                    .when_some(size, |el, h| el.h(px(h)).flex_none())
+                    .on_scroll(swipe)
+                    .child(div().flex().flex_col().mt(px(-shift)).children(spaces)),
+            )
             .child(group_line_in(rail_width(expanded, self.wide)))
             .child(gear)
             .into_any_element()
@@ -983,17 +1232,55 @@ impl Rail {
                 self.close_popover();
                 cx.notify();
             }
-            Do::SetSide(right) => {
-                if *right != self.right {
-                    self.run(&items::Do::ToggleSide, cx);
+            Do::SetSide(side) => {
+                if *side != self.side() {
+                    self.at_bottom = *side == items::Side::Bottom;
+                    if !self.at_bottom {
+                        self.right = *side == items::Side::Right;
+                    }
+                    let name = match side {
+                        items::Side::Left => "left",
+                        items::Side::Right => "right",
+                        items::Side::Bottom => "bottom",
+                    };
+                    settings::set("rail", "side", serde_json::Value::from(name));
+                    // Lengths along one edge don't carry to another.
+                    self.length = None;
+                    settings::set("rail", "length", serde_json::Value::Null);
+                    self.sync_gap();
+                    self.reposition = true;
+                    self.close_popover();
+                    cx.notify();
                 }
+            }
+            Do::SetAnchor(anchor) => {
+                self.anchor = *anchor;
+                let name = match anchor {
+                    items::Anchor::Start => "start",
+                    items::Anchor::Center => "center",
+                    items::Anchor::End => "end",
+                };
+                settings::set("rail", "anchor", serde_json::Value::from(name));
+                self.close_popover();
+                cx.notify();
+            }
+            Do::SetLength(length) => {
+                self.length = *length;
+                settings::set("rail", "length", length.map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.round() as f64)));
+                cx.notify();
+            }
+            Do::SetMargin(points) => {
+                self.margin = *points as f32;
+                settings::set("rail", "margin", serde_json::Value::from(*points));
+                self.sync_gap();
+                self.close_popover();
+                cx.notify();
             }
             Do::ToggleRail => {
                 self.rail_hidden = !self.rail_hidden;
-                state::set_bool("rail_hidden", self.rail_hidden);
+                settings::set("rail", "hidden", serde_json::Value::from(self.rail_hidden));
                 // Hidden, the rail leaves windows the whole screen.
-                let gap = if self.rail_hidden { 0 } else { rift_gap(self.pinned, self.wide) };
-                spaces::set_side_gap(self.right, gap);
+                self.sync_gap();
                 self.close_popover();
                 cx.notify();
             }
@@ -1098,21 +1385,22 @@ impl Rail {
                     self.wide = wide;
                     state::set_bool("rail_wide", wide);
                 }
-                spaces::set_side_gap(self.right, rift_gap(self.pinned, self.wide));
+                self.sync_gap();
                 self.close_popover();
                 cx.notify();
             }
             Do::ToggleWide => {
                 self.wide = !self.wide;
                 state::set_bool("rail_wide", self.wide);
-                spaces::set_side_gap(self.right, rift_gap(self.pinned, self.wide));
+                self.sync_gap();
                 self.close_popover();
                 cx.notify();
             }
             Do::ToggleSide => {
                 self.right = !self.right;
-                state::set("rail_side", serde_json::Value::from(if self.right { "right" } else { "left" }));
-                spaces::set_side_gap(self.right, rift_gap(self.pinned, self.wide));
+                self.at_bottom = false;
+                settings::set("rail", "side", serde_json::Value::from(if self.right { "right" } else { "left" }));
+                self.sync_gap();
                 self.reposition = true;
                 self.close_popover();
                 cx.notify();
@@ -1237,8 +1525,8 @@ fn raised() -> Hsla {
 /// whatever is behind the glass (clear glass over a dark window turns mid
 /// gray, which the light palette's text wasn't made for). The glass still
 /// shows through.
-fn glass_tint(color: Hsla) -> Hsla {
-    color.opacity(if p().dark { 0.18 } else { 0.2 })
+fn glass_tint(color: Hsla, surface: mods::Surface) -> Hsla {
+    color.opacity(surface.tint)
 }
 
 /// The bright edge of a glass pane catching light: a thin white line.
@@ -1311,20 +1599,6 @@ fn switch(on: bool) -> impl IntoElement {
         .child(div().size(px(12.)).rounded_full().bg(rgb(0xffffff)))
 }
 
-/// Space around the rail: from the screen's edge, the top and the bottom,
-/// so it floats rather than reading as part of the screen's frame.
-const MARGIN: f32 = 10.;
-
-/// Rift's gap on the rail's side: the rail and the space on both sides of
-/// it, so windows clear it by the same margin.
-fn gap(pinned: bool) -> u32 {
-    rift_gap(pinned, wide_rail())
-}
-
-fn rift_gap(pinned: bool, wide: bool) -> u32 {
-    (rail_width(pinned, wide) + 2. * MARGIN) as u32
-}
-
 /// How wide the rail is: labels on, else wide or narrow.
 fn rail_width(expanded: bool, wide: bool) -> f32 {
     if expanded {
@@ -1382,7 +1656,7 @@ fn row_in(id: SharedString, expanded: bool, col: f32, lit: bool, icon: impl Into
                     .child(icon),
             ),
         )
-        .child(div().flex_1().min_w_0().pr(px(LABEL_MARGIN)).when(!expanded, |el| el.opacity(0.)).child(label))
+        .child(div().flex_1().min_w_0().when(expanded, |el| el.pr(px(LABEL_MARGIN))).when(!expanded, |el| el.opacity(0.)).child(label))
 }
 
 /// An empty label, for rows that never show one.
@@ -1398,7 +1672,7 @@ fn group_line() -> impl IntoElement {
 }
 
 fn group_line_in(width: f32) -> impl IntoElement {
-    div().my(px(8.)).ml(px(3.)).w(px(width - 2. - 6.)).h(px(1.)).bg(p().border)
+    div().flex_none().my(px(8.)).ml(px(3.)).w(px(width - 2. - 6.)).h(px(1.)).bg(p().border)
 }
 
 fn section(title: &str, expanded: bool) -> impl IntoElement {
@@ -1423,11 +1697,31 @@ fn section(title: &str, expanded: bool) -> impl IntoElement {
 
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The rail's and popovers' looks are theirs: their mods' surfaces.
+        let liquid = pin::has_liquid_glass();
+        let rail_surface = mods::surface("rail").unwrap_or_default();
+        let pop_surface = mods::surface("popover").unwrap_or(mods::Surface { radius: 14., ..Default::default() });
+        let rail_glass = liquid && rail_surface.glass;
+        let pop_glass = liquid && pop_surface.glass;
+        // Text fits the clearest glass it's drawn on.
+        let clearest = [(rail_glass, rail_surface.tint), (pop_glass, pop_surface.tint)]
+            .into_iter()
+            .filter(|(g, _)| *g)
+            .map(|(_, t)| t)
+            .reduce(f32::min);
+        palette::set_glass_tint(clearest);
+        // How far the apps can scroll, logged when it changes (to find why
+        // a short rail might not scroll).
+        let overflow = { let m = self.apps_scroll.max_offset(); m.y.as_f32().max(m.x.as_f32()) };
+        if (overflow - self.apps_overflow).abs() > 1. {
+            self.apps_overflow = overflow;
+            eprintln!("sidestep: apps can scroll {overflow:.0} pt");
+        }
         // Move the window to the rail's edge (at start, or after the setting
         // changed).
         if self.reposition {
             self.reposition = false;
-            pin::place_on_side(window, self.right);
+            pin::place_rail(window, self.right, self.at_bottom, SIDE_WINDOW as f64, BOTTOM_WINDOW as f64);
         }
         // Switched off: the window goes; back on: it returns.
         if self.shown_as != Some(!self.rail_hidden) {
@@ -1457,6 +1751,8 @@ impl Render for Rail {
             Some(Pop::App { name, bundle }) => serde_json::json!({"place": "popover", "size": "card", "width": POPOVER - 24., "height": 0, "app": bundle, "name": name}),
             _ => serde_json::json!({"place": "popover", "size": "card", "width": POPOVER - 24., "height": 0}),
         };
+        // A popover mod with a surface of its own gets its box drawn.
+        let widget_surface = widget_name.as_deref().filter(|n| !n.starts_with("herdr:")).and_then(mods::surface);
         let widget = widget_name.map(|name| {
             if !self.widget_views.contains_key(&name) {
                 let loaded = match name.strip_prefix("herdr:") {
@@ -1476,7 +1772,7 @@ impl Render for Rail {
             }
             self.widget_views[&name].clone()
         });
-        let expanded = self.expanded;
+        let expanded = self.labels();
         // Owned, so drawing rows (which caches icons) can borrow self.
         let active_space = self.workspaces.iter().find(|w| w.is_active).cloned();
         let active = active_space.as_ref();
@@ -1791,12 +2087,19 @@ impl Render for Rail {
         };
 
         // The popover beside the rail, anchored to the hovered row.
-        let rail_w = rail_width(expanded, self.wide);
-        // The rail sits at the window's edge on its side; popovers open
-        // beside it, toward the screen's middle.
-        let win_w = window.viewport_size().width.as_f32();
-        let rail_x = if self.right { win_w - rail_w - MARGIN } else { MARGIN };
-        let popover_left = if self.right { rail_x - POPOVER_GAP - POPOVER } else { rail_w + POPOVER_GAP };
+        // The rail sits on its edge; popovers open beside it, toward the
+        // screen's middle (above it, on the bottom).
+        let win = window.viewport_size();
+        let (win_w, win_h) = (win.width.as_f32(), win.height.as_f32());
+        let (rail_x, rail_y, rail_w, rail_h) = self.rect(win);
+        let at_bottom = self.at_bottom;
+        let popover_left = if at_bottom {
+            (self.popover_y + self.popover_row_h / 2. - POPOVER / 2.).clamp(8., (win_w - POPOVER - 8.).max(8.))
+        } else if self.right {
+            rail_x - POPOVER_GAP - POPOVER
+        } else {
+            rail_x + rail_w + POPOVER_GAP
+        };
         let card_top: Cell<Option<f32>> = Cell::new(None);
         let popover = self.popover.clone().map(|pop| -> gpui::AnyElement {
             let (title, hint): (String, Option<String>) = match &pop {
@@ -1907,6 +2210,16 @@ impl Render for Rail {
                         // Clicking a widget's empty space does what the title does.
                         Some(Ok(view)) => vec![div()
                             .id("popover-widget")
+                            // The mod's own box, as its surface says.
+                            .when_some(widget_surface, |el, s| {
+                                el.mx_2()
+                                    .my_1()
+                                    .overflow_hidden()
+                                    .rounded(px(s.radius))
+                                    .bg(p().column.opacity(s.tint))
+                                    .when(s.edge, |el| el.border_1().border_color(p().border))
+                                    .when(s.shadow, |el| el.shadow_sm())
+                            })
                             .when_some(self.open_action(&Pop::App { name: name.clone(), bundle: bundle.clone() }), |el, open| {
                                 el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&open, cx)))
                             })
@@ -1936,29 +2249,34 @@ impl Render for Rail {
             let bounds = self.popover_bounds.clone();
             // Level with the hovered row, moved up only as far as it needs to
             // fit (its height is from the last frame).
-            let height = self.height.as_f32();
-            let max_h = POPOVER_MAX.min(height - 16.);
+            let height = win_h;
             let card_h = self.popover_bounds.get().map(|b| b.size.height.as_f32()).unwrap_or(0.);
-            let top = (self.popover_y + (self.popover_row_h - 32.) / 2. - 4.).min(height - card_h - 8.).max(8.);
+            // On the bottom, it grows up from just above the rail.
+            let max_h = if at_bottom { POPOVER_MAX.min(rail_y - POPOVER_GAP - 8.) } else { POPOVER_MAX.min(height - 16.) };
+            let top = if at_bottom {
+                rail_y - POPOVER_GAP - card_h
+            } else {
+                (self.popover_y + (self.popover_row_h - 32.) / 2. - 4.).min(height - card_h - 8.).max(8.)
+            };
             card_top.set(Some(top));
             // On Liquid Glass the card itself is clear; without it, solid.
-            let fill = if pin::has_liquid_glass() { glass_tint(p().column) } else { p().column };
+            let fill = if pop_glass { glass_tint(p().column, pop_surface) } else { p().column };
             div()
                 .id("popover")
                 .absolute()
                 .left(px(popover_left))
-                .top(px(top))
+                .when(at_bottom, |el| el.bottom(px(win_h - rail_y + POPOVER_GAP)))
+                .when(!at_bottom, |el| el.top(px(top)))
                 .w(px(POPOVER))
                 .max_h(px(max_h))
                 .flex()
                 .flex_col()
                 .py_1()
-                .rounded(px(POPOVER_RADIUS))
+                .rounded(px(pop_surface.radius))
                 .bg(fill)
                 // A bright edge on glass, the palette's border without it.
-                .border_1()
-                .border_color(if pin::has_liquid_glass() { glass_edge() } else { p().border })
-                .shadow(glass_shadow())
+                .when(pop_surface.edge, |el| el.border_1().border_color(if pop_glass { glass_edge() } else { p().border }))
+                .when(pop_surface.shadow, |el| el.shadow(glass_shadow()))
                 .text_color(p().fg)
                 .text_sm()
                 .child(header)
@@ -1988,11 +2306,10 @@ impl Render for Rail {
         // the last frame; ask for one more frame until they're known).
         // Blur under the rail, and under the column at a fixed spot when one
         // is open (shown or hidden, never resized).
-        let h = self.height.as_f32() as f64;
         let (rb, cb) = (self.look.rail.blur as f64, self.look.column.blur as f64);
         let rt = self.look.rail.tint;
         let tab = self.popover.is_some().then(|| (self.popover_y as f64, self.popover_row_h as f64));
-        let glass = vec![[rail_x as f64, MARGIN as f64, rail_w as f64, h - 2. * MARGIN as f64, rb, RAIL_RADIUS as f64]];
+        let glass = vec![[rail_x as f64, rail_y as f64, rail_w as f64, rail_h as f64, rb, rail_surface.radius as f64]];
         let _ = (tab, cb);
         // Liquid Glass behind the popover, placed where the card is drawn this
         // frame. Its height is from the last frame, so if the card was
@@ -2007,8 +2324,8 @@ impl Render for Rail {
                     top as f64,
                     POPOVER as f64,
                     b.size.height.as_f32() as f64,
-                    POPOVER_RADIUS as f64,
-                ])
+                    pop_surface.radius as f64,
+                ]).filter(|_| pop_glass)
             }
             (Some(_), None) => {
                 window.request_animation_frame();
@@ -2019,26 +2336,183 @@ impl Render for Rail {
         pin::set_popover_glass(window, popover_glass);
         // On Liquid Glass the rail is glass, as the popovers are, with nothing
         // painted over it; without it, look.toml's blur and tint.
-        let liquid = pin::has_liquid_glass();
-        let rail_bg = if liquid {
-            // The window's real height: it's stretched to the menu bar after
-            // opening, so the height it was opened with is short.
-            let real_h = window.viewport_size().height.as_f32() as f64;
-            pin::set_rail_glass(window, Some([rail_x as f64, MARGIN as f64, rail_w as f64, real_h - 2. * MARGIN as f64, RAIL_RADIUS as f64]));
+        let rail_radius = rail_surface.radius;
+        let rail_bg = if rail_glass {
+            pin::set_rail_glass(window, Some([rail_x as f64, rail_y as f64, rail_w as f64, rail_h as f64, rail_radius as f64]));
             pin::set_glass(window, &[]);
             // Rounded itself: GPUI clips children to the rail's rectangle,
             // not to its rounded corners.
-            vec![div().absolute().top_0().left_0().size_full().rounded(px(RAIL_RADIUS)).bg(glass_tint(p().rail)).into_any_element()]
+            vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(glass_tint(p().rail, rail_surface)).into_any_element()]
+        } else if liquid {
+            // Glass available but the rail's surface is solid.
+            pin::set_rail_glass(window, None);
+            pin::set_glass(window, &[]);
+            vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(p().rail).into_any_element()]
         } else {
             pin::set_glass(window, &glass);
-            vec![div().absolute().top_0().left_0().size_full().rounded(px(RAIL_RADIUS)).bg(p().rail.opacity(rt)).into_any_element()]
+            vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(p().rail.opacity(rt)).into_any_element()]
+        };
+        // What the rail holds. On a side: apps top down, the spaces and the
+        // gear at the bottom. On the bottom: apps left to right, then the
+        // spaces and the gear. Either way the apps scroll when the rail is
+        // shorter than they need.
+        let body: gpui::AnyElement = if at_bottom {
+            let line = || div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border);
+            let show_pinned = !pinned_rows.is_empty() || self.dragging.is_some();
+            let show_space = !space_rows.is_empty() || self.dragging.is_some();
+            let pinned_rows: Vec<gpui::AnyElement> = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
+            let space_rows: Vec<gpui::AnyElement> = space_rows.into_iter().map(|r| r.into_any_element()).collect();
+            let pinned_group = show_pinned.then(|| self.drop_group(Group::Pinned, pinned_rows, cx));
+            let space_group = show_space.then(|| self.drop_group(Group::Space, space_rows, cx));
+            let strip = self.bottom(workspaces, false, cx);
+            let pinned_size = self.pinned_size;
+            let pinned_divider = (has_pinned && space_group.is_some()).then(|| self.divider(true, line().into_any_element()));
+            let spaces_divider = self.divider(false, line().into_any_element());
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .px(px((RAIL - TILE) / 2.))
+                // Pinned apps, this space's apps and the spaces each scroll
+                // on their own; the lines between them drag to resize.
+                .when_some(pinned_group, |el, group| {
+                    el.child(
+                        div()
+                            .id("pinned-scroll")
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .overflow_x_scroll()
+                            .when_some(pinned_size, |el, w| el.w(px(w)).flex_none())
+                            .child(group),
+                    )
+                })
+                .children(pinned_divider)
+                .child(
+                    div()
+                        .id("apps")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .overflow_x_scroll()
+                        .track_scroll(&self.apps_scroll)
+                        .children(space_group),
+                )
+                .child(spaces_divider)
+                .child(strip)
+                .into_any_element()
+        } else {
+            let line_w = rail_width(expanded, self.wide);
+            let show_pinned = !pinned_rows.is_empty() || self.dragging.is_some();
+            let show_space = !space_rows.is_empty() || self.dragging.is_some();
+            let pinned_rows: Vec<gpui::AnyElement> = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
+            let space_rows: Vec<gpui::AnyElement> = space_rows.into_iter().map(|r| r.into_any_element()).collect();
+            let pinned_scroll = show_pinned.then(|| {
+                div()
+                    .id("pinned-scroll")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when_some(self.pinned_size, |el, h| el.h(px(h)).flex_none())
+                    .child(self.drop_group(Group::Pinned, pinned_rows, cx))
+            });
+            let space_group = show_space.then(|| self.drop_group(Group::Space, space_rows, cx));
+            // A line after the pinned apps: the apps below belong to this
+            // space. None when they lead.
+            let pinned_divider = (has_pinned && space_group.is_some()).then(|| self.divider(true, group_line_in(line_w).into_any_element()));
+            // Wide stacks no spaces (they're a row), so that line is fixed.
+            let spaces_divider = if expanded {
+                div().id("divider-spaces").child(group_line_in(line_w))
+            } else {
+                self.divider(false, group_line_in(line_w).into_any_element())
+            };
+            div()
+            .w(px(EXPANDED))
+            .h_full()
+            .flex()
+            .flex_col()
+            // Spaces start at the top; their heading only shows with labels.
+            .child(div().h_1p5())
+            // Pinned apps, this space's apps and the spaces each scroll on
+            // their own; the lines between them drag to resize.
+            .when_some(pinned_scroll, |el, s| el.child(s))
+            .children(pinned_divider)
+            .child(
+                div()
+                    .id("apps")
+                    .flex_1()
+                    // Allowed to shrink below its rows, so a short rail
+                    // scrolls them.
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.apps_scroll)
+                    .children(space_group),
+            )
+            // At the bottom: the spaces, then Preferences. With labels, side
+            // by side (swipe left or right); without, stacked (swipe up or
+            // down), the gear after a line.
+            .child(spaces_divider)
+            .child(self.bottom(workspaces, expanded, cx))
+            .when_some(status, |el, s| {
+                el.child(div().px_4().py_2().text_xs().text_color(p().dim).when(!expanded, |el| el.opacity(0.)).child(s))
+            })
+            .child(div().h_3())
+            .into_any_element()
         };
         div().size_full().relative().children(popover).child(
         div()
             .id("rail")
             .absolute()
-            .top(px(MARGIN))
+            .top(px(rail_y))
             .left(px(rail_x))
+            // A divider dragged: the section before it (pinned apps) or after
+            // it (spaces) grows or shrinks, by rows' worth, down to one row
+            // and up to all of them.
+            .on_drag_move::<ResizeSection>(cx.listener(move |rail, e: &gpui::DragMoveEvent<ResizeSection>, _, cx| {
+                let pinned = e.drag(cx).pinned;
+                let a = if rail.at_bottom { e.event.position.x.as_f32() } else { e.event.position.y.as_f32() };
+                let pitch = rail.pitch();
+                let count = if pinned { rail.pinned_apps.len() } else { rail.workspaces.len() };
+                let natural = pitch * count.max(1) as f32;
+                let current = (if pinned { rail.pinned_size } else { rail.spaces_size }).unwrap_or(natural).min(natural);
+                let (from, start) = *rail.section_from.get_or_insert((a, current));
+                let want = if pinned { start + (a - from) } else { start - (a - from) };
+                let size = if want >= natural - 1. { None } else { Some(want.max(pitch).round()) };
+                let (field, key) = if pinned { (&mut rail.pinned_size, "pinned_size") } else { (&mut rail.spaces_size, "spaces_size") };
+                if *field != size {
+                    *field = size;
+                    settings::set("rail", key, size.map_or(serde_json::Value::Null, |v| serde_json::Value::from(v as f64)));
+                    cx.notify();
+                }
+            }))
+            // An end dragged: the rail's length, from the end(s) it's free
+            // to grow from.
+            .on_drag_move::<ResizeLength>(cx.listener(move |rail, e: &gpui::DragMoveEvent<ResizeLength>, window, cx| {
+                let end = e.drag(cx).end;
+                let win = window.viewport_size();
+                let (x, y, w, h) = rail.rect(win);
+                let (a, start, len, avail) = if rail.at_bottom {
+                    (e.event.position.x.as_f32(), x, w, win.width.as_f32() - 2. * rail.margin)
+                } else {
+                    (e.event.position.y.as_f32(), y, h, win.height.as_f32() - 2. * rail.margin)
+                };
+                let middle = start + len / 2.;
+                let want = match (rail.anchor, end) {
+                    (items::Anchor::Start, true) => a - start,
+                    (items::Anchor::End, false) => start + len - a,
+                    (items::Anchor::Center, true) => 2. * (a - middle),
+                    (items::Anchor::Center, false) => 2. * (middle - a),
+                    _ => return,
+                };
+                let length = if want >= avail - 2. { None } else { Some(want.max(MIN_LENGTH).round()) };
+                if length != rail.length {
+                    rail.run(&items::Do::SetLength(length), cx);
+                }
+            }))
             // The inner edge dragged: past RESIZE_STEP outward goes wide,
             // inward goes narrow. Measured from where the drag started.
             .on_drag_move::<ResizeRail>(cx.listener(move |rail, e: &gpui::DragMoveEvent<ResizeRail>, _, cx| {
@@ -2060,12 +2534,16 @@ impl Render for Rail {
             }))
             // A dragged app outside the rail: letting go removes a pinned one.
             .on_drag_move::<DragApp>(cx.listener(move |rail, e: &gpui::DragMoveEvent<DragApp>, window, cx| {
-                let rail_w = rail_width(rail.expanded, rail.wide);
-                let win_w = window.viewport_size().width.as_f32();
-                let rail_x = if rail.right { win_w - rail_w - MARGIN } else { MARGIN };
+                let (rail_x, rail_y, rail_w, _) = rail.rect(window.viewport_size());
                 // Past the rail's inner edge, toward the screen's middle.
-                let x = e.event.position.x.as_f32();
-                let out = if rail.right { x < rail_x - 24. } else { x > rail_x + rail_w + 24. };
+                let (x, y) = (e.event.position.x.as_f32(), e.event.position.y.as_f32());
+                let out = if rail.at_bottom {
+                    y < rail_y - 24.
+                } else if rail.right {
+                    x < rail_x - 24.
+                } else {
+                    x > rail_x + rail_w + 24.
+                };
                 if rail.popover.is_some() {
                     rail.close_popover();
                     cx.notify();
@@ -2076,8 +2554,15 @@ impl Render for Rail {
                 let app = e.drag(cx).clone();
                 // Over a group of apps: which gap the pointer is nearest.
                 let pos = e.event.position;
+                let at_bottom = rail.at_bottom;
                 let gap = |b: Option<Bounds<Pixels>>, shown: usize| {
                     b.and_then(|b| {
+                        if at_bottom {
+                            // Along the bottom rail: by x, a row every RAIL points.
+                            let (left, right) = (b.origin.x.as_f32(), b.origin.x.as_f32() + b.size.width.as_f32());
+                            let over = (rail_y..rail_y + RAIL).contains(&pos.y.as_f32()) && (left - 18.0..right + 18.0).contains(&pos.x.as_f32());
+                            return over.then(|| (((pos.x.as_f32() - left) / RAIL).round().max(0.) as usize).min(shown));
+                        }
                         let (top, bottom) = (b.origin.y.as_f32(), b.origin.y.as_f32() + b.size.height.as_f32());
                         let over = (rail_x..rail_x + rail_w).contains(&pos.x.as_f32()) && (top - 18.0..bottom + 18.0).contains(&pos.y.as_f32());
                         over.then(|| (((pos.y.as_f32() - top) / ROW_H).round().max(0.) as usize).min(shown))
@@ -2099,6 +2584,7 @@ impl Render for Rail {
                 gpui::MouseButton::Left,
                 cx.listener(|rail, _, _, cx| {
                     rail.drop_at = None;
+                    rail.section_from = None;
                     cx.notify();
                     if let Some(app) = rail.dragging.take()
                         && app.pinned
@@ -2116,64 +2602,32 @@ impl Render for Rail {
                         cx.notify();
                     }
                     rail.resize_from = None;
+                    rail.section_from = None;
                     DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
                 }),
             )
-            .h(window.viewport_size().height - px(2. * MARGIN))
-            .w(px(rail_width(expanded, self.wide)))
+            .h(px(rail_h))
+            .w(px(rail_w))
             .overflow_hidden()
             .relative()
             // A card of its own, rounded on every corner now that popovers
             // float beside it.
-            .rounded(px(RAIL_RADIUS))
+            .rounded(px(rail_radius))
             .children(rail_bg)
             // A bright edge on glass, the palette's border without it.
-            .border_1()
-            .border_color(if liquid { glass_edge() } else { p().border })
-            .shadow(glass_shadow())
+            .when(rail_surface.edge, |el| el.border_1().border_color(if rail_glass { glass_edge() } else { p().border }))
+            .when(rail_surface.shadow, |el| el.shadow(glass_shadow()))
             .text_color(p().fg)
             .text_sm()
-            .child(
-            div()
-            .w(px(EXPANDED))
-            .h_full()
-            .flex()
-            .flex_col()
-            // Spaces start at the top; their heading only shows with labels.
-            .child(div().h_1p5())
-            .child(
-                div()
-                    .id("apps")
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .when(!pinned_rows.is_empty() || self.dragging.is_some(), |el| {
-                        let rows = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
-                        el
-                            .child(self.drop_group(Group::Pinned, rows, cx))
-                    })
-                    .when(!space_rows.is_empty() || self.dragging.is_some(), |el| {
-                        // A line after the pinned apps, labels or not: the apps
-                        // below belong to this space. None when they lead.
-                        el.when(has_pinned, |el| el.child(group_line_in(rail_width(expanded, self.wide))))
-                        .child(self.drop_group(Group::Space, space_rows.into_iter().map(|r| r.into_any_element()).collect(), cx))
-                    }),
-            )
-            // At the bottom: the spaces, then Preferences. With labels, side
-            // by side (swipe left or right); without, stacked (swipe up or
-            // down), the gear after a line.
-            .child(group_line_in(rail_width(expanded, self.wide)))
-            .child(self.bottom(workspaces, expanded, cx))
-            .when_some(status, |el, s| {
-                el.child(div().px_4().py_2().text_xs().text_color(p().dim).when(!expanded, |el| el.opacity(0.)).child(s))
-            })
-            .child(div().h_3()),
-            )
+            .child(body)
             // The edge facing the screen's middle: drag it to switch width.
             // Last, so it's on top of the rows (later children get the mouse
             // first) and a press there resizes rather than dragging an app.
-            .child(
+            .when(!at_bottom && self.anchor != items::Anchor::Start, |el| el.child(length_handle(false, false)))
+            .when(!at_bottom && self.anchor != items::Anchor::End, |el| el.child(length_handle(false, true)))
+            .when(at_bottom && self.anchor != items::Anchor::Start, |el| el.child(length_handle(true, false)))
+            .when(at_bottom && self.anchor != items::Anchor::End, |el| el.child(length_handle(true, true)))
+            .when(!at_bottom, |el| el.child(
                 div()
                     .id("rail-resize")
                     .absolute()
@@ -2184,9 +2638,25 @@ impl Render for Rail {
                     .when(!self.right, |el| el.right_0())
                     .cursor(gpui::CursorStyle::ResizeLeftRight)
                     .on_drag(ResizeRail, |_, _, _, cx| cx.new(|_| ResizeRail)),
-            )
+            ))
             )
     }
+}
+
+/// A handle on one end of the rail that drags its length: the top or
+/// bottom end on a side, the left or right end on the bottom.
+fn length_handle(bottom: bool, end: bool) -> impl IntoElement {
+    let id = if end { "rail-length-end" } else { "rail-length-start" };
+    div()
+        .id(id)
+        .absolute()
+        .when(bottom, |el| el.top_0().h_full().w(px(6.)).cursor(gpui::CursorStyle::ResizeLeftRight))
+        .when(!bottom, |el| el.left_0().w_full().h(px(6.)).cursor(gpui::CursorStyle::ResizeUpDown))
+        .when(bottom && end, |el| el.right_0())
+        .when(bottom && !end, |el| el.left_0())
+        .when(!bottom && end, |el| el.bottom_0())
+        .when(!bottom && !end, |el| el.top_0())
+        .on_drag(ResizeLength { end }, |d, _, _, cx| cx.new(|_| ResizeLength { end: d.end }))
 }
 
 /// Picks the palette for the window's current appearance.
@@ -2226,6 +2696,8 @@ fn main() {
         return;
     }
     move_old_config();
+    // The rail's settings moved from state.json to settings.json (spec 0.2).
+    settings::migrate();
     // The built-in mods, copied into your mods folder to work on there.
     mods::seed();
     // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
@@ -2268,17 +2740,17 @@ fn main() {
             .unwrap_or_else(|| Bounds::new(gpui::point(px(0.), px(25.)), size(px(1440.), px(875.))));
         // Pinned unless set otherwise: on big screens (a desktop display) the
         // room is there; on a laptop the rail starts collapsed.
-        let pinned = state::get_bool("pinned").unwrap_or(screen.size.width > px(2000.));
+        let pinned = settings::get("rail", "wide").and_then(|v| v.as_bool()).unwrap_or(screen.size.width > px(2000.));
         // No room kept for a rail that's switched off.
-        let hidden = state::get_bool("rail_hidden").unwrap_or(false);
-        spaces::set_side_gap(rail_on_right(), if hidden { 0 } else { gap(pinned) });
+        let hidden = saved_hidden();
+        rail_gaps(saved_side(), pinned, saved_margin(), hidden);
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
             eprintln!("sidestep: window engine not started: {e}");
         }
         let height = screen.size.height;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(EXPANDED + POPOVER_GAP + POPOVER + SHADOW_ROOM), height)))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(SIDE_WINDOW), height)))),
             window_background: gpui::WindowBackgroundAppearance::Transparent,
             titlebar: None,
             kind: WindowKind::PopUp,
@@ -2306,7 +2778,9 @@ fn main() {
         // Close the gap macOS leaves under the menu bar: start where the menu
         // bar ends, not where the usable area does.
         let menu_bar = cx.primary_display().map(|d| (d.visible_bounds().origin.y - d.bounds().origin.y).as_f32() as f64 - 1.).unwrap_or(0.);
-        let _ = handle.update(cx, |_, window, _| pin::extend_to_top(window, menu_bar));
+        // Placed on its edge (up to the menu bar, or along the bottom) as it
+        // first draws.
+        let _ = menu_bar;
         // The window is wider than what it draws. Outside the drawn rail it must
         // let clicks through, but a click-through window gets no mouse events,
         // so hover is tracked here: about 30 checks a second, a few
@@ -2315,29 +2789,35 @@ fn main() {
         let top = screen.origin.y.as_f32() as f64;
         let full_height = cx.primary_display().map(|d| d.bounds().size.height.as_f32() as f64).unwrap_or(900.);
         cx.spawn(async move |cx| {
+            let mut tick: u32 = 0;
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
+                tick += 1;
+                let check = tick % 30 == 0;
                 let ok = handle.update(cx, |rail, window, cx| {
+                    // About once a second: settings.json edited?
+                    if check && settings::changed() {
+                        rail.reload_settings(cx);
+                    }
                     // In window points, from where the window is now (it moves
                     // when the rail changes sides).
                     let _ = (left, top);
                     let origin = window.bounds().origin;
                     let x = (pin::mouse_x() - origin.x.as_f32() as f64) as f32;
                     let y = (pin::mouse_y_from_top(full_height) - origin.y.as_f32() as f64) as f32;
-                    let rail_w = rail_width(rail.expanded, rail.wide);
-                    let rail_x = if rail.right { window.viewport_size().width.as_f32() - rail_w - MARGIN } else { MARGIN };
-                    let in_rail = (rail_x..rail_x + rail_w).contains(&x);
+                    let (rail_x, rail_y, rail_w, rail_h) = rail.rect(window.viewport_size());
+                    let in_rail = (rail_x..rail_x + rail_w).contains(&x) && (rail_y..rail_y + rail_h).contains(&y);
                     // The popover, widened back to the rail and a little up and
                     // down, so a diagonal move toward it doesn't close it.
                     let in_popover = rail.popover.is_some()
                         && rail.popover_bounds.get().is_some_and(|b| {
-                            let (bx, by) = (b.origin.x.as_f32(), b.origin.y.as_f32());
-                            let (from, to) = if rail.right {
-                                (bx, rail_x + 1.0)
-                            } else {
-                                (rail_w - 1.0, bx + b.size.width.as_f32())
-                            };
-                            (from..to).contains(&x) && (by - 48.0..by + b.size.height.as_f32() + 48.0).contains(&y)
+                            let (bx, by, bw, bh) = (b.origin.x.as_f32(), b.origin.y.as_f32(), b.size.width.as_f32(), b.size.height.as_f32());
+                            if rail.at_bottom {
+                                // Above the rail, down to it.
+                                return (bx - 48.0..bx + bw + 48.0).contains(&x) && (by..rail_y + 1.0).contains(&y);
+                            }
+                            let (from, to) = if rail.right { (bx, rail_x + 1.0) } else { (rail_x + rail_w - 1.0, bx + bw) };
+                            (from..to).contains(&x) && (by - 48.0..by + bh + 48.0).contains(&y)
                         });
                     // While dragging, the window keeps the pointer: letting go
                     // outside the rail must come back here.

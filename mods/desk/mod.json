@@ -1,1 +1,11 @@
-{"title": "Desk", "launch": true, "stack": ["chrome", "music", "herdr:asks"], "icon": "layout-dashboard"}
+{
+  "spec": "0.1",
+  "title": "Desk",
+  "launch": true,
+  "stack": [
+    "chrome",
+    "music",
+    "herdr:asks"
+  ],
+  "icon": "layout-dashboard"
+}

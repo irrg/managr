@@ -386,10 +386,13 @@ pub fn app_command(bundle: &str, command: AppCommand) {
         let n: usize = msg_send![apps, count];
         for i in 0..n {
             let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
-            let _: bool = match command {
+            let done: bool = match command {
                 AppCommand::Hide => msg_send![app, hide],
                 AppCommand::Quit => msg_send![app, terminate],
             };
+            if !done {
+                eprintln!("sidestep: macOS refused to {} {bundle}", if matches!(command, AppCommand::Hide) { "hide" } else { "quit" });
+            }
         }
     }
 }
@@ -451,6 +454,34 @@ pub fn frontmost_bundle() -> Option<String> {
         }
         let utf8: *const std::ffi::c_char = msg_send![id, UTF8String];
         (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
+    }
+}
+
+/// Places the rail's window on its screen: along the left or right edge,
+/// from the Dock (if it's shown) up to the menu bar, `side_width` wide; or
+/// along the bottom, the full width, `bottom_height` tall.
+pub fn place_rail(window: &gpui::Window, right: bool, bottom: bool, side_width: f64, bottom_height: f64) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        let screen: *mut AnyObject = msg_send![w, screen];
+        if screen.is_null() {
+            return;
+        }
+        let full: objc2_foundation::NSRect = msg_send![screen, frame];
+        let visible: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
+        // Up to the menu bar, a point under it, closing the gap macOS leaves.
+        let top = visible.origin.y + visible.size.height + 1.;
+        let mut frame = visible;
+        if bottom {
+            frame.origin.x = full.origin.x;
+            frame.size.width = full.size.width;
+            frame.size.height = bottom_height;
+        } else {
+            frame.origin.x = if right { full.origin.x + full.size.width - side_width } else { full.origin.x };
+            frame.size.width = side_width;
+            frame.size.height = top - visible.origin.y;
+        }
+        let _: () = msg_send![w, setFrame: frame, display: true];
     }
 }
 

@@ -43,6 +43,23 @@ pub enum Glyph {
 
 /// What running an action does.
 /// The rail's width: narrow (icons) or wide (names beside them).
+/// The screen edge the rail sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Bottom,
+}
+
+/// Where along its edge the rail sits, when it's shorter than the edge:
+/// the top (or left) end, the middle, or the bottom (or right) end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    Start,
+    Center,
+    End,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailWidth {
     Narrow,
@@ -74,8 +91,14 @@ pub enum Do {
     ToggleLabels,
     /// Moves the rail to the other edge of the screen.
     ToggleSide,
-    /// Puts the rail on the right edge (true) or the left.
-    SetSide(bool),
+    /// Puts the rail on an edge of the screen.
+    SetSide(Side),
+    /// Where along its edge the rail sits.
+    SetAnchor(Anchor),
+    /// The rail's length along its edge, in points; None fills the edge.
+    SetLength(Option<f32>),
+    /// Space around the rail, in points.
+    SetMargin(u32),
     /// Opens a plugin as a tile among the windows of this space.
     OpenTile(String),
     /// Closes a tile (its process).

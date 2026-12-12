@@ -15,6 +15,7 @@ Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its
 - `~/src/herdr-app`: `herdr-shell` (Apache-2.0) and herdr's patched GPUI and QuickJS. `app/Cargo.lock` was seeded from herdr-app's lockfile, because newer crypto crates broke its runtime. If a dependency breaks, compare with herdr-app's lockfile first.
 
 ## Mods
+- `mods/README.md` is the mod spec, written to be handed to another person or model as the whole brief. Keep it in step with the `sidestep` module and `props()`.
 - The `sidestep` host module (in `mods.rs`) offers `theme()`, `props()`, `appleScript()`, `events()`, `windowImage()`, `popoverWindow()`, `closeWindow()` and `moveWindow()`. Keep it thin, like herdr's `herdr` module: logic belongs in the mod's JS.
 - Click handlers are `(event, cx)`. Async work runs in `cx.spawn(async (cx) => { …; cx.notify(); })`, and polling uses `cx.timer.every(ms, …)`.
 - Mods hot-reload on save once loaded. Changes to Rust host functions need a rebuild.
@@ -25,7 +26,7 @@ Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its
 - `app/bundle.sh`: builds `app/target/Sidestep.app` (bundle id `dev.irrg.sidestep`), signed so permissions survive rebuilds, and installs it as `/Applications/Sidestep.app`: on macOS 27 the menu bar only fully handles apps run from Applications. Release builds take minutes because of QuickJS.
 - Relaunch: `pkill -x sidestep; open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`. Launch through `open`: running the binary directly loses Accessibility.
 - Permissions the app asks for: Accessibility (window engine; checked only at launch, so relaunch after granting), Automation per app (needs `NSAppleEventsUsageDescription`, otherwise macOS denies without asking), and Calendars.
-- Settings live in `~/.config/sidestep/` (`pinned.toml`, `spaces.toml`, `look.toml`, `state.json`).
+- Settings you edit live in `~/.config/sidestep/settings.json`, one block per mod: `rail`, `popover`, `windows` (spaces and pinned apps), and any mod's own. Preferences › Mods edits it, and changes apply within a second. `state.json` holds only what Sidestep tracks itself (app order, last space per app). `rift.toml` is generated from the settings. `look.toml` still holds the non-Liquid-Glass blur.
 
 ## Working here
 - Commit only when Robb says "Commit". Then commit and push `main`. Use Conventional Commits.
