@@ -56,3 +56,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --sign "${SIDESTEP_SIGN:-futureproof-dev}" --identifier dev.irrg.sidestep "$app"
 echo "built $PWD/$app"
+# Installed in Applications: on macOS 27 the menu bar only fully handles
+# apps run from there (an app run from elsewhere gets a menu bar item that
+# other tools, like Bartender, can't see). Set SIDESTEP_NO_INSTALL to skip.
+if [ -z "$SIDESTEP_NO_INSTALL" ]; then
+  rm -rf /Applications/Sidestep.app
+  ditto "$app" /Applications/Sidestep.app
+  echo "installed /Applications/Sidestep.app"
+fi

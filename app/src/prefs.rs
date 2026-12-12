@@ -18,16 +18,18 @@ use crate::{Rail, assets, items, mods, palette::p, permissions};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Spaces,
+    Places,
     Permissions,
     Mods,
 }
 
 impl Section {
-    const ALL: [Section; 3] = [Section::Spaces, Section::Permissions, Section::Mods];
+    const ALL: [Section; 4] = [Section::Spaces, Section::Places, Section::Permissions, Section::Mods];
 
     fn title(self) -> &'static str {
         match self {
             Section::Spaces => "Spaces",
+            Section::Places => "Places",
             Section::Permissions => "Permissions",
             Section::Mods => "Mods",
         }
@@ -36,6 +38,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Section::Spaces => "layout-grid",
+            Section::Places => "panels-top-left",
             Section::Permissions => "shield-check",
             Section::Mods => "blocks",
         }
@@ -144,9 +147,9 @@ impl Prefs {
         let Some(rail) = self.rail.upgrade() else {
             return div().child("Sidestep isn't running.").into_any_element();
         };
-        let (labels, right) = {
+        let (labels, right, shown) = {
             let r = rail.read(cx);
-            (r.pinned, r.right)
+            (r.pinned, r.right, !r.rail_hidden)
         };
         // Only the switch itself flips a setting, not the whole row: a stray
         // click near it shouldn't move the rail.
@@ -163,9 +166,121 @@ impl Prefs {
             .flex()
             .flex_col()
             .pl(px(28.))
-            .child(Self::row("width".into(), "Width".into(), "Wide shows names beside icons", self.width_choice(labels, cx)))
-            .child(setting("side", "On the left", "The rail sits on the right edge unless this is on", !right, items::Do::ToggleSide, cx))
+            .child(setting("shown", "Show the rail", "Sidestep stays in the menu bar either way", shown, items::Do::ToggleRail, cx))
+            .child(Self::row(
+                "width".into(),
+                "Width".into(),
+                "Wide shows names beside icons. You can also drag the rail's inner edge",
+                self.segmented(
+                    "width",
+                    vec![
+                        ("Narrow", !labels, items::Do::SetRailWidth(items::RailWidth::Narrow)),
+                        ("Wide", labels, items::Do::SetRailWidth(items::RailWidth::Wide)),
+                    ],
+                    cx,
+                ),
+            ))
+            .child(Self::row(
+                "side".into(),
+                "Side".into(),
+                "Which edge of the screen it sits on",
+                self.segmented("side", vec![("Left", !right, items::Do::SetSide(false)), ("Right", right, items::Do::SetSide(true))], cx),
+            ))
             .into_any_element()
+    }
+
+    /// A sub-section heading within a page, with an icon.
+    fn subheading(icon: &str, title: &str, why: &str) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .pt_4()
+            .pb_1()
+            .child(assets::icon(icon).size_4().text_color(p().muted))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+                    .child(div().text_xs().text_color(p().muted).child(why.to_string())),
+            )
+    }
+
+    /// A place's routes as rows: which apps, and the mod they get.
+    fn route_rows(place: mods::Place, default: &'static str) -> impl IntoElement {
+        div().flex().flex_col().pl(px(28.)).children(mods::place_routes(place).into_iter().enumerate().map(move |(i, (apps, m))| {
+            let what = match m {
+                Some(m) => mods::title(&m).unwrap_or(m),
+                None => default.to_string(),
+            };
+            div()
+                .id(SharedString::from(format!("route-{i}")))
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(p().border)
+                .child(div().flex_1().min_w_0().text_xs().text_color(p().fg).child(apps))
+                .child(div().text_xs().text_color(p().muted).child(what))
+        }))
+    }
+
+    /// Places: where mods show up. The rail (and its settings), popovers,
+    /// tiles.
+    fn places(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tiles: Vec<(String, i32)> = self
+            .rail
+            .upgrade()
+            .map(|r| {
+                r.read(cx)
+                    .workspaces
+                    .iter()
+                    .flat_map(|w| &w.windows)
+                    .filter(|x| x.bundle_id.as_deref() == Some(crate::pin::SIDESTEP))
+                    .map(|x| (x.title.trim_start_matches("Sidestep · ").to_string(), x.id.pid))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let launch = mods::launchable();
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::heading("Places"))
+            .child(div().text_xs().text_color(p().muted).child("Where mods show up. Routes in ~/.config/sidestep/routes.json decide which mod goes where."))
+            .child(Self::subheading("panel-right", "Rail", "Spaces and apps at the screen's edge"))
+            .child(self.rail_settings(cx))
+            .child(div().pl(px(28.)).pt_2().text_xs().text_color(p().muted).child("In place of an app's icon:"))
+            .child(Self::route_rows(mods::Place::Rail, "the app's icon"))
+            .child(Self::subheading("message-square", "Popovers", "What hovering an app shows, first match wins"))
+            .child(Self::route_rows(mods::Place::Popover, "its windows or tabs"))
+            .child(Self::subheading("app-window", "Tiles", "Mods in a window of their own, among your windows"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pl(px(28.))
+                    .when(tiles.is_empty(), |el| el.child(div().py_1p5().text_xs().text_color(p().muted).child("No tiles open.")))
+                    .children(tiles.into_iter().map(|(title, pid)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .py_1p5()
+                            .border_b_1()
+                            .border_color(p().border)
+                            .child(div().flex_1().text_xs().child(title))
+                            .child(Self::button(format!("close-tile-{pid}"), "Close").on_click(cx.listener(move |prefs, _, _, cx| prefs.act(items::Do::CloseTile(pid), cx))))
+                    }))
+                    .when(!launch.is_empty(), |el| {
+                        el.child(
+                            div().flex().flex_wrap().gap_1().pt_2().children(launch.into_iter().map(|(name, title)| {
+                                Self::button(format!("open-tile-{name}"), &format!("Open {title}")).on_click(move |_, _, _| crate::tile::open(&name))
+                            })),
+                        )
+                    }),
+            )
     }
 
     /// A small bordered button.
@@ -382,20 +497,19 @@ impl Prefs {
     }
 
     /// Narrow · Wide.
-    fn width_choice(&self, labels: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = if labels { items::RailWidth::Wide } else { items::RailWidth::Narrow };
-        let options = [(items::RailWidth::Narrow, "Narrow"), (items::RailWidth::Wide, "Wide")];
+    /// One choice among a few (Width, Side): each option's label, whether
+    /// it's the current one, and what choosing it does.
+    fn segmented(&self, id: &str, options: Vec<(&'static str, bool, items::Do)>, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .p_0p5()
             .gap_0p5()
             .rounded_lg()
             .bg(p().wash(0.06))
-            .children(options.into_iter().map(|(width, name)| {
-                let on = width == current;
+            .children(options.into_iter().map(|(name, on, action)| {
                 let rail = self.rail.clone();
                 div()
-                    .id(SharedString::from(format!("width-{name}")))
+                    .id(SharedString::from(format!("{id}-{name}")))
                     .px_3()
                     .py_1()
                     .rounded_md()
@@ -404,7 +518,7 @@ impl Prefs {
                     .when(on, |el| el.bg(p().column).shadow_sm())
                     .hover(|st| st.text_color(p().fg))
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        let _ = rail.update(cx, |rail, cx| rail.run(&items::Do::SetRailWidth(width), cx));
+                        let _ = rail.update(cx, |rail, cx| rail.run(&action, cx));
                         cx.notify();
                     }))
                     .child(name)
@@ -467,31 +581,6 @@ impl Prefs {
             .child(Self::heading("Mods"))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .border_b_1()
-                    .border_color(p().border)
-                    .pb_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .py_2()
-                            .child(assets::icon("panel-right").size_4().text_color(p().muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_sm().child("Rail"))
-                                    .child(div().text_xs().text_color(p().muted).child("Built in · Always on: it's how Sidestep is reached")),
-                            ),
-                    )
-                    .child(self.rail_settings(cx)),
-            )
-            .child(
-                div()
                     .id("reveal-mods")
                     .text_xs()
                     .text_color(p().muted)
@@ -522,8 +611,8 @@ impl Prefs {
                 }
                 let icon = mods::icon(&name).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "blocks".into());
                 let on = mods::is_enabled(&name);
-                // Mods that open on their own (Desk) get an Open button.
-                let opens = on && mods::launchable().iter().any(|(n, _)| *n == name);
+                // Opening mods as tiles is in Places › Tiles.
+                let opens = false;
                 let open_name = name.clone();
                 let control = div()
                     .flex()
@@ -565,6 +654,7 @@ impl Render for Prefs {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.section {
             Section::Spaces => self.spaces(cx).into_any_element(),
+            Section::Places => self.places(cx).into_any_element(),
             Section::Permissions => self.permissions().into_any_element(),
             Section::Mods => self.mods(cx).into_any_element(),
         };

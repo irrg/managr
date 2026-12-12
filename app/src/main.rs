@@ -26,6 +26,7 @@ mod swipe;
 mod tile;
 mod state;
 mod tabs;
+mod menubar;
 mod mods;
 mod wm;
 
@@ -146,6 +147,20 @@ fn tile_key(window_title: &str) -> String {
     format!("tile:{plugin}")
 }
 
+/// The rail's inner edge being dragged, to switch width. Draws nothing as
+/// it follows the pointer.
+#[derive(Clone)]
+struct ResizeRail;
+
+impl Render for ResizeRail {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// How far the inner edge is dragged before the rail switches width.
+const RESIZE_STEP: f32 = 40.;
+
 /// An app being dragged in the rail.
 #[derive(Clone)]
 struct DragApp {
@@ -196,6 +211,12 @@ impl Render for DragGhost {
 }
 
 struct Rail {
+    /// Where a drag of the rail's inner edge started (or last switched).
+    resize_from: Option<f32>,
+    /// The rail is switched off (Sidestep stays in the menu bar).
+    rail_hidden: bool,
+    /// Whether the window is shown as `rail_hidden` says (set when drawing).
+    shown_as: Option<bool>,
     /// The first space shown in the bottom row (wide rail), so the current
     /// one stays in view when there are more than fit.
     spaces_first: usize,
@@ -301,6 +322,25 @@ impl Rail {
             }
         })
         .detach();
+        // Sidestep in the menu bar: a way in that doesn't need the rail. Made
+        // once launch has finished: made earlier, macOS never lays it out (it
+        // stays 0 points tall).
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            let Some(menu_rx) = cx.update(|_| menubar::install()) else { return };
+            while let Ok(command) = menu_rx.recv().await {
+                let alive = this.update(cx, |rail, cx| match command {
+                    menubar::Command::Preferences => rail.run(&items::Do::OpenPreferences, cx),
+                    menubar::Command::ToggleRail => rail.run(&items::Do::ToggleRail, cx),
+                    menubar::Command::SwitchSpace(i) => rail.run(&items::Do::SwitchSpace(i), cx),
+                    menubar::Command::Quit => cx.quit(),
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let agent_rx = agents::watch();
         cx.spawn(async move |this, cx| {
             while let Ok(list) = agent_rx.recv().await {
@@ -342,7 +382,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), wide: wide_rail(), right: rail_on_right(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { resize_from: None, rail_hidden: state::get_bool("rail_hidden").unwrap_or(false), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), wide: wide_rail(), right: rail_on_right(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -941,6 +981,20 @@ impl Rail {
                 self.close_popover();
                 cx.notify();
             }
+            Do::SetSide(right) => {
+                if *right != self.right {
+                    self.run(&items::Do::ToggleSide, cx);
+                }
+            }
+            Do::ToggleRail => {
+                self.rail_hidden = !self.rail_hidden;
+                state::set_bool("rail_hidden", self.rail_hidden);
+                // Hidden, the rail leaves windows the whole screen.
+                let gap = if self.rail_hidden { 0 } else { rail_width(self.pinned, self.wide) as u32 };
+                spaces::set_side_gap(self.right, gap);
+                self.close_popover();
+                cx.notify();
+            }
             Do::OpenPreferences => {
                 self.close_popover();
                 // Opened once this update is over: Preferences reads the rail
@@ -1348,6 +1402,17 @@ impl Render for Rail {
             self.reposition = false;
             pin::place_on_side(window, self.right);
         }
+        // Switched off: the window goes; back on: it returns.
+        if self.shown_as != Some(!self.rail_hidden) {
+            self.shown_as = Some(!self.rail_hidden);
+            pin::set_visible(window, !self.rail_hidden);
+        }
+        // What the menu bar item shows next time it opens.
+        let active = self.workspaces.iter().find(|w| w.is_active).map(|w| w.index);
+        menubar::update(menubar::Snapshot {
+            spaces: self.spaces.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect(),
+            rail_shown: !self.rail_hidden,
+        });
         // An app's widget, loaded the first time its popover opens.
         // An app with one window and no widget of its own gets a preview.
         let (widget_name, target) = match self.popover.clone() {
@@ -1943,6 +2008,25 @@ impl Render for Rail {
             .absolute()
             .top_0()
             .left(px(rail_x))
+            // The inner edge dragged: past RESIZE_STEP outward goes wide,
+            // inward goes narrow. Measured from where the drag started.
+            .on_drag_move::<ResizeRail>(cx.listener(move |rail, e: &gpui::DragMoveEvent<ResizeRail>, _, cx| {
+                let x = e.event.position.x.as_f32();
+                let from = *rail.resize_from.get_or_insert(x);
+                // Outward is toward the screen's middle.
+                let outward = if rail.right { from - x } else { x - from };
+                let to = if outward > RESIZE_STEP && !rail.pinned {
+                    Some(items::RailWidth::Wide)
+                } else if outward < -RESIZE_STEP && rail.pinned {
+                    Some(items::RailWidth::Narrow)
+                } else {
+                    None
+                };
+                if let Some(width) = to {
+                    rail.resize_from = Some(x);
+                    rail.run(&items::Do::SetRailWidth(width), cx);
+                }
+            }))
             // A dragged app outside the rail: letting go removes a pinned one.
             .on_drag_move::<DragApp>(cx.listener(move |rail, e: &gpui::DragMoveEvent<DragApp>, window, cx| {
                 let rail_w = rail_width(rail.expanded, rail.wide);
@@ -2000,6 +2084,7 @@ impl Render for Rail {
                     if rail.dragging.take().is_some() || rail.drop_at.take().is_some() {
                         cx.notify();
                     }
+                    rail.resize_from = None;
                     DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
                 }),
             )
@@ -2051,7 +2136,23 @@ impl Render for Rail {
                 el.child(div().px_4().py_2().text_xs().text_color(p().dim).when(!expanded, |el| el.opacity(0.)).child(s))
             })
             .child(div().h_3()),
-            ))
+            )
+            // The edge facing the screen's middle: drag it to switch width.
+            // Last, so it's on top of the rows (later children get the mouse
+            // first) and a press there resizes rather than dragging an app.
+            .child(
+                div()
+                    .id("rail-resize")
+                    .absolute()
+                    .top_0()
+                    .h_full()
+                    .w(px(6.))
+                    .when(self.right, |el| el.left_0())
+                    .when(!self.right, |el| el.right_0())
+                    .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .on_drag(ResizeRail, |_, _, _, cx| cx.new(|_| ResizeRail)),
+            )
+            )
     }
 }
 
@@ -2135,7 +2236,9 @@ fn main() {
         // Pinned unless set otherwise: on big screens (a desktop display) the
         // room is there; on a laptop the rail starts collapsed.
         let pinned = state::get_bool("pinned").unwrap_or(screen.size.width > px(2000.));
-        spaces::set_side_gap(rail_on_right(), gap(pinned));
+        // No room kept for a rail that's switched off.
+        let hidden = state::get_bool("rail_hidden").unwrap_or(false);
+        spaces::set_side_gap(rail_on_right(), if hidden { 0 } else { gap(pinned) });
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
             eprintln!("sidestep: window engine not started: {e}");

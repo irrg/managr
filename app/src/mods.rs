@@ -148,19 +148,59 @@ pub fn is_yours(name: &str) -> bool {
     user_dir().join(name).join("mod.json").is_file()
 }
 
-/// Where routes place a mod, in words ("rail for com.apple.Music").
+/// Where routes place a mod, in words for people: "In popovers: all other
+/// apps", "In the rail and popovers: Music".
 pub fn placements(name: &str) -> Vec<String> {
     routes()
         .iter()
-        .flat_map(|r| {
-            let apps = r.matches.join(", ");
-            [("rail", r.rail.as_deref()), ("popover", r.popover.as_deref())]
-                .into_iter()
-                .filter(|(_, m)| *m == Some(name))
-                .map(move |(place, _)| format!("{place} for {apps}"))
-                .collect::<Vec<_>>()
+        .filter_map(|r| {
+            let rail = r.rail.as_deref() == Some(name);
+            let popover = r.popover.as_deref() == Some(name);
+            let place = match (rail, popover) {
+                (true, true) => "In the rail and popovers",
+                (true, false) => "In the rail",
+                (false, true) => "In popovers",
+                (false, false) => return None,
+            };
+            let apps: Vec<String> = r.matches.iter().map(|m| app_words(m)).collect();
+            Some(format!("{place}: {}", apps.join(", ")))
         })
         .collect()
+}
+
+/// A place's routes, in order, in words: which apps (in words) get which
+/// mod (its name, or None for the place's default: the app's icon in the
+/// rail, its window or tab list in a popover).
+pub fn place_routes(place: Place) -> Vec<(String, Option<String>)> {
+    // Unfiltered: Preferences shows every route, a disabled mod's included.
+    let disabled = crate::state::get_strings(DISABLED);
+    let mut out = Vec::new();
+    for r in routes_all() {
+        let m = match place {
+            Place::Rail => r.rail.clone(),
+            Place::Popover => r.popover.clone(),
+        };
+        let Some(m) = m else { continue };
+        let apps: Vec<String> = r.matches.iter().map(|x| app_words(x)).collect();
+        let shown = (!matches!(m.as_str(), "none" | "icon")).then_some(m);
+        let _ = &disabled;
+        out.push((apps.join(", "), shown));
+    }
+    out
+}
+
+/// One route pattern in words: `*` is all other apps, a bundle id is the
+/// app's name, a pattern says so.
+fn app_words(pattern: &str) -> String {
+    if pattern == "*" {
+        return "all other apps".into();
+    }
+    if pattern.contains('*') {
+        return format!("apps matching {pattern}");
+    }
+    crate::pin::app_path(pattern)
+        .and_then(|p| std::path::Path::new(&p).file_stem().map(|f| f.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| pattern.to_string())
 }
 
 /// Every mod's name, yours and built in.
@@ -332,6 +372,16 @@ pub fn glob(pattern: &str, text: &str) -> bool {
 }
 
 // The routes, re-read every few seconds (so edits apply without restarting).
+/// Every route, yours then built in, as written (disabled mods included).
+fn routes_all() -> Vec<Route> {
+    let mine = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/routes.json");
+    [mine, builtin_dir().join("routes.json")]
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .flat_map(|t| parse_routes(&t))
+        .collect()
+}
+
 thread_local! {
     static ROUTES: std::cell::RefCell<(Option<std::time::Instant>, Vec<Route>)> = const { std::cell::RefCell::new((None, Vec::new())) };
 }

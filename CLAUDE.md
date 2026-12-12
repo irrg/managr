@@ -22,8 +22,8 @@ Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its
 
 ## Build, test, run
 - `npm test`: Node tests, then `cargo test`.
-- `app/bundle.sh`: builds `app/target/Sidestep.app` (bundle id `dev.irrg.sidestep`), signed so permissions survive rebuilds. Release builds take minutes because of QuickJS.
-- Relaunch: `pkill -x sidestep; open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log app/target/Sidestep.app`. Launch through `open`: running the binary directly loses Accessibility.
+- `app/bundle.sh`: builds `app/target/Sidestep.app` (bundle id `dev.irrg.sidestep`), signed so permissions survive rebuilds, and installs it as `/Applications/Sidestep.app`: on macOS 27 the menu bar only fully handles apps run from Applications. Release builds take minutes because of QuickJS.
+- Relaunch: `pkill -x sidestep; open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`. Launch through `open`: running the binary directly loses Accessibility.
 - Permissions the app asks for: Accessibility (window engine; checked only at launch, so relaunch after granting), Automation per app (needs `NSAppleEventsUsageDescription`, otherwise macOS denies without asking), and Calendars.
 - Settings live in `~/.config/sidestep/` (`pinned.toml`, `spaces.toml`, `look.toml`, `state.json`).
 

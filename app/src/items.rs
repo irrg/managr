@@ -74,6 +74,8 @@ pub enum Do {
     ToggleLabels,
     /// Moves the rail to the other edge of the screen.
     ToggleSide,
+    /// Puts the rail on the right edge (true) or the left.
+    SetSide(bool),
     /// Opens a plugin as a tile among the windows of this space.
     OpenTile(String),
     /// Closes a tile (its process).
@@ -82,6 +84,8 @@ pub enum Do {
     ToggleWide,
     /// Opens the Preferences window.
     OpenPreferences,
+    /// Shows or hides the rail (Sidestep stays reachable from the menu bar).
+    ToggleRail,
     /// Sets the rail's width: narrow or wide.
     SetRailWidth(RailWidth),
     /// Spaces (Preferences › Spaces): add one at the end, remove or move one.

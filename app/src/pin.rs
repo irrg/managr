@@ -501,3 +501,15 @@ pub fn app_at(path: &std::path::Path) -> Option<(String, String)> {
         Some((name, bundle_id))
     }
 }
+
+/// Shows or hides a window (the rail, when it's switched off).
+pub fn set_visible(window: &gpui::Window, visible: bool) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        if visible {
+            let _: () = msg_send![w, orderFrontRegardless];
+        } else {
+            let _: () = msg_send![w, orderOut: std::ptr::null::<AnyObject>()];
+        }
+    }
+}
