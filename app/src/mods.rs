@@ -168,6 +168,98 @@ pub fn placements(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Your routes file: ~/.config/sidestep/routes.json (checked first).
+fn user_routes_path() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/routes.json")
+}
+
+/// Your routes as written, for editing. The first edit starts from the
+/// built-in routes, so what Places shows is exactly what's edited.
+fn user_routes() -> Vec<serde_json::Value> {
+    let text = std::fs::read_to_string(user_routes_path()).or_else(|_| std::fs::read_to_string(builtin_dir().join("routes.json")));
+    text.ok().and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok()).unwrap_or_default()
+}
+
+fn save_user_routes(list: &[serde_json::Value]) {
+    let text = serde_json::to_string_pretty(list).unwrap_or_else(|_| "[]".into());
+    let _ = std::fs::write(user_routes_path(), text + "\n");
+    ROUTES.with_borrow_mut(|(at, _)| *at = None);
+}
+
+fn place_key(place: Place) -> &'static str {
+    match place {
+        Place::Rail => "rail",
+        Place::Popover => "popover",
+    }
+}
+
+/// One route as Places edits it.
+#[derive(Clone, Debug)]
+pub struct EditRoute {
+    /// Its position in your routes file.
+    pub index: usize,
+    /// Which apps, in words.
+    pub apps: String,
+    /// The mod it gets, or None for the place's default.
+    pub chosen: Option<String>,
+    /// The `*` route: changed, never removed, always last.
+    pub catch_all: bool,
+}
+
+/// A place's routes, for editing (from your routes file, or the built-in
+/// ones before the first edit).
+pub fn editable(place: Place) -> Vec<EditRoute> {
+    let key = place_key(place);
+    user_routes()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, r)| {
+            let m = r.get(key)?.as_str()?;
+            let matches: Vec<String> = match &r["match"] {
+                serde_json::Value::String(one) => vec![one.clone()],
+                v => v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
+            };
+            Some(EditRoute {
+                index,
+                apps: matches.iter().map(|x| app_words(x)).collect::<Vec<_>>().join(", "),
+                chosen: (!matches!(m, "none" | "icon")).then(|| m.to_string()),
+                catch_all: matches.iter().any(|x| x == "*"),
+            })
+        })
+        .collect()
+}
+
+/// Gives a route a mod in a place (None: the place's default).
+pub fn set_route(place: Place, index: usize, chosen: Option<String>) {
+    let mut list = user_routes();
+    if let Some(r) = list.get_mut(index).and_then(|r| r.as_object_mut()) {
+        let default = if place == Place::Rail { "icon" } else { "none" };
+        r.insert(place_key(place).into(), serde_json::Value::from(chosen.unwrap_or_else(|| default.into())));
+    }
+    save_user_routes(&list);
+}
+
+/// Takes a place off a route; a route with no places left goes.
+pub fn remove_route(place: Place, index: usize) {
+    let mut list = user_routes();
+    if let Some(r) = list.get_mut(index).and_then(|r| r.as_object_mut()) {
+        r.remove(place_key(place));
+    }
+    let list: Vec<serde_json::Value> = list.into_iter().filter(|r| r.get("rail").is_some() || r.get("popover").is_some()).collect();
+    save_user_routes(&list);
+}
+
+/// Adds an app to a place, before the catch-all (so it wins), with the
+/// place's default until a mod is chosen.
+pub fn add_route(place: Place, bundle: &str) {
+    let mut list = user_routes();
+    let default = if place == Place::Rail { "icon" } else { "none" };
+    let route = serde_json::json!({ "match": [bundle], place_key(place): default });
+    let at = list.iter().position(|r| r["match"].as_array().is_some_and(|m| m.iter().any(|x| x == "*"))).unwrap_or(list.len());
+    list.insert(at, route);
+    save_user_routes(&list);
+}
+
 /// A place's routes, in order, in words: which apps (in words) get which
 /// mod (its name, or None for the place's default: the app's icon in the
 /// rail, its window or tab list in a popover).
@@ -242,7 +334,7 @@ static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 
 
 /// Where a mod can go.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Place {
     Rail,
     Popover,

@@ -52,6 +52,8 @@ enum Picker {
     Space(usize),
     /// Apps to pin.
     Pinned,
+    /// Apps to add to a place's routes.
+    Place(mods::Place),
 }
 
 /// An app's name from its bundle id: running, else installed, else the id.
@@ -68,6 +70,8 @@ pub struct Prefs {
     rail: WeakEntity<Rail>,
     section: Section,
     picker: Option<Picker>,
+    /// The route whose mod list is open (place, index in the routes file).
+    choosing: Option<(mods::Place, usize)>,
     perms: Vec<permissions::Permission>,
     checked: Option<Instant>,
 }
@@ -207,24 +211,115 @@ impl Prefs {
             )
     }
 
-    /// A place's routes as rows: which apps, and the mod they get.
-    fn route_rows(place: mods::Place, default: &'static str) -> impl IntoElement {
-        div().flex().flex_col().pl(px(28.)).children(mods::place_routes(place).into_iter().enumerate().map(move |(i, (apps, m))| {
-            let what = match m {
-                Some(m) => mods::title(&m).unwrap_or(m),
-                None => default.to_string(),
-            };
-            div()
-                .id(SharedString::from(format!("route-{i}")))
-                .flex()
-                .items_center()
-                .gap_3()
-                .py_1p5()
-                .border_b_1()
-                .border_color(p().border)
-                .child(div().flex_1().min_w_0().text_xs().text_color(p().fg).child(apps))
-                .child(div().text_xs().text_color(p().muted).child(what))
-        }))
+    /// A place's routes, editable: which apps, the mod they get (a button
+    /// that opens the list of mods), and a trash can. "All other apps" can
+    /// be changed but not removed. Then "Add app…".
+    fn route_rows(&self, place: mods::Place, default: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let routes = mods::editable(place);
+        let all_mods: Vec<(String, String)> = mods::names()
+            .into_iter()
+            .filter(|n| mods::is_enabled(n))
+            .map(|n| (n.clone(), mods::title(&n).unwrap_or(n)))
+            .collect();
+        let key = match place {
+            mods::Place::Rail => "rail",
+            mods::Place::Popover => "popover",
+        };
+        div()
+            .flex()
+            .flex_col()
+            .pl(px(28.))
+            .children(routes.into_iter().map(|r| {
+                let what = match &r.chosen {
+                    Some(m) => mods::title(m).unwrap_or_else(|| m.clone()),
+                    None => default.to_string(),
+                };
+                let index = r.index;
+                let open = self.choosing == Some((place, index));
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(div().flex_1().min_w_0().text_xs().text_color(p().fg).child(r.apps.clone()))
+                    .child(Self::button(format!("{key}-mod-{index}"), &format!("{what} ▾")).on_click(cx.listener(move |prefs, _, _, cx| {
+                        prefs.choosing = if prefs.choosing == Some((place, index)) { None } else { Some((place, index)) };
+                        cx.notify();
+                    })))
+                    .when(!r.catch_all, |el| {
+                        el.child(Self::icon_button(format!("{key}-remove-{index}"), "trash-2").on_click(cx.listener(move |prefs, _, _, cx| {
+                            mods::remove_route(place, index);
+                            prefs.choosing = None;
+                            prefs.refresh_rail(cx);
+                        })))
+                    });
+                let choices = div().flex().flex_wrap().gap_1().pb_2().children(
+                    std::iter::once((None, default.to_string()))
+                        .chain(all_mods.iter().map(|(n, t)| (Some(n.clone()), t.clone())))
+                        .map(|(choice, label)| {
+                            let current = choice == r.chosen;
+                            let id = format!("{key}-{index}-{}", choice.clone().unwrap_or_else(|| "default".into()));
+                            Self::button(id, &label)
+                                .when(current, |el| el.bg(p().wash(0.12)))
+                                .on_click(cx.listener(move |prefs, _, _, cx| {
+                                    mods::set_route(place, index, choice.clone());
+                                    prefs.choosing = None;
+                                    prefs.refresh_rail(cx);
+                                }))
+                        }),
+                );
+                div().flex().flex_col().border_b_1().border_color(p().border).child(row).when(open, |el| el.child(choices))
+            }))
+            .child(div().pt_2().child(Self::button(format!("{key}-add"), "Add app…").on_click(cx.listener(move |prefs, _, _, cx| {
+                prefs.picker = if prefs.picker == Some(Picker::Place(place)) { None } else { Some(Picker::Place(place)) };
+                cx.notify();
+            }))))
+            .when(self.picker == Some(Picker::Place(place)), |el| {
+                el.child(self.app_picker_with(&[], move |bundle| (place, bundle), cx))
+            })
+    }
+
+    /// Redraws the rail (routes changed: its mods may have too).
+    fn refresh_rail(&self, cx: &mut Context<Self>) {
+        let _ = self.rail.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// Like `app_picker`, for adding an app to a place's routes.
+    fn app_picker_with(&self, except: &[String], pick: impl Fn(String) -> (mods::Place, String) + 'static, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut apps: Vec<(String, String)> = crate::pin::running_apps().into_iter().filter(|(_, b)| !except.contains(b)).collect();
+        apps.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        let pick = std::rc::Rc::new(pick);
+        let add = |place: mods::Place, bundle: String, prefs: &mut Prefs, cx: &mut Context<Prefs>| {
+            mods::add_route(place, &bundle);
+            prefs.picker = None;
+            prefs.refresh_rail(cx);
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .py_2()
+            .children(apps.into_iter().map(|(name, bundle)| {
+                let pick = pick.clone();
+                Self::button(format!("place-pick-{bundle}"), &name).on_click(cx.listener(move |prefs, _, _, cx| {
+                    let (place, bundle) = pick(bundle.clone());
+                    add(place, bundle, prefs, cx);
+                }))
+            }))
+            .child(Self::button("place-pick-other".into(), "Other…").on_click(cx.listener(move |_, _, _, cx| {
+                let pick = pick.clone();
+                let chosen = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = chosen.await else { return };
+                    let Some((_, bundle)) = paths.first().and_then(|p| crate::pin::app_at(p)) else { return };
+                    let _ = this.update(cx, |prefs, cx| {
+                        let (place, bundle) = pick(bundle);
+                        add(place, bundle, prefs, cx);
+                    });
+                })
+                .detach();
+            })))
     }
 
     /// Places: where mods show up. The rail (and its settings), popovers,
@@ -248,13 +343,13 @@ impl Prefs {
             .flex()
             .flex_col()
             .child(Self::heading("Places"))
-            .child(div().text_xs().text_color(p().muted).child("Where mods show up. Routes in ~/.config/sidestep/routes.json decide which mod goes where."))
+            .child(div().text_xs().text_color(p().muted).child("Where mods show up, and which mod each app gets. The first matching row wins."))
             .child(Self::subheading("panel-right", "Rail", "Spaces and apps at the screen's edge"))
             .child(self.rail_settings(cx))
             .child(div().pl(px(28.)).pt_2().text_xs().text_color(p().muted).child("In place of an app's icon:"))
-            .child(Self::route_rows(mods::Place::Rail, "the app's icon"))
+            .child(self.route_rows(mods::Place::Rail, "Its icon", cx))
             .child(Self::subheading("message-square", "Popovers", "What hovering an app shows, first match wins"))
-            .child(Self::route_rows(mods::Place::Popover, "its windows or tabs"))
+            .child(self.route_rows(mods::Place::Popover, "Windows or tabs", cx))
             .child(Self::subheading("app-window", "Tiles", "Mods in a window of their own, among your windows"))
             .child(
                 div()
@@ -713,7 +808,7 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
                     cx.notify();
                 })
                 .detach();
-                Prefs { rail, section: Section::Spaces, picker: None, perms: Vec::new(), checked: None }
+                Prefs { rail, section: Section::Spaces, picker: None, choosing: None, perms: Vec::new(), checked: None }
             })
         })
         .ok()?;
