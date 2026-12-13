@@ -322,7 +322,7 @@ impl Prefs {
                     // Hosts, the window manager and the window preview can't
                     // be off: they're how Sidestep works.
                     .when(!fixed, |el| {
-                        el.child(div().id(SharedString::from(format!("switch-{name}"))).child(crate::switch(on)).on_click(cx.listener(
+                        el.child(div().id(SharedString::from(format!("switch-{name}"))).child(crate::ui::switch(on)).on_click(cx.listener(
                             move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 mods::set_enabled(&toggle, !on);

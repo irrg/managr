@@ -257,11 +257,11 @@ pub fn run(plugin: String) {
         };
         let handle = cx
             .open_window(options, |window, cx| {
-                crate::follow_appearance(window);
+                crate::ui::follow_appearance(window);
                 crate::pin::hide_window_buttons(window);
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, window, cx| {
-                        crate::follow_appearance(window);
+                        crate::ui::follow_appearance(window);
                         mods::apply_theme(cx);
                         cx.refresh_windows();
                     })
