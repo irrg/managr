@@ -36,6 +36,7 @@ mod placement;
 use placement::*;
 mod drag;
 use drag::*;
+mod pointer;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -1956,101 +1957,7 @@ fn main() {
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
         // The window is placed on its edge as it first draws (pin::place_rail:
         // up to the menu bar on a side, along the bottom on the bottom).
-        // The window is wider than what it draws. Outside the drawn rail it must
-        // let clicks through, but a click-through window gets no mouse events,
-        // so hover is tracked here: about 30 checks a second, a few
-        // microseconds each, nothing redrawn unless the state changes.
-        let left = screen.origin.x.as_f32() as f64;
-        let top = screen.origin.y.as_f32() as f64;
-
-        cx.spawn(async move |cx| {
-            let mut tick: u32 = 0;
-            loop {
-                cx.background_executor().timer(Duration::from_millis(33)).await;
-                tick += 1;
-                let check = tick % 30 == 0;
-                let ok = handle.update(cx, |rail, window, cx| {
-                    // About once a second: settings.json edited?
-                    if check && settings::changed() {
-                        rail.reload_settings(cx);
-                    }
-                    // What mods asked Sidestep to do (the Preferences item).
-                    for request in mods::take_requests() {
-                        match request {
-                            mods::Request::Preferences => rail.run(&items::Do::OpenPreferences, cx),
-                            mods::Request::OpenTile(name) => rail.run(&items::Do::OpenTile(name), cx),
-                            mods::Request::Quit => cx.quit(),
-                        }
-                    }
-                    // In window points, from where the window is now (it moves
-                    // when the rail changes sides).
-                    let _ = (left, top);
-                    let origin = window.bounds().origin;
-                    let x = (pin::mouse_x() - origin.x.as_f32() as f64) as f32;
-                    // Measured from the main display's top, read live: it
-                    // changes when the resolution or the displays do.
-                    let full_height = cx.primary_display().map(|d| d.bounds().size.height.as_f32() as f64).unwrap_or(900.);
-                    let y = (pin::mouse_y_from_top(full_height) - origin.y.as_f32() as f64) as f32;
-                    let (rail_x, rail_y, rail_w, rail_h) = rail.rect(window.viewport_size());
-                    let in_rail = (rail_x..rail_x + rail_w).contains(&x) && (rail_y..rail_y + rail_h).contains(&y);
-                    // The popover, widened back to the rail and a little up and
-                    // down, so a diagonal move toward it doesn't close it.
-                    let in_popover = rail.popover.is_some()
-                        && rail.popover_bounds.get().is_some_and(|b| {
-                            let (bx, by, bw, bh) = (b.origin.x.as_f32(), b.origin.y.as_f32(), b.size.width.as_f32(), b.size.height.as_f32());
-                            if rail.at_bottom {
-                                // Above the rail, down to it.
-                                return (bx - 48.0..bx + bw + 48.0).contains(&x) && (by..rail_y + 1.0).contains(&y);
-                            }
-                            let (from, to) = if rail.right { (bx, rail_x + 1.0) } else { (rail_x + rail_w - 1.0, bx + bw) };
-                            (from..to).contains(&x) && (by - 48.0..by + bh + 48.0).contains(&y)
-                        });
-                    // While dragging, the window keeps the pointer: letting go
-                    // outside the rail must come back here.
-                    let over = in_rail || in_popover || cx.has_active_drag();
-                    // Auto-hide: the pointer at the screen's edge, along the
-                    // rail's stretch, brings it in; half a second away sends
-                    // it back. It moves a quarter of the way each check.
-                    if rail.autohide {
-                        let win = window.viewport_size();
-                        let (sx, sy, sw, sh) = rail.shown_rect(win);
-                        let at_edge = if rail.at_bottom {
-                            y >= win.height.as_f32() - 3. && (sx..sx + sw).contains(&x)
-                        } else if rail.right {
-                            x >= win.width.as_f32() - 3. && (sy..sy + sh).contains(&y)
-                        } else {
-                            x <= 2. && (sy..sy + sh).contains(&y)
-                        };
-                        if at_edge || over {
-                            rail.revealing = true;
-                            rail.away_since = None;
-                        } else if rail.revealing {
-                            let since = *rail.away_since.get_or_insert_with(std::time::Instant::now);
-                            if since.elapsed() >= Duration::from_millis(500) {
-                                rail.revealing = false;
-                                rail.close_popover();
-                            }
-                        }
-                        let goal = if rail.revealing { 1. } else { 0. };
-                        if rail.reveal != goal {
-                            rail.reveal = if rail.revealing { (rail.reveal + 0.25).min(1.) } else { (rail.reveal - 0.25).max(0.) };
-                            cx.notify();
-                        }
-                    }
-                    if !over && (rail.popover.is_some() || rail.pending.is_some()) {
-                        rail.close_popover();
-                        cx.notify();
-                    }
-                    if rail.click_through != Some(!over) {
-                        rail.click_through = Some(!over);
-                        pin::set_click_through(window, !over);
-                    }
-                });
-                if ok.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        // Hover, click-through, auto-hide and chores, about 30 times a second.
+        pointer::track(handle, cx);
     });
 }
