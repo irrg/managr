@@ -32,14 +32,25 @@ thread_local! {
     static TEST_PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-/// Points settings at a scratch file for this test (thread), holding
-/// `text`. For tests anywhere in the app.
+/// Points settings at a scratch folder for this test (thread), its
+/// settings.json holding `text`. state.json and the old files migrations
+/// read sit beside it there, so a test never touches the real ones. For
+/// tests anywhere in the app.
 #[cfg(test)]
 pub(crate) fn scratch(tag: &str, text: &str) -> PathBuf {
-    let file = std::env::temp_dir().join(format!("sidestep-{tag}-{}.json", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sidestep-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("settings.json");
     TEST_PATH.with_borrow_mut(|p| *p = Some(file.clone()));
     std::fs::write(&file, text).unwrap();
     file
+}
+
+/// The scratch folder this test thread uses, if any.
+#[cfg(test)]
+pub(crate) fn scratch_dir() -> Option<PathBuf> {
+    TEST_PATH.with_borrow(|p| p.as_ref().and_then(|f| f.parent().map(|d| d.to_path_buf())))
 }
 
 thread_local! {
@@ -584,6 +595,35 @@ mod tests {
 #[cfg(test)]
 mod cst {
     use super::*;
+
+    #[test]
+    fn the_rails_old_settings_move_once() {
+        let file = scratch("migrate", "{}");
+        let dir = file.parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("state.json"), r#"{ "rail_side": "left", "rail_margin": 10, "pinned": true, "order": ["a"] }"#).unwrap();
+        migrate();
+        assert_eq!(get("rail", "side"), Some(Value::from("left")));
+        assert_eq!(get("rail", "margin"), Some(Value::from(10)));
+        assert_eq!(get("rail", "wide"), Some(Value::from(true)));
+        // What isn't the rail's stays in state.json.
+        assert_eq!(crate::state::get_strings("order"), ["a"]);
+        // Cleared later, the rail's block doesn't come back from state.json.
+        save_block("rail", "{}").unwrap();
+        migrate();
+        assert_eq!(get("rail", "side"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn anchor_becomes_position() {
+        let file = scratch("anchor", r#"{ "rail": { "anchor": "end", "side": "right" } }"#);
+        crate::state::set("rail_moved", Value::Bool(true));
+        migrate();
+        assert_eq!(get("rail", "position"), Some(Value::from("end")));
+        assert_eq!(get("rail", "anchor"), None);
+        assert_eq!(get("rail", "side"), Some(Value::from("right")));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
 
     #[test]
     fn comma_lands_after_the_value_with_accents_in_comments() {

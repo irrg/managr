@@ -559,8 +559,8 @@ fn routes() -> Vec<Route> {
 /// into the rail's and popovers' settings once (yours first, then the
 /// defaults), the file renamed routes.json.moved. Switched-off mods too.
 pub fn migrate() {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let old = home.join(".config/sidestep/routes.json");
+    // Beside settings.json (in ~/.config/sidestep; a test's scratch folder).
+    let old = crate::settings::path().with_file_name("routes.json");
     if let Ok(text) = std::fs::read_to_string(&old) {
         let mut moved = true;
         for (host, place) in [("rail", Place::Rail), ("popover", Place::Popover)] {
@@ -1030,6 +1030,29 @@ mod tests {
         std::fs::write(&file, r#"{ "popover": { "routes": "music" } }"#).unwrap();
         assert_eq!(for_app("com.apple.Music", Place::Popover), None);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn old_routes_and_switched_off_mods_move_into_settings() {
+        let file = crate::settings::scratch("routes-move", "{}");
+        let dir = file.parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("routes.json"), r#"[{ "match": ["com.example.app"], "rail": "music", "popover": "none" }]"#).unwrap();
+        std::fs::write(dir.join("state.json"), r#"{ "disabled_mods": ["calendar"] }"#).unwrap();
+        migrate();
+        // Yours first, then the defaults (so Music and the rest keep theirs).
+        let rail = crate::settings::get("rail", "routes").unwrap();
+        assert_eq!(rail[0], serde_json::json!({ "match": ["com.example.app"], "mod": "music" }));
+        assert!(rail.as_array().unwrap().len() > 1);
+        let popover = crate::settings::get("popover", "routes").unwrap();
+        assert_eq!(popover[0]["mod"], "none");
+        assert!(!dir.join("routes.json").exists() && dir.join("routes.json.moved").exists());
+        // Switched-off mods: now in their own blocks.
+        assert!(!is_enabled("calendar"));
+        assert!(crate::state::get_strings("disabled_mods").is_empty());
+        // Run again: nothing more happens.
+        migrate();
+        assert_eq!(crate::settings::get("rail", "routes").unwrap(), rail);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

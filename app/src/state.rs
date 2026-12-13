@@ -5,6 +5,11 @@
 use serde_json::{Map, Value};
 
 fn path() -> std::path::PathBuf {
+    // A test's own, beside its scratch settings.json.
+    #[cfg(test)]
+    if let Some(dir) = crate::settings::scratch_dir() {
+        return dir.join("state.json");
+    }
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/state.json")
 }
 
