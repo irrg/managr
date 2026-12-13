@@ -37,6 +37,8 @@ use placement::*;
 mod drag;
 use drag::*;
 mod pointer;
+mod services;
+use services::HERDR_OPEN;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -71,8 +73,6 @@ enum Pop {
     Item { name: String },
 }
 
-/// Whether Herdr's popover is open: herdr's picture is polled only then.
-static HERDR_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// An app in the rail.
 struct AppEntry {
@@ -223,89 +223,7 @@ struct Rail {
 impl Rail {
     fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
-        if wm_status.is_none() {
-            let rx = wm::watch();
-            wm::remember_managed();
-            cx.spawn(async move |this, cx| {
-                while let Ok(update) = rx.recv().await {
-                    let alive = this.update(cx, |rail, cx| {
-                        match update {
-                            Ok(snapshot) => {
-                                rail.workspaces = snapshot.workspaces;
-                                rail.wm_status = None;
-                                rail.last_space.observe(&rail.workspaces, pin::frontmost_bundle().as_deref());
-                            }
-                            Err(e) => rail.wm_status = Some(e),
-                        }
-                        cx.notify();
-                    });
-                    if alive.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-        // herdr's picture for herdr mods, read while Herdr's popover is open.
-        let (herdr_tx, herdr_rx) = async_channel::unbounded::<()>();
-        std::thread::spawn(move || {
-            loop {
-                if HERDR_OPEN.load(std::sync::atomic::Ordering::Relaxed) && herdr_compat::poll() && herdr_tx.send_blocking(()).is_err() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(if HERDR_OPEN.load(std::sync::atomic::Ordering::Relaxed) { 1500 } else { 300 }));
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            while herdr_rx.recv().await.is_ok() {
-                if this.update(cx, |rail, cx| rail.mods.refresh("herdr:asks", cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        // Sidestep in the menu bar: a way in that doesn't need the rail. Made
-        // once launch has finished: made earlier, macOS never lays it out (it
-        // stays 0 points tall).
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(800)).await;
-            let Some(menu_rx) = cx.update(|_| menubar::install()) else { return };
-            while let Ok(command) = menu_rx.recv().await {
-                let alive = this.update(cx, |rail, cx| match command {
-                    menubar::Command::Preferences => rail.run(&items::Do::OpenPreferences, cx),
-                    menubar::Command::ToggleRail => rail.run(&items::Do::ToggleRail, cx),
-                    menubar::Command::SwitchSpace(i) => rail.run(&items::Do::SwitchSpace(i), cx),
-                    menubar::Command::OpenTile(name) => rail.run(&items::Do::OpenTile(name), cx),
-                    menubar::Command::Quit => cx.quit(),
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let agent_rx = agents::watch();
-        cx.spawn(async move |this, cx| {
-            while let Ok(list) = agent_rx.recv().await {
-                if this.update(cx, |rail, cx| {
-                    rail.agents = list;
-                    cx.notify();
-                }).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        // Ages and snooze expiry move with the clock.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Self::start_services(wm_status.is_none(), cx);
         Rail { resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
     }
 
