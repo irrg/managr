@@ -533,6 +533,33 @@ mod tests {
     }
 
     #[test]
+    fn stripping_keeps_strings_and_every_character_in_place() {
+        // Same length in characters, newlines where they were: errors and
+        // positions still point into the original.
+        let text = "{ \"a\": \"x//y\", /* é\n */ \"b\": \"q\\\\\" // end\n}";
+        let plain = strip_jsonc(text);
+        assert_eq!(plain.chars().count(), text.chars().count());
+        assert_eq!(plain.matches('\n').count(), text.matches('\n').count());
+        assert!(plain.contains("\"x//y\""), "{plain}");
+        // A string ending in an escaped backslash still ends there.
+        assert!(plain.contains("\"q\\\\\""), "{plain}");
+        assert!(!plain.contains("end") && !plain.contains('é'), "{plain}");
+        let v: Value = serde_json::from_str(&plain).unwrap();
+        assert_eq!(v["b"], "q\\");
+    }
+
+    #[test]
+    fn unclosed_comments_and_commas_in_arrays() {
+        // An unclosed /* blanks to the end rather than leaking text.
+        assert_eq!(strip_jsonc("1 /* open").trim(), "1");
+        // Trailing commas go in arrays too, a comment between.
+        let v: Value = serde_json::from_str(&strip_jsonc("[1, 2, // two\n]")).unwrap();
+        assert_eq!(v, serde_json::json!([1, 2]));
+        // A comma that's really a mistake stays one.
+        assert!(parse("{ \"a\": [,] }").is_err());
+    }
+
+    #[test]
     fn comments_and_trailing_commas_are_allowed() {
         let text = "{\n  // the rail\n  \"rail\": { \"margin\": 5, /* pt */ },\n  // \"x\": 1,\n  \"url\": \"a//b\",\n}\n";
         let m = parse(text).unwrap();
