@@ -32,6 +32,16 @@ thread_local! {
     static TEST_PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
+/// Points settings at a scratch file for this test (thread), holding
+/// `text`. For tests anywhere in the app.
+#[cfg(test)]
+pub(crate) fn scratch(tag: &str, text: &str) -> PathBuf {
+    let file = std::env::temp_dir().join(format!("sidestep-{tag}-{}.json", std::process::id()));
+    TEST_PATH.with_borrow_mut(|p| *p = Some(file.clone()));
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
 thread_local! {
     /// The file as last read, and its modification time then.
     static CACHE: RefCell<Option<(Option<SystemTime>, Map<String, Value>)>> = const { RefCell::new(None) };
@@ -574,14 +584,6 @@ mod tests {
 #[cfg(test)]
 mod cst {
     use super::*;
-
-    /// Points settings at a scratch file for this test (thread), with `text`.
-    fn scratch(tag: &str, text: &str) -> std::path::PathBuf {
-        let file = std::env::temp_dir().join(format!("sidestep-{tag}-{}.json", std::process::id()));
-        TEST_PATH.with_borrow_mut(|p| *p = Some(file.clone()));
-        std::fs::write(&file, text).unwrap();
-        file
-    }
 
     #[test]
     fn comma_lands_after_the_value_with_accents_in_comments() {

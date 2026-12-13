@@ -1010,6 +1010,46 @@ mod tests {
     }
 
     #[test]
+    fn routes_come_from_settings_and_skip_switched_off_mods() {
+        // A one-string `match`, a route without `mod` (the default), and a
+        // switched-off mod that the app falls through.
+        let file = crate::settings::scratch(
+            "routes",
+            r#"{ "popover": { "routes": [
+                { "match": "com.apple.Music", "mod": "music" },
+                { "match": ["com.example.*"] },
+                { "match": ["*"], "mod": "window" }
+            ] } }"#,
+        );
+        assert_eq!(for_app("com.apple.Music", Place::Popover).as_deref(), Some("music"));
+        assert_eq!(for_app("com.example.app", Place::Popover), None);
+        assert_eq!(for_app("com.other.app", Place::Popover).as_deref(), Some("window"));
+        crate::settings::set("music", "enabled", serde_json::Value::Bool(false));
+        assert_eq!(for_app("com.apple.Music", Place::Popover).as_deref(), Some("window"));
+        // Routes that aren't a list: no routes, so no mod.
+        std::fs::write(&file, r#"{ "popover": { "routes": "music" } }"#).unwrap();
+        assert_eq!(for_app("com.apple.Music", Place::Popover), None);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn the_editor_documents_every_setting() {
+        let file = crate::settings::scratch("document", "{}");
+        // Trash: no block yet, so every setting commented out, with its unit.
+        let trash = settings_document("trash");
+        assert!(trash.contains("// \"refresh\": 5,") && trash.contains("In s."), "{trash}");
+        // Rail: choices listed, an example in place of a null default, and
+        // descriptions wrapped to the editor's width.
+        let rail = settings_document("rail");
+        assert!(rail.contains("One of \"left\", \"right\", \"bottom\""), "{rail}");
+        assert!(rail.contains("// \"length\": 600,"), "{rail}");
+        assert!(rail.lines().all(|l| l.chars().count() <= 80), "{rail}");
+        // What the editor shows saves as is, and reads back as nothing set.
+        assert!(crate::settings::parse(&rail).unwrap().is_empty());
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
     fn glob_edges() {
         // `*` alone matches anything, even nothing.
         assert!(glob("*", "com.apple.Music") && glob("*", ""));
