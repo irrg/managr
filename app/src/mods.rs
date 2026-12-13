@@ -1004,8 +1004,27 @@ mod tests {
         assert!(glob("com.apple.Music", "com.apple.music"));
         assert!(glob("com.microsoft.*", "com.microsoft.VSCode"));
         assert!(glob("*Code*", "Visual Studio Code.app"));
-        assert!(!glob("*Code*", "Xcode.app") == false);
+        // "Code" is inside "Xcode": a match (case doesn't matter).
+        assert!(glob("*Code*", "Xcode.app"));
         assert!(!glob("com.apple.*", "dev.herdr.app"));
+    }
+
+    #[test]
+    fn glob_edges() {
+        // `*` alone matches anything, even nothing.
+        assert!(glob("*", "com.apple.Music") && glob("*", ""));
+        // No `*`: the whole text, any case.
+        assert!(glob("COM.APPLE.MUSIC", "com.apple.music"));
+        assert!(!glob("com.apple.Music", "com.apple.MusicHelper"));
+        // Start and end can't share characters: "a*a" needs two a's.
+        assert!(!glob("a*a", "a"));
+        assert!(glob("a*a", "aa"));
+        // `**` is the same as `*`; an empty pattern matches only nothing.
+        assert!(glob("com.**", "com.x"));
+        assert!(glob("", "") && !glob("", "x"));
+        // Parts in order.
+        assert!(glob("com.*.Browser*", "com.brave.Browser.beta"));
+        assert!(!glob("com.*.Browser*", "com.Browser"));
     }
 
     #[test]
