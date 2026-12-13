@@ -32,6 +32,8 @@ mod mods;
 mod wm;
 mod ui;
 use ui::*;
+mod placement;
+use placement::*;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -46,20 +48,6 @@ use gpui::{
 };
 use rift_client::{ReactorCommand, RiftCommand, WorkspaceData};
 
-/// The narrow rail's width (the wide rail is EXPANDED). Rift's gap on the
-/// rail's edge is this plus the space around it (`rail_gaps`).
-pub const RAIL: f32 = 56.;
-const EXPANDED: f32 = 240.;
-/// The wide rail: room for a widget's tile beside or instead of the icon.
-/// Transparent room past the open rail so its shadow isn't cut off.
-const SHADOW_ROOM: f32 = 24.;
-/// Popovers: widest size, and the gap between them and the rail.
-const POPOVER: f32 = 300.;
-/// Popovers sit just clear of the rail: overlapping translucent layers
-/// would darken where they stack.
-const POPOVER_GAP: f32 = 6.;
-/// Tallest a popover gets; longer lists (a browser's tabs) scroll inside.
-const POPOVER_MAX: f32 = 460.;
 /// How long the pointer rests on an icon before its popover opens. Once one
 /// is open, moving to another icon switches at once.
 const HOVER_DELAY: Duration = Duration::from_millis(150);
@@ -95,121 +83,6 @@ struct AppEntry {
     pinned: bool,
 }
 
-/// Which edge the rail is on (`side` in settings.json's rail block): right unless set
-/// otherwise, a nod to LiteStep.
-fn saved_side() -> items::Side {
-    match settings::get("rail", "side").and_then(|v| v.as_str().map(String::from)).as_deref() {
-        Some("left") => items::Side::Left,
-        Some("bottom") => items::Side::Bottom,
-        _ => items::Side::Right,
-    }
-}
-
-/// Where along its edge the rail sits (`position`): the middle unless set.
-fn saved_anchor() -> items::Anchor {
-    match settings::get("rail", "position").and_then(|v| v.as_str().map(String::from)).as_deref() {
-        Some("start") => items::Anchor::Start,
-        Some("end") => items::Anchor::End,
-        _ => items::Anchor::Center,
-    }
-}
-
-/// The rail's length along its edge (`rail_length`); none fills the edge.
-fn saved_length() -> Option<f32> {
-    settings::get("rail", "length").and_then(|v| v.as_f64()).map(|v| v as f32)
-}
-
-/// The rail's items: `items` in its settings (default: Trash, then
-/// Preferences), leaving out mods that are off or missing.
-fn rail_items() -> Vec<String> {
-    let schema = mods::manifest_settings("rail");
-    let values = settings::values("rail", &schema);
-    values
-        .get("items")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|n| mods::exists(n) && mods::is_enabled(n))
-        .collect()
-}
-
-/// Whether the rail hides until the pointer touches its edge (`autohide`).
-fn saved_autohide() -> bool {
-    settings::get("rail", "autohide").and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
-/// Whether the rail is switched off (`hidden`).
-fn saved_hidden() -> bool {
-    settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
-/// Space around the rail (`rail_margin`), 5 points unless set.
-fn saved_margin() -> f32 {
-    settings::get("rail", "margin").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(5.)
-}
-
-/// Rift's outer gaps: room for the rail and the space around it, on its
-/// edge; none when it's hidden.
-fn rail_gaps(side: items::Side, labels: bool, margin: f32, hidden: bool) {
-    if hidden {
-        spaces::set_rail_gap(0, 0, 0);
-        return;
-    }
-    let across = (rail_width(labels && side != items::Side::Bottom) + 2. * margin) as u32;
-    match side {
-        items::Side::Left => spaces::set_rail_gap(across, 0, 0),
-        items::Side::Right => spaces::set_rail_gap(0, across, 0),
-        items::Side::Bottom => spaces::set_rail_gap(0, 0, (RAIL + 2. * margin) as u32),
-    }
-}
-
-/// The rail's settings that decide where it sits in its window.
-#[derive(Clone, Copy, Debug)]
-struct Placement {
-    at_bottom: bool,
-    /// On the right (when not on the bottom).
-    right: bool,
-    /// Names beside icons: the wide rail.
-    labels: bool,
-    margin: f32,
-    position: items::Anchor,
-    /// Along its edge; None fills the edge.
-    length: Option<f32>,
-}
-
-/// The rail's rectangle in a window `ww` × `wh`: x, y, width, height.
-/// `reveal` is how much of it shows (auto-hide): at 0 it's slid out past its
-/// edge by its own thickness, its margin and room for its shadow.
-fn rail_rect(p: &Placement, ww: f32, wh: f32, reveal: f32) -> (f32, f32, f32, f32) {
-    let m = p.margin;
-    let thick = if p.at_bottom { RAIL } else { rail_width(p.labels) };
-    let avail = if p.at_bottom { ww - 2. * m } else { wh - 2. * m };
-    let len = p.length.map_or(avail, |l| l.clamp(MIN_LENGTH.min(avail), avail.max(0.)));
-    let start = m + match p.position {
-        items::Anchor::Start => 0.,
-        items::Anchor::Center => (avail - len) / 2.,
-        items::Anchor::End => avail - len,
-    };
-    let away = (1. - reveal) * (thick + m + SHADOW_ROOM);
-    if p.at_bottom {
-        (start, wh - thick - m + away, len, thick)
-    } else if p.right {
-        (ww - thick - m + away, start, thick, len)
-    } else {
-        (m - away, start, thick, len)
-    }
-}
-
-/// The shortest the rail can be dragged.
-const MIN_LENGTH: f32 = 160.;
-
-/// The rail window on a side: the widest rail, a popover beside it, room
-/// for shadows and the most space around it.
-const SIDE_WINDOW: f32 = EXPANDED + POPOVER_GAP + POPOVER + SHADOW_ROOM + 16.;
-/// The rail window on the bottom: the rail, a popover above it, and room.
-const BOTTOM_WINDOW: f32 = RAIL + POPOVER_GAP + POPOVER_MAX + SHADOW_ROOM + 16.;
-
 /// Resizing one of the rail's scrolling sections by the divider after the
 /// pinned apps (`pinned`) or the one before the spaces.
 struct ResizeSection {
@@ -220,12 +93,6 @@ impl Render for ResizeSection {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
     }
-}
-
-/// A section's saved size along the rail (`pinned_size`, `spaces_size`);
-/// none fits its contents.
-fn saved_size(key: &str) -> Option<f32> {
-    settings::get("rail", key).and_then(|v| v.as_f64()).map(|v| v as f32)
 }
 
 /// Resizing the rail's length: dragging its start end (top or left) or its
@@ -1497,14 +1364,6 @@ impl Rail {
 
 }
 
-/// The rail's rows, and the tile behind each icon.
-const TILE: f32 = 40.;
-
-/// How wide the rail is: labels on, else wide or narrow.
-fn rail_width(expanded: bool) -> f32 {
-    if expanded { EXPANDED } else { RAIL }
-}
-
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The rail's and popovers' looks are theirs: their mods' surfaces.
@@ -2524,57 +2383,4 @@ fn main() {
         })
         .detach();
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn side(right: bool) -> Placement {
-        Placement { at_bottom: false, right, labels: false, margin: 5., position: items::Anchor::Center, length: None }
-    }
-
-    #[test]
-    fn the_rail_fills_its_edge_inside_its_margin() {
-        // Right edge of a 400 × 900 window: 5 pt in from the edge, top and bottom.
-        assert_eq!(rail_rect(&side(true), 400., 900., 1.), (400. - RAIL - 5., 5., RAIL, 890.));
-        assert_eq!(rail_rect(&side(false), 400., 900., 1.), (5., 5., RAIL, 890.));
-        let bottom = Placement { at_bottom: true, ..side(true) };
-        assert_eq!(rail_rect(&bottom, 1000., 600., 1.), (5., 600. - RAIL - 5., 990., RAIL));
-    }
-
-    #[test]
-    fn a_shorter_rail_sits_where_its_position_says() {
-        let at = |position| rail_rect(&Placement { length: Some(300.), position, ..side(true) }, 400., 900., 1.).1;
-        assert_eq!(at(items::Anchor::Start), 5.);
-        assert_eq!(at(items::Anchor::Center), 5. + (890. - 300.) / 2.);
-        assert_eq!(at(items::Anchor::End), 5. + 890. - 300.);
-    }
-
-    #[test]
-    fn lengths_are_held_between_the_shortest_and_the_edge() {
-        let len = |l| rail_rect(&Placement { length: Some(l), ..side(true) }, 400., 900., 1.).3;
-        assert_eq!(len(10.), MIN_LENGTH);
-        assert_eq!(len(5000.), 890.);
-        // A window too small for the shortest: the edge wins.
-        assert_eq!(rail_rect(&Placement { length: Some(10.), ..side(true) }, 400., 100., 1.).3, 90.);
-    }
-
-    #[test]
-    fn hidden_it_slides_out_past_its_own_edge() {
-        let (x, ..) = rail_rect(&side(true), 400., 900., 0.);
-        assert!(x >= 400., "right rail hidden at x {x}");
-        let (x, _, w, _) = rail_rect(&side(false), 400., 900., 0.);
-        assert!(x + w <= 0., "left rail hidden ends at {}", x + w);
-        let (_, y, ..) = rail_rect(&Placement { at_bottom: true, ..side(true) }, 1000., 600., 0.);
-        assert!(y >= 600., "bottom rail hidden at y {y}");
-        // Wide on a side: thicker.
-        assert_eq!(rail_rect(&Placement { labels: true, ..side(true) }, 400., 900., 1.).2, EXPANDED);
-    }
-
-    #[test]
-    fn rift_keeps_room_for_the_rail_and_its_margin() {
-        assert_eq!((rail_width(false) + 2. * 5.) as u32, 66);
-        assert_eq!((rail_width(true) + 2. * 5.) as u32, (EXPANDED + 10.) as u32);
-    }
 }
