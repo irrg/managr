@@ -1,10 +1,10 @@
-// Chrome: a tile's title strip, as a plugin. The tile's title (from props),
+// Title bar: a tile's title strip, as a mod. The tile's title (from props),
 // dragged to move the window, and a close button. A stack puts it first.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, props, closeWindow, moveWindow } from "sidestep";
 
-export default class Chrome extends View {
+export default class TitleBar extends View {
   render() {
     const t = theme();
     const p = props();
@@ -20,7 +20,7 @@ export default class Chrome extends View {
       .child(
         // Everything but the close button moves the window.
         div()
-          .id("chrome-drag")
+          .id("titlebar-drag")
           .flex_1()
           .h_full()
           .flex()
@@ -33,7 +33,7 @@ export default class Chrome extends View {
       )
       .child(
         div()
-          .id("chrome-close")
+          .id("titlebar-close")
           .size(24)
           .rounded(6)
           .flex()

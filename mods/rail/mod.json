@@ -3,16 +3,115 @@
   "title": "Rail",
   "icon": "panel-right",
   "host": true,
-  "surface": { "glass": true, "tint": 0.2, "radius": 12, "edge": true, "shadow": true },
+  "surface": {
+    "glass": true,
+    "tint": 0.2,
+    "radius": 12,
+    "edge": true,
+    "shadow": true
+  },
   "settings": {
-    "side": { "type": "choice", "options": ["left", "right", "bottom"], "default": "right", "title": "Edge of the screen it sits on" },
-    "anchor": { "type": "choice", "options": ["start", "center", "end"], "default": "center", "title": "Where along the edge, when shorter than it (start is the top or left)" },
-    "length": { "type": "number", "default": null, "unit": "pt", "min": 160, "title": "Length along the edge; null fills the edge" },
-    "margin": { "type": "number", "default": 5, "unit": "pt", "min": 0, "title": "Space between the rail and the screen's edges" },
-    "wide": { "type": "boolean", "default": false, "title": "Names beside icons (sides only)" },
-    "hidden": { "type": "boolean", "default": false, "title": "Rail switched off; Sidestep stays in the menu bar" },
-    "pinned_size": { "type": "number", "default": null, "unit": "pt", "title": "Pinned apps' section size; null fits them" },
-    "spaces_size": { "type": "number", "default": null, "unit": "pt", "title": "Spaces section size; null fits them" },
-    "surface": { "type": "object", "default": null, "title": "Overrides for the surface: glass, tint, radius, edge, shadow" }
+    "side": {
+      "type": "choice",
+      "options": [
+        "left",
+        "right",
+        "bottom"
+      ],
+      "default": "right",
+      "title": "Edge of the screen it sits on"
+    },
+    "length": {
+      "type": "number",
+      "default": null,
+      "unit": "pt",
+      "min": 160,
+      "title": "Length along the edge, in pt. Unset (null), it fills the edge; set, position says where along it the rail sits",
+      "example": 600
+    },
+    "position": {
+      "type": "choice",
+      "options": [
+        "start",
+        "center",
+        "end"
+      ],
+      "default": "center",
+      "title": "Where the rail sits along its edge: start is the top (or the left, on the bottom edge), end the bottom (or the right). Only matters when length is set"
+    },
+    "margin": {
+      "type": "number",
+      "default": 5,
+      "unit": "pt",
+      "min": 0,
+      "title": "Space between the rail and the screen's edges"
+    },
+    "wide": {
+      "type": "boolean",
+      "default": false,
+      "title": "Names beside icons (sides only)"
+    },
+    "hidden": {
+      "type": "boolean",
+      "default": false,
+      "title": "Rail switched off; Sidestep stays in the menu bar"
+    },
+    "autohide": {
+      "type": "boolean",
+      "default": false,
+      "title": "Hide the rail until the pointer touches its edge; windows then use the whole screen"
+    },
+    "pinned_size": {
+      "type": "number",
+      "default": null,
+      "unit": "pt",
+      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them",
+      "example": 160
+    },
+    "spaces_size": {
+      "type": "number",
+      "default": null,
+      "unit": "pt",
+      "title": "Size of the spaces' section along the rail. Unset (null), it fits them",
+      "example": 120
+    },
+    "items": {
+      "type": "list",
+      "default": [
+        "trash",
+        "preferences"
+      ],
+      "title": "Mods at the rail's end, in order, for things that aren't apps. Default: Trash, then Preferences"
+    },
+    "routes": {
+      "type": "list",
+      "title": "Which mod takes an app's icon: { match: bundle ids, * for any; mod: a mod's name, or none for the icon }, first match wins",
+      "default": [
+        {
+          "match": [
+            "com.apple.Music"
+          ],
+          "mod": "music"
+        },
+        {
+          "match": [
+            "com.apple.iCal"
+          ],
+          "mod": "calendar"
+        }
+      ]
+    },
+    "surface": {
+      "type": "object",
+      "default": null,
+      "title": "Overrides for how the rail looks: glass (true for Liquid Glass, false for solid), tint (0 clear to 1 solid), radius (corners, in pt), edge (a thin bright border), shadow (true or false). Any you leave out keep their value",
+      "example": {
+        "glass": true,
+        "tint": 0.2,
+        "radius": 12,
+        "edge": true,
+        "shadow": true
+      }
+    }
   }
 }

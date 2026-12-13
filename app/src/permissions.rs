@@ -90,8 +90,15 @@ fn app_name(bundle: &str) -> Option<String> {
     })
 }
 
-/// The apps Sidestep scripts: browsers it reads tabs from, and Music.
-const SCRIPTED: &[&str] = &["com.apple.Safari", "company.thebrowser.dia", "com.google.Chrome", "com.apple.Music"];
+/// The apps Sidestep scripts, and why: browsers it reads tabs from, Music,
+/// and Finder (for Trash).
+const SCRIPTED: &[(&str, &str)] = &[
+    ("com.apple.Safari", "Read and switch tabs"),
+    ("company.thebrowser.dia", "Read and switch tabs"),
+    ("com.google.Chrome", "Read and switch tabs"),
+    ("com.apple.Music", "Lets mods play, pause and skip"),
+    ("com.apple.finder", "Lets Trash count and empty what's in it"),
+];
 
 /// Every permission, checked now.
 pub fn all() -> Vec<Permission> {
@@ -116,11 +123,11 @@ pub fn all() -> Vec<Permission> {
         },
     ];
     // Automation, for each scripted app that's installed.
-    for bundle in SCRIPTED {
+    for (bundle, why) in SCRIPTED {
         let Some(name) = app_name(bundle) else { continue };
         out.push(Permission {
             title: format!("Control {name}"),
-            why: if *bundle == "com.apple.Music" { "Lets mods play, pause and skip" } else { "Read and switch tabs" },
+            why,
             status: automation(bundle),
             settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
         });

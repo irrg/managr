@@ -14,7 +14,6 @@ anyhow = "1"
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-humantime = "2"
 # The window engine: irrg/rift's sidestep branch, checked out next to this repo.
 rift-wm = { path = "../../rift" }
 rift-client = { path = "../../rift/crates/rift-client" }
@@ -29,6 +28,7 @@ rust-embed = { version = "8", features = ["include-exclude"] }
 # From herdr-app, checked out next to this repo; Apache-2.0.
 herdr-shell = { path = "../../herdr-app/crates/herdr-shell" }
 gpui-base = { path = "../../herdr-app/vendor/gpui-kit/crates/base" }
+jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 
 # herdr-shell is built against herdr-app's patched crates; use the same ones.
 [patch.crates-io]

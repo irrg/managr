@@ -4,11 +4,14 @@ Robb's macOS rail: a thin bar at the screen's edge (right by default) with space
 
 Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its "Items and places" section is current. Older sections still mention AeroSpace.
 
+## Support
+- macOS 26 and 27 only (the last two releases; `LSMinimumSystemVersion` 26.0). Liquid Glass is assumed: there's no fallback for Macs without it. Sidestep is for AI-friendly users on current macOS, not a wide net.
+
 ## Layout
-- `app/`: the Rust/GPUI app. `main.rs` holds the rail and popovers. `items.rs` is the item model (every row in a popover is an `Item` with actions). `pinned.rs` keeps Dock-style pinned apps. `pin.rs` holds the AppKit glue (glass, running apps, front window). `tabs.rs` reads browser tabs through Apple Events. `calendar.rs` reads EventKit. `mods.rs` hosts mods.
-- `mods/<name>/`: the built-in mods, written like herdr mods: a `mod.json` (title, icon, optional `stack`, `launch`) and a `main.js` exporting a `View`. `mods/routes.json` decides which mod goes where (first match wins, `*` last). Keep pure logic in a sibling file (`track.js`, `day.js`) so `test/` can run it in Node.
-- Your mods live in `~/Library/Application Support/Sidestep/mods/` (overriding built-ins by name), your routes in `~/.config/sidestep/routes.json` (checked first), mod storage in `~/Library/Application Support/Sidestep/storage/`. The build copies `mods/` into `Sidestep.app/Contents/Resources/mods/`; a build run from the repo loads the repo's `mods/` (live reload).
-- `bin/`, `lib/`, `adapters/`, `herdr-mod/`: the older signals pipeline on herdr-core (signals are hidden in the rail for now).
+- `app/`: the Rust/GPUI app. `main.rs` holds the rail and popovers. `items.rs` is the item model (every row in a popover is an `Item` with actions). `settings.rs` reads and writes settings.json (comments kept, through jsonc-parser's syntax tree). `mods.rs` hosts mods and their routes. `prefs.rs` is Preferences (mods and their settings in a JSON editor, `json_edit.rs`; permissions). `spaces.rs` and `pinned.rs` are the windows mod's spaces and pinned apps (and Rift's config). `pin.rs` holds the AppKit glue (glass, running apps, front window). `tabs.rs` reads browser tabs through Apple Events. `calendar.rs` reads EventKit. `menubar.rs` is the menu bar item. `tile.rs` runs a mod as a tile (`Sidestep --tile <mod>`).
+- `mods/<name>/`: the built-in mods, written like herdr mods: a `mod.json` (spec, title, icon, optional `settings`, `surface`, `stack`, `launch`) and a `main.js` exporting a `View`. `mods/README.md` is the mod spec. Routes (which mod goes where; first match wins, `*` last) are `routes` in the `rail` and `popover` mods' settings, defaults in their `mod.json`. Keep pure logic in a sibling file (`track.js`, `day.js`) so `test/` can run it in Node.
+- Your mods live in `~/Library/Application Support/Sidestep/mods/` (overriding built-ins by name), mod storage in `~/Library/Application Support/Sidestep/storage/`. The build copies `mods/` into `Sidestep.app/Contents/Resources/mods/`; a build run from the repo loads the repo's `mods/` (live reload).
+- `bin/`, `lib/`, `adapters/`, `herdr-mod/`: the older signals pipeline on herdr-core. The app no longer shows signals (removed from the rail in December 2026).
 
 ## Neighbors (path dependencies)
 - `~/src/rift`, branch `sidestep` (irrg/rift): the window engine, embedded. Never push to upstream acsandmann/rift without asking.
@@ -26,7 +29,7 @@ Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its
 - `app/bundle.sh`: builds `app/target/Sidestep.app` (bundle id `dev.irrg.sidestep`), signed so permissions survive rebuilds, and installs it as `/Applications/Sidestep.app`: on macOS 27 the menu bar only fully handles apps run from Applications. Release builds take minutes because of QuickJS.
 - Relaunch: `pkill -x sidestep; open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`. Launch through `open`: running the binary directly loses Accessibility.
 - Permissions the app asks for: Accessibility (window engine; checked only at launch, so relaunch after granting), Automation per app (needs `NSAppleEventsUsageDescription`, otherwise macOS denies without asking), and Calendars.
-- Settings you edit live in `~/.config/sidestep/settings.json`, one block per mod: `rail`, `popover`, `windows` (spaces and pinned apps), and any mod's own. Preferences › Mods edits it, and changes apply within a second. `state.json` holds only what Sidestep tracks itself (app order, last space per app). `rift.toml` is generated from the settings. `look.toml` still holds the non-Liquid-Glass blur.
+- Settings you edit live in `~/.config/sidestep/settings.json`, one block per mod: `rail`, `popover`, `windows` (spaces and pinned apps), and any mod's own. Preferences › Mods edits it, and changes apply within a second. `state.json` holds only what Sidestep tracks itself (app order, last space per app). `rift.toml` is generated from the settings.
 
 ## Working here
 - Commit only when Robb says "Commit". Then commit and push `main`. Use Conventional Commits.

@@ -14,15 +14,29 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use jsonc_parser::ParseOptions;
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde_json::{Map, Value};
 
 pub fn path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(p) = TEST_PATH.with_borrow(|p| p.clone()) {
+        return p;
+    }
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/settings.json")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A scratch settings file for this test thread.
+    static TEST_PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 thread_local! {
     /// The file as last read, and its modification time then.
     static CACHE: RefCell<Option<(Option<SystemTime>, Map<String, Value>)>> = const { RefCell::new(None) };
+    /// What's wrong with the file as last read, if anything.
+    static PROBLEM: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn modified() -> Option<SystemTime> {
@@ -38,20 +52,124 @@ fn all() -> Map<String, Value> {
         {
             return map.clone();
         }
-        let map = parse(&std::fs::read_to_string(path()).unwrap_or_default()).unwrap_or_default();
+        // Unreadable or broken: read as empty (defaults everywhere), and
+        // said so (Preferences shows it). Writes never start from this:
+        // they parse the file themselves and refuse a broken one.
+        let (map, problem) = match std::fs::read_to_string(path()) {
+            Ok(text) => match parse(&text) {
+                Ok(map) => (map, None),
+                Err(e) => (Map::new(), Some(format!("settings.json can't be read: {e}"))),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Map::new(), None),
+            Err(e) => (Map::new(), Some(format!("settings.json can't be read: {e}"))),
+        };
+        if let Some(p) = &problem {
+            eprintln!("sidestep: {p}");
+        }
+        PROBLEM.with_borrow_mut(|slot| *slot = problem);
         *cache = Some((stamp, map.clone()));
         map
     })
 }
 
-/// The file's text, as an object; an error in words when it isn't one.
+/// What's wrong with settings.json, if it can't be read (its values then
+/// count as unset).
+pub fn problem() -> Option<String> {
+    all();
+    PROBLEM.with_borrow(|p| p.clone())
+}
+
+/// When settings.json last changed (to notice edits made elsewhere).
+pub fn stamp() -> Option<SystemTime> {
+    modified()
+}
+
+/// JSON with comments (`//`, `/* */`) and trailing commas, as plain JSON:
+/// each comment and stray comma blanked out with spaces (newlines kept), so
+/// an error's line and column still point into the original.
+pub fn strip_jsonc(text: &str) -> String {
+    let b: Vec<char> = text.chars().collect();
+    let mut out: Vec<char> = b.clone();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_string {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match (c, b.get(i + 1)) {
+            ('"', _) => in_string = true,
+            ('/', Some('/')) => {
+                while i < b.len() && b[i] != '\n' {
+                    out[i] = ' ';
+                    i += 1;
+                }
+                continue;
+            }
+            ('/', Some('*')) => {
+                while i < b.len() && !(b[i] == '*' && b.get(i + 1) == Some(&'/')) {
+                    if b[i] != '\n' {
+                        out[i] = ' ';
+                    }
+                    i += 1;
+                }
+                for k in i..(i + 2).min(b.len()) {
+                    out[k] = ' ';
+                }
+                i += 2;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // Trailing commas: a comma followed (past blanks) by } or ].
+    let mut i = 0;
+    let mut in_string = false;
+    while i < out.len() {
+        let c = out[i];
+        if in_string {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ',' {
+            let next = out[i + 1..].iter().find(|c| !c.is_whitespace());
+            // Only after a value: `{,}` or `"a": ,` stay errors.
+            let prev = out[..i].iter().rev().find(|c| !c.is_whitespace());
+            let after_value = !matches!(prev, Some('{') | Some('[') | Some(',') | Some(':') | None);
+            if after_value && matches!(next, Some('}') | Some(']') | None) {
+                out[i] = ' ';
+            }
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// The file's text (comments allowed), as an object; an error in words when
+/// it isn't one.
 pub fn parse(text: &str) -> Result<Map<String, Value>, String> {
+    let text = &strip_jsonc(text);
     if text.trim().is_empty() {
         return Ok(Map::new());
     }
     match serde_json::from_str::<Value>(text) {
         Ok(Value::Object(map)) => Ok(map),
-        Ok(_) => Err("Settings must be one object: { \"mod\": { … } }".into()),
+        Ok(_) => Err("This has to be one object: { … }".into()),
         Err(e) => Err(format!("Line {}, column {}: {}", e.line(), e.column(), plain(&e))),
     }
 }
@@ -67,40 +185,243 @@ pub fn get(name: &str, key: &str) -> Option<Value> {
     all().get(name)?.get(key).cloned().filter(|v| !v.is_null())
 }
 
-/// Sets (or, with null, clears) one of a mod's settings and saves the file.
+/// Sets (or, with null, clears) one of a mod's settings and saves the
+/// file. The file is edited through its syntax tree, so your comments and
+/// layout stay; bundle ids get their app's name as a comment.
 pub fn set(name: &str, key: &str, value: Value) {
-    let mut map = all();
-    let block = map.entry(name.to_string()).or_insert_with(|| Value::Object(Map::new()));
-    if let Value::Object(block) = block {
-        if value.is_null() {
-            block.remove(key);
-        } else {
-            block.insert(key.to_string(), value);
+    if let Err(e) = try_set(name, key, value) {
+        eprintln!("sidestep: cannot save {name}.{key} in settings.json: {e}");
+    }
+}
+
+/// As `set`, saying whether it worked (for moves that must not lose the
+/// original when the save didn't happen).
+pub fn try_set(name: &str, key: &str, value: Value) -> Result<(), String> {
+    if !value.is_null() {
+        return put_raw(name, Some(key), &layout(&value, 1, true));
+    }
+    let text = edit_file(|root| {
+        if let Some(block) = root.object_value(name)
+            && let Some(prop) = block.get(key)
+        {
+            prop.remove();
+            // Its last setting gone, and no comments of yours in it: the
+            // block goes too.
+            let rest = block.to_string();
+            if block.properties().is_empty() && !rest.contains("//") && !rest.contains("/*")
+                && let Some(prop) = root.get(name)
+            {
+                prop.remove();
+            }
+        }
+    })?;
+    parse(&text)?;
+    save_file(&text)
+}
+
+/// The file through its syntax tree: `edit` changes the top-level object,
+/// everything it doesn't touch (comments, spacing, order) prints back as it
+/// was. The new text, not yet saved.
+fn edit_file(edit: impl FnOnce(&CstObject)) -> Result<String, String> {
+    // Only a missing file starts empty: any other failure to read must not
+    // turn into writing a near-empty file over it.
+    let text = match std::fs::read_to_string(path()) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let text = if text.trim().is_empty() { "{\n}\n".to_string() } else { text };
+    let root = CstRootNode::parse(&text, &ParseOptions::default()).map_err(|e| e.to_string())?;
+    edit(&root.object_value_or_set());
+    Ok(root.to_string())
+}
+
+/// Writes the file whole or not at all: to a temporary file beside it,
+/// then renamed over it, so a crash mid-write can't leave half a file.
+fn save_file(text: &str) -> Result<(), String> {
+    let path = path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let temp = path.with_extension("json.saving");
+    std::fs::write(&temp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, &path).map_err(|e| e.to_string())
+}
+
+/// A stand-in value, swapped for the real text once the tree has put it in
+/// place: the tree can't hold comments a value brings with it.
+/// It's made unique per write, so it can't match anything already in the
+/// file.
+fn mark() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("__sidestep_value_{}_{now}__", std::process::id())
+}
+
+/// Puts `raw` (JSON text, comments allowed) as the value of `name`, or of
+/// `key` inside it, leaving the rest of the file as it is. Refuses (and
+/// saves nothing) if the result wouldn't read back.
+fn put_raw(name: &str, key: Option<&str>, raw: &str) -> Result<(), String> {
+    let mark = mark();
+    let text = edit_file(|root| {
+        let place = |holder: &CstObject, prop: &str| match holder.get(prop) {
+            Some(p) => p.set_value(CstInputValue::String(mark.clone())),
+            None => {
+                holder.append(prop, CstInputValue::String(mark.clone()));
+            }
+        };
+        match key {
+            None => place(root, name),
+            Some(key) => place(&root.object_value_or_set(name), key),
+        }
+    })?;
+    let quoted = format!("\"{mark}\"");
+    let at = text.find(&quoted).ok_or("the value had nowhere to go")?;
+    // Lines after the first take the indentation of the line it lands on,
+    // and the file's own line endings.
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let raw = without_trailing_comment(raw.trim());
+    let raw = raw
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let l = l.trim_end_matches('\r');
+            if i == 0 || l.is_empty() { l.to_string() } else { format!("{indent}{l}") }
+        })
+        .collect::<Vec<_>>()
+        .join(newline);
+    let text = format!("{}{}{}", &text[..at], raw, &text[at + quoted.len()..]);
+    parse(&text)?;
+    save_file(&text)
+}
+
+/// A value's text without a comment after its last line (`{ … } // note`):
+/// the comma that follows a value in the file would land inside it.
+fn without_trailing_comment(raw: &str) -> String {
+    let plain: Vec<char> = strip_jsonc(raw).chars().collect();
+    let end = plain.iter().rposition(|c| !c.is_whitespace()).map_or(0, |i| i + 1);
+    raw.chars().take(end).collect()
+}
+
+/// One mod's block, as you set it.
+pub fn get_block(name: &str) -> Map<String, Value> {
+    all().get(name).and_then(|v| v.as_object()).cloned().unwrap_or_default()
+}
+
+/// One mod's block as it's written in the file, comments and all, its
+/// indentation taken back to the left edge. None when there isn't one.
+pub fn block_text(name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(path()).ok()?;
+    let root = CstRootNode::parse(&text, &ParseOptions::default()).ok()?;
+    let value = root.object_value()?.get(name)?.value()?.to_string();
+    let lines: Vec<&str> = value.lines().collect();
+    let depth = lines.last().map_or(0, |l| l.len() - l.trim_start().len());
+    let out: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            if i == 0 {
+                return l.to_string();
+            }
+            let lead = l.len() - l.trim_start().len();
+            l[lead.min(depth)..].to_string()
+        })
+        .collect();
+    Some(out.join("\n"))
+}
+
+/// Saves one mod's block from edited text, comments and all: an object, or
+/// empty to clear it. The rest of the file stays as it is.
+pub fn save_block(name: &str, text: &str) -> Result<(), String> {
+    let block = parse(text)?;
+    if block.is_empty() && !text.contains("//") && !text.contains("/*") {
+        let text = edit_file(|root| {
+            if let Some(prop) = root.get(name) {
+                prop.remove();
+            }
+        })?;
+        parse(&text)?;
+        return save_file(&text);
+    }
+    put_raw(name, None, text)
+}
+
+/// The app's name for each bundle id in `text` (strings shaped like one),
+/// for a comment beside them: "Music, Calendar".
+pub fn app_names(text: &str) -> Option<String> {
+    let mut names = Vec::new();
+    for (i, part) in text.split('"').enumerate() {
+        let looks = i % 2 == 1 && part.split('.').count() >= 3 && !part.contains(['*', ' ', '/']);
+        if !looks {
+            continue;
+        }
+        if let Some(app) = crate::pin::app_path(part).and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned())) {
+            if !names.contains(&app) {
+                names.push(app);
+            }
         }
     }
-    write(&map);
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
-fn write(map: &Map<String, Value>) {
-    let text = serde_json::to_string_pretty(&Value::Object(map.clone())).unwrap_or_else(|_| "{}".into()) + "\n";
-    if let Some(dir) = path().parent() {
-        let _ = std::fs::create_dir_all(dir);
+/// JSON laid out for reading: short lists and small objects on one line
+/// (`{ "match": ["com.apple.Music"], "mod": "music" }`), the rest one entry
+/// per line, indented two spaces per `depth` (the depth of `v` itself; its
+/// closing bracket sits at depth - 1). With `annotate`, a line holding bundle
+/// ids ends with their apps' names as a comment; the value's own last line
+/// never does, so a comma can follow it.
+pub fn layout(v: &Value, depth: usize, annotate: bool) -> String {
+    layout_at(v, depth, annotate, true)
+}
+
+fn layout_at(v: &Value, depth: usize, annotate: bool, top: bool) -> String {
+    let one_line = |v: &Value| -> String {
+        match v {
+            Value::Array(a) => format!("[{}]", a.iter().map(|x| layout_at(x, 0, false, false)).collect::<Vec<_>>().join(", ")),
+            Value::Object(o) if o.is_empty() => "{}".into(),
+            Value::Object(o) => format!(
+                "{{ {} }}",
+                o.iter().map(|(k, x)| format!("{}: {}", Value::String(k.clone()), layout_at(x, 0, false, false))).collect::<Vec<_>>().join(", ")
+            ),
+            other => other.to_string(),
+        }
+    };
+    let flat = one_line(v);
+    let simple = |x: &Value| !matches!(x, Value::Array(_) | Value::Object(_)) || one_line(x).len() <= 40;
+    let fits = flat.len() <= 72
+        && match v {
+            Value::Array(a) => a.iter().all(simple),
+            Value::Object(o) => o.values().all(simple),
+            _ => true,
+        };
+    // The value's own last line can't carry a comment (a comma may follow
+    // it), so names at the top push it onto lines of their own.
+    let names_here = annotate && top && matches!(v, Value::Array(_) | Value::Object(_)) && app_names(&flat).is_some();
+    if (fits && !names_here) || depth == 0 || !matches!(v, Value::Array(_) | Value::Object(_)) {
+        return flat;
     }
-    let _ = std::fs::write(path(), text);
-}
-
-/// The file's text for editing (an empty object when there's none yet).
-pub fn text() -> String {
-    std::fs::read_to_string(path()).ok().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "{\n}\n".into())
-}
-
-/// Saves edited text, if it's valid; the error in words if not.
-pub fn save_text(text: &str) -> Result<(), String> {
-    parse(text)?;
-    if let Some(dir) = path().parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(path(), if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") }).map_err(|e| e.to_string())
+    let pad = "  ".repeat(depth);
+    let close = "  ".repeat(depth.saturating_sub(1));
+    let items: Vec<(Option<String>, &Value)> = match v {
+        Value::Array(a) => a.iter().map(|x| (None, x)).collect(),
+        Value::Object(o) => o.iter().map(|(k, x)| (Some(k.clone()), x)).collect(),
+        _ => unreachable!(),
+    };
+    let n = items.len();
+    let lines: Vec<String> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (key, x))| {
+            let child = layout_at(x, depth + 1, annotate, false);
+            let comma = if i + 1 < n { "," } else { "" };
+            let note = if annotate && !child.contains('\n') { app_names(&child).map(|n| format!(" // {n}")).unwrap_or_default() } else { String::new() };
+            let key = key.map(|k| format!("{}: ", Value::String(k))).unwrap_or_default();
+            format!("{pad}{key}{child}{comma}{note}")
+        })
+        .collect();
+    let (open, shut) = if matches!(v, Value::Array(_)) { ("[", "]") } else { ("{", "}") };
+    format!("{open}\n{}\n{close}{shut}", lines.join("\n"))
 }
 
 /// A mod's settings with its defaults filled in: its `mod.json` schema's
@@ -137,15 +458,37 @@ pub fn changed() -> bool {
     })
 }
 
-/// The rail's settings lived in state.json before 0.2: moved here once.
+/// The rail's settings lived in state.json before 0.2: moved here once
+/// (a flag in state.json says it's done, so clearing the rail's block later
+/// doesn't bring them back). And `anchor` is now `position`. Spaces and
+/// pinned apps written before apps got their names as comments are written
+/// again, once, to get them.
 pub fn migrate() {
+    if crate::state::get("named_apps").is_none() {
+        for key in ["spaces", "pinned"] {
+            if let Some(v) = get("windows", key) {
+                set("windows", key, v);
+            }
+        }
+        crate::state::set("named_apps", Value::Bool(true));
+    }
+    if let Some(v) = get("rail", "anchor") {
+        if get("rail", "position").is_none() {
+            set("rail", "position", v);
+        }
+        set("rail", "anchor", Value::Null);
+    }
+    if crate::state::get("rail_moved").is_some() {
+        return;
+    }
     if all().contains_key("rail") {
+        crate::state::set("rail_moved", Value::Bool(true));
         return;
     }
     let mut rail = Map::new();
     let moves = [
         ("rail_side", "side"),
-        ("rail_anchor", "anchor"),
+        ("rail_anchor", "position"),
         ("rail_length", "length"),
         ("rail_margin", "margin"),
         ("rail_hidden", "hidden"),
@@ -158,9 +501,16 @@ pub fn migrate() {
             rail.insert(new.into(), v);
         }
     }
-    let mut map = all();
-    map.insert("rail".into(), Value::Object(rail));
-    write(&map);
+    if rail.is_empty() {
+        rail.insert("side".into(), Value::from("right"));
+    }
+    let mut moved = true;
+    for (k, v) in rail {
+        moved &= try_set("rail", &k, v).is_ok();
+    }
+    if moved {
+        crate::state::set("rail_moved", Value::Bool(true));
+    }
 }
 
 #[cfg(test)]
@@ -174,5 +524,121 @@ mod tests {
         assert!(parse("[1]").unwrap_err().contains("one object"));
         let e = parse("{\n  \"rail\": {,}\n}").unwrap_err();
         assert!(e.starts_with("Line 2"), "{e}");
+    }
+
+    #[test]
+    fn layout_keeps_short_things_on_one_line() {
+        let v: Value = serde_json::from_str(r#"[{"match":["x.y.zz"],"mod":"music"},{"match":["*"],"mod":"window"}]"#).unwrap();
+        assert_eq!(layout(&v, 1, false), "[\n  { \"match\": [\"x.y.zz\"], \"mod\": \"music\" },\n  { \"match\": [\"*\"], \"mod\": \"window\" }\n]");
+    }
+
+    #[test]
+    fn comments_and_trailing_commas_are_allowed() {
+        let text = "{\n  // the rail\n  \"rail\": { \"margin\": 5, /* pt */ },\n  // \"x\": 1,\n  \"url\": \"a//b\",\n}\n";
+        let m = parse(text).unwrap();
+        assert_eq!(m["rail"]["margin"], 5);
+        assert_eq!(m["url"], "a//b");
+        assert!(!m.contains_key("x"));
+        // Errors still point at the original line.
+        let e = parse("{\n  // note\n  \"a\": ,\n}").unwrap_err();
+        assert!(e.starts_with("Line 3"), "{e}");
+    }
+}
+#[cfg(test)]
+mod cst {
+    use super::*;
+
+    /// Points settings at a scratch file for this test (thread), with `text`.
+    fn scratch(tag: &str, text: &str) -> std::path::PathBuf {
+        let file = std::env::temp_dir().join(format!("sidestep-{tag}-{}.json", std::process::id()));
+        TEST_PATH.with_borrow_mut(|p| *p = Some(file.clone()));
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    #[test]
+    fn comma_lands_after_the_value_with_accents_in_comments() {
+        let file = scratch("accents", "{\n  \"rail\": {\n    // café, naïve: notes\n    \"side\": \"left\" // é\n  }\n}\n");
+        let doc = crate::mods::settings_document("rail");
+        assert!(doc.contains("\"side\": \"left\", // é"), "{doc}");
+        assert!(parse(&doc).is_ok(), "{doc}");
+        save_block("rail", &doc).unwrap();
+        assert_eq!(get("rail", "side"), Some(Value::from("left")));
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_value_ending_in_a_comment_and_crlf_files_stay_valid() {
+        let file = scratch("crlf", "{\r\n  \"rail\": {\r\n    \"side\": \"left\"\r\n  },\r\n  \"trash\": {}\r\n}\r\n");
+        save_block("rail", "{\n  \"side\": \"right\"\n} // my note").unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(parse(&text).is_ok(), "{text}");
+        assert!(!text.contains("\r\n\n") && !text.replace("\r\n", "").contains('\n'), "mixed line endings: {text:?}");
+        assert_eq!(get("rail", "side"), Some(Value::from("right")));
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn unusable_spaces_are_left_alone_not_replaced() {
+        let original = "{\n  \"windows\": { \"spaces\": [{ \"name\": \"Home\" }] }\n}\n";
+        let file = scratch("spaces", original);
+        let spaces = crate::spaces::load();
+        assert!(!spaces.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_written_over() {
+        // A folder where the file should be: reading fails (not "missing").
+        let dir = std::env::temp_dir().join(format!("sidestep-unreadable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        TEST_PATH.with_borrow_mut(|p| *p = Some(dir.clone()));
+        assert!(try_set("rail", "side", Value::from("left")).is_err());
+        assert!(dir.is_dir());
+        assert!(problem().is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_file_is_refused_not_rewritten() {
+        let broken = "{ \"rail\": { \"side\": } }";
+        let file = scratch("broken", broken);
+        assert!(try_set("rail", "margin", Value::from(5)).is_err());
+        assert!(try_set("rail", "side", Value::Null).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn edits_keep_comments_and_name_apps() {
+        let file = std::env::temp_dir().join(format!("sidestep-settings-{}.json", std::process::id()));
+        TEST_PATH.with_borrow_mut(|p| *p = Some(file.clone()));
+        std::fs::write(&file, "{\n  // my note about the rail\n  \"rail\": {\n    \"side\": \"right\", // I like right\n    \"length\": 904\n  }\n}\n").unwrap();
+        set("rail", "length", Value::from(700));
+        set("rail", "margin", Value::from(10));
+        set("windows", "pinned", serde_json::json!(["com.apple.Music"]));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("// my note about the rail") && text.contains("// I like right"), "{text}");
+        assert!(text.contains("\"com.apple.Music\" // Music"), "{text}");
+        // An editor save: a setting uncommented, with a note of its own.
+        let doc = crate::mods::settings_document("rail");
+        assert!(doc.contains("// \"hidden\": false,"), "{doc}");
+        save_block("rail", &doc.replace("// \"hidden\": false,", "\"hidden\": true, // off for now")).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("// my note about the rail") && text.contains("// off for now"), "{text}");
+        assert_eq!(get("rail", "length"), Some(Value::from(700)));
+        assert_eq!(get("rail", "hidden"), Some(Value::from(true)));
+        // Opened again after that save: each setting's comment appears once.
+        let again = crate::mods::settings_document("rail");
+        assert_eq!(again.matches("// \"position\":").count(), 1, "{again}");
+        save_block("rail", &again).unwrap();
+        assert_eq!(crate::mods::settings_document("rail").matches("// \"position\":").count(), 1);
+        let text = std::fs::read_to_string(&file).unwrap();
+        // A broken block is refused and the file left alone.
+        assert!(save_block("rail", "{ \"side\": }").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        let _ = std::fs::remove_file(&file);
+        TEST_PATH.with_borrow_mut(|p| *p = None);
     }
 }

@@ -1,9 +1,9 @@
 {
-  "spec": "0.1",
+  "spec": "0.2",
   "title": "Desk",
   "launch": true,
   "stack": [
-    "chrome",
+    "titlebar",
     "music",
     "herdr:asks"
   ],

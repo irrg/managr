@@ -54,27 +54,33 @@ icon = "book-open"
 /// The spaces, from settings.json; the first time, moved over from
 /// spaces.toml (renamed spaces.toml.moved) or the defaults.
 pub fn load() -> Vec<Space> {
-    if let Some(list) = crate::settings::get("windows", "spaces")
-        && let Ok(spaces) = serde_json::from_value::<Vec<Space>>(list.clone())
-    {
-        if !spaces.is_empty() {
-            return spaces.into_iter().take(9).collect();
-        }
+    let defaults = || toml::from_str::<File>(DEFAULT).unwrap().space;
+    if let Some(list) = crate::settings::get("windows", "spaces") {
+        // Yours, even when it can't be used: then the defaults for now, and
+        // your text left alone to fix (never overwritten).
+        return match serde_json::from_value::<Vec<Space>>(list) {
+            Ok(spaces) if !spaces.is_empty() => spaces.into_iter().take(9).collect(),
+            Ok(_) => defaults(),
+            Err(e) => {
+                eprintln!("sidestep: windows.spaces in settings.json can't be used ({e}); using the default spaces");
+                defaults()
+            }
+        };
     }
     let old = dir().join("spaces.toml");
     let spaces = match std::fs::read_to_string(&old) {
         Ok(text) => parse(&text, &old),
-        Err(_) => toml::from_str::<File>(DEFAULT).unwrap().space,
+        Err(_) => defaults(),
     };
-    store(&spaces);
-    if old.exists() {
+    // The old file goes only once its spaces are safely saved.
+    if store(&spaces).is_ok() && old.exists() {
         let _ = std::fs::rename(&old, dir().join("spaces.toml.moved"));
     }
     spaces
 }
 
-fn store(spaces: &[Space]) {
-    crate::settings::set("windows", "spaces", serde_json::to_value(spaces).unwrap_or_default());
+fn store(spaces: &[Space]) -> Result<(), String> {
+    crate::settings::try_set("windows", "spaces", serde_json::to_value(spaces).unwrap_or_default())
 }
 
 /// Spaces from spaces.toml's text: at most nine, or the defaults when it's
@@ -92,7 +98,7 @@ fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
 
 /// Saves the spaces (from Preferences) and re-syncs Rift's config at once.
 pub fn save(spaces: &[Space]) -> Result<(), String> {
-    store(spaces);
+    store(spaces)?;
     sync_rift_config(spaces)
 }
 
@@ -112,11 +118,29 @@ pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     Ok(())
 }
 
+/// A TOML string (quoted and escaped the TOML way: Rust's `{:?}` writes
+/// some characters, like an emoji's variation selector, as `\u{fe0f}`,
+/// which TOML can't read).
+fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
+/// Sidestep's shortcuts: ⌥1… switch to a space, ⌥⇧1… move a window there.
+fn space_keys(count: usize) -> Vec<String> {
+    let mut out: Vec<String> = (0..count).map(|i| format!("\"Alt + {}\" = {{ switch_to_workspace = {i} }}", i + 1)).collect();
+    out.extend((0..count).map(|i| format!("\"comb1 + {}\" = {{ move_window_to_workspace = {i} }}", i + 1)));
+    out
+}
+
 /// Rift's config text with Sidestep's spaces and settings written in.
 fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();
-    let names: Vec<String> = spaces.iter().map(|s| format!("\t{:?}", s.name)).collect();
+    let names: Vec<String> = spaces.iter().map(|s| format!("\t{}", toml_str(&s.name))).collect();
+    // Where the shortcuts go: after the activation key, or (when there's
+    // none) at the top of `[keys]`, so they're never just dropped.
+    let mut keys_written = false;
+    let mut keys_header: Option<usize> = None;
     let mut in_stack_line = false;
     let workspace_key = regex::Regex::new(r#"^"(Alt|comb1) \+ \d" = .*workspace"#).unwrap();
     while let Some(line) = lines.next() {
@@ -154,25 +178,38 @@ fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
         } else if line.trim_end().ends_with(SPACE_RULE) {
             // Regenerated below, after `app_rules = [`.
         } else if line.trim_start().starts_with("app_rules = [") {
-            out.push(line.to_string());
-            for (i, space) in spaces.iter().enumerate() {
-                for app in &space.apps {
-                    out.push(format!("  {{ app_id = {app:?}, workspace = {i} }}, {SPACE_RULE}"));
+            let rules = spaces.iter().enumerate().flat_map(|(i, space)| {
+                space.apps.iter().map(move |app| format!("  {{ app_id = {}, workspace = {i} }}, {SPACE_RULE}", toml_str(app)))
+            });
+            // On one line (`app_rules = [ ... ]`): opened onto lines, so the
+            // rules land inside the brackets.
+            let rest = line.trim_start()["app_rules = [".len()..].trim_end();
+            if let Some(inner) = rest.strip_suffix(']') {
+                out.push("app_rules = [".into());
+                out.extend(rules);
+                if !inner.trim().is_empty() {
+                    out.push(format!("  {}", inner.trim()));
                 }
+                out.push("]".into());
+            } else {
+                out.push(line.to_string());
+                out.extend(rules);
             }
         } else if workspace_key.is_match(line) {
             // Regenerated below, after the activation key.
         } else if line.starts_with("\"Alt + Z\" = ") {
             out.push(line.to_string());
-            for i in 0..spaces.len() {
-                out.push(format!("\"Alt + {}\" = {{ switch_to_workspace = {i} }}", i + 1));
-            }
-            for i in 0..spaces.len() {
-                out.push(format!("\"comb1 + {}\" = {{ move_window_to_workspace = {i} }}", i + 1));
-            }
+            out.extend(space_keys(spaces.len()));
+            keys_written = true;
         } else {
+            if line == "[keys]" {
+                keys_header = Some(out.len());
+            }
             out.push(line.to_string());
         }
+    }
+    if !keys_written && let Some(at) = keys_header {
+        out.splice(at + 1..at + 1, space_keys(spaces.len()));
     }
     out.join("\n") + "\n"
 }
@@ -291,6 +328,20 @@ left = 9
 "comb1 + 1" = { move_window_to_workspace = 0 }
 "Alt + H" = { move_focus = "left" }
 "#;
+
+    #[test]
+    fn rift_config_survives_odd_names_and_layouts() {
+        let spaces = vec![Space { name: "Home ❤️".into(), icon: "house".into(), apps: vec!["com.apple.Music".into()] }];
+        // No activation key: shortcuts still land, under [keys].
+        let text = "workspace_names = []\napp_rules = [ { app_id = \"x.y\", floating = true } ]\n[keys]\n\"Alt + 9\" = { switch_to_workspace = 8 }\n";
+        let out = rewrite_rift_config(text, &spaces);
+        let parsed: toml::Value = toml::from_str(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+        assert_eq!(parsed["workspace_names"][0].as_str(), Some("Home ❤️"));
+        let rules = parsed["app_rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 2, "{out}");
+        assert!(parsed["keys"].get("Alt + 1").is_some(), "{out}");
+        assert!(parsed["keys"].get("Alt + 9").is_none(), "{out}");
+    }
 
     #[test]
     fn writes_spaces_and_settings() {

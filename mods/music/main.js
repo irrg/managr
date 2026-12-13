@@ -1,6 +1,6 @@
-// Music: what's playing, with play/pause, previous and next. A Sidestep
-// widget, written like a herdr mod: Music is read through AppleScript every
-// second while the popover is open.
+// Music: what's playing, with play/pause, previous and next. Music is read
+// through AppleScript: every second in a popover or tile, every three in the
+// rail. Reading checks Music runs first, so it never launches it.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, appleScript, props } from "sidestep";
@@ -23,7 +23,9 @@ export default class Music extends View {
     this.now = null;
     this.error = null;
     this.read(cx);
-    cx.timer.every(1000, (cx) => this.read(cx));
+    // Every second where the progress bar shows (popover, tile); the rail's
+    // play/pause button only needs to keep up roughly.
+    cx.timer.every(props().place === "rail" ? 3000 : 1000, (cx) => this.read(cx));
   }
 
   read(cx) {
@@ -38,9 +40,10 @@ export default class Music extends View {
     });
   }
 
+  // Only while Music runs: telling a closed app anything launches it.
   send(command, cx) {
     cx.spawn(async (cx) => {
-      await appleScript(`tell application "Music" to ${COMMANDS[command]}`).catch(() => null);
+      await appleScript(`if application "Music" is running then tell application "Music" to ${COMMANDS[command]}`).catch(() => null);
       this.read(cx);
     });
   }
@@ -58,8 +61,7 @@ export default class Music extends View {
       .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
   }
 
-  // In the rail, in place of Music's icon: a play/pause button (narrow), and
-  // the song beside it (wide). One short line each, read left to right.
+  // In the rail, in place of Music's icon: a play/pause button.
   rail(p, t) {
     const now = this.now;
     const playing = now?.state === "playing";
@@ -79,21 +81,7 @@ export default class Music extends View {
         this.send("toggle", cx);
       })
       .child(svg(`icons/${stopped ? "music" : playing ? "pause" : "play"}.svg`).size(15).text_color(t.fg));
-    if (p.size !== "tile") return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
-    return h_flex()
-      .w(p.width)
-      .h(p.height)
-      .px(4)
-      .gap(6)
-      .items_center()
-      .child(button)
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .child(div().text_size(11).text_color(t.fg).truncate().child(stopped ? "Music" : now.title))
-          .when(!stopped && Boolean(now.artist), (el) => el.child(div().text_size(10).text_color(t.muted).truncate().child(now.artist))),
-      );
+    return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
   }
 
   // As a tile among windows: the player, large and centered in its space.

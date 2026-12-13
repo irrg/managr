@@ -1,5 +1,6 @@
 //! Sidestep in the menu bar: a way in that doesn't depend on the rail.
-//! Preferences…, Show/Hide Rail, the spaces, Quit.
+//! Preferences…, Show/Hide Rail, the mods that open as tiles (Open Desk),
+//! the spaces, Quit.
 //!
 //! AppKit sends menu clicks to an Objective-C object; this one forwards them
 //! to the rail over a channel. The menu is rebuilt each time it opens, from
@@ -17,6 +18,8 @@ pub enum Command {
     Preferences,
     ToggleRail,
     SwitchSpace(usize),
+    /// Opens a mod as a tile (its folder name).
+    OpenTile(String),
     Quit,
 }
 
@@ -26,6 +29,8 @@ pub struct Snapshot {
     /// Each space's name, and whether it's the one shown.
     pub spaces: Vec<(String, bool)>,
     pub rail_shown: bool,
+    /// Mods that open as tiles: name and title.
+    pub tiles: Vec<(String, String)>,
 }
 
 fn snapshot() -> &'static Mutex<Snapshot> {
@@ -38,11 +43,6 @@ pub fn update(s: Snapshot) {
     *snapshot().lock().unwrap() = s;
 }
 
-/// The status item, kept for the app's life.
-struct Item(*mut AnyObject);
-unsafe impl Send for Item {}
-static ITEM: Mutex<Option<Item>> = Mutex::new(None);
-
 fn sender() -> &'static OnceLock<async_channel::Sender<Command>> {
     static TX: OnceLock<async_channel::Sender<Command>> = OnceLock::new();
     &TX
@@ -53,6 +53,7 @@ const TAG_PREFERENCES: isize = 1;
 const TAG_TOGGLE_RAIL: isize = 2;
 const TAG_QUIT: isize = 3;
 const TAG_SPACE: isize = 100;
+const TAG_TILE: isize = 200;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -68,6 +69,13 @@ define_class!(
                 TAG_PREFERENCES => Command::Preferences,
                 TAG_TOGGLE_RAIL => Command::ToggleRail,
                 TAG_QUIT => Command::Quit,
+                t if t >= TAG_TILE => {
+                    let tiles = snapshot().lock().unwrap().tiles.clone();
+                    match tiles.get((t - TAG_TILE) as usize) {
+                        Some((name, _)) => Command::OpenTile(name.clone()),
+                        None => return,
+                    }
+                }
                 t if t >= TAG_SPACE => Command::SwitchSpace((t - TAG_SPACE) as usize),
                 _ => return,
             };
@@ -84,6 +92,12 @@ define_class!(
                 add(menu, self, "Preferences…", TAG_PREFERENCES, ",", false);
                 add(menu, self, if s.rail_shown { "Hide Rail" } else { "Show Rail" }, TAG_TOGGLE_RAIL, "", false);
                 separator(menu);
+                if !s.tiles.is_empty() {
+                    for (i, (_, title)) in s.tiles.iter().enumerate() {
+                        add(menu, self, &format!("Open {title}"), TAG_TILE + i as isize, "", false);
+                    }
+                    separator(menu);
+                }
                 for (i, (name, current)) in s.spaces.iter().enumerate() {
                     add(menu, self, name, TAG_SPACE + i as isize, "", *current);
                 }
@@ -142,9 +156,9 @@ pub fn install() -> Option<async_channel::Receiver<Command>> {
             return None;
         }
         let _: *mut AnyObject = msg_send![item, retain];
-        *ITEM.lock().unwrap() = Some(Item(item));
         let button: *mut AnyObject = msg_send![item, button];
-        // A placeholder until there's a template version of Sidestep's icon.
+        // Apple's sidebar symbol for now (whatever edge the rail is on), until
+        // there's a template version of Sidestep's own icon.
         let name = objc2_foundation::NSString::from_str("sidebar.right");
         let label = objc2_foundation::NSString::from_str("Sidestep");
         let image: *mut AnyObject = msg_send![objc2::class!(NSImage), imageWithSystemSymbolName: &*name, accessibilityDescription: &*label];

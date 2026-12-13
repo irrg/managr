@@ -87,41 +87,23 @@ pub enum Do {
     QuitApp(String),
     /// Show the app's bundle in Finder.
     RevealApp(String),
-    /// Show or hide the rail's labels.
-    ToggleLabels,
-    /// Moves the rail to the other edge of the screen.
-    ToggleSide,
-    /// Puts the rail on an edge of the screen.
-    SetSide(Side),
-    /// Where along its edge the rail sits.
-    SetAnchor(Anchor),
     /// The rail's length along its edge, in points; None fills the edge.
     SetLength(Option<f32>),
-    /// Space around the rail, in points.
-    SetMargin(u32),
     /// Opens a plugin as a tile among the windows of this space.
     OpenTile(String),
     /// Closes a tile (its process).
     CloseTile(i32),
-    /// Switches between the narrow and the wide rail.
-    ToggleWide,
     /// Opens the Preferences window.
     OpenPreferences,
     /// Shows or hides the rail (Sidestep stays reachable from the menu bar).
     ToggleRail,
-    /// Sets the rail's width: narrow or wide.
+    /// Sets the rail's width: narrow (icons) or wide (names beside them).
     SetRailWidth(RailWidth),
-    /// Spaces (Preferences › Spaces): add one at the end, remove or move one.
-    AddSpace,
-    RemoveSpace(usize),
-    MoveSpace(usize, i32),
     /// An app whose windows always open in a space (or no longer).
     AssignApp { space: usize, bundle: String },
     UnassignApp { space: usize, bundle: String },
     /// Moves windows (window-server ids) to a space, staying where you are.
     MoveWindows { windows: Vec<u32>, to: usize },
-    /// A pinned app moved up (-1) or down (+1).
-    MovePinned { bundle: String, by: i32 },
 }
 
 /// A tab, as an action needs it.
@@ -261,62 +243,6 @@ pub fn agents(list: &[Agent]) -> Vec<Item> {
             }
         })
         .collect()
-}
-
-/// Sidestep's own settings.
-pub fn settings(labels: bool, wide: bool, rail_left: bool, launch: &[(String, String)]) -> Vec<Item> {
-    let mut out = vec![Item {
-        id: "preferences".into(),
-        kind: Kind::Command,
-        title: "Preferences…".into(),
-        subtitle: None,
-        glyph: Glyph::Icon("settings"),
-        current: false,
-        switch: None,
-        actions: vec![Action { label: "Open", run: Do::OpenPreferences }],
-    },
-    Item {
-        id: "labels".into(),
-        kind: Kind::Command,
-        title: "Show labels".into(),
-        subtitle: None,
-        glyph: Glyph::Icon("tag"),
-        current: false,
-        switch: Some(labels),
-        actions: vec![Action { label: if labels { "Hide labels" } else { "Show labels" }, run: Do::ToggleLabels }],
-    },
-    Item {
-        id: "wide".into(),
-        kind: Kind::Command,
-        title: "Wide rail".into(),
-        subtitle: None,
-        glyph: Glyph::Icon("columns-2"),
-        current: false,
-        switch: Some(wide),
-        actions: vec![Action { label: if wide { "Narrow rail" } else { "Wide rail" }, run: Do::ToggleWide }],
-    },
-    Item {
-        id: "side".into(),
-        kind: Kind::Command,
-        title: "Rail on the left".into(),
-        subtitle: None,
-        glyph: Glyph::Icon("panel-left"),
-        current: false,
-        switch: Some(rail_left),
-        actions: vec![Action { label: if rail_left { "Move to the right" } else { "Move to the left" }, run: Do::ToggleSide }],
-    }];
-    // Plugins that open as tiles of their own (`"launch": true`).
-    out.extend(launch.iter().map(|(name, title)| Item {
-        id: format!("launch-{name}"),
-        kind: Kind::Command,
-        title: format!("Open {title}"),
-        subtitle: None,
-        glyph: Glyph::Icon("app-window"),
-        current: false,
-        switch: None,
-        actions: vec![Action { label: "Open", run: Do::OpenTile(name.clone()) }],
-    }));
-    out
 }
 
 /// A tile's right-click menu.
@@ -556,14 +482,4 @@ mod tests {
         assert_eq!(home.main_action(), Some(&Do::AssignApp { space: 0, bundle: "com.apple.Music".into() }));
     }
 
-    #[test]
-    fn settings_are_switches() {
-        let find = |list: Vec<Item>, id: &str| list.into_iter().find(|i| i.id == id).unwrap();
-        assert_eq!(find(settings(true, false, false, &[]), "labels").switch, Some(true));
-        assert_eq!(find(settings(false, false, false, &[]), "labels").main_action(), Some(&Do::ToggleLabels));
-        // Preferences comes first, and launchable mods are offered last.
-        let list = settings(false, false, false, &[("desk".into(), "Desk".into())]);
-        assert_eq!(list[0].main_action(), Some(&Do::OpenPreferences));
-        assert_eq!(list.last().unwrap().title, "Open Desk");
-    }
 }

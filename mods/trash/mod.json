@@ -1,0 +1,8 @@
+{
+  "spec": "0.2",
+  "title": "Trash",
+  "icon": "trash-2",
+  "settings": {
+    "refresh": { "type": "number", "default": 5, "unit": "s", "min": 2, "title": "How often to count what's in the Trash" }
+  }
+}

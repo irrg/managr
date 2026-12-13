@@ -9,7 +9,7 @@
 //!
 //! A tile hosts one plugin, or a stack of them (`"stack"` in a plugin's
 //! `mod.json`), each loaded on its own and placed top to bottom. A stack
-//! with a `chrome` plugin draws its own title strip; otherwise the tile
+//! with a `titlebar` mod draws its own title strip; otherwise the tile
 //! draws one. The window first fits its content, then the window manager
 //! (or you) sizes it and the plugins fill what they're given.
 
@@ -55,12 +55,12 @@ const SETTLE: Duration = Duration::from_millis(1500);
 /// The width a tile's plugins are first asked for, and the window's limits.
 const PREFERRED_W: f32 = 468.;
 const MIN: (f32, f32) = (220., 100.);
-/// The tile's own title strip, for stacks without a chrome plugin.
+/// The tile's own title strip, for stacks without a titlebar mod.
 const HEADER: f32 = 28.;
 
 impl Tile {
     fn props(&self, child: &Child, width: f32, height: f32) -> serde_json::Value {
-        let size = if child.name == "chrome" { "chrome" } else { "card" };
+        let size = if child.name == "titlebar" { "titlebar" } else { "card" };
         serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title })
     }
 
@@ -232,7 +232,7 @@ pub fn run(plugin: String) {
     gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         let title = mods::title(&plugin).unwrap_or_else(|| plugin.clone());
         let names = mods::stack(&plugin).unwrap_or_else(|| vec![plugin.clone()]);
-        let own_chrome = names.iter().any(|n| n == "chrome");
+        let own_chrome = names.iter().any(|n| n == "titlebar");
         let uses_herdr = names.iter().any(|n| n.starts_with("herdr:"));
         let children: Vec<Child> = names
             .iter()
@@ -246,7 +246,7 @@ pub fn run(plugin: String) {
             .collect();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(PREFERRED_W), px(320.)), cx))),
-            // No macOS title bar: a chrome plugin or the tile draws one. The
+            // No macOS title bar: a titlebar mod or the tile draws one. The
             // title stays (unseen): Rift's rule finds tiles by it.
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(format!("Sidestep · {title}").into()),
@@ -289,7 +289,14 @@ pub fn run(plugin: String) {
             });
             cx.spawn(async move |cx| {
                 while rx.recv().await.is_ok() {
-                    if handle.update(cx, |tile, _, cx| tile.mods.refresh("herdr:asks", cx)).is_err() {
+                    // Every herdr mod in the stack, not just Asks.
+                    let refreshed = handle.update(cx, |tile, _, cx| {
+                        let herdr: Vec<String> = tile.children.iter().filter(|c| c.name.starts_with("herdr:")).map(|c| c.key.clone()).collect();
+                        for key in herdr {
+                            tile.mods.refresh(&key, cx);
+                        }
+                    });
+                    if refreshed.is_err() {
                         break;
                     }
                 }

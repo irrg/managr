@@ -1,5 +1,13 @@
 {
-  "spec": "0.1",
-  "title": "Window",
-  "icon": "app-window"
+  "spec": "0.2",
+  "title": "Window preview",
+  "icon": "app-window",
+  "fixed": true,
+  "settings": {
+    "preview": {
+      "type": "boolean",
+      "default": true,
+      "title": "A preview of the app's largest window in its popover; off shows its windows as a list"
+    }
+  }
 }

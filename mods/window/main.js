@@ -15,6 +15,7 @@ export default class WindowPreview extends View {
     this.shot = null;
     this.error = null;
     this.taking = false;
+    this.takenFor = null;
   }
 
   take(id, cx) {
@@ -39,8 +40,9 @@ export default class WindowPreview extends View {
     if (!target) return div();
     // A new opening (or another window) gets a fresh picture; plain redraws
     // don't.
-    if (!this.taking && this.takenFor !== target.opened) {
-      this.takenFor = target.opened;
+    const key = `${target.opened}:${target.id}`;
+    if (!this.taking && this.takenFor !== key) {
+      this.takenFor = key;
       this.take(target.id, cx);
     }
     const shot = this.shot && this.shot.id === target.id ? this.shot : null;

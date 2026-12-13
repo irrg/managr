@@ -50,14 +50,13 @@ fn ns_window(window: &gpui::Window) -> Option<*mut AnyObject> {
     (!w.is_null()).then_some(w)
 }
 
-/// Pointer position in screen points, measured from the left edge of the
-/// primary display (AppKit's coordinates).
 /// The pointer's y, measured down from the top of the primary screen.
 pub fn mouse_y_from_top(screen_height: f64) -> f64 {
     let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
     screen_height - p.y
 }
 
+/// The pointer's x in screen points, from the primary display's left edge.
 pub fn mouse_x() -> f64 {
     let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
     p.x
@@ -78,7 +77,6 @@ pub fn set_click_through(window: &gpui::Window, through: bool) {
 // the window.
 
 thread_local! {
-    static GLASS: std::cell::RefCell<Vec<(*mut AnyObject, [f64; 6])>> = const { std::cell::RefCell::new(Vec::new()) };
     static CONTAINER: std::cell::Cell<*mut AnyObject> = const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
 
@@ -108,64 +106,6 @@ fn container(window: *mut AnyObject) -> Option<*mut AnyObject> {
     }
 }
 
-/// Places blur panels at `rects` (x, y from the top, width, height, blur
-/// strength 0 to 1, corner radius, in window points), reusing views; extra
-/// views are hidden. Later panels sit above earlier ones.
-///
-/// The blur is AppKit's behind-window material. Its radius is fixed, so the
-/// strength is how much of it shows: at 0.5, half blurred and half sharp.
-pub fn set_glass(window: &gpui::Window, rects: &[[f64; 6]]) {
-    let Some(w) = ns_window(window) else { return };
-    let Some(c) = container(w) else { return };
-    unsafe {
-        let bounds: objc2_foundation::NSRect = msg_send![c, bounds];
-        GLASS.with_borrow_mut(|views| {
-            while views.len() < rects.len() {
-                let v: *mut AnyObject = msg_send![objc2::class!(NSVisualEffectView), alloc];
-                let v: *mut AnyObject = msg_send![v, initWithFrame: objc2_foundation::NSRect::ZERO];
-                // Behind-window blending (0), always active (1), the
-                // full-screen-UI material (15): a plain blur with little tint.
-                let _: () = msg_send![v, setBlendingMode: 0isize];
-                let _: () = msg_send![v, setState: 1isize];
-                let _: () = msg_send![v, setMaterial: 15isize];
-                let _: () = msg_send![v, setWantsLayer: true];
-                // Above the earlier panels, below GPUI's view (the last subview).
-                let gpui_view: *mut AnyObject = msg_send![w, contentView];
-                let subviews: *mut AnyObject = msg_send![gpui_view, subviews];
-                let _ = subviews;
-                let _: () = msg_send![c, addSubview: v, positioned: -1isize, relativeTo: gpui_view_in(c)];
-                views.push((v, [f64::NAN; 6]));
-            }
-            for (i, (v, last)) in views.iter_mut().enumerate() {
-                match rects.get(i) {
-                    Some(r) if r != last => {
-                        let [x, y, width, height, blur, radius] = *r;
-                        let layer: *mut AnyObject = msg_send![*v, layer];
-                        if !layer.is_null() {
-                            let _: () = msg_send![layer, setCornerRadius: radius];
-                            let _: () = msg_send![layer, setMasksToBounds: radius > 0.];
-                        }
-                        let frame = objc2_foundation::NSRect::new(
-                            objc2_foundation::NSPoint::new(x, bounds.size.height - y - height),
-                            objc2_foundation::NSSize::new(width, height),
-                        );
-                        let _: () = msg_send![*v, setFrame: frame];
-                        let _: () = msg_send![*v, setAlphaValue: blur.clamp(0., 1.)];
-                        let _: () = msg_send![*v, setHidden: false];
-                        *last = *r;
-                    }
-                    Some(_) => {}
-                    None if !last[0].is_nan() => {
-                        let _: () = msg_send![*v, setHidden: true];
-                        *last = [f64::NAN; 6];
-                    }
-                    None => {}
-                }
-            }
-        });
-    }
-}
-
 /// GPUI's view inside the container (the one that isn't a blur panel).
 fn gpui_view_in(container: *mut AnyObject) -> *mut AnyObject {
     unsafe {
@@ -186,26 +126,6 @@ fn gpui_view_in(container: *mut AnyObject) -> *mut AnyObject {
     }
 }
 
-/// Grows the window upward to `top` points from the top of the primary
-/// screen. AppKit keeps new windows out of the menu bar's area, which leaves
-/// a 1pt gap under it on some Macs.
-pub fn extend_to_top(window: &gpui::Window, top: f64) {
-    let Some(w) = ns_window(window) else { return };
-    unsafe {
-        let screen: *mut AnyObject = msg_send![w, screen];
-        if screen.is_null() {
-            return;
-        }
-        let full: objc2_foundation::NSRect = msg_send![screen, frame];
-        let mut frame: objc2_foundation::NSRect = msg_send![w, frame];
-        let want_top = full.origin.y + full.size.height - top;
-        let have_top = frame.origin.y + frame.size.height;
-        if want_top > have_top {
-            frame.size.height += want_top - have_top;
-            let _: () = msg_send![w, setFrame: frame, display: true];
-        }
-    }
-}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -258,17 +178,12 @@ pub fn set_rail_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
     RAIL_GLASS.with(|slot| place_glass(slot, window, rect));
 }
 
-/// Whether this macOS has Liquid Glass (NSGlassEffectView, macOS 26+).
-pub fn has_liquid_glass() -> bool {
-    objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some()
-}
 
 /// Puts Liquid Glass behind the popover at `rect` (x, y from the top, width,
 /// height, corner radius, in window points), or removes it with `None`.
 ///
 /// Glass samples what's behind it when it's made and doesn't re-sample when
-/// resized, so a new size gets a new view. Without Liquid Glass, AppKit's
-/// popover material stands in.
+/// resized, so a new size gets a new view.
 pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
     POPOVER_GLASS.with(|slot| place_glass(slot, window, rect));
 }
@@ -299,27 +214,11 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
                     slot.set((old, [x, y, width, height, radius]));
                     return;
                 }
-                let v: *mut AnyObject = if let Some(class) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
-                    let v: *mut AnyObject = msg_send![class, alloc];
-                    let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
-                    let _: () = msg_send![v, setCornerRadius: radius];
-                    v
-                } else {
-                    let v: *mut AnyObject = msg_send![objc2::class!(NSVisualEffectView), alloc];
-                    let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
-                    let _: () = msg_send![v, setBlendingMode: 0isize];
-                    let _: () = msg_send![v, setState: 1isize];
-                    // NSVisualEffectMaterialPopover.
-                    let _: () = msg_send![v, setMaterial: 6isize];
-                    let _: () = msg_send![v, setWantsLayer: true];
-                    let layer: *mut AnyObject = msg_send![v, layer];
-                    if !layer.is_null() {
-                        let _: () = msg_send![layer, setCornerRadius: radius];
-                        let _: () = msg_send![layer, setMasksToBounds: true];
-                    }
-                    v
-                };
-                // Under GPUI's view, above the rail's blur.
+                // Liquid Glass (macOS 26 and later: Sidestep's minimum).
+                let v: *mut AnyObject = msg_send![objc2::class!(NSGlassEffectView), alloc];
+                let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
+                let _: () = msg_send![v, setCornerRadius: radius];
+                // Under GPUI's view.
                 let _: () = msg_send![c, addSubview: v, positioned: -1isize, relativeTo: gpui_view_in(c)];
                 v
             }
@@ -332,11 +231,11 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
     }
 }
 
-/// Running apps that show in the Dock (regular activation policy), as
-/// (name, bundle id), in launch order. Sidestep itself is left out.
 /// Sidestep's bundle id (the rail's, and every tile's).
 pub const SIDESTEP: &str = "dev.irrg.sidestep";
 
+/// Running apps that show in the Dock (regular activation policy), as
+/// (name, bundle id), in launch order. Sidestep itself is left out.
 pub fn running_apps() -> Vec<(String, String)> {
     let mut out = Vec::new();
     unsafe {
@@ -485,20 +384,6 @@ pub fn place_rail(window: &gpui::Window, right: bool, bottom: bool, side_width: 
     }
 }
 
-/// Moves the window to the left or right edge of its screen's usable area.
-pub fn place_on_side(window: &gpui::Window, right: bool) {
-    let Some(w) = ns_window(window) else { return };
-    unsafe {
-        let screen: *mut AnyObject = msg_send![w, screen];
-        if screen.is_null() {
-            return;
-        }
-        let area: objc2_foundation::NSRect = msg_send![screen, frame];
-        let mut frame: objc2_foundation::NSRect = msg_send![w, frame];
-        frame.origin.x = if right { area.origin.x + area.size.width - frame.size.width } else { area.origin.x };
-        let _: () = msg_send![w, setFrame: frame, display: true];
-    }
-}
 
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
@@ -514,24 +399,6 @@ pub fn hide_window_buttons(window: &gpui::Window) {
     }
 }
 
-/// An app's name and bundle id, from where it's installed (a `.app` path).
-pub fn app_at(path: &std::path::Path) -> Option<(String, String)> {
-    unsafe {
-        let p = objc2_foundation::NSString::from_str(&path.to_string_lossy());
-        let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), bundleWithPath: &*p];
-        if bundle.is_null() {
-            return None;
-        }
-        let id: *mut AnyObject = msg_send![bundle, bundleIdentifier];
-        if id.is_null() {
-            return None;
-        }
-        let utf8: *const std::ffi::c_char = msg_send![id, UTF8String];
-        let bundle_id = (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())?;
-        let name = path.file_stem()?.to_string_lossy().into_owned();
-        Some((name, bundle_id))
-    }
-}
 
 /// Shows or hides a window (the rail, when it's switched off).
 pub fn set_visible(window: &gpui::Window, visible: bool) {

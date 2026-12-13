@@ -20,9 +20,6 @@ struct File {
     app: Vec<App>,
 }
 
-const HEADER: &str = "# Apps kept in sidestep's rail, in order, shown in every space.\n\
-# Seeded from your Dock on first run; edit freely (or right-click an app: Pin to All Spaces).\n\n";
-
 fn path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/pinned.toml")
 }
@@ -37,8 +34,8 @@ pub fn load() -> Vec<App> {
         Ok(text) => parse(&text),
         Err(_) => from_dock(),
     };
-    save(&list);
-    if path().exists() {
+    // The old file goes only once its apps are safely saved.
+    if store(&list).is_ok() && path().exists() {
         let _ = std::fs::rename(path(), path().with_extension("toml.moved"));
     }
     list
@@ -53,8 +50,14 @@ fn app(bundle: &str) -> App {
 }
 
 pub fn save(list: &[App]) {
+    if let Err(e) = store(list) {
+        eprintln!("sidestep: cannot save pinned apps in settings.json: {e}");
+    }
+}
+
+fn store(list: &[App]) -> Result<(), String> {
     let bundles: Vec<serde_json::Value> = list.iter().map(|a| serde_json::Value::from(a.bundle.clone())).collect();
-    crate::settings::set("windows", "pinned", serde_json::Value::Array(bundles));
+    crate::settings::try_set("windows", "pinned", serde_json::Value::Array(bundles))
 }
 
 fn parse(text: &str) -> Vec<App> {
@@ -64,10 +67,6 @@ fn parse(text: &str) -> Vec<App> {
     })
 }
 
-fn render(list: &[App]) -> String {
-    let body = toml::to_string(&File { app: list.to_vec() }).unwrap_or_default();
-    format!("{HEADER}{body}")
-}
 
 /// Adds an app at the end, unless it's already there.
 pub fn with(list: &[App], app: App) -> Vec<App> {
@@ -78,19 +77,6 @@ pub fn with(list: &[App], app: App) -> Vec<App> {
     out
 }
 
-/// Puts an app at `index` (counted in the list as it is), moving it there if
-/// it's already pinned, adding it if not.
-pub fn placed(list: &[App], app: App, index: usize) -> Vec<App> {
-    let from = list.iter().position(|a| a.bundle == app.bundle);
-    let mut out = without(list, &app.bundle);
-    // Taking it out first shifts later places up by one.
-    let index = match from {
-        Some(from) if from < index => index - 1,
-        _ => index,
-    };
-    out.insert(index.min(out.len()), app);
-    out
-}
 
 /// Puts an app at `index` in the list as it reads without that app (what
 /// the rail shows while the app is being dragged).
@@ -152,33 +138,16 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_in_order() {
-        let list = vec![app("Music", "com.apple.Music"), app("Dia", "company.thebrowser.dia")];
-        let text = render(&list);
-        assert!(text.starts_with("# Apps kept"));
-        assert_eq!(parse(&text), list);
+    fn old_pinned_toml_reads_in_order() {
+        // The file pinned apps lived in before settings.json, moved over once.
+        let text = "# Apps kept in sidestep's rail\n\n[[app]]\nname = \"Music\"\nbundle = \"com.apple.Music\"\n\n[[app]]\nname = \"Dia\"\nbundle = \"company.thebrowser.dia\"\n";
+        assert_eq!(parse(text), vec![app("Music", "com.apple.Music"), app("Dia", "company.thebrowser.dia")]);
     }
 
     #[test]
     fn broken_or_empty_files_mean_nothing_pinned() {
         assert!(parse("").is_empty());
         assert!(parse("app = 3").is_empty());
-    }
-
-    #[test]
-    fn placing_moves_or_adds() {
-        let list = vec![app("A", "a"), app("B", "b"), app("C", "c")];
-        let order = |l: Vec<App>| l.into_iter().map(|a| a.name).collect::<Vec<_>>().join("");
-        // Dropped on C's place (before C): A moves between B and C.
-        assert_eq!(order(placed(&list, app("A", "a"), 2)), "BAC");
-        // Dropped at the end.
-        assert_eq!(order(placed(&list, app("A", "a"), 3)), "BCA");
-        // Moved up to the top.
-        assert_eq!(order(placed(&list, app("C", "c"), 0)), "CAB");
-        // Onto its own place: nothing changes.
-        assert_eq!(order(placed(&list, app("B", "b"), 1)), "ABC");
-        // Not pinned yet: added there.
-        assert_eq!(order(placed(&list, app("D", "d"), 1)), "ADBC");
     }
 
     #[test]

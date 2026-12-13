@@ -3,23 +3,20 @@
 //! (herdr-shell). Sidestep's host module, `sidestep`, plays the part herdr's
 //! `herdr` module does: what a mod can read and do.
 //!
-//! Which mod goes where is decided by `mods/routes.json` (built in) and `~/.config/sidestep/routes.json` (yours, checked first), read top to
-//! bottom like a router's routes: for each place (the rail, the popover), the
-//! first route that matches the app and names that place wins. `*` at the
-//! bottom catches every other app:
+//! Which mod goes where is decided by routes in the rail's and popovers'
+//! settings (`routes`, defaults in their mod.json), read top to bottom like a
+//! router's routes: the first that matches the app wins, `*` last:
 //!
 //! ```json
-//! [
-//!   { "match": ["com.apple.Music"], "rail": "music", "popover": "music" },
-//!   { "match": ["*"], "popover": "window" }
-//! ]
+//! { "popover": { "routes": [
+//!   { "match": ["com.apple.Music"], "mod": "music" },
+//!   { "match": ["*"], "mod": "window" }
+//! ] } }
 //! ```
 //!
-//! `match`: bundle ids or app names, `*` for any run of characters
-//! (`"com.microsoft.*"`, `"*Code*"`), checked against the bundle id, the app's
-//! name and its `.app` file name. A place left out falls through to the
-//! routes below; with no route for it, the rail shows the app's icon and the
-//! popover its windows. `"none"` (or `"icon"` in the rail) means no mod.
+//! `match`: bundle ids, `*` for any run of characters (`"com.microsoft.*"`).
+//! With no route for an app, the rail shows the app's icon and the popover
+//! its windows; `"none"` means the same.
 //! A mod asks `props()` where it is and how big (`place`, `size`: icon,
 //! tile or card, `width`, `height`, and the `app` it's drawn for).
 //!
@@ -39,30 +36,41 @@ use crate::palette;
 
 /// What a mod sees of the `sidestep` module, for editors.
 const DECLARATIONS: &str = r#"declare module "sidestep" {
-  /** Sidestep's colors, as hex strings, for the current appearance. */
-  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string };
+  /** Sidestep's colors, as hex strings, for the current appearance; text
+   * colors fit the glass they're drawn on. `alert` is for what needs
+   * attention (today's date, an event about to start). */
+  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; alert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Sidestep may control it. */
   export function appleScript(source: string): Promise<string>;
-  /** Calendar events overlapping [from, to), in seconds since 1970, all-day
-   * ones first. macOS asks once before Sidestep may read calendars. */
-  /** The window the popover is about, when it shows the default window
-   * name: its window-server id, title and app. */
+  /** The window the popover is about (for the window preview): its
+   * window-server id, title and app, and when the popover opened. */
   export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
-  /** Where this copy of the name is and how big: place "rail" or
-   * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
-   * (popover), and its width and height in points. */
   /** This mod's settings: the defaults from its mod.json `settings`, then
    * what the user set in ~/.config/sidestep/settings.json. */
   export function settings(): Record<string, any>;
-  export function props(): { place: string; size: string; width: number; height: number };
-  /** Closes the window this name is in (for chrome mods). */
+  /** Where this copy of the mod is and how big: place "rail", "popover" or
+   * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
+   * and height in points (0 height: as tall as it draws). In the rail and
+   * popovers, `app` (bundle id) and `name`; in tiles, `title`. */
+  export function props(): { place: string; size: string; width: number; height: number; app?: string; name?: string; title?: string };
+  /** Closes the window this name is in (for title bar mods). */
   export function closeWindow(): null;
   /** Starts moving the window with the pointer; call on mouse down. */
   export function moveWindow(): null;
+  /** Opens Sidestep's Preferences. */
+  export function openPreferences(): null;
+  /** The mods that open as tiles, by folder name and title. */
+  export function tiles(): Array<{ name: string; title: string }>;
+  /** Opens a mod (by folder name) as a tile in the current space. */
+  export function openTile(name: string): null;
+  /** Quits Sidestep. */
+  export function quit(): null;
+  /** Calendar events overlapping [from, to), in seconds since 1970, all-day
+   * ones first. macOS asks once before Sidestep may read calendars. */
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
 }
 "#;
@@ -103,17 +111,13 @@ const DISABLED: &str = "disabled_mods";
 
 /// Whether a mod is on (Preferences › Mods).
 pub fn is_enabled(name: &str) -> bool {
-    !crate::state::get_strings(DISABLED).iter().any(|d| d == name)
+    is_fixed(name) || crate::settings::get(name, "enabled").and_then(|v| v.as_bool()) != Some(false)
 }
 
 /// Turns a mod on or off; routes are re-read at once.
 pub fn set_enabled(name: &str, on: bool) {
-    let mut list: Vec<String> = crate::state::get_strings(DISABLED).into_iter().filter(|d| d != name).collect();
-    if !on {
-        list.push(name.to_string());
-    }
-    crate::state::set_strings(DISABLED, &list);
-    ROUTES.with_borrow_mut(|(at, _)| *at = None);
+    // On is the default: only off is written down.
+    crate::settings::set(name, "enabled", if on { serde_json::Value::Null } else { serde_json::Value::Bool(false) });
 }
 
 /// Copies the built-in mods you don't have yet into your mods folder, so
@@ -171,119 +175,6 @@ pub fn placements(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Your routes file: ~/.config/sidestep/routes.json (checked first).
-fn user_routes_path() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/routes.json")
-}
-
-/// Your routes as written, for editing. The first edit starts from the
-/// built-in routes, so what Places shows is exactly what's edited.
-fn user_routes() -> Vec<serde_json::Value> {
-    let text = std::fs::read_to_string(user_routes_path()).or_else(|_| std::fs::read_to_string(builtin_dir().join("routes.json")));
-    text.ok().and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok()).unwrap_or_default()
-}
-
-fn save_user_routes(list: &[serde_json::Value]) {
-    let text = serde_json::to_string_pretty(list).unwrap_or_else(|_| "[]".into());
-    let _ = std::fs::write(user_routes_path(), text + "\n");
-    ROUTES.with_borrow_mut(|(at, _)| *at = None);
-}
-
-fn place_key(place: Place) -> &'static str {
-    match place {
-        Place::Rail => "rail",
-        Place::Popover => "popover",
-    }
-}
-
-/// One route as Places edits it.
-#[derive(Clone, Debug)]
-pub struct EditRoute {
-    /// Its position in your routes file.
-    pub index: usize,
-    /// Which apps, in words.
-    pub apps: String,
-    /// The mod it gets, or None for the place's default.
-    pub chosen: Option<String>,
-    /// The `*` route: changed, never removed, always last.
-    pub catch_all: bool,
-}
-
-/// A place's routes, for editing (from your routes file, or the built-in
-/// ones before the first edit).
-pub fn editable(place: Place) -> Vec<EditRoute> {
-    let key = place_key(place);
-    user_routes()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, r)| {
-            let m = r.get(key)?.as_str()?;
-            let matches: Vec<String> = match &r["match"] {
-                serde_json::Value::String(one) => vec![one.clone()],
-                v => v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
-            };
-            Some(EditRoute {
-                index,
-                apps: matches.iter().map(|x| app_words(x)).collect::<Vec<_>>().join(", "),
-                chosen: (!matches!(m, "none" | "icon")).then(|| m.to_string()),
-                catch_all: matches.iter().any(|x| x == "*"),
-            })
-        })
-        .collect()
-}
-
-/// Gives a route a mod in a place (None: the place's default).
-pub fn set_route(place: Place, index: usize, chosen: Option<String>) {
-    let mut list = user_routes();
-    if let Some(r) = list.get_mut(index).and_then(|r| r.as_object_mut()) {
-        let default = if place == Place::Rail { "icon" } else { "none" };
-        r.insert(place_key(place).into(), serde_json::Value::from(chosen.unwrap_or_else(|| default.into())));
-    }
-    save_user_routes(&list);
-}
-
-/// Takes a place off a route; a route with no places left goes.
-pub fn remove_route(place: Place, index: usize) {
-    let mut list = user_routes();
-    if let Some(r) = list.get_mut(index).and_then(|r| r.as_object_mut()) {
-        r.remove(place_key(place));
-    }
-    let list: Vec<serde_json::Value> = list.into_iter().filter(|r| r.get("rail").is_some() || r.get("popover").is_some()).collect();
-    save_user_routes(&list);
-}
-
-/// Adds an app to a place, before the catch-all (so it wins), with the
-/// place's default until a mod is chosen.
-pub fn add_route(place: Place, bundle: &str) {
-    let mut list = user_routes();
-    let default = if place == Place::Rail { "icon" } else { "none" };
-    let route = serde_json::json!({ "match": [bundle], place_key(place): default });
-    let at = list.iter().position(|r| r["match"].as_array().is_some_and(|m| m.iter().any(|x| x == "*"))).unwrap_or(list.len());
-    list.insert(at, route);
-    save_user_routes(&list);
-}
-
-/// A place's routes, in order, in words: which apps (in words) get which
-/// mod (its name, or None for the place's default: the app's icon in the
-/// rail, its window or tab list in a popover).
-pub fn place_routes(place: Place) -> Vec<(String, Option<String>)> {
-    // Unfiltered: Preferences shows every route, a disabled mod's included.
-    let disabled = crate::state::get_strings(DISABLED);
-    let mut out = Vec::new();
-    for r in routes_all() {
-        let m = match place {
-            Place::Rail => r.rail.clone(),
-            Place::Popover => r.popover.clone(),
-        };
-        let Some(m) = m else { continue };
-        let apps: Vec<String> = r.matches.iter().map(|x| app_words(x)).collect();
-        let shown = (!matches!(m.as_str(), "none" | "icon")).then_some(m);
-        let _ = &disabled;
-        out.push((apps.join(", "), shown));
-    }
-    out
-}
-
 /// One route pattern in words: `*` is all other apps, a bundle id is the
 /// app's name, a pattern says so.
 fn app_words(pattern: &str) -> String {
@@ -300,6 +191,14 @@ fn app_words(pattern: &str) -> String {
 
 /// Every mod's name, yours and built in.
 pub fn names() -> Vec<String> {
+    // Asked for every frame (routes, the menu bar's tiles): looked up again
+    // at most once a second.
+    thread_local! {
+        static NAMES: std::cell::RefCell<Option<(std::time::Instant, Vec<String>)>> = const { std::cell::RefCell::new(None) };
+    }
+    if let Some(names) = NAMES.with_borrow(|n| n.as_ref().filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(1)).map(|(_, v)| v.clone())) {
+        return names;
+    }
     let mut out: Vec<String> = [user_dir(), builtin_dir()]
         .iter()
         .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
@@ -308,6 +207,7 @@ pub fn names() -> Vec<String> {
         .collect();
     out.sort();
     out.dedup();
+    NAMES.with_borrow_mut(|n| *n = Some((std::time::Instant::now(), out.clone())));
     out
 }
 
@@ -345,10 +245,20 @@ pub enum Place {
 
 /// A mod's `mod.json`, or null.
 fn manifest(name: &str) -> serde_json::Value {
-    std::fs::read_to_string(dir(name).join("mod.json"))
+    // Read for nearly every question about a mod, many per frame: from
+    // disk at most once a second each (edits still show within a second).
+    thread_local! {
+        static MANIFESTS: std::cell::RefCell<std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>> = Default::default();
+    }
+    if let Some(m) = MANIFESTS.with_borrow(|c| c.get(name).filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(1)).map(|(_, m)| m.clone())) {
+        return m;
+    }
+    let m: serde_json::Value = std::fs::read_to_string(dir(name).join("mod.json"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    MANIFESTS.with_borrow_mut(|c| c.insert(name.to_string(), (std::time::Instant::now(), m.clone())));
+    m
 }
 
 /// How a mod's own box looks: `"surface"` in its `mod.json`. Rust draws
@@ -418,29 +328,54 @@ pub fn surface(name: &str) -> Option<Surface> {
     })
 }
 
-/// A mod's settings as its `mod.json` declares them: each key, what it's
-/// for, and its default (as JSON text), for Preferences to list.
-pub fn settings_schema(name: &str) -> Vec<(String, String, String)> {
-    let m = manifest(name);
-    let Some(fields) = m.get("settings").and_then(|x| x.as_object()) else { return Vec::new() };
-    fields
-        .iter()
-        .map(|(key, f)| {
-            let mut title = f.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if let Some(opts) = f.get("options").and_then(|x| x.as_array()) {
-                let opts: Vec<String> = opts.iter().map(|o| o.to_string()).collect();
-                title = format!("{title} ({})", opts.join(", "));
-            }
-            let default = f.get("default").map(|d| d.to_string()).unwrap_or_else(|| "null".into());
-            (key.clone(), title, default)
-        })
-        .collect()
-}
 
 /// A service: a built-in mod that draws nothing (the window manager), only
 /// keeps its settings.
 pub fn is_service(name: &str) -> bool {
     manifest(name).get("service").and_then(|x| x.as_bool()).unwrap_or(false)
+}
+
+/// Part of Sidestep: can't be switched off (the window preview, popovers'
+/// default content). Hosts and services are fixed too.
+pub fn is_fixed(name: &str) -> bool {
+    let m = manifest(name);
+    ["fixed", "host", "service"].iter().any(|k| m.get(*k).and_then(|x| x.as_bool()).unwrap_or(false))
+}
+
+/// The settings a mod declares in its mod.json (its schema).
+pub fn manifest_settings(name: &str) -> serde_json::Value {
+    manifest(name).get("settings").cloned().unwrap_or_default()
+}
+
+/// Whether a mod is installed (yours or built in).
+pub fn exists(name: &str) -> bool {
+    dir(name).join("mod.json").is_file()
+}
+
+/// Whether hovering a rail item shows its card; `"card": false` shows just
+/// its title (Preferences).
+pub fn has_card(name: &str) -> bool {
+    manifest(name).get("card").and_then(|x| x.as_bool()) != Some(false)
+}
+
+/// What a mod asked Sidestep itself to do: open Preferences, open a mod as
+/// a tile, quit. The rail carries these out.
+#[derive(Clone, Debug)]
+pub enum Request {
+    Preferences,
+    OpenTile(String),
+    Quit,
+}
+
+static REQUESTS: std::sync::Mutex<Vec<Request>> = std::sync::Mutex::new(Vec::new());
+
+fn request(r: Request) {
+    REQUESTS.lock().unwrap().push(r);
+}
+
+/// What mods asked for since the last time this was asked.
+pub fn take_requests() -> Vec<Request> {
+    std::mem::take(&mut *REQUESTS.lock().unwrap())
 }
 
 /// A host: a mod that's a place others go (the rail, popovers), drawn by
@@ -581,65 +516,229 @@ pub fn glob(pattern: &str, text: &str) -> bool {
     true
 }
 
-// The routes, re-read every few seconds (so edits apply without restarting).
-/// Every route, yours then built in, as written (disabled mods included).
-fn routes_all() -> Vec<Route> {
-    let mine = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/routes.json");
-    [mine, builtin_dir().join("routes.json")]
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .flat_map(|t| parse_routes(&t))
+/// A host's routes, from its settings (`routes`: a list of
+/// `{ "match": [...], "mod": "music" }`, first match wins; "none" is the
+/// place's default). The defaults are in the host's mod.json.
+fn host_routes(host: &str, place: Place) -> Vec<Route> {
+    let schema = manifest(host).get("settings").cloned().unwrap_or_default();
+    let values = crate::settings::values(host, &schema);
+    let Some(list) = values.get("routes").and_then(|r| r.as_array()) else { return Vec::new() };
+    list.iter()
+        .filter_map(|r| {
+            let matches: Vec<String> = match r.get("match")? {
+                serde_json::Value::String(one) => vec![one.clone()],
+                v => v.as_array()?.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            };
+            let chosen = r.get("mod").and_then(|m| m.as_str()).unwrap_or("none").to_string();
+            let (rail, popover) = match place {
+                Place::Rail => (Some(chosen), None),
+                Place::Popover => (None, Some(chosen)),
+            };
+            Some(Route { matches, rail, popover })
+        })
         .collect()
 }
 
-thread_local! {
-    static ROUTES: std::cell::RefCell<(Option<std::time::Instant>, Vec<Route>)> = const { std::cell::RefCell::new((None, Vec::new())) };
-}
-
-/// The routes, with disabled mods' places left out (so those apps fall
-/// through to the routes below).
+/// The rail's and popovers' routes, with switched-off mods left out (those
+/// apps fall through to the routes below).
 fn routes() -> Vec<Route> {
-    ROUTES.with_borrow_mut(|(at, list)| {
-        if at.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(3)) {
-            // Yours first (~/.config/sidestep/routes.json), then the built-ins.
-            let mine = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/routes.json");
-            *list = [mine, builtin_dir().join("routes.json")]
-                .iter()
-                .filter_map(|path| std::fs::read_to_string(path).ok())
-                .flat_map(|t| parse_routes(&t))
-                .collect();
-            let disabled = crate::state::get_strings(DISABLED);
-            let off = |m: &mut Option<String>| {
-                if m.as_ref().is_some_and(|m| disabled.contains(m)) {
-                    *m = None;
-                }
-            };
-            for r in list.iter_mut() {
-                off(&mut r.rail);
-                off(&mut r.popover);
-            }
-            *at = Some(std::time::Instant::now());
+    let mut list: Vec<Route> = host_routes("rail", Place::Rail).into_iter().chain(host_routes("popover", Place::Popover)).collect();
+    let off = |m: &mut Option<String>| {
+        if m.as_ref().is_some_and(|m| !is_enabled(m)) {
+            *m = None;
         }
-        list.clone()
-    })
+    };
+    for r in list.iter_mut() {
+        off(&mut r.rail);
+        off(&mut r.popover);
+    }
+    list
 }
 
-/// The mod for an app in a place. `name` is the app's name.
-pub fn for_app(bundle: &str, name: &str, place: Place) -> Option<String> {
-    let file = crate::pin::app_path(bundle)
-        .and_then(|p| std::path::Path::new(&p).file_name().map(|f| f.to_string_lossy().into_owned()));
-    let mut names = vec![bundle, name];
-    if let Some(f) = &file {
-        names.push(f);
+/// Routes lived in ~/.config/sidestep/routes.json before mod spec 0.2: moved
+/// into the rail's and popovers' settings once (yours first, then the
+/// defaults), the file renamed routes.json.moved. Switched-off mods too.
+pub fn migrate() {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let old = home.join(".config/sidestep/routes.json");
+    if let Ok(text) = std::fs::read_to_string(&old) {
+        let mut moved = true;
+        for (host, place) in [("rail", Place::Rail), ("popover", Place::Popover)] {
+            if crate::settings::get(host, "routes").is_some() {
+                continue;
+            }
+            let mut list: Vec<serde_json::Value> = parse_routes(&text)
+                .into_iter()
+                .filter_map(|r| r.get(place).map(|m| serde_json::json!({ "match": r.matches, "mod": if m == "icon" { "none" } else { m } })))
+                .collect();
+            let defaults = manifest(host).get("settings").and_then(|s| s.get("routes")).and_then(|r| r.get("default")).and_then(|d| d.as_array()).cloned().unwrap_or_default();
+            list.extend(defaults);
+            moved &= crate::settings::try_set(host, "routes", serde_json::Value::Array(list)).is_ok();
+        }
+        // The old file goes only once its routes are safely saved.
+        if moved {
+            let _ = std::fs::rename(&old, old.with_extension("json.moved"));
+        }
     }
-    pick(&routes(), &names, place)
+    let off = crate::state::get_strings(DISABLED);
+    if !off.is_empty() && off.iter().all(|name| crate::settings::try_set(name, "enabled", serde_json::Value::Bool(false)).is_ok()) {
+        crate::state::set(DISABLED, serde_json::Value::Null);
+    }
+}
+
+/// The mod for an app in a place, by its bundle id: apps are always named
+/// by bundle id in settings (names are ambiguous and localized).
+pub fn for_app(bundle: &str, place: Place) -> Option<String> {
+    pick(&routes(), &[bundle], place)
+}
+
+/// What a commented-out setting shows: its example when it has one (null,
+/// an empty list or a short default says little about what a setting
+/// takes), else its default.
+fn shown_value(field: &serde_json::Value) -> &serde_json::Value {
+    field.get("example").or_else(|| field.get("default")).unwrap_or(&serde_json::Value::Null)
+}
+
+/// A mod's block for the editor, as it is in settings.json (comments and
+/// all), with each setting it declares but you haven't written yet added as
+/// a commented-out line at its default, its description above it.
+/// Uncomment one to set it. A mod with no block yet gets all of them.
+pub fn settings_document(name: &str) -> String {
+    let schema = manifest(name).get("settings").and_then(|x| x.as_object()).cloned().unwrap_or_default();
+    let mine = crate::settings::get_block(name);
+    let wrap = |text: &str| -> Vec<String> {
+        let mut lines = vec![String::new()];
+        for word in text.split_whitespace() {
+            if lines.last().unwrap().len() + word.len() > 72 && !lines.last().unwrap().is_empty() {
+                lines.push(String::new());
+            }
+            let l = lines.last_mut().unwrap();
+            if !l.is_empty() {
+                l.push(' ');
+            }
+            l.push_str(word);
+        }
+        lines.into_iter().filter(|l| !l.is_empty()).map(|l| format!("  // {l}")).collect()
+    };
+    let about = |field: &serde_json::Value| -> Vec<String> {
+        let mut about = field.get("title").and_then(|x| x.as_str()).unwrap_or("").trim_end_matches('.').to_string();
+        if let Some(opts) = field.get("options").and_then(|x| x.as_array()) {
+            let opts: Vec<String> = opts.iter().map(|o| o.to_string()).collect();
+            about = format!("{about}. One of {}", opts.join(", "));
+        }
+        if let Some(unit) = field.get("unit").and_then(|x| x.as_str()) {
+            about = format!("{about}. In {unit}");
+        }
+        if about.is_empty() {
+            return Vec::new();
+        }
+        wrap(&format!("{about}."))
+    };
+    // `"key": value,` at the block's depth, commented out or not.
+    let entry = |key: &str, v: &serde_json::Value, commented: bool| -> String {
+        let text = format!("\"{key}\": {},", crate::settings::layout(v, 1, true));
+        text.lines()
+            .map(|l| if commented { format!("  // {l}") } else { format!("  {l}") })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // Already in the block as a comment (from an earlier save): not again.
+    // Settings already in the block as comments (from an earlier save),
+    // however they're spaced: not added again.
+    let commented: Vec<String> = crate::settings::block_text(name)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("//"))
+        .filter_map(|l| l.trim_start().strip_prefix('"'))
+        .filter_map(|l| l.split_once('"').filter(|(_, after)| after.trim_start().starts_with(':')).map(|(k, _)| k.to_string()))
+        .collect();
+    let missing: Vec<String> = schema
+        .iter()
+        .filter(|(key, _)| !mine.contains_key(*key) && !commented.contains(key))
+        .map(|(key, field)| {
+            let mut block = about(field);
+            block.push(entry(key, shown_value(field), true));
+            block.join("\n")
+        })
+        .collect();
+    // Written before: as it is, the missing ones added before its closing
+    // brace (after a comma, so uncommenting one can't break it).
+    if let Some(text) = crate::settings::block_text(name) {
+        // A setting you've set with no comment above it gets its
+        // description, so what it takes is never a guess.
+        // Keys are found in the text with comments blanked out (so a
+        // commented line or a /* */ block never counts), at the block's own
+        // indentation (its first line's), whatever that is.
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
+        let mut plain: Vec<String> = crate::settings::strip_jsonc(&text).lines().map(String::from).collect();
+        let indent = plain.iter().skip(1).find(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).unwrap_or(2);
+        let mut i = 0;
+        while i < lines.len() {
+            let line = plain.get(i).cloned().unwrap_or_default();
+            let lead = line.len() - line.trim_start().len();
+            let key = (lead == indent)
+                .then(|| line.trim_start().strip_prefix('"'))
+                .flatten()
+                .and_then(|rest| rest.split_once('"'))
+                .filter(|(_, after)| after.trim_start().starts_with(':'))
+                .map(|(k, _)| k.to_string());
+            if let Some(key) = key
+                && let Some(field) = schema.get(&key)
+            {
+                let above = lines[..i].iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim_start().starts_with("//")).unwrap_or(false);
+                if !above {
+                    let mut doc = about(field);
+                    // Space it from the setting before, as generated ones are.
+                    if i > 1 && !lines[i - 1].trim().is_empty() {
+                        doc.insert(0, String::new());
+                    }
+                    let n = doc.len();
+                    plain.splice(i..i, doc.iter().map(|_| String::new()));
+                    lines.splice(i..i, doc);
+                    i += n;
+                }
+            }
+            i += 1;
+        }
+        let text = lines.join("\n");
+        if missing.is_empty() {
+            return format!("{text}\n");
+        }
+        // Counted in characters throughout: blanking comments keeps each
+        // character's place, not each byte's (an "é" in a comment).
+        let chars: Vec<char> = text.chars().collect();
+        let blank: Vec<char> = crate::settings::strip_jsonc(&text).chars().collect();
+        let Some(close) = blank.iter().rposition(|c| *c == '}') else { return format!("{text}\n") };
+        let last = blank[..close].iter().rposition(|c| !c.is_whitespace());
+        // The comma goes right after the last value, before any comment
+        // that trails it on its line.
+        let needs_comma = last.is_some_and(|i| !matches!(blank[i], '{' | ','));
+        let head: String = match last {
+            Some(i) if needs_comma => {
+                let after: String = chars[i + 1..close].iter().collect();
+                format!("{},{}", chars[..=i].iter().collect::<String>(), after.trim_end())
+            }
+            _ => chars[..close].iter().collect::<String>().trim_end().to_string(),
+        };
+        return format!("{head}\n\n{}\n}}\n", missing.join("\n\n"));
+    }
+    let mut parts = Vec::new();
+    for (key, field) in &schema {
+        let mut block = about(field);
+        block.push(entry(key, shown_value(field), true));
+        parts.push(block.join("\n"));
+    }
+    if parts.is_empty() {
+        return "{\n  // This mod has no settings.\n}\n".into();
+    }
+    format!("{{\n{}\n}}\n", parts.join("\n\n"))
 }
 
 /// The runtime, made once; mods share it.
 pub struct Mods {
     runtime: Option<Rc<ShellRuntime>>,
     /// One per loaded mod: reloads it when its files change.
-    watchers: Vec<herdr_shell::Watcher>,
+    watchers: std::collections::HashMap<String, herdr_shell::Watcher>,
     roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
     props: std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<serde_json::Value>>>,
 }
@@ -649,7 +748,7 @@ impl Mods {
         herdr_shell::init(cx);
         apply_theme(cx);
         let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("sidestep: mods are off: {e:#}")).ok();
-        Mods { runtime, watchers: Vec::new(), roots: Default::default(), props: Default::default() }
+        Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default() }
     }
 
     /// Loads a mod folder as a view to put in the window.
@@ -686,9 +785,7 @@ impl Mods {
     /// Loads one of herdr-app's own mods (`~/.config/herdr-app/mods/<name>`),
     /// with Sidestep standing in for herdr's module. Kept as `herdr:<name>`.
     pub fn load_herdr_mod(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
-        let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr name {name} isn't installed"))?;
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        let _ = &home;
+        let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr's mod {name} isn't installed"))?;
         let store = support().join("storage").join(format!("herdr-{name}.json"));
         let _ = std::fs::create_dir_all(store.parent().unwrap_or(&support()));
         let policy = Policy::new()
@@ -709,8 +806,11 @@ impl Mods {
         root.update(cx, |r, cx| r.set_fit_content(true, cx));
         // Edits show up without restarting, as with herdr's mods.
         match runtime.watch(&root, window, cx) {
-            Ok(watcher) => self.watchers.push(watcher),
-            Err(e) => eprintln!("sidestep: name {name} won't reload on edits: {e:#}"),
+            // One per loaded copy: loading it again replaces its watcher.
+            Ok(watcher) => {
+                self.watchers.insert(name.to_string(), watcher);
+            }
+            Err(e) => eprintln!("sidestep: mod {name} won't reload on edits: {e:#}"),
         }
         self.roots.insert(name.to_string(), root.clone());
         Ok(root.into())
@@ -728,8 +828,6 @@ impl Mods {
 /// What a mod may do: read its own folder, keep its own storage, and use
 /// the `sidestep` module. No network, no running programs.
 fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let _ = &home;
     let store = support().join("storage").join(format!("{}.json", key.replace(':', "-")));
     if let Some(parent) = store.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -750,10 +848,31 @@ fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>
             let schema = manifest(&name).get("settings").cloned().unwrap_or_default();
             Ok(json_to_host(&serde_json::Value::Object(crate::settings::values(&name, &schema))))
         })
-        // Window controls, for chrome mods. Closing waits for the current
+        // Window controls, for title bar mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
         .function("closeWindow", |_| {
             herdr_shell::with_current(|window, cx| window.defer(cx, |window, _| window.remove_window()));
+            Ok(HostValue::Null)
+        })
+        .function("openPreferences", |_| {
+            request(Request::Preferences);
+            Ok(HostValue::Null)
+        })
+        // The mods that open as tiles (on), and opening one.
+        .function("tiles", |_| {
+            let list: Vec<serde_json::Value> = launchable()
+                .into_iter()
+                .filter(|(n, _)| is_enabled(n))
+                .map(|(name, title)| serde_json::json!({ "name": name, "title": title }))
+                .collect();
+            Ok(json_to_host(&serde_json::Value::Array(list)))
+        })
+        .function("openTile", |a| {
+            request(Request::OpenTile(a.string(0)?.to_owned()));
+            Ok(HostValue::Null)
+        })
+        .function("quit", |_| {
+            request(Request::Quit);
             Ok(HostValue::Null)
         })
         .function("moveWindow", |_| {
@@ -770,6 +889,7 @@ fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>
                 .field("muted", hex(p.muted))
                 .field("dim", hex(p.dim))
                 .field("border", hex(p.border))
+                .field("alert", "#e5484d")
                 .into())
         })
         .async_function("appleScript", |a| {
@@ -844,7 +964,7 @@ pub fn apply_theme(cx: &mut App) {
             theme.appearance = if p.dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
             theme.tokens.colors = colors;
         }
-        Err(e) => eprintln!("sidestep: name theme: {e}"),
+        Err(e) => eprintln!("sidestep: cannot apply the theme to mods: {e}"),
     }
 }
 
@@ -912,8 +1032,8 @@ mod tests {
 
     #[test]
     fn stacks_list_their_plugins() {
-        let m = serde_json::json!({"title": "Desk", "stack": ["chrome", "music", "herdr:asks"]});
-        assert_eq!(stack_of(&m), Some(vec!["chrome".to_string(), "music".into(), "herdr:asks".into()]));
+        let m = serde_json::json!({"title": "Desk", "stack": ["titlebar", "music", "herdr:asks"]});
+        assert_eq!(stack_of(&m), Some(vec!["titlebar".to_string(), "music".into(), "herdr:asks".into()]));
         assert_eq!(stack_of(&serde_json::json!({"title": "Music"})), None);
         assert_eq!(stack_of(&serde_json::json!({"stack": []})), None);
     }

@@ -5,7 +5,37 @@
   "host": true,
   "service": true,
   "settings": {
-    "spaces": { "type": "list", "default": [{ "name": "Home", "icon": "house" }], "title": "Spaces in order (⌥1 is the first): each { name, icon, apps }; icon is a Lucide name, apps are bundle ids that always open there" },
-    "pinned": { "type": "list", "default": [], "title": "Apps on every space, by bundle id, in order" }
+    "spaces": {
+      "type": "list",
+      "default": [
+        {
+          "name": "Home",
+          "icon": "house"
+        }
+      ],
+      "title": "Your spaces, in order (⌥1 is the first): name, icon (a Lucide icon name, or any text) and apps (bundle ids whose windows always open there; optional)",
+      "example": [
+        {
+          "name": "Home",
+          "icon": "house"
+        },
+        {
+          "name": "Code",
+          "icon": "code",
+          "apps": [
+            "com.microsoft.VSCode"
+          ]
+        }
+      ]
+    },
+    "pinned": {
+      "type": "list",
+      "default": [],
+      "title": "Apps on every space, by bundle id, in order. Default: none",
+      "example": [
+        "com.apple.MobileSMS",
+        "com.apple.Music"
+      ]
+    }
   }
 }

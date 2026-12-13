@@ -1,7 +1,8 @@
-//! sidestep: a rail pinned to the left edge of the screen: workspaces, the
-//! current workspace's apps and signals (docs/signal-format.md) as icons.
-//! Hovering an icon opens a popover with its name and what's inside it;
-//! pinned, the rail widens to show labels.
+//! Sidestep: a rail on an edge of the screen (right by default, left or
+//! bottom): the apps pinned to every space, this space's apps, the spaces,
+//! and rail items (Trash, Preferences). Hovering an icon opens a popover
+//! with what's inside it; mods (mods.rs) can draw in place of an icon, in a
+//! popover, or as a tile. Wide, the rail shows names beside its icons.
 
 mod agents;
 mod assets;
@@ -12,7 +13,6 @@ mod herdr_compat;
 mod icons;
 mod items;
 mod last_space;
-mod look;
 mod order;
 mod palette;
 use palette::p;
@@ -20,12 +20,12 @@ mod permissions;
 mod prefs;
 mod pin;
 mod pinned;
-mod signals;
 mod spaces;
 mod swipe;
 mod tile;
 mod state;
 mod settings;
+mod json_edit;
 mod tabs;
 mod menubar;
 mod mods;
@@ -35,7 +35,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -44,13 +44,12 @@ use gpui::{
 };
 use rift_client::{ReactorCommand, RiftCommand, WorkspaceData};
 
-use signals::Signal;
 
-/// Collapsed width. Rift keeps windows this far from the left edge.
+/// The narrow rail's width (the wide rail is EXPANDED). Rift's gap on the
+/// rail's edge is this plus the space around it (`rail_gaps`).
 pub const RAIL: f32 = 56.;
 const EXPANDED: f32 = 240.;
 /// The wide rail: room for a widget's tile beside or instead of the icon.
-const WIDE: f32 = 96.;
 /// Transparent room past the open rail so its shadow isn't cut off.
 const SHADOW_ROOM: f32 = 24.;
 /// Popovers: widest size, and the gap between them and the rail.
@@ -67,8 +66,6 @@ const HOVER_DELAY: Duration = Duration::from_millis(150);
 /// What a popover shows.
 #[derive(Clone, PartialEq)]
 enum Pop {
-    /// Sidestep's settings.
-    Settings,
     /// Just a name (and a hint, like a shortcut).
     Tag { key: String, title: String, hint: Option<String> },
     Herdr,
@@ -78,8 +75,8 @@ enum Pop {
     Menu { name: String, bundle: String, pinned: bool, running: bool },
     /// A tile's right-click menu.
     TileMenu { title: String, pid: i32 },
-    #[allow(dead_code)] // hidden for now; signals will show with their apps
-    Signals,
+    /// A rail item (a mod with no app, like Trash): its card, or its title.
+    Item { name: String },
 }
 
 /// Whether Herdr's popover is open: herdr's picture is polled only then.
@@ -95,11 +92,9 @@ struct AppEntry {
     elsewhere: Option<(usize, rift_client::WindowData)>,
     running: bool,
     pinned: bool,
-    /// Its place among the pinned apps.
-    slot: Option<usize>,
 }
 
-/// Which edge the rail is on (`rail_side` in state.json): right unless set
+/// Which edge the rail is on (`side` in settings.json's rail block): right unless set
 /// otherwise, a nod to LiteStep.
 fn saved_side() -> items::Side {
     match settings::get("rail", "side").and_then(|v| v.as_str().map(String::from)).as_deref() {
@@ -109,9 +104,9 @@ fn saved_side() -> items::Side {
     }
 }
 
-/// Where along its edge the rail sits (`rail_anchor`): the middle unless set.
+/// Where along its edge the rail sits (`position`): the middle unless set.
 fn saved_anchor() -> items::Anchor {
-    match settings::get("rail", "anchor").and_then(|v| v.as_str().map(String::from)).as_deref() {
+    match settings::get("rail", "position").and_then(|v| v.as_str().map(String::from)).as_deref() {
         Some("start") => items::Anchor::Start,
         Some("end") => items::Anchor::End,
         _ => items::Anchor::Center,
@@ -121,6 +116,26 @@ fn saved_anchor() -> items::Anchor {
 /// The rail's length along its edge (`rail_length`); none fills the edge.
 fn saved_length() -> Option<f32> {
     settings::get("rail", "length").and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+/// The rail's items: `items` in its settings (default: Trash, then
+/// Preferences), leaving out mods that are off or missing.
+fn rail_items() -> Vec<String> {
+    let schema = mods::manifest_settings("rail");
+    let values = settings::values("rail", &schema);
+    values
+        .get("items")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| mods::exists(n) && mods::is_enabled(n))
+        .collect()
+}
+
+/// Whether the rail hides until the pointer touches its edge (`autohide`).
+fn saved_autohide() -> bool {
+    settings::get("rail", "autohide").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// Whether the rail is switched off (`hidden`).
@@ -140,11 +155,48 @@ fn rail_gaps(side: items::Side, labels: bool, margin: f32, hidden: bool) {
         spaces::set_rail_gap(0, 0, 0);
         return;
     }
-    let across = (rail_width(labels && side != items::Side::Bottom, false) + 2. * margin) as u32;
+    let across = (rail_width(labels && side != items::Side::Bottom) + 2. * margin) as u32;
     match side {
         items::Side::Left => spaces::set_rail_gap(across, 0, 0),
         items::Side::Right => spaces::set_rail_gap(0, across, 0),
         items::Side::Bottom => spaces::set_rail_gap(0, 0, (RAIL + 2. * margin) as u32),
+    }
+}
+
+/// The rail's settings that decide where it sits in its window.
+#[derive(Clone, Copy, Debug)]
+struct Placement {
+    at_bottom: bool,
+    /// On the right (when not on the bottom).
+    right: bool,
+    /// Names beside icons: the wide rail.
+    labels: bool,
+    margin: f32,
+    position: items::Anchor,
+    /// Along its edge; None fills the edge.
+    length: Option<f32>,
+}
+
+/// The rail's rectangle in a window `ww` × `wh`: x, y, width, height.
+/// `reveal` is how much of it shows (auto-hide): at 0 it's slid out past its
+/// edge by its own thickness, its margin and room for its shadow.
+fn rail_rect(p: &Placement, ww: f32, wh: f32, reveal: f32) -> (f32, f32, f32, f32) {
+    let m = p.margin;
+    let thick = if p.at_bottom { RAIL } else { rail_width(p.labels) };
+    let avail = if p.at_bottom { ww - 2. * m } else { wh - 2. * m };
+    let len = p.length.map_or(avail, |l| l.clamp(MIN_LENGTH.min(avail), avail.max(0.)));
+    let start = m + match p.position {
+        items::Anchor::Start => 0.,
+        items::Anchor::Center => (avail - len) / 2.,
+        items::Anchor::End => avail - len,
+    };
+    let away = (1. - reveal) * (thick + m + SHADOW_ROOM);
+    if p.at_bottom {
+        (start, wh - thick - m + away, len, thick)
+    } else if p.right {
+        (ww - thick - m + away, start, thick, len)
+    } else {
+        (m - away, start, thick, len)
     }
 }
 
@@ -208,8 +260,8 @@ enum Group {
 /// running triangles that sit on the screen-side edge.
 const LABEL_MARGIN: f32 = 20.;
 
-/// The wide rail's row of spaces: how many fit beside the gear, and the
-/// distance from one tile to the next.
+/// The wide rail's row of spaces: how many show at once (more slide), and
+/// the distance from one tile to the next.
 const SPACES_FIT: usize = 4;
 const SPACE_PITCH: f32 = TILE + 2.;
 
@@ -313,8 +365,6 @@ struct Rail {
     spaces_first: usize,
     /// The Preferences window, when open.
     prefs_window: Option<gpui::WindowHandle<prefs::Prefs>>,
-    /// The rail is wide (room for widget tiles).
-    wide: bool,
     /// The rail is on the screen's right edge (the default), else the left.
     right: bool,
     /// The window needs moving to the rail's edge (at start, or after the
@@ -349,9 +399,19 @@ struct Rail {
     margin: f32,
     /// Which mod each of those is.
     rail_mod: HashMap<String, String>,
+    /// Auto-hide: on, how much of the rail shows (0 hidden, 1 shown), whether
+    /// it's coming or going, and since when the pointer has been away.
+    autohide: bool,
+    reveal: f32,
+    revealing: bool,
+    away_since: Option<std::time::Instant>,
+    /// Where the row under the pointer starts, along the rail: a click can
+    /// open its popover at once, lined up with it.
+    hovered_at: f32,
+    /// Rail items' views (mods with no app, at the rail's end), by name.
+    item_views: HashMap<String, Result<gpui::AnyView, String>>,
     /// The apps area's scroll, and how far it could scroll when last logged.
     apps_scroll: gpui::ScrollHandle,
-    apps_overflow: f32,
     /// The pinned apps' and the spaces' sizes along the rail (None: fit
     /// their contents), and where a divider drag started (pointer, size).
     pinned_size: Option<f32>,
@@ -361,13 +421,10 @@ struct Rail {
     widget_popover: Option<Pop>,
     /// Apps kept in the rail, Dock-style.
     pinned_apps: Vec<pinned::App>,
-    signals: Vec<Signal>,
-    signals_error: Option<String>,
     workspaces: Vec<WorkspaceData>,
     spaces: Vec<spaces::Space>,
     icons: icons::Icons,
     agents: Vec<agents::Agent>,
-    look: look::Look,
     /// Browser tabs by bundle id, refreshed when the app's popover opens.
     tabs: HashMap<String, Vec<tabs::Tab>>,
     wm_status: Option<String>,
@@ -376,18 +433,18 @@ struct Rail {
     pinned: bool,
     /// Whether the window currently lets clicks through (pointer off the rail).
     click_through: Option<bool>,
-    /// The open popover, where it sits (window y), and its drawn bounds.
+    /// The open popover; where its row starts and how long it is, along the
+    /// rail (y on a side, x on the bottom); and its drawn bounds.
     popover: Option<Pop>,
     popover_y: f32,
     popover_row_h: f32,
     popover_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A popover waiting out the hover delay.
     pending: Option<Pop>,
-    height: Pixels,
 }
 
 impl Rail {
-    fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, height: Pixels, cx: &mut Context<Self>) -> Self {
+    fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         if wm_status.is_none() {
             let rx = wm::watch();
@@ -441,6 +498,7 @@ impl Rail {
                     menubar::Command::Preferences => rail.run(&items::Do::OpenPreferences, cx),
                     menubar::Command::ToggleRail => rail.run(&items::Do::ToggleRail, cx),
                     menubar::Command::SwitchSpace(i) => rail.run(&items::Do::SwitchSpace(i), cx),
+                    menubar::Command::OpenTile(name) => rail.run(&items::Do::OpenTile(name), cx),
                     menubar::Command::Quit => cx.quit(),
                 });
                 if alive.is_err() {
@@ -461,25 +519,6 @@ impl Rail {
             }
         })
         .detach();
-        let rx = signals::watch();
-        cx.spawn(async move |this, cx| {
-            while let Ok(update) = rx.recv().await {
-                let alive = this.update(cx, |rail, cx| {
-                    match update {
-                        Ok(list) => {
-                            rail.signals = list;
-                            rail.signals_error = None;
-                        }
-                        Err(e) => rail.signals_error = Some(e),
-                    }
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         // Ages and snooze expiry move with the clock.
         cx.spawn(async move |this, cx| {
             loop {
@@ -490,7 +529,7 @@ impl Rail {
             }
         })
         .detach();
-        Rail { resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), apps_scroll: gpui::ScrollHandle::new(), apps_overflow: -1., pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, wide: wide_rail(), right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), signals: Vec::new(), signals_error: None, workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), look: look::load(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None, height }
+        Rail { resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -564,6 +603,10 @@ impl Rail {
                 .detach();
             }
         }
+        // Another popover (or none): the last one's size no longer applies.
+        if pop != self.popover {
+            self.popover_bounds.set(None);
+        }
         self.popover = pop;
     }
 
@@ -608,6 +651,10 @@ impl Rail {
     /// Reads the rail's settings again (settings.json changed: edited in
     /// Preferences or by hand) and applies them.
     fn reload_settings(&mut self, cx: &mut Context<Self>) {
+        // What moves the window or Rift's gap: compared after, so a change
+        // to anything else (a length dragged, a mod's setting) doesn't.
+        let placed = |r: &Self| (r.side(), r.margin, r.pinned, r.rail_hidden, r.autohide);
+        let before = placed(self);
         let side = saved_side();
         self.at_bottom = side == items::Side::Bottom;
         if !self.at_bottom {
@@ -623,6 +670,12 @@ impl Rail {
             self.expanded = wide;
         }
         self.rail_hidden = saved_hidden();
+        self.autohide = saved_autohide();
+        if !self.autohide {
+            self.reveal = 1.;
+            self.revealing = false;
+            self.away_since = None;
+        }
         // The windows mod's settings: spaces (and Rift's copy of them) and
         // the apps pinned to all spaces.
         let spaces = spaces::load();
@@ -633,8 +686,10 @@ impl Rail {
             self.spaces = spaces;
         }
         self.pinned_apps = pinned::load();
-        self.reposition = true;
-        self.sync_gap();
+        if placed(self) != before {
+            self.reposition = true;
+            self.sync_gap();
+        }
         // Mods read their settings as they draw.
         cx.refresh_windows();
         cx.notify();
@@ -642,26 +697,22 @@ impl Rail {
 
     /// Tells Rift how much room the rail takes.
     fn sync_gap(&self) {
-        rail_gaps(self.side(), self.pinned, self.margin, self.rail_hidden);
+        // Hidden or hiding by itself: windows get the whole screen.
+        rail_gaps(self.side(), self.pinned, self.margin, self.rail_hidden || self.autohide);
     }
 
     /// The rail's rectangle in its window: x, y, width, height.
     fn rect(&self, win: gpui::Size<Pixels>) -> (f32, f32, f32, f32) {
-        let (ww, wh) = (win.width.as_f32(), win.height.as_f32());
-        let m = self.margin;
-        let thick = if self.at_bottom { RAIL } else { rail_width(self.labels(), self.wide) };
-        let avail = if self.at_bottom { ww - 2. * m } else { wh - 2. * m };
-        let len = self.length.map_or(avail, |l| l.clamp(MIN_LENGTH.min(avail), avail.max(0.)));
-        let start = m + match self.anchor {
-            items::Anchor::Start => 0.,
-            items::Anchor::Center => (avail - len) / 2.,
-            items::Anchor::End => avail - len,
-        };
-        if self.at_bottom {
-            (start, wh - thick - m, len, thick)
-        } else {
-            (if self.right { ww - thick - m } else { m }, start, thick, len)
-        }
+        rail_rect(&self.placement(), win.width.as_f32(), win.height.as_f32(), self.reveal)
+    }
+
+    /// Where the rail is when it's shown.
+    fn shown_rect(&self, win: gpui::Size<Pixels>) -> (f32, f32, f32, f32) {
+        rail_rect(&self.placement(), win.width.as_f32(), win.height.as_f32(), 1.)
+    }
+
+    fn placement(&self) -> Placement {
+        Placement { at_bottom: self.at_bottom, right: self.right, labels: self.labels(), margin: self.margin, position: self.anchor, length: self.length }
     }
 
     /// Makes a row open `pop` on hover. The popover lines up with the row's
@@ -713,6 +764,7 @@ impl Rail {
                     let mouse = if rail.at_bottom { window.mouse_position().x } else { window.mouse_position().y };
                     let (y, h) = bounds.get().map(|b| along(rail.at_bottom, b)).unwrap_or((mouse.as_f32() - 18., 36.));
                     rail.popover_row_h = h;
+                    rail.hovered_at = y;
                     rail.hover(pop.clone(), y, cx);
                 }
             }))
@@ -729,7 +781,7 @@ impl Rail {
         let focused = here.as_ref().is_some_and(|_| {
             self.workspaces.iter().filter(|w| w.is_active).flat_map(|w| &w.windows).any(|x| x.is_focused && x.app_name.as_deref() == Some(&name))
         });
-        let tile_w = icon_col(expanded, self.wide) - (RAIL - TILE);
+        let tile_w = RAIL - (RAIL - TILE);
         let icon = div()
             .w(px(tile_w))
             .h(px(TILE))
@@ -820,11 +872,12 @@ impl Rail {
         };
         let menu = bundle.clone().map(|bundle| Pop::Menu { name: name.clone(), bundle, pinned, running });
         let lit = (pop.is_some() && self.popover == pop) || (menu.is_some() && self.popover == menu);
-        let col = icon_col(expanded, self.wide);
+        let col = RAIL;
         let row = row_in(format!("app-{name}").into(), expanded, col, lit, icon, label)
 
-            // Running: a small triangle at the rail's left edge, pointing in.
-            // Only pinned apps need it; the rest are running by being here.
+            // Running: a small triangle at the row's outer edge, pointing in
+            // (under the icon, pointing up, on the bottom). Only pinned apps
+            // need it; the rest are running by being here.
             .when(running && pinned, |el| {
                 el.child(
                     if self.at_bottom {
@@ -934,9 +987,9 @@ impl Rail {
     /// The widget an app's popover shows: its own, else a preview when it has
     /// exactly one window (with that window, for the preview).
     fn widget_for(&self, name: &str, bundle: Option<&str>) -> (Option<String>, Option<mods::Target>) {
-        // No route for the popover ("none", as for browsers): the window or
-        // tab list.
-        let Some(plugin) = bundle.and_then(|b| mods::for_app(b, name, mods::Place::Popover)) else {
+        // No mod for this app's popover (the popover's routes say "none",
+        // as for browsers): the window or tab list.
+        let Some(plugin) = bundle.and_then(|b| mods::for_app(b, mods::Place::Popover)) else {
             return (None, None);
         };
         let mine = |x: &&rift_client::WindowData| bundle.is_some_and(|b| x.bundle_id.as_deref() == Some(b)) || x.app_name.as_deref() == Some(name);
@@ -948,8 +1001,9 @@ impl Rail {
             .filter(|x| x.window_server_id.is_some())
             .max_by_key(area)
             .map(|big| mods::Target { id: big.window_server_id.unwrap_or_default(), title: big.title.clone(), app: name.to_string() });
-        // The window picture needs a window; other plugins don't.
-        if target.is_none() && plugin == mods::WINDOW {
+        // The window picture needs a window; other plugins don't. Off in
+        // the window mod's settings (`preview`), apps get their window list.
+        if plugin == mods::WINDOW && (target.is_none() || settings::get("window", "preview").and_then(|v| v.as_bool()) == Some(false)) {
             return (None, None);
         }
         (Some(plugin), target)
@@ -968,7 +1022,8 @@ impl Rail {
         (size, self.spaces_first as f32 * pitch)
     }
 
-    /// The bottom of the rail: spaces and the Preferences gear.
+    /// The end of the rail: the spaces, then the rail items (Trash,
+    /// Preferences).
     fn bottom(&mut self, spaces: Vec<gpui::Stateful<gpui::Div>>, expanded: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Two fingers on the spaces: the next or previous space, along the
         // way they're laid out.
@@ -992,13 +1047,12 @@ impl Rail {
                 rail.run(&items::Do::SwitchSpace(index), cx);
             }
         });
-        let gear_pop = Some(Pop::Tag { key: "preferences".into(), title: "Preferences".into(), hint: None });
-        let gear_icon = div().size_7().flex().items_center().justify_center().child(assets::icon("settings").size_4().text_color(p().muted));
+        // The rail's items (Trash, Preferences...): after the spaces, and
+        // never scrolled.
+        let item_rows = self.rail_item_rows(expanded || self.at_bottom, cx);
+        let has_items = !item_rows.is_empty();
         if self.at_bottom {
-            // On the bottom rail: the spaces side by side, a line, the gear.
-            let gear = self
-                .hoverable(row_in("settings".into(), false, RAIL, false, gear_icon, label_placeholder()), gear_pop, cx)
-                .on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
+            // On the bottom rail: the spaces side by side, a line, the items.
             let (size, shift) = self.spaces_window(RAIL);
             return div()
                 .min_w_0()
@@ -1013,31 +1067,19 @@ impl Rail {
                         .on_scroll(swipe)
                         .child(div().flex().items_center().ml(px(-shift)).children(spaces)),
                 )
-                .child(div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border))
-                .child(gear)
+                .when(has_items, |el| el.child(div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border)))
+                .children(item_rows)
                 .into_any_element();
         }
         if expanded {
-            let gear = div()
-                .id("settings")
-                .group("rail-row")
-                .size(px(TILE))
-                .flex_none()
-                .rounded_xl()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|st| st.bg(tile_hovered()))
-                .child(gear_icon);
-            let gear = self.hoverable(gear, gear_pop, cx).on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
             // More spaces than fit: the row slides to keep the current one in
             // view. It never scrolls by hand: a two-finger swipe here switches
-            // spaces, and one gesture shouldn't do both. The gear stays put
-            // after a thin line.
+            // spaces, and one gesture shouldn't do both. The items get a row
+            // of their own below, after a thin line.
             let active = self.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
             self.spaces_first = swipe::visible_from(self.spaces_first, active, SPACES_FIT);
             let shift = self.spaces_first as f32 * SPACE_PITCH;
-            return div()
+            let row = div()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1050,19 +1092,18 @@ impl Rail {
                         .min_w_0()
                         .overflow_hidden()
                         .on_scroll(swipe)
-                        .child(
-                            // Tight enough that four spaces fit beside the gear.
-                            div().flex().gap_0p5().ml(px(-shift)).children(spaces),
-                        ),
-                )
-                .child(div().flex_none().w(px(1.)).h(px(TILE - 16.)).mx_1().bg(p().border))
-                .child(gear)
+                        .child(div().flex().gap_0p5().ml(px(-shift)).children(spaces)),
+                );
+            return div()
+                .flex()
+                .flex_col()
+                .child(row)
+                .when(has_items, |el| {
+                    el.child(group_line_in(EXPANDED))
+                        .child(div().flex().items_center().gap_0p5().px(px((RAIL - TILE) / 2.)).children(item_rows))
+                })
                 .into_any_element();
         }
-        let col = icon_col(expanded, self.wide);
-        let gear = self
-            .hoverable(row_in("settings".into(), false, col, false, gear_icon, label_placeholder()), gear_pop, cx)
-            .on_click(cx.listener(|rail, _, _, cx| rail.run(&items::Do::OpenPreferences, cx)));
         let (size, shift) = self.spaces_window(TILE);
         div()
             .min_h_0()
@@ -1077,9 +1118,80 @@ impl Rail {
                     .on_scroll(swipe)
                     .child(div().flex().flex_col().mt(px(-shift)).children(spaces)),
             )
-            .child(group_line_in(rail_width(expanded, self.wide)))
-            .child(gear)
+            .when(has_items, |el| el.child(group_line_in(rail_width(expanded))))
+            .children(item_rows)
             .into_any_element()
+    }
+
+    /// The rail's items (`items` in the rail's settings): mods with no app,
+    /// like Trash and Preferences. Each draws itself and handles its own
+    /// clicks; hovering opens its card (or just its title). `square`: as a
+    /// tile in a row (wide rail, bottom edge), else as a row.
+    fn rail_item_rows(&mut self, square: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let names = rail_items();
+        names
+            .into_iter()
+            .map(|name| {
+                let view = match self.item_views.get(&name) {
+                    Some(Ok(view)) => view.clone().into_any_element(),
+                    // Not loaded (or broken): its icon, so the rail stays whole.
+                    _ => {
+                        let icon = mods::icon(&name).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "blocks".into());
+                        div().size_7().flex().items_center().justify_center().child(assets::icon(&icon).size_4().text_color(p().muted)).into_any_element()
+                    }
+                };
+                let pop = Some(Pop::Item { name: name.clone() });
+                let lit = self.popover == pop;
+                let id = SharedString::from(format!("item-{name}"));
+                let row = if square {
+                    div()
+                        .id(id)
+                        .group("rail-row")
+                        .size(px(TILE))
+                        .flex_none()
+                        .rounded_xl()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(lit, |el| el.bg(tile_current()))
+                        .hover(|st| st.bg(tile_hovered()))
+                        .child(view)
+                } else {
+                    let title = mods::title(&name).unwrap_or_else(|| name.clone());
+                    row_in(id, false, RAIL, lit, view, div().child(title))
+                };
+                // A click opens its card at once (no hover delay). Items that
+                // act on a click themselves (Trash opens the Trash) stop it
+                // reaching here.
+                let open = pop.clone();
+                self.hoverable(row, pop, cx)
+                    .on_click(cx.listener(move |rail, _, _, cx| {
+                        rail.pending = None;
+                        rail.open(open.clone(), cx);
+                        rail.popover_y = rail.hovered_at;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Loads the rail items' views (sized like an app's tile), once each.
+    fn load_rail_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let names = rail_items();
+        self.item_views.retain(|k, _| names.contains(k));
+        let tile_w = RAIL - (RAIL - TILE);
+        for name in names {
+            if self.item_views.contains_key(&name) {
+                continue;
+            }
+            let props = serde_json::json!({"place": "rail", "size": "icon", "width": tile_w, "height": TILE});
+            let loaded = self.mods.load(&name, &format!("item:{name}"), props, window, cx);
+            if let Err(e) = &loaded {
+                eprintln!("sidestep: rail item {name}: {e}");
+            }
+            self.item_views.insert(name, loaded);
+        }
     }
 
     /// A tile in the rail: named and iconed by its plugin, in its space.
@@ -1090,7 +1202,7 @@ impl Rail {
         let title = win.title.strip_prefix("Sidestep · ").unwrap_or(&win.title).to_string();
         let icon_name = plugin.as_deref().and_then(mods::icon).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "app-window".into());
         let focused = win.is_focused;
-        let col = icon_col(expanded, self.wide);
+        let col = RAIL;
         let tile_w = col - (RAIL - TILE);
         let icon = div()
             .w(px(tile_w))
@@ -1182,7 +1294,11 @@ impl Rail {
                 let tab = tabs::Tab { window: tab.window, index: tab.index, title: String::new(), url: String::new(), active: false };
                 tabs::focus(bundle, &tab);
             }
-            Do::FocusPane(terminal) => act(&signals::Action::focus_pane(terminal)),
+            // A terminal in Herdr: focused there, and Herdr brought forward.
+            Do::FocusPane(terminal) => {
+                let _ = Command::new("herdr-app").args(["do", "pane.focus", "--terminal", terminal]).spawn();
+                let _ = Command::new("open").args(["-a", "Herdr"]).spawn();
+            }
             Do::OpenApp(bundle) => {
                 // `open` sends the reopen event, so an app with no windows opens one.
                 let _ = Command::new("open").args(["-b", bundle]).spawn();
@@ -1221,7 +1337,6 @@ impl Rail {
                 self.close_popover();
                 cx.notify();
             }
-            Do::ToggleLabels => self.toggle_pinned(cx),
             Do::CloseTile(pid) => {
                 let _ = Command::new("kill").arg(pid.to_string()).spawn();
                 self.close_popover();
@@ -1232,48 +1347,9 @@ impl Rail {
                 self.close_popover();
                 cx.notify();
             }
-            Do::SetSide(side) => {
-                if *side != self.side() {
-                    self.at_bottom = *side == items::Side::Bottom;
-                    if !self.at_bottom {
-                        self.right = *side == items::Side::Right;
-                    }
-                    let name = match side {
-                        items::Side::Left => "left",
-                        items::Side::Right => "right",
-                        items::Side::Bottom => "bottom",
-                    };
-                    settings::set("rail", "side", serde_json::Value::from(name));
-                    // Lengths along one edge don't carry to another.
-                    self.length = None;
-                    settings::set("rail", "length", serde_json::Value::Null);
-                    self.sync_gap();
-                    self.reposition = true;
-                    self.close_popover();
-                    cx.notify();
-                }
-            }
-            Do::SetAnchor(anchor) => {
-                self.anchor = *anchor;
-                let name = match anchor {
-                    items::Anchor::Start => "start",
-                    items::Anchor::Center => "center",
-                    items::Anchor::End => "end",
-                };
-                settings::set("rail", "anchor", serde_json::Value::from(name));
-                self.close_popover();
-                cx.notify();
-            }
             Do::SetLength(length) => {
                 self.length = *length;
                 settings::set("rail", "length", length.map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.round() as f64)));
-                cx.notify();
-            }
-            Do::SetMargin(points) => {
-                self.margin = *points as f32;
-                settings::set("rail", "margin", serde_json::Value::from(*points));
-                self.sync_gap();
-                self.close_popover();
                 cx.notify();
             }
             Do::ToggleRail => {
@@ -1312,27 +1388,6 @@ impl Rail {
                 self.close_popover();
                 cx.notify();
             }
-            Do::AddSpace => {
-                if self.spaces.len() < 9 {
-                    let n = self.spaces.len() + 1;
-                    self.spaces.push(spaces::Space { name: format!("Space {n}"), icon: "circle".into(), apps: Vec::new() });
-                    self.save_spaces(cx);
-                }
-            }
-            Do::RemoveSpace(i) => {
-                // There's always at least one.
-                if self.spaces.len() > 1 && *i < self.spaces.len() {
-                    self.spaces.remove(*i);
-                    self.save_spaces(cx);
-                }
-            }
-            Do::MoveSpace(i, by) => {
-                let j = *i as i64 + *by as i64;
-                if *i < self.spaces.len() && j >= 0 && (j as usize) < self.spaces.len() {
-                    self.spaces.swap(*i, j as usize);
-                    self.save_spaces(cx);
-                }
-            }
             Do::AssignApp { space, bundle } => {
                 // One space per app.
                 for s in self.spaces.iter_mut() {
@@ -1362,46 +1417,13 @@ impl Rail {
                 }
                 self.save_spaces(cx);
             }
-            Do::MovePinned { bundle, by } => {
-                if let Some(i) = self.pinned_apps.iter().position(|a| &a.bundle == bundle) {
-                    let j = i as i64 + *by as i64;
-                    if j >= 0 && (j as usize) < self.pinned_apps.len() {
-                        self.pinned_apps.swap(i, j as usize);
-                        pinned::save(&self.pinned_apps);
-                        cx.notify();
-                    }
-                }
-            }
             Do::SetRailWidth(width) => {
-                // Wide is the rail with names; the 96-point middle width is gone.
-                let (labels, wide) = match width {
-                    items::RailWidth::Narrow => (false, false),
-                    items::RailWidth::Wide => (true, false),
-                };
+                // Wide is the rail with names beside its icons.
+                let labels = *width == items::RailWidth::Wide;
                 if labels != self.pinned {
                     self.toggle_pinned(cx);
                 }
-                if wide != self.wide {
-                    self.wide = wide;
-                    state::set_bool("rail_wide", wide);
-                }
                 self.sync_gap();
-                self.close_popover();
-                cx.notify();
-            }
-            Do::ToggleWide => {
-                self.wide = !self.wide;
-                state::set_bool("rail_wide", self.wide);
-                self.sync_gap();
-                self.close_popover();
-                cx.notify();
-            }
-            Do::ToggleSide => {
-                self.right = !self.right;
-                self.at_bottom = false;
-                settings::set("rail", "side", serde_json::Value::from(if self.right { "right" } else { "left" }));
-                self.sync_gap();
-                self.reposition = true;
                 self.close_popover();
                 cx.notify();
             }
@@ -1472,48 +1494,6 @@ impl Rail {
             .into_any_element()
     }
 
-    fn shown_signals(&self) -> Vec<&Signal> {
-        let mut shown: Vec<&Signal> = self.signals.iter().filter(|s| !s.hidden()).collect();
-        shown.sort_by(|a, b| a.rank().cmp(&b.rank()).then(b.updated.cmp(&a.updated)));
-        shown
-    }
-}
-
-fn act(action: &signals::Action) {
-    let spawn = |cmd: &str, args: &[&str]| {
-        let _ = Command::new(cmd).args(args).spawn();
-    };
-    match action.kind.as_str() {
-        "focus-pane" => {
-            if let Some(t) = &action.terminal {
-                spawn("herdr-app", &["do", "pane.focus", "--terminal", t]);
-                spawn("open", &["-a", "Herdr"]);
-            }
-        }
-        "open-url" => {
-            if let Some(u) = &action.url {
-                spawn("open", &[u]);
-            }
-        }
-        "run" => {
-            if let Some((cmd, rest)) = action.argv.split_first() {
-                let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
-                spawn(cmd, &rest);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn age(iso: &str) -> String {
-    let Some(t) = signals::parse_time(iso) else { return String::new() };
-    let s = SystemTime::now().duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
-    match s {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", s / 60),
-        3600..86400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86400),
-    }
 }
 
 /// Highlights and tiles.
@@ -1557,8 +1537,6 @@ fn tile_hovered() -> Hsla {
 
 /// The rail's rows, and the tile behind each icon.
 const TILE: f32 = 40.;
-/// Text on the bright signal colors.
-const INK: u32 = 0x0f0f11;
 const HIGH: u32 = 0xff6961;
 const NORMAL: u32 = 0x64d2ff;
 
@@ -1570,20 +1548,6 @@ fn app_color(name: &str) -> Hsla {
 
 fn initials(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>()
-}
-
-/// A Lucide icon and a readable name for a signal's source.
-fn source_style(source: &str) -> (&'static str, String) {
-    let s = source.to_lowercase();
-    if s.contains("herdr") || s.contains("agent") {
-        ("bot", "Agent".into())
-    } else if s.contains("devonthink") {
-        ("file-text", "DEVONthink".into())
-    } else if s.contains("mail") {
-        ("mail", "Mail".into())
-    } else {
-        ("bell", source.to_string())
-    }
 }
 
 /// A small on/off switch.
@@ -1600,34 +1564,12 @@ fn switch(on: bool) -> impl IntoElement {
 }
 
 /// How wide the rail is: labels on, else wide or narrow.
-fn rail_width(expanded: bool, wide: bool) -> f32 {
-    if expanded {
-        EXPANDED
-    } else if wide {
-        WIDE
-    } else {
-        RAIL
-    }
+fn rail_width(expanded: bool) -> f32 {
+    if expanded { EXPANDED } else { RAIL }
 }
 
-/// The width of a row's icon column (and of its tile, less a margin).
-fn icon_col(expanded: bool, wide: bool) -> f32 {
-    if wide && !expanded { WIDE } else { RAIL }
-}
 
-/// Whether the rail is wide (`rail_wide` in state.json, the Settings switch).
-fn wide_rail() -> bool {
-    // The 96-point middle width is retired: "Wide" is now the rail with
-    // names. An old saved `rail_wide` no longer applies.
-    false
-}
 
-/// One rail row: a fixed 56px icon column, then a label shown when expanded.
-/// A rail row. `lit`: its popover is open, so it stays lit while the pointer
-/// is in the popover.
-fn row(id: SharedString, expanded: bool, lit: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
-    row_in(id, expanded, RAIL, lit, icon, label)
-}
 
 /// A rail row whose icon column is `col` wide (the wide rail's is wider; the
 /// tile behind the icon fills it, less a margin).
@@ -1664,45 +1606,19 @@ fn label_placeholder() -> impl IntoElement {
     div()
 }
 
-/// The line between groups of icons with labels off: nearly edge to edge,
-/// 3pt clear of each side inside the rail's 1pt border, the same space above
-/// and below.
-fn group_line() -> impl IntoElement {
-    group_line_in(RAIL)
-}
 
 fn group_line_in(width: f32) -> impl IntoElement {
     div().flex_none().my(px(8.)).ml(px(3.)).w(px(width - 2. - 6.)).h(px(1.)).bg(p().border)
 }
 
-fn section(title: &str, expanded: bool) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .h_6()
-        .mt_3()
-        .mx_1p5()
-        .text_xs()
-        .text_color(p().dim)
-        .child(
-            div()
-                .w(px(RAIL - 12.))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(div().w_4().h(px(1.)).bg(p().border).when(expanded, |el| el.opacity(0.))),
-        )
-        .child(div().flex_1().truncate().when(!expanded, |el| el.opacity(0.)).child(title.to_string()))
-}
 
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The rail's and popovers' looks are theirs: their mods' surfaces.
-        let liquid = pin::has_liquid_glass();
         let rail_surface = mods::surface("rail").unwrap_or_default();
         let pop_surface = mods::surface("popover").unwrap_or(mods::Surface { radius: 14., ..Default::default() });
-        let rail_glass = liquid && rail_surface.glass;
-        let pop_glass = liquid && pop_surface.glass;
+        let rail_glass = rail_surface.glass;
+        let pop_glass = pop_surface.glass;
         // Text fits the clearest glass it's drawn on.
         let clearest = [(rail_glass, rail_surface.tint), (pop_glass, pop_surface.tint)]
             .into_iter()
@@ -1710,13 +1626,6 @@ impl Render for Rail {
             .map(|(_, t)| t)
             .reduce(f32::min);
         palette::set_glass_tint(clearest);
-        // How far the apps can scroll, logged when it changes (to find why
-        // a short rail might not scroll).
-        let overflow = { let m = self.apps_scroll.max_offset(); m.y.as_f32().max(m.x.as_f32()) };
-        if (overflow - self.apps_overflow).abs() > 1. {
-            self.apps_overflow = overflow;
-            eprintln!("sidestep: apps can scroll {overflow:.0} pt");
-        }
         // Move the window to the rail's edge (at start, or after the setting
         // changed).
         if self.reposition {
@@ -1733,6 +1642,7 @@ impl Render for Rail {
         menubar::update(menubar::Snapshot {
             spaces: self.spaces.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect(),
             rail_shown: !self.rail_hidden,
+            tiles: mods::launchable().into_iter().filter(|(n, _)| mods::is_enabled(n)).collect(),
         });
         // An app's widget, loaded the first time its popover opens.
         // An app with one window and no widget of its own gets a preview.
@@ -1740,6 +1650,8 @@ impl Render for Rail {
             Some(Pop::App { name, bundle }) => self.widget_for(&name, bundle.as_deref()),
             // herdr's Asks panel, when it's installed.
             Some(Pop::Herdr) if herdr_compat::mod_dir("asks").is_some() => (Some("herdr:asks".to_string()), None),
+            // A rail item's card, unless it has none (just its title).
+            Some(Pop::Item { name }) if mods::has_card(&name) => (Some(name), None),
             _ => (None, None),
         };
         HERDR_OPEN.store(self.popover == Some(Pop::Herdr), std::sync::atomic::Ordering::Relaxed);
@@ -1781,7 +1693,7 @@ impl Render for Rail {
         let workspaces = self.workspaces.clone();
         let workspaces = workspaces.iter().map(|w| {
             let index = w.index;
-            let tile_w = icon_col(expanded, self.wide) - (RAIL - TILE);
+            let tile_w = RAIL - (RAIL - TILE);
             let icon = div()
                 .w(px(tile_w))
                 .h(px(TILE))
@@ -1832,7 +1744,7 @@ impl Render for Rail {
                     .child(icon);
                 return self.hoverable(tile, pop, cx).on_click(switch);
             }
-            let col = icon_col(expanded, self.wide);
+            let col = RAIL;
             self.hoverable(row_in(format!("ws-{}", w.id).into(), false, col, lit, icon, label_placeholder()), pop, cx).on_click(switch)
         }).collect::<Vec<_>>();
 
@@ -1849,7 +1761,7 @@ impl Render for Rail {
                 w.windows.iter().find(|x| matches(x, &name, bundle.as_deref())).map(|x| (w.index, x.clone()))
             });
             let running = here.is_some() || elsewhere.is_some() || bundle.as_deref().is_some_and(is_running);
-            AppEntry { name, bundle, here, elsewhere, running, pinned, slot: None }
+            AppEntry { name, bundle, here, elsewhere, running, pinned }
         };
         // A pinned app being dragged leaves its place, as in the Dock.
         let lifted = self.dragging.as_ref().filter(|d| d.pinned).map(|d| d.bundle.clone());
@@ -1858,7 +1770,7 @@ impl Render for Rail {
             .iter()
             .filter(|a| Some(&a.bundle) != lifted.as_ref())
             .enumerate()
-            .map(|(i, a)| AppEntry { slot: Some(i), ..entry(a.name.clone(), Some(a.bundle.clone()), true) })
+            .map(|(_, a)| entry(a.name.clone(), Some(a.bundle.clone()), true))
             .collect();
         let is_pinned = |name: &str, bundle: Option<&str>| {
             self.pinned_apps.iter().any(|a| Some(a.bundle.as_str()) == bundle || a.name == name)
@@ -1898,7 +1810,7 @@ impl Render for Rail {
         self.space_shown = indexed.iter().filter_map(|(k, _)| k.clone()).collect();
         let space_items: Vec<SpaceItem> = indexed.into_iter().map(|(_, item)| item).collect();
         // Plugins that take an app's place in the rail, told their size.
-        let (size, col) = if self.wide && !expanded { ("tile", WIDE) } else { ("icon", RAIL) };
+        let (size, col) = ("icon", RAIL);
         let tile_w = col - (RAIL - TILE);
         let space_apps = space_items.iter().filter_map(|i| match i {
             SpaceItem::App(e) => Some(e),
@@ -1906,12 +1818,13 @@ impl Render for Rail {
         });
         for e in pinned_entries.iter().chain(space_apps) {
             let Some(bundle) = e.bundle.clone() else { continue };
-            let Some(plugin) = mods::for_app(&bundle, &e.name, mods::Place::Rail) else {
+            let Some(plugin) = mods::for_app(&bundle, mods::Place::Rail) else {
                 self.rail_views.remove(&bundle);
                 continue;
             };
             let props = serde_json::json!({"place": "rail", "size": size, "width": tile_w, "height": TILE, "app": bundle, "name": e.name});
-            // Keyed by the mod too: a route changed to another mod loads that one.
+            // Keyed by the mod too: when the rail's routes give the app
+            // another mod, that one loads.
             let key = format!("rail:{bundle}:{plugin}");
             if !self.mods.set_props(&key, props.clone(), cx) || !self.rail_views.contains_key(&bundle) || self.rail_mod.get(&bundle) != Some(&plugin) {
                 self.rail_mod.insert(bundle.clone(), plugin.clone());
@@ -1922,6 +1835,7 @@ impl Render for Rail {
                 self.rail_views.insert(bundle, loaded);
             }
         }
+        self.load_rail_items(window, cx);
         let pinned_rows: Vec<_> = pinned_entries.into_iter().map(|e| self.app_row(e, expanded, cx)).collect();
         let has_pinned = !pinned_rows.is_empty();
         let space_rows: Vec<_> = space_items
@@ -1932,160 +1846,6 @@ impl Render for Rail {
             })
             .collect();
 
-        // Signals: a count badge collapsed, the list expanded.
-        let shown = self.shown_signals();
-        let high = shown.iter().any(|s| s.urgency == "high");
-        // An inbox icon like the other rows, with a small count pill on its
-        // corner when anything is waiting.
-        let badge = div()
-            .relative()
-            .size_7()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(assets::icon("inbox").size_4().text_color(if shown.is_empty() { p().dim } else { p().fg }))
-            .when(!shown.is_empty(), |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(-1.))
-                        .right(px(-3.))
-                        .h(px(14.))
-                        .min_w(px(14.))
-                        .px(px(3.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(9.))
-                        .font_weight(FontWeight::BOLD)
-                        .bg(rgb(if high { HIGH } else { NORMAL }))
-                        .text_color(rgb(INK))
-                        .child(shown.len().to_string()),
-                )
-            });
-        let mut signal_rows: Vec<gpui::AnyElement> = {
-            shown
-                .iter()
-                .map(|sig| {
-                    let first = sig.actions.first().cloned();
-                    let (snooze, dismiss) = ((*sig).clone(), (*sig).clone());
-                    let dot = match sig.urgency.as_str() {
-                        "high" => Hsla::from(rgb(HIGH)),
-                        "low" => p().dim,
-                        _ => rgb(NORMAL).into(),
-                    };
-                    let (source_icon, source_label) = source_style(&sig.source);
-                    let button = |id: String, name: &'static str| {
-                        div()
-                            .id(SharedString::from(id))
-                            .size_6()
-                            .rounded_md()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(p().border))
-                            .child(assets::icon(name).size_3p5().text_color(p().muted))
-                    };
-                    let group = SharedString::from(format!("sig-{}", sig.name));
-                    div()
-                        .id(group.clone())
-                        .group(group.clone())
-                        .mx_2()
-                        .mb_1p5()
-                        .p_2p5()
-                        .rounded_lg()
-                        .bg(raised())
-                        .border_1()
-                        .border_color(p().border)
-                        .hover(|s| s.border_color(p().muted))
-                        .flex()
-                        .gap_2p5()
-                        .on_click(move |_, _, _| {
-                            if let Some(a) = &first {
-                                act(a)
-                            }
-                        })
-                        // Source icon, with the urgency as a small dot on its corner.
-                        .child(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .size_7()
-                                .rounded_md()
-                                .bg(p().rail)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(assets::icon(source_icon).size_4().text_color(p().fg))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-2.))
-                                        .right(px(-2.))
-                                        .size_2p5()
-                                        .rounded_full()
-                                        .border_2()
-                                        .border_color(raised())
-                                        .bg(dot),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_xs()
-                                        .text_color(p().dim)
-                                        .child(div().flex_1().truncate().child(source_label))
-                                        .child(age(&sig.updated)),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p().fg)
-                                        .line_clamp(2)
-                                        .child(sig.title.clone()),
-                                )
-                                .when_some(sig.detail.clone(), |el, d| {
-                                    el.child(div().text_xs().text_color(p().muted).line_clamp(2).child(d))
-                                })
-                                // Snooze and dismiss appear on hover.
-                                .child(
-                                    div()
-                                        .flex()
-                                        .justify_end()
-                                        .gap_1()
-                                        .h_6()
-                                        .opacity(0.)
-                                        .group_hover(group.clone(), |s| s.opacity(1.))
-                                        .child(button(format!("snooze-{}", sig.name), "alarm-clock").on_click(
-                                            move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                signals::snooze(&snooze, Duration::from_secs(3600))
-                                            },
-                                        ))
-                                        .child(button(format!("dismiss-{}", sig.name), "check").on_click(
-                                            move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                signals::dismiss(&dismiss)
-                                            },
-                                        )),
-                                ),
-                        )
-                        .into_any_element()
-                })
-                .collect()
-        };
-
         // The popover beside the rail, anchored to the hovered row.
         // The rail sits on its edge; popovers open beside it, toward the
         // screen's middle (above it, on the bottom).
@@ -2093,17 +1853,12 @@ impl Render for Rail {
         let (win_w, win_h) = (win.width.as_f32(), win.height.as_f32());
         let (rail_x, rail_y, rail_w, rail_h) = self.rect(win);
         let at_bottom = self.at_bottom;
-        let popover_left = if at_bottom {
-            (self.popover_y + self.popover_row_h / 2. - POPOVER / 2.).clamp(8., (win_w - POPOVER - 8.).max(8.))
-        } else if self.right {
-            rail_x - POPOVER_GAP - POPOVER
-        } else {
-            rail_x + rail_w + POPOVER_GAP
-        };
+        let right = self.right;
+        let anchor_mid = self.popover_y + self.popover_row_h / 2.;
+        let last_w = self.popover_bounds.get().map(|b| b.size.width.as_f32());
         let card_top: Cell<Option<f32>> = Cell::new(None);
-        let popover = self.popover.clone().map(|pop| -> gpui::AnyElement {
+        let popover = self.popover.clone().and_then(|pop| -> Option<gpui::AnyElement> {
             let (title, hint): (String, Option<String>) = match &pop {
-                Pop::Settings => ("Settings".into(), None),
                 Pop::Tag { title, hint, .. } => (title.clone(), hint.clone()),
                 Pop::Herdr => {
                     let n = self.agents.iter().filter(|a| a.is_agent).count();
@@ -2112,6 +1867,7 @@ impl Render for Rail {
                 }
                 Pop::Menu { name, .. } => (name.clone(), None),
                 Pop::TileMenu { title, .. } => (title.clone(), None),
+                Pop::Item { name } => (mods::title(name).unwrap_or_else(|| name.clone()), None),
                 Pop::App { name, bundle } => {
                     let tabs = bundle.as_ref().and_then(|b| self.tabs.get(b));
                     let hint = match tabs {
@@ -2126,7 +1882,6 @@ impl Render for Rail {
                     let has_widget = self.widget_for(name, bundle.as_deref()).0.is_some();
                     (name.clone(), Some(hint).filter(|_| !has_widget))
                 }
-                Pop::Signals => ("Signals".into(), Some(shown.len().to_string()).filter(|_| !shown.is_empty())),
             };
             // A previewed window's own title follows the app's name
             // ("Messages · Alex"), unless it only repeats it.
@@ -2155,15 +1910,16 @@ impl Render for Rail {
                         .min_w_0()
                         .flex()
                         .gap_1()
-                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::SEMIBOLD).child(title))
                         .when_some(window_title, |el, w| {
                             el.child(div().flex_none().text_color(p().dim).child("·"))
                                 .child(div().min_w_0().truncate().text_color(p().muted).child(w))
                         }),
                 )
                 .when_some(hint, |el, h| el.child(div().text_xs().text_color(p().muted).child(h)));
+            // About an app, whose name the wide rail already shows beside it.
+            let names_app = matches!(&pop, Pop::App { .. } | Pop::Herdr) || matches!(&pop, Pop::Tag { key, .. } if key.starts_with("app-"));
             let body: Vec<gpui::AnyElement> = match pop {
-                Pop::Settings => items::settings(self.pinned, self.wide, !self.right, &mods::launchable()).into_iter().map(|i| self.item_row(i, cx)).collect(),
                 Pop::Tag { .. } => Vec::new(),
                 Pop::Herdr => {
                     // A line between the agents and the plain terminals.
@@ -2183,11 +1939,17 @@ impl Render for Rail {
                     rows
                 }
                 Pop::TileMenu { pid, .. } => items::tile_menu(pid).into_iter().map(|i| self.item_row(i, cx)).collect(),
+                // A rail item's card, drawn by its mod.
+                Pop::Item { .. } => match widget {
+                    Some(Ok(view)) => vec![div().id("popover-widget").child(view).into_any_element()],
+                    Some(Err(e)) => vec![div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()],
+                    None => Vec::new(),
+                },
                 Pop::Menu { name, bundle, pinned, running } => {
                     let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).map(|x| x.id.pid);
                     let windows = items::windows(&name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of));
                     // Only a plugin of its own can be a tile (not the window picture).
-                    let tile = mods::for_app(&bundle, &name, mods::Place::Popover).filter(|p| p != mods::WINDOW);
+                    let tile = mods::for_app(&bundle, mods::Place::Popover).filter(|p| p != mods::WINDOW);
                     // Its windows in this space can move to the others.
                     let active = self.workspaces.iter().find(|w| w.is_active);
                     let moves = items::Moves {
@@ -2241,11 +2003,12 @@ impl Render for Rail {
                     rows.extend(items.into_iter().map(|i| self.item_row(i, cx)));
                     rows
                 }
-                Pop::Signals if signal_rows.is_empty() => vec![
-                    div().px_3().pb_1().text_xs().text_color(p().muted).child("Nothing needs you").into_any_element(),
-                ],
-                Pop::Signals => std::mem::take(&mut signal_rows),
             };
+            // With names beside the icons, a card holding only the app's
+            // name would repeat it: none.
+            if expanded && names_app && body.is_empty() {
+                return None;
+            }
             let bounds = self.popover_bounds.clone();
             // Level with the hovered row, moved up only as far as it needs to
             // fit (its height is from the last frame).
@@ -2259,15 +2022,28 @@ impl Render for Rail {
                 (self.popover_y + (self.popover_row_h - 32.) / 2. - 4.).min(height - card_h - 8.).max(8.)
             };
             card_top.set(Some(top));
+            // Nothing but a title: as wide as the title, not a full card.
+            let compact = body.is_empty();
+            let card_w = if compact { last_w.unwrap_or(120.).min(POPOVER) } else { POPOVER };
+            let left = if at_bottom {
+                Some((anchor_mid - card_w / 2.).clamp(8., (win_w - card_w - 8.).max(8.)))
+            } else if right {
+                // Its right edge beside the rail, whatever its width.
+                None
+            } else {
+                Some(rail_x + rail_w + POPOVER_GAP)
+            };
             // On Liquid Glass the card itself is clear; without it, solid.
             let fill = if pop_glass { glass_tint(p().column, pop_surface) } else { p().column };
-            div()
+            Some(div()
                 .id("popover")
                 .absolute()
-                .left(px(popover_left))
+                .when_some(left, |el, l| el.left(px(l)))
+                .when(left.is_none(), |el| el.right(px(win_w - rail_x + POPOVER_GAP)))
                 .when(at_bottom, |el| el.bottom(px(win_h - rail_y + POPOVER_GAP)))
                 .when(!at_bottom, |el| el.top(px(top)))
-                .w(px(POPOVER))
+                .when(!compact, |el| el.w(px(POPOVER)))
+                .when(compact, |el| el.max_w(px(POPOVER)))
                 .max_h(px(max_h))
                 .flex()
                 .flex_col()
@@ -2298,19 +2074,9 @@ impl Render for Rail {
                         .left_0()
                         .size_full(),
                 )
-                .into_any_element()
+                .into_any_element())
         });
-        let _ = (&badge, shown.len());
-        let status = self.wm_status.clone().or_else(|| self.signals_error.clone());
-        // Liquid Glass behind the rail and any open popover (its bounds come from
-        // the last frame; ask for one more frame until they're known).
-        // Blur under the rail, and under the column at a fixed spot when one
-        // is open (shown or hidden, never resized).
-        let (rb, cb) = (self.look.rail.blur as f64, self.look.column.blur as f64);
-        let rt = self.look.rail.tint;
-        let tab = self.popover.is_some().then(|| (self.popover_y as f64, self.popover_row_h as f64));
-        let glass = vec![[rail_x as f64, rail_y as f64, rail_w as f64, rail_h as f64, rb, rail_surface.radius as f64]];
-        let _ = (tab, cb);
+        let status = self.wm_status.clone();
         // Liquid Glass behind the popover, placed where the card is drawn this
         // frame. Its height is from the last frame, so if the card was
         // elsewhere or another size then, draw once more to settle.
@@ -2319,10 +2085,12 @@ impl Render for Rail {
                 if (b.origin.y.as_f32() - top).abs() > 0.5 {
                     window.request_animation_frame();
                 }
+                // Where and how wide it was drawn: a title-only card is as
+                // wide as its title.
                 Some([
-                    popover_left as f64,
+                    b.origin.x.as_f32() as f64,
                     top as f64,
-                    POPOVER as f64,
+                    b.size.width.as_f32() as f64,
                     b.size.height.as_f32() as f64,
                     pop_surface.radius as f64,
                 ]).filter(|_| pop_glass)
@@ -2334,28 +2102,21 @@ impl Render for Rail {
             _ => None,
         };
         pin::set_popover_glass(window, popover_glass);
-        // On Liquid Glass the rail is glass, as the popovers are, with nothing
-        // painted over it; without it, look.toml's blur and tint.
+        // The rail is Liquid Glass with its surface's tint over it, or solid.
         let rail_radius = rail_surface.radius;
         let rail_bg = if rail_glass {
             pin::set_rail_glass(window, Some([rail_x as f64, rail_y as f64, rail_w as f64, rail_h as f64, rail_radius as f64]));
-            pin::set_glass(window, &[]);
             // Rounded itself: GPUI clips children to the rail's rectangle,
             // not to its rounded corners.
             vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(glass_tint(p().rail, rail_surface)).into_any_element()]
-        } else if liquid {
-            // Glass available but the rail's surface is solid.
-            pin::set_rail_glass(window, None);
-            pin::set_glass(window, &[]);
-            vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(p().rail).into_any_element()]
         } else {
-            pin::set_glass(window, &glass);
-            vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(p().rail.opacity(rt)).into_any_element()]
+            pin::set_rail_glass(window, None);
+            vec![div().absolute().top_0().left_0().size_full().rounded(px(rail_radius)).bg(p().rail).into_any_element()]
         };
-        // What the rail holds. On a side: apps top down, the spaces and the
-        // gear at the bottom. On the bottom: apps left to right, then the
-        // spaces and the gear. Either way the apps scroll when the rail is
-        // shorter than they need.
+        // What the rail holds, in order: pinned apps, this space's apps, the
+        // spaces, the rail items. Top down on a side, left to right on the
+        // bottom. Pinned apps, the space's apps and the spaces each scroll on
+        // their own; the lines between them drag to resize.
         let body: gpui::AnyElement = if at_bottom {
             let line = || div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border);
             let show_pinned = !pinned_rows.is_empty() || self.dragging.is_some();
@@ -2405,7 +2166,7 @@ impl Render for Rail {
                 .child(strip)
                 .into_any_element()
         } else {
-            let line_w = rail_width(expanded, self.wide);
+            let line_w = rail_width(expanded);
             let show_pinned = !pinned_rows.is_empty() || self.dragging.is_some();
             let show_space = !space_rows.is_empty() || self.dragging.is_some();
             let pinned_rows: Vec<gpui::AnyElement> = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
@@ -2452,9 +2213,9 @@ impl Render for Rail {
                     .track_scroll(&self.apps_scroll)
                     .children(space_group),
             )
-            // At the bottom: the spaces, then Preferences. With labels, side
-            // by side (swipe left or right); without, stacked (swipe up or
-            // down), the gear after a line.
+            // At the end: the spaces, then the rail items. Wide, the spaces
+            // sit side by side (swipe left or right); narrow, stacked (swipe
+            // up or down).
             .child(spaces_divider)
             .child(self.bottom(workspaces, expanded, cx))
             .when_some(status, |el, s| {
@@ -2698,6 +2459,8 @@ fn main() {
     move_old_config();
     // The rail's settings moved from state.json to settings.json (spec 0.2).
     settings::migrate();
+    // So did routes (into the rail's and popovers' settings) and switched-off mods.
+    mods::migrate();
     // The built-in mods, copied into your mods folder to work on there.
     mods::seed();
     // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
@@ -2743,7 +2506,7 @@ fn main() {
         let pinned = settings::get("rail", "wide").and_then(|v| v.as_bool()).unwrap_or(screen.size.width > px(2000.));
         // No room kept for a rail that's switched off.
         let hidden = saved_hidden();
-        rail_gaps(saved_side(), pinned, saved_margin(), hidden);
+        rail_gaps(saved_side(), pinned, saved_margin(), hidden || saved_autohide());
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
             eprintln!("sidestep: window engine not started: {e}");
@@ -2770,24 +2533,20 @@ fn main() {
                         cx.notify();
                     })
                     .detach();
-                    Rail::new(wm_started, spaces, pinned, height, cx)
+                    Rail::new(wm_started, spaces, pinned, cx)
                 })
             })
             .expect("cannot open the sidestep rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
-        // Close the gap macOS leaves under the menu bar: start where the menu
-        // bar ends, not where the usable area does.
-        let menu_bar = cx.primary_display().map(|d| (d.visible_bounds().origin.y - d.bounds().origin.y).as_f32() as f64 - 1.).unwrap_or(0.);
-        // Placed on its edge (up to the menu bar, or along the bottom) as it
-        // first draws.
-        let _ = menu_bar;
+        // The window is placed on its edge as it first draws (pin::place_rail:
+        // up to the menu bar on a side, along the bottom on the bottom).
         // The window is wider than what it draws. Outside the drawn rail it must
         // let clicks through, but a click-through window gets no mouse events,
         // so hover is tracked here: about 30 checks a second, a few
         // microseconds each, nothing redrawn unless the state changes.
         let left = screen.origin.x.as_f32() as f64;
         let top = screen.origin.y.as_f32() as f64;
-        let full_height = cx.primary_display().map(|d| d.bounds().size.height.as_f32() as f64).unwrap_or(900.);
+
         cx.spawn(async move |cx| {
             let mut tick: u32 = 0;
             loop {
@@ -2799,11 +2558,22 @@ fn main() {
                     if check && settings::changed() {
                         rail.reload_settings(cx);
                     }
+                    // What mods asked Sidestep to do (the Preferences item).
+                    for request in mods::take_requests() {
+                        match request {
+                            mods::Request::Preferences => rail.run(&items::Do::OpenPreferences, cx),
+                            mods::Request::OpenTile(name) => rail.run(&items::Do::OpenTile(name), cx),
+                            mods::Request::Quit => cx.quit(),
+                        }
+                    }
                     // In window points, from where the window is now (it moves
                     // when the rail changes sides).
                     let _ = (left, top);
                     let origin = window.bounds().origin;
                     let x = (pin::mouse_x() - origin.x.as_f32() as f64) as f32;
+                    // Measured from the main display's top, read live: it
+                    // changes when the resolution or the displays do.
+                    let full_height = cx.primary_display().map(|d| d.bounds().size.height.as_f32() as f64).unwrap_or(900.);
                     let y = (pin::mouse_y_from_top(full_height) - origin.y.as_f32() as f64) as f32;
                     let (rail_x, rail_y, rail_w, rail_h) = rail.rect(window.viewport_size());
                     let in_rail = (rail_x..rail_x + rail_w).contains(&x) && (rail_y..rail_y + rail_h).contains(&y);
@@ -2822,6 +2592,35 @@ fn main() {
                     // While dragging, the window keeps the pointer: letting go
                     // outside the rail must come back here.
                     let over = in_rail || in_popover || cx.has_active_drag();
+                    // Auto-hide: the pointer at the screen's edge, along the
+                    // rail's stretch, brings it in; half a second away sends
+                    // it back. It moves a quarter of the way each check.
+                    if rail.autohide {
+                        let win = window.viewport_size();
+                        let (sx, sy, sw, sh) = rail.shown_rect(win);
+                        let at_edge = if rail.at_bottom {
+                            y >= win.height.as_f32() - 3. && (sx..sx + sw).contains(&x)
+                        } else if rail.right {
+                            x >= win.width.as_f32() - 3. && (sy..sy + sh).contains(&y)
+                        } else {
+                            x <= 2. && (sy..sy + sh).contains(&y)
+                        };
+                        if at_edge || over {
+                            rail.revealing = true;
+                            rail.away_since = None;
+                        } else if rail.revealing {
+                            let since = *rail.away_since.get_or_insert_with(std::time::Instant::now);
+                            if since.elapsed() >= Duration::from_millis(500) {
+                                rail.revealing = false;
+                                rail.close_popover();
+                            }
+                        }
+                        let goal = if rail.revealing { 1. } else { 0. };
+                        if rail.reveal != goal {
+                            rail.reveal = if rail.revealing { (rail.reveal + 0.25).min(1.) } else { (rail.reveal - 0.25).max(0.) };
+                            cx.notify();
+                        }
+                    }
                     if !over && (rail.popover.is_some() || rail.pending.is_some()) {
                         rail.close_popover();
                         cx.notify();
@@ -2838,4 +2637,57 @@ fn main() {
         })
         .detach();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn side(right: bool) -> Placement {
+        Placement { at_bottom: false, right, labels: false, margin: 5., position: items::Anchor::Center, length: None }
+    }
+
+    #[test]
+    fn the_rail_fills_its_edge_inside_its_margin() {
+        // Right edge of a 400 × 900 window: 5 pt in from the edge, top and bottom.
+        assert_eq!(rail_rect(&side(true), 400., 900., 1.), (400. - RAIL - 5., 5., RAIL, 890.));
+        assert_eq!(rail_rect(&side(false), 400., 900., 1.), (5., 5., RAIL, 890.));
+        let bottom = Placement { at_bottom: true, ..side(true) };
+        assert_eq!(rail_rect(&bottom, 1000., 600., 1.), (5., 600. - RAIL - 5., 990., RAIL));
+    }
+
+    #[test]
+    fn a_shorter_rail_sits_where_its_position_says() {
+        let at = |position| rail_rect(&Placement { length: Some(300.), position, ..side(true) }, 400., 900., 1.).1;
+        assert_eq!(at(items::Anchor::Start), 5.);
+        assert_eq!(at(items::Anchor::Center), 5. + (890. - 300.) / 2.);
+        assert_eq!(at(items::Anchor::End), 5. + 890. - 300.);
+    }
+
+    #[test]
+    fn lengths_are_held_between_the_shortest_and_the_edge() {
+        let len = |l| rail_rect(&Placement { length: Some(l), ..side(true) }, 400., 900., 1.).3;
+        assert_eq!(len(10.), MIN_LENGTH);
+        assert_eq!(len(5000.), 890.);
+        // A window too small for the shortest: the edge wins.
+        assert_eq!(rail_rect(&Placement { length: Some(10.), ..side(true) }, 400., 100., 1.).3, 90.);
+    }
+
+    #[test]
+    fn hidden_it_slides_out_past_its_own_edge() {
+        let (x, ..) = rail_rect(&side(true), 400., 900., 0.);
+        assert!(x >= 400., "right rail hidden at x {x}");
+        let (x, _, w, _) = rail_rect(&side(false), 400., 900., 0.);
+        assert!(x + w <= 0., "left rail hidden ends at {}", x + w);
+        let (_, y, ..) = rail_rect(&Placement { at_bottom: true, ..side(true) }, 1000., 600., 0.);
+        assert!(y >= 600., "bottom rail hidden at y {y}");
+        // Wide on a side: thicker.
+        assert_eq!(rail_rect(&Placement { labels: true, ..side(true) }, 400., 900., 1.).2, EXPANDED);
+    }
+
+    #[test]
+    fn rift_keeps_room_for_the_rail_and_its_margin() {
+        assert_eq!((rail_width(false) + 2. * 5.) as u32, 66);
+        assert_eq!((rail_width(true) + 2. * 5.) as u32, (EXPANDED + 10.) as u32);
+    }
 }

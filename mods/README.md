@@ -8,7 +8,7 @@ Sidestep is a macOS rail: a thin glass bar at the edge of the screen holding spa
 
 | Place | What it is | Typical size |
 | --- | --- | --- |
-| `rail` | In place of an app's icon in the rail | 40 × 40 (narrow rail), about 200 × 40 (wide rail) |
+| `rail` | In place of an app's icon in the rail | 40 × 40 |
 | `popover` | The card that opens when you hover an app in the rail | 276 wide, height up to you |
 | `tile` | A window of its own, among your other windows | Fits your content first, then whatever the window is resized to |
 
@@ -51,7 +51,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
-  "stack": ["chrome", "pomodoro"]
+  "stack": ["titlebar", "pomodoro"]
 }
 ```
 
@@ -60,10 +60,11 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `spec` | yes | The spec version the mod was written for, as a string: `"0.2"`. |
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
-| `launch` | no | `true` if the mod can be opened by itself as a tile (Preferences › Places › Tiles offers an Open button). |
+| `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
+| `launch` | no | `true` if the mod can be opened by itself as a tile (Sidestep's menu bar item offers to open it). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
-| `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `chrome` first to give the tile a title strip you can drag. |
+| `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 
 ## 2a. Settings
 
@@ -82,8 +83,9 @@ A mod declares what the user can change under `"settings"` in `mod.json`, each w
 | --- | --- | --- |
 | `type` | yes | `boolean`, `number`, `string`, `choice` (one of `options`), `list` (of strings) or `object`. |
 | `default` | yes | The value when the user hasn't set one. `null` is allowed and means "none"; say what that does in `title`. |
-| `title` | yes | What it does, in one short sentence-case phrase. Preferences shows it. |
+| `title` | yes | What it does, in plain words, as a comment above the setting. For objects, name each property and what it takes. |
 | `options` | for `choice` | The allowed values. |
+| `example` | when the default doesn't show what the setting takes (`null`, an empty list, objects missing optional properties) | Shown commented out in place of the default, so the user sees every property it takes. For objects, include every property, optional ones too; then say what the default is in `title`. |
 | `unit`, `min`, `max` | no | For numbers. |
 
 The user's values live in `~/.config/sidestep/settings.json`, one block per mod by its folder name, holding only what they changed:
@@ -180,13 +182,17 @@ Import what you use: `import { theme, props, appleScript } from "sidestep";`
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `theme()` | `{ dark, rail, column, fg, muted, dim, border }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks. Use these, never hard-coded colors, so light and dark both work. |
+| `theme()` | `{ dark, rail, column, fg, muted, dim, border, alert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `alert` (red) for what needs attention, like today's date. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `props()` | `{ place, size, width, height, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
 | `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Sidestep may control it. Rejects if the user refuses. |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. |
 | `popoverWindow()` | `{ id, title, app, opened } \| null` | In a popover: the window it's about. `opened` changes each time the popover opens; use it to know when to refresh. |
 | `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs Screen Recording permission. |
+| `openPreferences()` | `null` | Opens Sidestep's Preferences (the Preferences rail item uses it). |
+| `tiles()` | `[{ name, title }]` | The mods that open as tiles (`launch`), switched on. |
+| `openTile(name)` | `null` | Opens a mod (by folder name) as a tile in the current space. |
+| `quit()` | `null` | Quits Sidestep. |
 | `closeWindow()` | `null` | In a tile: closes the tile's window. |
 | `moveWindow()` | `null` | In a tile: starts dragging the window. Call it from `on_mouse_down`. |
 
@@ -194,9 +200,9 @@ Import what you use: `import { theme, props, appleScript } from "sidestep";`
 
 | `place` | `size` | `width` × `height` | Extra fields |
 | --- | --- | --- | --- |
-| `rail` | `"icon"` (narrow rail) or `"tile"` (wide rail) | The row's box, 40 tall | `app` (bundle id), `name` (app name) |
+| `rail` | `"icon"` | The icon's box, 40 × 40 (the wide rail shows the app's name beside it, not the mod) | `app` (bundle id), `name` (app name); none for rail items |
 | `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app |
-| `tile` | `"card"` (or `"chrome"` for the chrome mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
+| `tile` | `"card"` (or `"titlebar"` for the title bar mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
 
 One mod can serve every place. Branch on `props().place`:
 
@@ -232,7 +238,7 @@ Mods should look like part of Sidestep:
 
 - **Colors only from `theme()`.** The rail and popovers are translucent glass, so a mod has no background of its own unless it needs one (a progress track, a hovered button).
 - **Text:** 13 for primary text in popovers, 12 for secondary, 11 and 10 in the rail. `font_weight(600)` for titles only. The system font is San Francisco; don't set a font.
-- **The rail is small.** At 40 × 40 (`size: "icon"`), show one glyph or one button, centered. With `size: "tile"`, add one or two short lines beside it, each with `.truncate()`, and `min_w(0)` on their column so they can shrink.
+- **The rail is small.** At 40 × 40, show one glyph or one button, centered.
 - **Popovers:** padding `px(12)`, `py(10)`. Never wider than `props().width`. Let height follow your content.
 - **Tiles:** pad your content (24 works) and give it a natural size when first drawn, because the window fits itself to that. After the tile settles, fill `props().width` and `props().height`.
 - **Hover:** clickable things get `.hover((s) => s.bg(t.border))` and rounded corners.
@@ -263,7 +269,7 @@ Without `surface`, your mod has no box of its own and draws straight onto its ho
 
 The rail and popovers are mods like this too: `rail` and `popover` in the mods folder, with `"host": true`. They have a surface and no script. To change how the rail and popovers look, override their `surface` in `settings.json`.
 
-The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
+The window preview (`window`, popovers' default content) has `"fixed": true`: part of Sidestep, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
 
 ### Coming: talking to your host
 
@@ -287,24 +293,42 @@ Until then, keep a mod self-contained: everything it shows comes from its own st
 
 ## 8. Putting a mod somewhere: routes
 
-Routes decide which mod an app gets in each place. They're a JSON list; for each place, the **first** route that matches the app and names that place wins. Keep the catch-all `"*"` last.
-
-Your routes: `~/.config/sidestep/routes.json`. Sidestep reads it before its built-in routes, and Preferences › Places edits it for you.
+Routes decide which mod an app gets in each place. They're settings of the place's host mod: `routes` in the `rail` block (in place of an app's icon) and in the `popover` block (what hovering an app shows). Each is a list read top to bottom; the **first** route that matches the app wins. Keep the catch-all `"*"` last.
 
 ```json
-[
-  { "match": ["com.apple.Music"], "rail": "music", "popover": "music" },
-  { "match": ["com.apple.iCal"], "rail": "calendar", "popover": "calendar" },
-  { "match": ["com.apple.Safari", "com.google.Chrome*"], "popover": "none" },
-  { "match": ["*"], "popover": "window" }
-]
+{
+  "rail": {
+    "routes": [
+      { "match": ["com.apple.Music"], "mod": "music" },
+      { "match": ["com.apple.iCal"], "mod": "calendar" }
+    ]
+  },
+  "popover": {
+    "routes": [
+      { "match": ["com.apple.Music"], "mod": "music" },
+      { "match": ["com.apple.Safari", "com.google.Chrome*"], "mod": "none" },
+      { "match": ["*"], "mod": "window" }
+    ]
+  }
+}
 ```
 
-- **`match`:** one string or a list. Each entry is compared, ignoring case, with the app's bundle id, its name and its `.app` file name. `*` matches any run of characters.
-- **`rail`, `popover`:** a mod's name. `"icon"` (rail) or `"none"` (popover) means no mod: the app's own icon, or the built-in list of its windows and tabs.
-- A route may name one place or both.
+- **`match`:** one bundle id or a list of them (`com.apple.Music`), ignoring case. `*` matches any run of characters (`com.google.Chrome*`, or `*` for every app). Apps are always named by bundle id in settings, never by name: names are ambiguous and change with the language. Preferences lists the apps behind the ids under the editor.
+- **`mod`:** a mod's name, or `"none"` for the place's default: the app's own icon in the rail, the list of its windows and tabs in a popover.
+- Your `routes` replace the defaults (in the host's `mod.json`) as a whole, so copy the defaults you want to keep.
+- A mod switched off (`"enabled": false` in its block, or its switch in Preferences) is skipped; the app falls through to the next route.
 
-Tiles don't need a route: a mod with `"launch": true` is opened from Preferences › Places › Tiles.
+### Rail items
+
+Some mods don't belong to an app: Trash, Preferences. They go at the rail's end, after the spaces, listed in the rail's `items` setting:
+
+```json
+{ "rail": { "items": ["trash", "preferences"] } }
+```
+
+That's the default. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. Items never scroll.
+
+Tiles don't need a route: a mod with `"launch": true` is opened from Sidestep's menu bar item (Open Desk).
 
 ## 9. Testing
 
@@ -322,7 +346,7 @@ import { shortClock } from "./logic.js";
 
 In Sidestep's repo, tests live in `test/<mod>-widget.test.js` and run with `npm test`.
 
-To try a mod: save it into your mods folder, then route an app to it (Preferences › Places), or set `"launch": true` and open it as a tile. Sidestep's log is at `/tmp/sidestep.log` when it's started with `open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`; load errors appear there and in place of the mod.
+To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), or set `"launch": true` and open it as a tile. Sidestep's log is at `/tmp/sidestep.log` when it's started with `open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`; load errors appear there and in place of the mod.
 
 ## 10. A complete example
 
@@ -416,9 +440,7 @@ export default class Pomodoro extends View {
         .h(p.height)
         .justify_center()
         .items_center()
-        .gap(6)
-        .child(svg("icons/timer.svg").size(16).text_color(running ? t.fg : t.muted))
-        .when(p.size === "tile", (el) => el.child(div().text_size(11).text_color(t.fg).child(clock(this.left))));
+        .child(svg("icons/timer.svg").size(16).text_color(running ? t.fg : t.muted));
     }
     const big = p.place === "tile";
     return v_flex()
@@ -437,7 +459,7 @@ export default class Pomodoro extends View {
 }
 ```
 
-To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pomodoro/`, then in Preferences › Places add an app to the Rail or Popovers and choose Pomodoro, or open it from Places › Tiles.
+To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pomodoro/`, then add a route to it in the `rail` or `popover` block (Preferences › Mods), or open it from Sidestep's menu bar item.
 
 ## 11. Checklist before you're done
 
@@ -455,5 +477,5 @@ To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pom
 
 | Version | Changes |
 | --- | --- |
-| 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/sidestep/settings.json` (with `surface` overrides). Adds only; 0.1 mods work unchanged. |
+| 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/sidestep/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
 | 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `sidestep` module, places and `props()`, routes. |

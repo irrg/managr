@@ -1,5 +1,5 @@
 {
-  "spec": "0.1",
+  "spec": "0.2",
   "title": "Popover",
   "icon": "message-square",
   "host": true,
@@ -11,10 +11,53 @@
     "shadow": true
   },
   "settings": {
+    "routes": {
+      "type": "list",
+      "title": "Which mod a hovered app's popover shows: { match, mod }, first match wins; none shows its windows or tabs; keep * last",
+      "default": [
+        {
+          "match": [
+            "com.apple.Music"
+          ],
+          "mod": "music"
+        },
+        {
+          "match": [
+            "com.apple.iCal"
+          ],
+          "mod": "calendar"
+        },
+        {
+          "match": [
+            "com.apple.Safari",
+            "company.thebrowser.dia",
+            "company.thebrowser.Browser",
+            "com.google.Chrome*",
+            "com.brave.Browser*",
+            "com.microsoft.edgemac*",
+            "org.mozilla.firefox*"
+          ],
+          "mod": "none"
+        },
+        {
+          "match": [
+            "*"
+          ],
+          "mod": "window"
+        }
+      ]
+    },
     "surface": {
       "type": "object",
       "default": null,
-      "title": "Overrides for the surface: glass, tint, radius, edge, shadow"
+      "title": "Overrides for how popovers look: glass (true for Liquid Glass, false for solid), tint (0 clear to 1 solid), radius (corners, in pt), edge (a thin bright border), shadow (true or false). Any you leave out keep their value",
+      "example": {
+        "glass": true,
+        "tint": 0.2,
+        "radius": 14,
+        "edge": true,
+        "shadow": true
+      }
     }
   }
 }

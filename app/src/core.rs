@@ -16,6 +16,7 @@ type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Result<Value, RpcError>>>>>;
 #[derive(Debug, Clone)]
 pub struct RpcError {
     pub message: String,
+    #[allow(dead_code)] // part of herdr-core's error shape
     pub kind: Option<String>,
 }
 

@@ -1,88 +1,87 @@
-//! The Preferences window: a sidebar of sections. General (the rail's side,
-//! width, labels), Permissions (each with its status and the System Settings
-//! page that changes it), and Mods (what's installed and where it goes).
+//! The Preferences window: Mods and Permissions.
 //!
-//! Native, not a mod: it has to work when a mod is broken, and it reads and
-//! changes things mods can't.
+//! Mods: every installed mod in a list (with its on/off switch), and beside
+//! it the selected mod's block of settings.json in a JSON editor, with the
+//! settings it accepts listed below. The rail, popovers and the window
+//! manager (spaces, pinned apps) are mods too, so they're set up here.
+//!
+//! Permissions: each one's status, re-checked while the window is open, and
+//! the System Settings page that changes it.
+//!
+//! Native, not a mod: it has to work when a mod is broken.
 
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext, Bounds, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, px, size,
+    App, AppContext, Bounds, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    px, size,
 };
+use gpui_base::input::{EditorState, InputEvent};
 
-use crate::{Rail, assets, items, mods, palette::p, permissions};
+use crate::{Rail, assets, json_edit, mods, palette::p, permissions};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Spaces,
-    Places,
-    Permissions,
     Mods,
+    Permissions,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [Section::Spaces, Section::Places, Section::Permissions, Section::Mods];
+    const ALL: [Section; 2] = [Section::Mods, Section::Permissions];
 
     fn title(self) -> &'static str {
         match self {
-            Section::Spaces => "Spaces",
-            Section::Places => "Places",
-            Section::Permissions => "Permissions",
             Section::Mods => "Mods",
+            Section::Permissions => "Permissions",
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
-            Section::Spaces => "layout-grid",
-            Section::Places => "panels-top-left",
-            Section::Permissions => "shield-check",
             Section::Mods => "blocks",
+            Section::Permissions => "shield-check",
         }
     }
-}
-
-/// Which "add an app" list is open.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Picker {
-    /// Apps to always open in this space.
-    Space(usize),
-    /// Apps to pin.
-    Pinned,
-    /// Apps to add to a place's routes.
-    Place(mods::Place),
-}
-
-/// An app's name from its bundle id: running, else installed, else the id.
-fn app_name(bundle: &str) -> String {
-    crate::pin::running_apps()
-        .into_iter()
-        .find(|(_, b)| b == bundle)
-        .map(|(n, _)| n)
-        .or_else(|| crate::pin::app_path(bundle).and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned())))
-        .unwrap_or_else(|| bundle.to_string())
 }
 
 pub struct Prefs {
     rail: WeakEntity<Rail>,
     section: Section,
-    picker: Option<Picker>,
-    /// The route whose mod list is open (place, index in the routes file).
-    choosing: Option<(mods::Place, usize)>,
     perms: Vec<permissions::Permission>,
     checked: Option<Instant>,
-    /// settings.json, being edited on the Mods page; made when first shown.
-    editor: Option<gpui::Entity<gpui_base::input::EditorState>>,
-    /// After Save: saved, or what's wrong with the text.
-    editor_note: Option<Result<(), String>>,
+    /// Each permission's status when Preferences first checked: a change
+    /// since needs a relaunch to take hold.
+    at_launch: Vec<(String, permissions::Status)>,
+    /// The mod selected in the list, and the editor holding its block.
+    selected: String,
+    editor: Option<Entity<EditorState>>,
+    /// Which mod's block the editor holds, the text it was loaded with (so
+    /// edits show as unsaved), and settings.json's change time then.
+    editing: Option<String>,
+    loaded: String,
+    loaded_at: Option<std::time::SystemTime>,
+    /// Unsaved edits to other mods' blocks, kept while you look elsewhere.
+    drafts: std::collections::HashMap<String, String>,
+    /// After Save: saved, or what's wrong. While typing: what's wrong.
+    note: Option<Result<(), String>>,
 }
 
 /// How often the Permissions section re-checks (changes made in System
 /// Settings show up without reopening).
 const RECHECK: Duration = Duration::from_secs(2);
+
+/// Green for allowed, red for not, amber for not asked.
+fn good() -> Hsla {
+    gpui::rgb(0x2da44e).into()
+}
+fn bad() -> Hsla {
+    gpui::rgb(0xe5484d).into()
+}
+fn warn() -> Hsla {
+    gpui::rgb(0xd29922).into()
+}
 
 impl Prefs {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -114,7 +113,6 @@ impl Prefs {
                     .hover(|st| st.bg(p().wash(0.06)))
                     .on_click(cx.listener(move |prefs, _, _, cx| {
                         prefs.section = s;
-                        prefs.picker = None;
                         cx.notify();
                     }))
                     .child(assets::icon(s.icon()).size_4())
@@ -148,294 +146,6 @@ impl Prefs {
             .child(control)
     }
 
-    /// The rail's own settings, shown on its entry in Mods. The rail is a
-    /// mod by the model, though still built in: it can't be turned off, since
-    /// it's how Sidestep is reached.
-    fn rail_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(rail) = self.rail.upgrade() else {
-            return div().child("Sidestep isn't running.").into_any_element();
-        };
-        let (labels, side, anchor, full, margin, shown) = {
-            let r = rail.read(cx);
-            (r.pinned, r.side(), r.anchor, r.length.is_none(), r.margin as u32, !r.rail_hidden)
-        };
-        use items::{Anchor, Side};
-        let bottom = side == Side::Bottom;
-        // Only the switch itself flips a setting, not the whole row: a stray
-        // click near it shouldn't move the rail.
-        let setting = |id: &str, title: &str, why: &str, on: bool, action: items::Do, cx: &mut Context<Self>| {
-            let rail = rail.downgrade();
-            let toggle = div().id(SharedString::from(format!("{id}-switch"))).child(crate::switch(on)).on_click(cx.listener(move |_, _, _, cx| {
-                let action = action.clone();
-                let _ = rail.update(cx, |rail, cx| rail.run(&action, cx));
-                cx.notify();
-            }));
-            Self::row(id.into(), title.into(), why.to_string(), toggle)
-        };
-        // Along a side: top, middle, bottom. Along the bottom: left, center,
-        // right.
-        let (a, b, c) = if bottom { ("Left", "Center", "Right") } else { ("Top", "Middle", "Bottom") };
-        div()
-            .flex()
-            .flex_col()
-            .pl(px(28.))
-            .child(setting("shown", "Show the rail", "Sidestep stays in the menu bar either way", shown, items::Do::ToggleRail, cx))
-            .child(Self::row(
-                "side".into(),
-                "Edge".into(),
-                "Which edge of the screen it sits on",
-                self.segmented(
-                    "side",
-                    vec![
-                        ("Left", side == Side::Left, items::Do::SetSide(Side::Left)),
-                        ("Bottom", bottom, items::Do::SetSide(Side::Bottom)),
-                        ("Right", side == Side::Right, items::Do::SetSide(Side::Right)),
-                    ],
-                    cx,
-                ),
-            ))
-            .child(Self::row(
-                "anchor".into(),
-                "Position".into(),
-                "Where along the edge it sits when it's shorter than the edge",
-                self.segmented(
-                    "anchor",
-                    vec![
-                        (a, anchor == Anchor::Start, items::Do::SetAnchor(Anchor::Start)),
-                        (b, anchor == Anchor::Center, items::Do::SetAnchor(Anchor::Center)),
-                        (c, anchor == Anchor::End, items::Do::SetAnchor(Anchor::End)),
-                    ],
-                    cx,
-                ),
-            ))
-            .child(setting(
-                "full",
-                "Fill the edge",
-                "Off, drag the rail's free end to size it; apps scroll when they don't fit",
-                full,
-                items::Do::SetLength(if full { Some(480.) } else { None }),
-                cx,
-            ))
-            .when(!bottom, |el| {
-                el.child(Self::row(
-                    "width".into(),
-                    "Width".into(),
-                    "Wide shows names beside icons. You can also drag the rail's inner edge",
-                    self.segmented(
-                        "width",
-                        vec![
-                            ("Narrow", !labels, items::Do::SetRailWidth(items::RailWidth::Narrow)),
-                            ("Wide", labels, items::Do::SetRailWidth(items::RailWidth::Wide)),
-                        ],
-                        cx,
-                    ),
-                ))
-            })
-            .child(Self::row(
-                "margin".into(),
-                "Spacing".into(),
-                "Space between the rail and the screen's edges, in points",
-                self.segmented(
-                    "margin",
-                    vec![
-                        ("None", margin == 0, items::Do::SetMargin(0)),
-                        ("5", margin == 5, items::Do::SetMargin(5)),
-                        ("10", margin == 10, items::Do::SetMargin(10)),
-                        ("15", margin == 15, items::Do::SetMargin(15)),
-                    ],
-                    cx,
-                ),
-            ))
-            .into_any_element()
-    }
-
-    /// A sub-section heading within a page, with an icon.
-    fn subheading(icon: &str, title: &str, why: &str) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .pt_4()
-            .pb_1()
-            .child(assets::icon(icon).size_4().text_color(p().muted))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
-                    .child(div().text_xs().text_color(p().muted).child(why.to_string())),
-            )
-    }
-
-    /// A place's routes, editable: which apps, the mod they get (a button
-    /// that opens the list of mods), and a trash can. "All other apps" can
-    /// be changed but not removed. Then "Add app…".
-    fn route_rows(&self, place: mods::Place, default: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        let routes = mods::editable(place);
-        let all_mods: Vec<(String, String)> = mods::names()
-            .into_iter()
-            .filter(|n| !mods::is_host(n))
-            .filter(|n| mods::is_enabled(n))
-            .map(|n| (n.clone(), mods::title(&n).unwrap_or(n)))
-            .collect();
-        let key = match place {
-            mods::Place::Rail => "rail",
-            mods::Place::Popover => "popover",
-        };
-        div()
-            .flex()
-            .flex_col()
-            .pl(px(28.))
-            .children(routes.into_iter().map(|r| {
-                let what = match &r.chosen {
-                    Some(m) => mods::title(m).unwrap_or_else(|| m.clone()),
-                    None => default.to_string(),
-                };
-                let index = r.index;
-                let open = self.choosing == Some((place, index));
-                let row = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .py_1()
-                    .child(div().flex_1().min_w_0().text_xs().text_color(p().fg).child(r.apps.clone()))
-                    .child(Self::button(format!("{key}-mod-{index}"), &format!("{what} ▾")).on_click(cx.listener(move |prefs, _, _, cx| {
-                        prefs.choosing = if prefs.choosing == Some((place, index)) { None } else { Some((place, index)) };
-                        cx.notify();
-                    })))
-                    .when(!r.catch_all, |el| {
-                        el.child(Self::icon_button(format!("{key}-remove-{index}"), "trash-2").on_click(cx.listener(move |prefs, _, _, cx| {
-                            mods::remove_route(place, index);
-                            prefs.choosing = None;
-                            prefs.refresh_rail(cx);
-                        })))
-                    });
-                let choices = div().flex().flex_wrap().gap_1().pb_2().children(
-                    std::iter::once((None, default.to_string()))
-                        .chain(all_mods.iter().map(|(n, t)| (Some(n.clone()), t.clone())))
-                        .map(|(choice, label)| {
-                            let current = choice == r.chosen;
-                            let id = format!("{key}-{index}-{}", choice.clone().unwrap_or_else(|| "default".into()));
-                            Self::button(id, &label)
-                                .when(current, |el| el.bg(p().wash(0.12)))
-                                .on_click(cx.listener(move |prefs, _, _, cx| {
-                                    mods::set_route(place, index, choice.clone());
-                                    prefs.choosing = None;
-                                    prefs.refresh_rail(cx);
-                                }))
-                        }),
-                );
-                div().flex().flex_col().border_b_1().border_color(p().border).child(row).when(open, |el| el.child(choices))
-            }))
-            .child(div().pt_2().child(Self::button(format!("{key}-add"), "Add app…").on_click(cx.listener(move |prefs, _, _, cx| {
-                prefs.picker = if prefs.picker == Some(Picker::Place(place)) { None } else { Some(Picker::Place(place)) };
-                cx.notify();
-            }))))
-            .when(self.picker == Some(Picker::Place(place)), |el| {
-                el.child(self.app_picker_with(&[], move |bundle| (place, bundle), cx))
-            })
-    }
-
-    /// Redraws the rail (routes changed: its mods may have too).
-    fn refresh_rail(&self, cx: &mut Context<Self>) {
-        let _ = self.rail.update(cx, |_, cx| cx.notify());
-        cx.notify();
-    }
-
-    /// Like `app_picker`, for adding an app to a place's routes.
-    fn app_picker_with(&self, except: &[String], pick: impl Fn(String) -> (mods::Place, String) + 'static, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut apps: Vec<(String, String)> = crate::pin::running_apps().into_iter().filter(|(_, b)| !except.contains(b)).collect();
-        apps.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-        let pick = std::rc::Rc::new(pick);
-        let add = |place: mods::Place, bundle: String, prefs: &mut Prefs, cx: &mut Context<Prefs>| {
-            mods::add_route(place, &bundle);
-            prefs.picker = None;
-            prefs.refresh_rail(cx);
-        };
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .py_2()
-            .children(apps.into_iter().map(|(name, bundle)| {
-                let pick = pick.clone();
-                Self::button(format!("place-pick-{bundle}"), &name).on_click(cx.listener(move |prefs, _, _, cx| {
-                    let (place, bundle) = pick(bundle.clone());
-                    add(place, bundle, prefs, cx);
-                }))
-            }))
-            .child(Self::button("place-pick-other".into(), "Other…").on_click(cx.listener(move |_, _, _, cx| {
-                let pick = pick.clone();
-                let chosen = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) });
-                cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = chosen.await else { return };
-                    let Some((_, bundle)) = paths.first().and_then(|p| crate::pin::app_at(p)) else { return };
-                    let _ = this.update(cx, |prefs, cx| {
-                        let (place, bundle) = pick(bundle);
-                        add(place, bundle, prefs, cx);
-                    });
-                })
-                .detach();
-            })))
-    }
-
-    /// Places: where mods show up. The rail (and its settings), popovers,
-    /// tiles.
-    fn places(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tiles: Vec<(String, i32)> = self
-            .rail
-            .upgrade()
-            .map(|r| {
-                r.read(cx)
-                    .workspaces
-                    .iter()
-                    .flat_map(|w| &w.windows)
-                    .filter(|x| x.bundle_id.as_deref() == Some(crate::pin::SIDESTEP))
-                    .map(|x| (x.title.trim_start_matches("Sidestep · ").to_string(), x.id.pid))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let launch = mods::launchable();
-        div()
-            .flex()
-            .flex_col()
-            .child(Self::heading("Places"))
-            .child(div().text_xs().text_color(p().muted).child("Where mods show up, and which mod each app gets. The first matching row wins."))
-            .child(Self::subheading("panel-right", "Rail", "Spaces and apps at the screen's edge"))
-            .child(self.rail_settings(cx))
-            .child(div().pl(px(28.)).pt_2().text_xs().text_color(p().muted).child("In place of an app's icon:"))
-            .child(self.route_rows(mods::Place::Rail, "Its icon", cx))
-            .child(Self::subheading("message-square", "Popovers", "What hovering an app shows, first match wins"))
-            .child(self.route_rows(mods::Place::Popover, "Windows or tabs", cx))
-            .child(Self::subheading("app-window", "Tiles", "Mods in a window of their own, among your windows"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .pl(px(28.))
-                    .when(tiles.is_empty(), |el| el.child(div().py_1p5().text_xs().text_color(p().muted).child("No tiles open.")))
-                    .children(tiles.into_iter().map(|(title, pid)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .py_1p5()
-                            .border_b_1()
-                            .border_color(p().border)
-                            .child(div().flex_1().text_xs().child(title))
-                            .child(Self::button(format!("close-tile-{pid}"), "Close").on_click(cx.listener(move |prefs, _, _, cx| prefs.act(items::Do::CloseTile(pid), cx))))
-                    }))
-                    .when(!launch.is_empty(), |el| {
-                        el.child(
-                            div().flex().flex_wrap().gap_1().pt_2().children(launch.into_iter().map(|(name, title)| {
-                                Self::button(format!("open-tile-{name}"), &format!("Open {title}")).on_click(move |_, _, _| crate::tile::open(&name))
-                            })),
-                        )
-                    }),
-            )
-    }
-
-    /// A small bordered button.
     fn button(id: String, label: &str) -> gpui::Stateful<gpui::Div> {
         div()
             .id(SharedString::from(id))
@@ -451,250 +161,49 @@ impl Prefs {
             .child(label.to_string())
     }
 
-    /// A small icon button (move up, move down, remove).
-    fn icon_button(id: String, icon: &str) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(SharedString::from(id))
-            .flex_none()
-            .size_6()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .hover(|st| st.bg(p().wash(0.08)))
-            .child(assets::icon(icon).size_3p5().text_color(p().muted))
-    }
-
-    /// Runs a rail action from Preferences.
-    fn act(&self, action: items::Do, cx: &mut Context<Self>) {
-        let _ = self.rail.update(cx, |rail, cx| rail.run(&action, cx));
-        cx.notify();
-    }
-
-    /// Running apps not in `except`, by name: a list to pick from.
-    fn app_picker(&self, except: &[String], pick: impl Fn(String) -> items::Do + 'static, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut apps: Vec<(String, String)> = crate::pin::running_apps().into_iter().filter(|(_, b)| !except.contains(b)).collect();
-        apps.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-        let pick = std::rc::Rc::new(pick);
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .py_2()
-            .children(apps.into_iter().map(|(name, bundle)| {
-                let pick = pick.clone();
-                Self::button(format!("pick-{bundle}"), &name).on_click(cx.listener(move |prefs, _, _, cx| {
-                    prefs.picker = None;
-                    prefs.act(pick(bundle.clone()), cx);
-                }))
-            }))
-            // Any installed app, not just running ones.
-            .child(Self::button("pick-other".into(), "Other…").on_click(cx.listener(move |_, _, _, cx| {
-                let pick = pick.clone();
-                let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some("Choose".into()),
-                });
-                cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = chosen.await else { return };
-                    let Some((_, bundle)) = paths.first().and_then(|p| crate::pin::app_at(p)) else { return };
-                    let _ = this.update(cx, |prefs, cx| {
-                        prefs.picker = None;
-                        prefs.act(pick(bundle), cx);
-                    });
-                })
-                .detach();
-            })))
-    }
-
-    fn spaces(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(rail) = self.rail.upgrade() else {
-            return div().child("Sidestep isn't running.").into_any_element();
-        };
-        let list = rail.read(cx).spaces.clone();
-        let count = list.len();
-        let assigned: Vec<String> = list.iter().flat_map(|s| s.apps.clone()).collect();
-        div()
-            .flex()
-            .flex_col()
-            .child(Self::heading("Spaces"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p().muted)
-                    .pb_2()
-                    .child("⌥ and a number switches to a space. Apps assigned to a space always open their windows there, however they're launched."),
-            )
-            .child(self.all_spaces(cx))
-            .children(list.iter().enumerate().map(|(i, space)| {
-                let icon = if assets::has_icon(&space.icon) { space.icon.clone() } else { "circle".into() };
-                let controls = div()
-                    .flex()
-                    .items_center()
-                    .gap_0p5()
-                    .when(i > 0, |el| el.child(Self::icon_button(format!("space-up-{i}"), "chevron-up").on_click(cx.listener(move |prefs, _, _, cx| prefs.act(items::Do::MoveSpace(i, -1), cx)))))
-                    .when(i + 1 < count, |el| el.child(Self::icon_button(format!("space-down-{i}"), "chevron-down").on_click(cx.listener(move |prefs, _, _, cx| prefs.act(items::Do::MoveSpace(i, 1), cx)))))
-                    .when(count > 1, |el| el.child(Self::icon_button(format!("space-remove-{i}"), "trash-2").on_click(cx.listener(move |prefs, _, _, cx| prefs.act(items::Do::RemoveSpace(i), cx)))));
-                let apps = div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .pl(px(28.))
-                    .pb_2()
-                    .children(space.apps.iter().map(|bundle| {
-                        let b = bundle.clone();
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .pl_2()
-                            .rounded_md()
-                            .bg(p().wash(0.06))
-                            .text_xs()
-                            .child(app_name(bundle))
-                            .child(Self::icon_button(format!("unassign-{i}-{bundle}"), "x").on_click(cx.listener(move |prefs, _, _, cx| {
-                                prefs.act(items::Do::UnassignApp { space: i, bundle: b.clone() }, cx)
-                            })))
-                    }))
-                    .child(Self::button(format!("assign-{i}"), "Assign app…").on_click(cx.listener(move |prefs, _, _, cx| {
-                        prefs.picker = if prefs.picker == Some(Picker::Space(i)) { None } else { Some(Picker::Space(i)) };
-                        cx.notify();
-                    })));
-                div()
-                    .flex()
-                    .flex_col()
-                    .border_b_1()
-                    .border_color(p().border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .py_2()
-                            .child(assets::icon(&icon).size_4().text_color(p().muted))
-                            .child(div().flex_1().text_sm().child(space.name.clone()))
-                            .child(div().text_xs().text_color(p().dim).child(format!("⌥{}", i + 1)))
-                            .child(controls),
-                    )
-                    .child(apps)
-                    .when(self.picker == Some(Picker::Space(i)), |el| {
-                        el.child(div().pl(px(28.)).child(self.app_picker(&assigned, move |bundle| items::Do::AssignApp { space: i, bundle }, cx)))
-                    })
-            }))
-            .when(count < 9, |el| {
-                el.child(div().pt_3().child(Self::button("add-space".into(), "Add space").on_click(cx.listener(|prefs, _, _, cx| prefs.act(items::Do::AddSpace, cx)))))
-            })
-            .into_any_element()
-    }
-
-    /// All Spaces: the pinned apps, shown in the rail in every space. First
-    /// in the Spaces list; it can't be removed or moved.
-    fn all_spaces(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(rail) = self.rail.upgrade() else { return div().into_any_element() };
-        let list = rail.read(cx).pinned_apps.clone();
-        let bundles: Vec<String> = list.iter().map(|a| a.bundle.clone()).collect();
-        let apps = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .pl(px(28.))
-            .pb_2()
-            .children(list.into_iter().map(|app| {
-                let b = app.bundle.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .pl_2()
-                    .rounded_md()
-                    .bg(p().wash(0.06))
-                    .text_xs()
-                    .child(app.name.clone())
-                    .child(Self::icon_button(format!("unpin-{}", app.bundle), "x").on_click(cx.listener(move |prefs, _, _, cx| prefs.act(items::Do::Unpin(b.clone()), cx))))
-            }))
-            .child(Self::button("add-pinned".into(), "Add app…").on_click(cx.listener(|prefs, _, _, cx| {
-                prefs.picker = if prefs.picker == Some(Picker::Pinned) { None } else { Some(Picker::Pinned) };
-                cx.notify();
-            })));
-        div()
-            .flex()
-            .flex_col()
-            .border_b_1()
-            .border_color(p().border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .py_2()
-                    .child(assets::icon("layers").size_4().text_color(p().muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_sm().child("All Spaces"))
-                            .child(div().text_xs().text_color(p().muted).child("Pinned apps show in every space.")),
-                    ),
-            )
-            .child(apps)
-            .when(self.picker == Some(Picker::Pinned), |el| {
-                el.child(div().pl(px(28.)).child(self.app_picker(&bundles, |bundle| items::Do::Pin { name: app_name(&bundle), bundle }, cx)))
-            })
-            .into_any_element()
-    }
-
-    /// Narrow · Wide.
-    /// One choice among a few (Width, Side): each option's label, whether
-    /// it's the current one, and what choosing it does.
-    fn segmented(&self, id: &str, options: Vec<(&'static str, bool, items::Do)>, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .p_0p5()
-            .gap_0p5()
-            .rounded_lg()
-            .bg(p().wash(0.06))
-            .children(options.into_iter().map(|(name, on, action)| {
-                let rail = self.rail.clone();
-                div()
-                    .id(SharedString::from(format!("{id}-{name}")))
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(if on { p().fg } else { p().muted })
-                    .when(on, |el| el.bg(p().column).shadow_sm())
-                    .hover(|st| st.text_color(p().fg))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let _ = rail.update(cx, |rail, cx| rail.run(&action, cx));
-                        cx.notify();
-                    }))
-                    .child(name)
-            }))
-    }
-
-    fn permissions(&mut self) -> impl IntoElement {
+    fn permissions(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.checked.is_none_or(|t| t.elapsed() >= RECHECK) {
             self.perms = permissions::all();
             self.checked = Some(Instant::now());
+            if self.at_launch.is_empty() {
+                self.at_launch = self.perms.iter().map(|p| (p.title.clone(), p.status)).collect();
+            }
         }
+        // Allowed since Sidestep started: the window engine and screen
+        // pictures only pick that up on a fresh start.
+        let changed = self
+            .perms
+            .iter()
+            .any(|p| self.at_launch.iter().any(|(t, s)| *t == p.title && *s != p.status && p.status == permissions::Status::Allowed));
         div()
             .flex()
             .flex_col()
             .child(Self::heading("Permissions"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p().muted)
-                    .pb_2()
-                    .child("macOS asks the first time Sidestep needs each one. Changes made in System Settings show here."),
-            )
+            .child(div().text_xs().text_color(p().muted).pb_2().child(
+                "macOS asks the first time Sidestep needs each one. This page re-checks every two seconds while it's open.",
+            ))
+            .when(changed, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .my_2()
+                        .p_3()
+                        .rounded_md()
+                        .bg(p().wash(0.05))
+                        .child(div().flex_1().text_sm().child("A permission changed. Relaunch Sidestep so it takes hold."))
+                        .child(Self::button("relaunch".into(), "Relaunch").on_click(cx.listener(|_, _, _, cx| relaunch(cx)))),
+                )
+            })
             .children(self.perms.clone().into_iter().map(|perm| {
-                let allowed = perm.status == permissions::Status::Allowed;
+                use permissions::Status::*;
+                let (mark, color) = match perm.status {
+                    Allowed => ("✅", good()),
+                    Denied => ("⛔️", bad()),
+                    NotAsked => ("⚠️", warn()),
+                    Unknown => ("", p().muted),
+                };
                 let url = perm.settings_url;
                 let status = div()
                     .flex()
@@ -702,57 +211,212 @@ impl Prefs {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(if allowed { p().muted } else { p().fg })
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(color)
+                            .when(!mark.is_empty(), |el| el.child(mark))
                             .child(perm.status.label()),
                     )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("open-{}", perm.title)))
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(p().border)
-                            .text_xs()
-                            .text_color(p().fg)
-                            .hover(|st| st.bg(p().wash(0.08)))
-                            .on_click(move |_, _, _| permissions::open_settings(url))
-                            .child("Open Settings"),
-                    );
+                    .when(perm.status != Allowed, |el| {
+                        el.child(
+                            Self::button(format!("open-{}", perm.title), "Open Settings")
+                                .on_click(move |_, _, _| permissions::open_settings(url)),
+                        )
+                    });
                 Self::row(format!("perm-{}", perm.title), perm.title.clone(), perm.why, status)
             }))
     }
 
-    /// The settings editor: settings.json as text, saved when it's valid.
-    fn settings_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let editor = self
-            .editor
-            .get_or_insert_with(|| {
-                let state = cx.new(|cx| gpui_base::input::EditorState::new(window, cx).line_number(true).soft_wrap(true));
-                state.update(cx, |st, cx| st.set_value(crate::settings::text(), window, cx));
-                state
+    /// Loads the selected mod's block into the editor, making the editor
+    /// the first time. Typing marks JSON errors as they happen. Switching
+    /// mods keeps unsaved edits as a draft; settings.json changing elsewhere
+    /// (a switch, an edit by hand) reloads the block, unless it has unsaved
+    /// edits, which are kept and the change mentioned.
+    fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorState> {
+        if self.editor.is_none() {
+            let editor = json_edit::editor(String::new(), window, cx);
+            cx.subscribe(&editor, |prefs, editor, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    prefs.note = json_edit::mark_errors(&editor, cx).map(Err);
+                    cx.notify();
+                }
             })
-            .clone();
-        let note = match &self.editor_note {
-            Some(Ok(())) => div().text_xs().text_color(p().muted).child("Saved. Changes apply within a second."),
-            Some(Err(e)) => div().text_xs().text_color(gpui::rgb(0xe5484d)).child(e.clone()),
-            None => div().text_xs().text_color(p().dim).child("Only what you change from a mod's defaults belongs here."),
+            .detach();
+            self.editor = Some(editor);
+        }
+        let editor = self.editor.clone().unwrap();
+        let current = editor.read(cx).value().to_string();
+        let dirty = self.editing.is_some() && current != self.loaded;
+        if self.editing.as_deref() != Some(&self.selected) {
+            // Leaving a mod with unsaved edits: keep them for later.
+            if let Some(old) = self.editing.take()
+                && dirty
+            {
+                self.drafts.insert(old, current);
+            }
+            let saved = mods::settings_document(&self.selected);
+            let text = self.drafts.remove(&self.selected).unwrap_or_else(|| saved.clone());
+            editor.update(cx, |st, cx| st.set_value(text, window, cx));
+            json_edit::mark_errors(&editor, cx);
+            self.loaded = saved;
+            self.loaded_at = crate::settings::stamp();
+            self.editing = Some(self.selected.clone());
+            self.note = None;
+        } else if crate::settings::stamp() != self.loaded_at {
+            self.loaded_at = crate::settings::stamp();
+            if dirty {
+                self.note = Some(Err("settings.json changed while you were editing. Save keeps your text; Revert shows the file's.".into()));
+            } else {
+                let text = mods::settings_document(&self.selected);
+                editor.update(cx, |st, cx| st.set_value(text.clone(), window, cx));
+                json_edit::mark_errors(&editor, cx);
+                self.loaded = text;
+            }
+        }
+        editor
+    }
+
+    /// The list of mods: icon, name, and a switch for those that can be off.
+    fn mod_list(&self, names: &[String], cx: &mut Context<Self>) -> impl IntoElement {
+        let rail = self.rail.clone();
+        div()
+            .id("mod-list")
+            .w(px(210.))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .pr_3()
+            .border_r_1()
+            .border_color(p().border)
+            .overflow_y_scroll()
+            .children(names.iter().cloned().map(|name| {
+                let current = name == self.selected;
+                let title = mods::title(&name).unwrap_or_else(|| name.clone());
+                let icon = mods::icon(&name).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "blocks".into());
+                let fixed = mods::is_fixed(&name);
+                let on = mods::is_enabled(&name);
+                let pick = name.clone();
+                let rail = rail.clone();
+                let toggle = name.clone();
+                div()
+                    .id(SharedString::from(format!("mod-{name}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h_9()
+                    .px_2()
+                    .rounded_md()
+                    .when(current, |el| el.bg(p().wash(0.1)))
+                    .hover(|st| st.bg(p().wash(0.06)))
+                    .on_click(cx.listener(move |prefs, _, _, cx| {
+                        prefs.selected = pick.clone();
+                        cx.notify();
+                    }))
+                    .child(assets::icon(&icon).size_4().text_color(if on { p().fg } else { p().dim }))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().text_color(if on { p().fg } else { p().muted }).child(title))
+                    // Hosts, the window manager and the window preview can't
+                    // be off: they're how Sidestep works.
+                    .when(!fixed, |el| {
+                        el.child(div().id(SharedString::from(format!("switch-{name}"))).child(crate::switch(on)).on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                mods::set_enabled(&toggle, !on);
+                                let _ = rail.update(cx, |_, cx| cx.notify());
+                                cx.notify();
+                            },
+                        )))
+                    })
+            }))
+            .child(
+                div()
+                    .id("reveal-mods")
+                    .mt_3()
+                    .px_2()
+                    .text_xs()
+                    .text_color(p().muted)
+                    .hover(|st| st.text_color(p().fg))
+                    .on_click(|_, _, _| {
+                        let dir = mods::user_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::process::Command::new("open").arg(&dir).spawn();
+                    })
+                    .child("Open the mods folder ›"),
+            )
+    }
+
+    /// The selected mod: what it is, its settings in the editor, and what
+    /// it accepts.
+    fn mod_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = self.selected.clone();
+        let editor = self.ensure_editor(window, cx);
+        let title = mods::title(&name).unwrap_or_else(|| name.clone());
+        let built_in = mods::builtin_dir().join(&name).join("mod.json").is_file();
+        let mut notes = vec![
+            match (mods::is_yours(&name), built_in) {
+                (true, true) => "Your copy of a built-in mod",
+                (true, false) => "Yours",
+                _ => "Built in",
+            }
+            .to_string(),
+        ];
+        if mods::is_service(&name) {
+            notes.push("Runs without drawing anything".into());
+        } else if mods::is_host(&name) {
+            notes.push("A place mods go".into());
+        } else if mods::is_fixed(&name) {
+            notes.push("Part of Sidestep: always on".into());
+        }
+        if let Some(v) = mods::newer_spec(&name) {
+            notes.push(format!("Written for mod spec {v}, newer than this Sidestep"));
+        }
+        if let Some(stack) = mods::stack(&name) {
+            notes.push(format!("Made of {}", stack.join(", ")));
+        }
+        notes.extend(mods::placements(&name));
+        let note = match &self.note {
+            Some(Ok(())) => div().text_xs().text_color(good()).child("✅ Saved. Changes apply within a second."),
+            Some(Err(e)) => div().text_xs().text_color(bad()).child(format!("⛔️ {e}")),
+            None => div().text_xs().text_color(p().dim).child(format!("\"{name}\" in ~/.config/sidestep/settings.json. Uncomment a setting to change it; your comments are kept.")),
         };
         let (save, revert) = (editor.clone(), editor.clone());
+        let (save_name, revert_name) = (name.clone(), name.clone());
         div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
             .gap_2()
+            .pl_4()
+            .when_some(crate::settings::problem(), |el, problem| {
+                el.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .bg(p().wash(0.05))
+                        .text_xs()
+                        .text_color(bad())
+                        .child(format!("⛔️ {problem}. Until it's fixed, every setting counts as unset; Sidestep won't write to it.")),
+                )
+            })
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().text_xs().text_color(p().muted).child(notes.join(" · ")))
             .child(
                 div()
-                    .h(px(240.))
+                    .flex_1()
+                    .min_h(px(220.))
                     .rounded_md()
                     .border_1()
                     .border_color(p().border)
                     .bg(p().wash(0.03))
                     .overflow_hidden()
-                    .text_xs()
+                    .font_family("Menlo")
+                    .text_sm()
                     .child(gpui_base::input::Editor::new(&editor)),
             )
             .child(
@@ -762,133 +426,60 @@ impl Prefs {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(note))
                     .child(Self::button("settings-revert".into(), "Revert").on_click(cx.listener(move |prefs, _, window, cx| {
-                        revert.update(cx, |st, cx| st.set_value(crate::settings::text(), window, cx));
-                        prefs.editor_note = None;
+                        let text = mods::settings_document(&revert_name);
+                        revert.update(cx, |st, cx| st.set_value(text.clone(), window, cx));
+                        json_edit::mark_errors(&revert, cx);
+                        prefs.loaded = text;
+                        prefs.loaded_at = crate::settings::stamp();
+                        prefs.drafts.remove(&revert_name);
+                        prefs.note = None;
                         cx.notify();
                     })))
                     .child(Self::button("settings-save".into(), "Save").on_click(cx.listener(move |prefs, _, _, cx| {
                         let text = save.read(cx).value().to_string();
-                        prefs.editor_note = Some(crate::settings::save_text(&text));
+                        let result = crate::settings::save_block(&save_name, &text);
+                        if result.is_ok() {
+                            // Saved: what's in the editor is the file now.
+                            prefs.loaded = text;
+                            prefs.loaded_at = crate::settings::stamp();
+                            prefs.drafts.remove(&save_name);
+                        }
+                        prefs.note = Some(result);
                         cx.notify();
                     }))),
             )
     }
 
     fn mods(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let names = mods::names();
-        let rail = self.rail.clone();
-        let editor = self.settings_editor(window, cx);
-        div()
-            .flex()
-            .flex_col()
-            .child(Self::heading("Mods"))
-            .child(div().text_xs().text_color(p().muted).pb_2().child("Settings for every mod, in ~/.config/sidestep/settings.json: one block per mod, by its name."))
-            .child(editor)
-            .child(div().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Installed"))
-            .child(
-                div()
-                    .id("reveal-mods")
-                    .text_xs()
-                    .text_color(p().muted)
-                    .pb_2()
-                    .hover(|st| st.text_color(p().fg))
-                    .on_click(|_, _, _| {
-                        let dir = mods::user_dir();
-                        let _ = std::fs::create_dir_all(&dir);
-                        let _ = std::process::Command::new("open").arg(&dir).spawn();
-                    })
-                    .child("Your mods go in ~/Library/Application Support/Sidestep/mods. Open the folder ›"),
-            )
-            .children(names.into_iter().map(|name| {
-                let title = mods::title(&name).unwrap_or_else(|| name.clone());
-                let built_in = mods::builtin_dir().join(&name).join("mod.json").is_file();
-                let source = match (mods::is_yours(&name), built_in) {
-                    (true, true) => "Your copy of a built-in mod",
-                    (true, false) => "Yours",
-                    _ => "Built in",
-                };
-                let host = mods::is_host(&name);
-                let mut notes = vec![source.to_string()];
-                if mods::is_service(&name) {
-                    // The window manager: settings, nothing drawn.
-                    notes.push("Runs without drawing anything".into());
-                } else if host {
-                    // A place others go: its mod.json sets only its look.
-                    notes.push("A place mods go; its surface sets how it looks".into());
-                }
-                if let Some(v) = mods::newer_spec(&name) {
-                    notes.push(format!("Written for mod spec {v}, newer than this Sidestep"));
-                }
-                if let Some(stack) = mods::stack(&name) {
-                    notes.push(format!("Made of {}", stack.join(", ")));
-                }
-                let places = mods::placements(&name);
-                if !places.is_empty() {
-                    notes.push(places.join("; "));
-                }
-                let icon = mods::icon(&name).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "blocks".into());
-                let on = mods::is_enabled(&name);
-                // Opening mods as tiles is in Places › Tiles.
-                let opens = false;
-                let open_name = name.clone();
-                let control = div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .when(opens, |el| {
-                        el.child(
-                            div()
-                                .id(SharedString::from(format!("open-mod-{name}")))
-                                .px_2()
-                                .py_0p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(p().border)
-                                .text_xs()
-                                .text_color(p().fg)
-                                .hover(|st| st.bg(p().wash(0.08)))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    crate::tile::open(&open_name);
-                                })
-                                .child("Open"),
-                        )
-                    })
-                    .child(assets::icon(&icon).size_4().text_color(p().muted))
-                    // Hosts can't be switched off: they're how Sidestep is reached.
-                    .when(!host, |el| el.child(crate::switch(on)));
-                let rail = rail.clone();
-                let schema = mods::settings_schema(&name);
-                let keys = (!schema.is_empty()).then(|| {
-                    div().flex().flex_col().pl(px(28.)).pb_2().children(schema.into_iter().map(|(key, what, default)| {
-                        div()
-                            .flex()
-                            .gap_2()
-                            .text_xs()
-                            .child(div().flex_none().font_family("Menlo").text_color(p().fg).child(key))
-                            .child(div().flex_1().min_w_0().text_color(p().muted).child(format!("{what} · default {default}")))
-                    }))
-                });
-                div().flex().flex_col().child(Self::row(format!("mod-{name}"), title, format!("{} · in settings.json as \"{name}\"", notes.join(" · ")), control).on_click(cx.listener(move |_, _, _, cx| {
-                    if host {
-                        return;
-                    }
-                    mods::set_enabled(&name, !on);
-                    // The rail redraws with the mod on or off.
-                    let _ = rail.update(cx, |_, cx| cx.notify());
-                    cx.notify();
-                })))
-                .children(keys)
-            }))
+        // Sidestep's own first (hosts, window manager, window preview),
+        // then the rest by name.
+        let mut names = mods::names();
+        names.sort_by_key(|n| (!mods::is_fixed(n), n.clone()));
+        if !names.contains(&self.selected) {
+            self.selected = names.first().cloned().unwrap_or_default();
+        }
+        let detail = self.mod_detail(window, cx).into_any_element();
+        let list = self.mod_list(&names, cx).into_any_element();
+        div().size_full().flex().child(list).child(detail)
     }
+}
+
+/// Starts Sidestep afresh (permissions it only reads at launch).
+fn relaunch(cx: &mut App) {
+    let app = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()));
+    if let Some(app) = app {
+        let _ = std::process::Command::new("sh").arg("-c").arg(format!("sleep 1; open '{}'", app.display())).spawn();
+    }
+    cx.quit();
 }
 
 impl Render for Prefs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mods_page = self.section == Section::Mods;
         let content = match self.section {
-            Section::Spaces => self.spaces(cx).into_any_element(),
-            Section::Places => self.places(cx).into_any_element(),
-            Section::Permissions => self.permissions().into_any_element(),
+            Section::Permissions => self.permissions(cx).into_any_element(),
             Section::Mods => self.mods(window, cx).into_any_element(),
         };
         div()
@@ -899,18 +490,19 @@ impl Render for Prefs {
             .child(self.sidebar(cx))
             .child(
                 // min_w_0: without it a flex child grows to its widest line
-                // (a long description, a row of app buttons) and runs past the
-                // window instead of wrapping.
+                // and runs past the window instead of wrapping.
                 div()
                     .id("prefs-content")
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
                     .px_6()
                     .pt(px(40.))
                     .pb_6()
-                    .child(div().w_full().min_w_0().child(content)),
+                    // Mods fills the window (the list and editor scroll on
+                    // their own); Permissions scrolls as a page.
+                    .when(!mods_page, |el| el.overflow_y_scroll())
+                    .child(div().w_full().h_full().min_w_0().child(content)),
             )
     }
 }
@@ -924,7 +516,7 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
         return Some(handle);
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(620.), px(460.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(980.), px(680.)), cx))),
         titlebar: Some(gpui::TitlebarOptions { title: Some("Sidestep Preferences".into()), appears_transparent: true, ..Default::default() }),
         ..Default::default()
     };
@@ -935,7 +527,15 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
                 cx.spawn(async |this, cx| {
                     loop {
                         cx.background_executor().timer(RECHECK).await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        let done = this
+                            .update(cx, |prefs: &mut Prefs, cx| {
+                                if prefs.section == Section::Permissions {
+                                    prefs.checked = None;
+                                    cx.notify();
+                                }
+                            })
+                            .is_err();
+                        if done {
                             break;
                         }
                     }
@@ -946,7 +546,20 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
                     cx.notify();
                 })
                 .detach();
-                Prefs { rail, section: Section::Spaces, picker: None, choosing: None, perms: Vec::new(), checked: None, editor: None, editor_note: None }
+                Prefs {
+                    rail,
+                    section: Section::Mods,
+                    perms: Vec::new(),
+                    checked: None,
+                    at_launch: Vec::new(),
+                    selected: "rail".into(),
+                    editor: None,
+                    editing: None,
+                    loaded: String::new(),
+                    loaded_at: None,
+                    drafts: Default::default(),
+                    note: None,
+                }
             })
         })
         .ok()?;
