@@ -27,9 +27,12 @@ export function rows(events, nowSeconds) {
   }));
 }
 
-/** The next event that hasn't started, for the title's hint. */
+/** The next event that hasn't started, for the title's hint: the soonest,
+ * whatever order the calendars list them in. */
 export function next(events, nowSeconds) {
-  return (events ?? []).find((e) => !e.allDay && e.start > nowSeconds) ?? null;
+  return (events ?? [])
+    .filter((e) => !e.allDay && e.start > nowSeconds)
+    .reduce((best, e) => (best === null || e.start < best.start ? e : best), null);
 }
 
 /** "in 25 min", "in 2 h", or null past a day. */
@@ -54,10 +57,12 @@ export function shortClock(seconds) {
   return m === 0 ? `${h}` : `${h}:${String(m).padStart(2, "0")}`;
 }
 
-/** "now", "25m", "2h": how soon, in a narrow tile's few characters. */
+/** "now", "25m", "2h": how soon, in a narrow tile's few characters; null
+ * past a day, as `until`. */
 export function soon(seconds, nowSeconds) {
   const min = Math.round((seconds - nowSeconds) / 60);
   if (min < 1) return "now";
   if (min < 60) return `${min}m`;
-  return `${Math.round(min / 60)}h`;
+  const h = Math.round(min / 60);
+  return h < 24 ? `${h}h` : null;
 }

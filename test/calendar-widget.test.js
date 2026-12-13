@@ -42,3 +42,35 @@ test("narrow tiles get short times", () => {
   assert.equal(soon(at(14, 30), at(14, 30)), "now");
   assert.equal(weekday(new Date(2026, 11, 11)), "FRI");
 });
+
+test("next is the soonest, whatever the order", () => {
+  const now = 1000;
+  const later = { title: "later", start: 5000, end: 6000, allDay: false };
+  const sooner = { title: "sooner", start: 2000, end: 3000, allDay: false };
+  assert.equal(next([later, sooner], now).title, "sooner");
+  // Starting exactly now isn't next: it's on now.
+  assert.equal(next([{ title: "on", start: now, end: 2000, allDay: false }], now), null);
+  assert.equal(next([], now), null);
+});
+
+test("boundaries: starting and ending exactly now", () => {
+  const now = 1000;
+  const [starts, ends] = rows(
+    [
+      { title: "starts", start: now, end: now + 60, allDay: false },
+      { title: "ends", start: now - 60, end: now, allDay: false },
+    ],
+    now,
+  );
+  assert.equal(starts.when, "now");
+  assert.equal(ends.when, "past");
+});
+
+test("how soon agrees across the hour and the day", () => {
+  assert.equal(until(59.4 * 60, 0), "in 59 min");
+  assert.equal(soon(59.4 * 60, 0), "59m");
+  assert.equal(until(59.6 * 60, 0), "in 1 h");
+  assert.equal(soon(59.6 * 60, 0), "1h");
+  assert.equal(until(25 * 3600, 0), null);
+  assert.equal(soon(25 * 3600, 0), null);
+});
