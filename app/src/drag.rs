@@ -207,3 +207,146 @@ impl Rail {
         cx.notify();
     }
 }
+
+impl Rail {
+    /// A divider dragged: the section before it (pinned apps) or after it
+    /// (spaces) grows or shrinks, by rows' worth, down to one row and up to
+    /// all of them.
+    pub(crate) fn on_section_drag(&mut self, e: &gpui::DragMoveEvent<ResizeSection>, _window: &mut Window, cx: &mut Context<Self>) {
+        let pinned = e.drag(cx).pinned;
+        let a = if self.at_bottom { e.event.position.x.as_f32() } else { e.event.position.y.as_f32() };
+        let pitch = self.pitch();
+        let count = if pinned { self.pinned_apps.len() } else { self.workspaces.len() };
+        let natural = pitch * count.max(1) as f32;
+        let current = (if pinned { self.pinned_size } else { self.spaces_size }).unwrap_or(natural).min(natural);
+        let (from, start) = *self.section_from.get_or_insert((a, current));
+        let want = if pinned { start + (a - from) } else { start - (a - from) };
+        let size = if want >= natural - 1. { None } else { Some(want.max(pitch).round()) };
+        let (field, key) = if pinned { (&mut self.pinned_size, "pinned_size") } else { (&mut self.spaces_size, "spaces_size") };
+        if *field != size {
+            *field = size;
+            settings::set("self", key, size.map_or(serde_json::Value::Null, |v| serde_json::Value::from(v as f64)));
+            cx.notify();
+        }
+    }
+
+    /// An end dragged: the rail's length, from the end(s) it's free to grow
+    /// from.
+    pub(crate) fn on_length_drag(&mut self, e: &gpui::DragMoveEvent<ResizeLength>, window: &mut Window, cx: &mut Context<Self>) {
+        let end = e.drag(cx).end;
+        let win = window.viewport_size();
+        let (x, y, w, h) = self.rect(win);
+        let (a, start, len, avail) = if self.at_bottom {
+            (e.event.position.x.as_f32(), x, w, win.width.as_f32() - 2. * self.margin)
+        } else {
+            (e.event.position.y.as_f32(), y, h, win.height.as_f32() - 2. * self.margin)
+        };
+        let middle = start + len / 2.;
+        let want = match (self.anchor, end) {
+            (items::Anchor::Start, true) => a - start,
+            (items::Anchor::End, false) => start + len - a,
+            (items::Anchor::Center, true) => 2. * (a - middle),
+            (items::Anchor::Center, false) => 2. * (middle - a),
+            _ => return,
+        };
+        let length = if want >= avail - 2. { None } else { Some(want.max(MIN_LENGTH).round()) };
+        if length != self.length {
+            self.run(&items::Do::SetLength(length), cx);
+        }
+    }
+
+    /// The inner edge dragged: past RESIZE_STEP outward goes wide, inward
+    /// goes narrow. Measured from where the drag started.
+    pub(crate) fn on_width_drag(&mut self, e: &gpui::DragMoveEvent<ResizeRail>, _window: &mut Window, cx: &mut Context<Self>) {
+        let x = e.event.position.x.as_f32();
+        let from = *self.resize_from.get_or_insert(x);
+        // Outward is toward the screen's middle.
+        let outward = if self.right { from - x } else { x - from };
+        let to = if outward > RESIZE_STEP && !self.pinned {
+            Some(items::RailWidth::Wide)
+        } else if outward < -RESIZE_STEP && self.pinned {
+            Some(items::RailWidth::Narrow)
+        } else {
+            None
+        };
+        if let Some(width) = to {
+            self.resize_from = Some(x);
+            self.run(&items::Do::SetRailWidth(width), cx);
+        }
+    }
+
+    /// An app dragged: whether it's outside the rail (letting go removes a
+    /// pinned one), and which gap in which group it would drop into.
+    pub(crate) fn on_app_drag(&mut self, e: &gpui::DragMoveEvent<DragApp>, window: &mut Window, cx: &mut Context<Self>) {
+        let (rail_x, rail_y, rail_w, _) = self.rect(window.viewport_size());
+        // Past the rail's inner edge, toward the screen's middle.
+        let (x, y) = (e.event.position.x.as_f32(), e.event.position.y.as_f32());
+        let out = if self.at_bottom {
+            y < rail_y - 24.
+        } else if self.right {
+            x < rail_x - 24.
+        } else {
+            x > rail_x + rail_w + 24.
+        };
+        if self.popover.is_some() {
+            self.close_popover();
+            cx.notify();
+        }
+        if DRAG_OUT.swap(out, std::sync::atomic::Ordering::Relaxed) != out {
+            window.refresh();
+        }
+        let app = e.drag(cx).clone();
+        // Over a group of apps: which gap the pointer is nearest.
+        let pos = e.event.position;
+        let at_bottom = self.at_bottom;
+        let gap = |b: Option<Bounds<Pixels>>, shown: usize| {
+            b.and_then(|b| {
+                if at_bottom {
+                    // Along the bottom rail: by x, a row every RAIL points.
+                    let (left, right) = (b.origin.x.as_f32(), b.origin.x.as_f32() + b.size.width.as_f32());
+                    let over = (rail_y..rail_y + RAIL).contains(&pos.y.as_f32()) && (left - 18.0..right + 18.0).contains(&pos.x.as_f32());
+                    return over.then(|| (((pos.x.as_f32() - left) / RAIL).round().max(0.) as usize).min(shown));
+                }
+                let (top, bottom) = (b.origin.y.as_f32(), b.origin.y.as_f32() + b.size.height.as_f32());
+                let over = (rail_x..rail_x + rail_w).contains(&pos.x.as_f32()) && (top - 18.0..bottom + 18.0).contains(&pos.y.as_f32());
+                over.then(|| (((pos.y.as_f32() - top) / ROW_H).round().max(0.) as usize).min(shown))
+            })
+        };
+        let pinned_shown = self.pinned_apps.iter().filter(|a| a.bundle != app.bundle).count();
+        let space_shown = self.space_shown.iter().filter(|b| **b != app.bundle).count();
+        let at = gap(self.pinned_box.get(), pinned_shown)
+            .map(|i| (Group::Pinned, i))
+            .or_else(|| gap(self.space_box.get(), space_shown).map(|i| (Group::Space, i)));
+        let lifted = self.dragging.is_none();
+        if at != self.drop_at || lifted {
+            self.drop_at = at;
+            cx.notify();
+        }
+        self.dragging = Some(app);
+    }
+
+    /// Let go outside the rail: a pinned app dragged out is unpinned.
+    pub(crate) fn on_release_outside(&mut self, _: &gpui::MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_at = None;
+        self.section_from = None;
+        cx.notify();
+        if let Some(app) = self.dragging.take()
+            && app.pinned
+            && DRAG_OUT.swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.run(&items::Do::Unpin(app.bundle), cx);
+        }
+    }
+
+    /// Let go on the rail away from a drop target: the app goes back to its
+    /// place, and any resize ends.
+    pub(crate) fn on_release(&mut self, _: &gpui::MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        // Let go anywhere else: the app goes back to its place.
+        if self.dragging.take().is_some() || self.drop_at.take().is_some() {
+            cx.notify();
+        }
+        self.resize_from = None;
+        self.section_from = None;
+        DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    }
