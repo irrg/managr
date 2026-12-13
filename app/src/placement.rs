@@ -9,10 +9,10 @@ use super::*;
 /// rail's edge is this plus the space around it (`rail_gaps`).
 pub const RAIL: f32 = 56.;
 
+/// The wide rail's width: room for names beside the icons.
 pub(crate) const EXPANDED: f32 = 240.;
 
-/// The wide rail: room for a widget's tile beside or instead of the icon.
-/// Transparent room past the open rail so its shadow isn't cut off.
+/// Transparent room past the rail so its shadow isn't cut off.
 pub(crate) const SHADOW_ROOM: f32 = 24.;
 
 /// Popovers: widest size, and the gap between them and the rail.
