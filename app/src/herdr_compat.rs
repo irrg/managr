@@ -64,6 +64,14 @@ pub fn poll() -> bool {
     changed || shared_changed
 }
 
+/// Focuses a herdr terminal's pane, as a signal's `focus-pane` action asks.
+pub fn focus_pane(terminal: &str) {
+    let args = json!({ "terminal": terminal }).to_string();
+    if let Err(e) = Command::new(herdr_app_path()).args(["do", "pane.focus", &args]).spawn() {
+        eprintln!("sidestep: cannot focus the pane: {e}");
+    }
+}
+
 fn herdr_app_path() -> String {
     std::env::var("SIDESTEP_HERDR_APP").unwrap_or_else(|_| {
         let local = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/bin/herdr-app");

@@ -260,7 +260,11 @@ fn edit_file(edit: impl FnOnce(&CstObject)) -> Result<String, String> {
 /// Writes the file whole or not at all: to a temporary file beside it,
 /// then renamed over it, so a crash mid-write can't leave half a file.
 fn save_file(text: &str) -> Result<(), String> {
-    let path = path();
+    write_atomic(&path(), text)
+}
+
+/// Writes any file the same way: whole, or not at all.
+pub(crate) fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

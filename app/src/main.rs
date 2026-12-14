@@ -6,6 +6,7 @@
 
 mod agents;
 mod assets;
+mod bus;
 mod calendar;
 mod capture;
 mod core;
@@ -1282,6 +1283,12 @@ fn main() {
         tile::run(plugin.clone());
         return;
     }
+    // `sidestep signal …`: sends to the running Sidestep's bus, then exits.
+    if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
+        && verb == "signal"
+    {
+        std::process::exit(bus::command(rest));
+    }
     move_old_config();
     // The rail's settings moved from state.json to settings.json (spec 0.2).
     settings::migrate();
@@ -1317,6 +1324,8 @@ fn main() {
         }
         return;
     }
+    // The signal bus: anything can tell the rail what wants you.
+    bus::serve();
     gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {
