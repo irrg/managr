@@ -1,6 +1,6 @@
 # Sidestep — Project Instructions
 
-Robb's macOS rail: a thin bar at the screen's edge (right by default) with spaces, Dock-style apps, and mods: popovers, rail tiles and floating tiles drawn by mods. It embeds a window manager (a Rift fork) and herdr's mod runtime. It was called marmot until December 2026, and the README still describes the older signals inbox.
+Robb's macOS rail: a thin bar at the screen's edge (right by default) with spaces, Dock-style apps, and mods: popovers, rail tiles and floating tiles drawn by mods. It embeds a window manager (a Rift fork) and herdr's mod runtime. It was called marmot until December 2026. Licensed Apache-2.0: `NOTICE` credits Rift and herdr-app, and `bundle.sh` ships both files in the app.
 
 Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its "Items and places" section is current. Older sections still mention AeroSpace.
 
