@@ -2741,6 +2741,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.11.0"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2876,6 +2877,7 @@ dependencies = [
 [[package]]
 name = "gpui-fps"
 version = "0.11.0"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "core-graphics 0.24.0",
  "gpui-pre",
@@ -2892,6 +2894,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.14"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2958,6 +2961,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-apple"
 version = "0.3.14"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3103,6 +3107,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.14"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3261,6 +3266,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.14"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3484,6 +3490,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 [[package]]
 name = "herdr-shell"
 version = "0.7.1"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6377,6 +6384,7 @@ dependencies = [
 [[package]]
 name = "quickjs-jit-runtime"
 version = "0.12.11"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -6942,7 +6950,7 @@ dependencies = [
 
 [[package]]
 name = "rift-wm"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "ascii_tree",
@@ -7050,6 +7058,7 @@ dependencies = [
 [[package]]
 name = "rquickjs"
 version = "0.12.9"
+source = "git+https://github.com/herdrdev/herdr-app?rev=68723d07aba8ce0413e67e716d6a81e73c5e4e39#68723d07aba8ce0413e67e716d6a81e73c5e4e39"
 dependencies = [
  "quickjs-jit",
 ]
