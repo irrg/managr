@@ -1,11 +1,18 @@
 # Sidestep
 
-A rail for macOS: a thin bar at the edge of the screen (right by default) with
-your spaces, your apps the way the Dock shows them, and mods. Mods are small
-JavaScript views. They draw the rail's tiles, the popovers you get when you
-point at an app or a space, and floating tiles. Sidestep has a window manager
-built in (a fork of [Rift](https://github.com/acsandmann/rift)) and runs mods
-on [herdr](https://herdr.dev)'s mod runtime.
+Signal management for macOS, not just window management. A Dock or a window
+switcher can tell you that an app has a window or two. Sidestep integrates
+with your apps deeply enough to tell you what's going on in them and what
+wants you: an agent waiting on a question, the next meeting, what's playing,
+and the action that deals with each.
+
+It shows this on a rail, a thin bar at the edge of the screen (right by
+default) with your spaces and apps. Pointing at an app or space opens a
+popover about it. Mods are small JavaScript views that do the integrating:
+they draw the rail's tiles, the popovers and floating tiles, and they talk to
+apps through Sidestep. Sidestep has a window manager built in (a fork of
+[Rift](https://github.com/acsandmann/rift)) and runs mods on
+[herdr](https://herdr.dev)'s mod runtime.
 
 Early and changing quickly.
 
