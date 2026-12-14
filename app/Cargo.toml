@@ -2,9 +2,9 @@
 name = "sidestep"
 version = "0.0.1"
 edition = "2024"
-license = "UNLICENSED"
+license = "Apache-2.0"
 publish = false
-description = "sidestep: signal management on top of herdr"
+description = "A macOS rail: spaces, apps and mods at the edge of the screen"
 
 [dependencies]
 # The same GPUI build herdr-app uses. runtime_shaders: no Xcode Metal compiler needed.

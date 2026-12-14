@@ -1,6 +1,7 @@
 {
   "name": "sidestep",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "bin": {
     "sidestep-signal": "bin/sidestep-signal"

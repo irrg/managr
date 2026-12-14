@@ -1,0 +1,17 @@
+Sidestep
+Copyright 2026 Robb Irrgang
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes software developed by others:
+
+- Rift (https://github.com/acsandmann/rift), a window manager, built into
+  Sidestep in modified form from the fork at https://github.com/irrg/rift.
+  Copyright for portions of Rift are held by tmandry, 2025, as part of
+  glide-wm. All other copyright for Rift is held by acsandmann, 2025.
+  Licensed under the Apache License, Version 2.0.
+
+- herdr-app (https://github.com/herdrdev/herdr-app): herdr-shell (the mod
+  runtime), gpui-kit's base widgets, and herdr's builds of GPUI and QuickJS.
+  Licensed under the Apache License, Version 2.0. Their own third-party
+  notices are in herdr-app's licenses/ folder.
