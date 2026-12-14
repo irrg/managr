@@ -1,6 +1,6 @@
 # Writing a Sidestep mod
 
-**Mod spec 0.2**
+**Mod spec 0.3**
 
 This is everything needed to write a Sidestep mod from scratch, without reading Sidestep's code. It is written to be handed to a person or a language model as the whole brief.
 
@@ -47,7 +47,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 ```json
 {
-  "spec": "0.2",
+  "spec": "0.3",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -57,7 +57,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `spec` | yes | The spec version the mod was written for, as a string: `"0.2"`. |
+| `spec` | yes | The spec version the mod was written for, as a string: `"0.3"`. |
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
@@ -193,6 +193,9 @@ Import what you use: `import { theme, props, appleScript } from "sidestep";`
 | `tiles()` | `[{ name, title }]` | The mods that open as tiles (`launch`), switched on. |
 | `openTile(name)` | `null` | Opens a mod (by folder name) as a tile in the current space. |
 | `quit()` | `null` | Quits Sidestep. |
+| `signals()` | `[{ source, id, kind, title, detail?, urgency?, app?, created, updated, actions? }]` | The live signals sent to Sidestep's bus (things that want you), most urgent first, without the ones you dismissed. `app` is the bundle id a signal belongs to; without one it belongs to no app on the rail. |
+| `openSignal(source, id)` | `null` | Runs the signal's first action: opens its URL, brings its app forward, focuses its herdr pane or runs its command. |
+| `dismissSignal(source, id)` | `null` | Hides the signal until its sender sends it again with a newer `updated`. |
 | `closeWindow()` | `null` | In a tile: closes the tile's window. |
 | `moveWindow()` | `null` | In a tile: starts dragging the window. Call it from `on_mouse_down`. |
 
@@ -356,7 +359,7 @@ A countdown mod. In the rail, a ring shows the time left; in a popover, Start, P
 
 ```json
 {
-  "spec": "0.2",
+  "spec": "0.3",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -463,7 +466,7 @@ To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pom
 
 ## 11. Checklist before you're done
 
-- `mod.json` has `spec` (`"0.2"`), `title` and `icon`; the folder name is lowercase with dashes.
+- `mod.json` has `spec` (`"0.3"`), `title` and `icon`; the folder name is lowercase with dashes.
 - `main.js` default-exports a class extending `View`, with state set in `init`.
 - Every color comes from `theme()`; every size fits `props()`.
 - Anything a user might want different is a setting with a default, read through `settings()`.
@@ -477,5 +480,6 @@ To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pom
 
 | Version | Changes |
 | --- | --- |
+| 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/sidestep/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
 | 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `sidestep` module, places and `props()`, routes. |

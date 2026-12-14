@@ -69,6 +69,13 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   export function openTile(name: string): null;
   /** Quits Sidestep. */
   export function quit(): null;
+  /** The live signals (things that want you, sent to Sidestep's bus), most
+   * urgent first. A signal with no `app` belongs to no app on the rail. */
+  export function signals(): Array<{ source: string; id: string; kind: string; title: string; detail?: string; urgency?: "low" | "normal" | "high"; app?: string; created: string; updated: string; actions?: Array<{ type: string; label?: string }> }>;
+  /** Runs a signal's first action (opens its URL, brings its app forward…). */
+  export function openSignal(source: string, id: string): null;
+  /** Hides a signal until its sender sends it again with a newer `updated`. */
+  export function dismissSignal(source: string, id: string): null;
   /** Calendar events overlapping [from, to), in seconds since 1970, all-day
    * ones first. macOS asks once before Sidestep may read calendars. */
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
@@ -386,7 +393,7 @@ pub fn is_host(name: &str) -> bool {
 
 /// The mod spec this Sidestep implements (mods/README.md). 0.x may break
 /// between versions; from 1.0, every 1.x only adds.
-pub const SPEC: (u32, u32) = (0, 2);
+pub const SPEC: (u32, u32) = (0, 3);
 
 /// A spec version, "0.1" → (0, 1).
 fn parse_spec(v: &str) -> Option<(u32, u32)> {
@@ -875,6 +882,16 @@ fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>
             request(Request::Quit);
             Ok(HostValue::Null)
         })
+        // The signal bus.
+        .function("signals", |_| Ok(json_to_host(&serde_json::Value::Array(crate::bus::live()))))
+        .function("openSignal", |a| {
+            crate::bus::act(a.string(0)?, a.string(1)?);
+            Ok(HostValue::Null)
+        })
+        .function("dismissSignal", |a| {
+            crate::bus::send(&serde_json::json!({ "op": "dismiss", "source": a.string(0)?, "id": a.string(1)? }));
+            Ok(HostValue::Null)
+        })
         .function("moveWindow", |_| {
             herdr_shell::with_current(|window, _| window.start_window_move());
             Ok(HostValue::Null)
@@ -994,8 +1011,8 @@ mod tests {
     fn spec_versions_compare() {
         assert_eq!(parse_spec("0.1"), Some((0, 1)));
         assert_eq!(parse_spec("1"), Some((1, 0)));
-        assert!(parse_spec("0.3").unwrap() > SPEC);
-        assert!(parse_spec("0.2").unwrap() <= SPEC);
+        assert!(parse_spec("0.4").unwrap() > SPEC);
+        assert!(parse_spec("0.3").unwrap() <= SPEC);
         assert_eq!(parse_spec("x"), None);
     }
 
