@@ -13,9 +13,9 @@ Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its
 - Your mods live in `~/Library/Application Support/Sidestep/mods/` (overriding built-ins by name), mod storage in `~/Library/Application Support/Sidestep/storage/`. The build copies `mods/` into `Sidestep.app/Contents/Resources/mods/`; a build run from the repo loads the repo's `mods/` (live reload).
 - `bin/`, `lib/`, `adapters/`, `herdr-mod/`: the older signals pipeline on herdr-core. The app no longer shows signals (removed from the rail in December 2026).
 
-## Neighbors (path dependencies)
+## Neighbors
 - `~/src/rift`, branch `sidestep` (irrg/rift): the window engine, embedded. Never push to upstream acsandmann/rift without asking.
-- `~/src/herdr-app`: `herdr-shell` (Apache-2.0) and herdr's patched GPUI and QuickJS. `app/Cargo.lock` was seeded from herdr-app's lockfile, because newer crypto crates broke its runtime. If a dependency breaks, compare with herdr-app's lockfile first.
+- herdr-app (git dependency, pinned by `rev` in `app/Cargo.toml`): `herdr-shell` (Apache-2.0) and herdr's patched GPUI and QuickJS. Move the `rev` on purpose, in every entry at once. To try local herdr-app changes, point the entries at `../../herdr-app` paths for that session and don't commit it. `app/Cargo.lock` was seeded from herdr-app's lockfile, because newer crypto crates broke its runtime. If a dependency breaks, compare with herdr-app's lockfile at the pinned commit first.
 
 ## Mods
 - `mods/README.md` is the mod spec, written to be handed to another person or model as the whole brief. Keep it in step with the `sidestep` module and `props()`.

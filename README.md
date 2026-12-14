@@ -28,14 +28,16 @@ Early and changing quickly.
 
 ## Build
 
-Sidestep builds against two repositories checked out next to this one:
+Sidestep builds against its window manager, checked out next to this repo:
 
 ```
 src/
   sidestep/     this repo
   rift/         https://github.com/irrg/rift, branch sidestep
-  herdr-app/    https://github.com/herdrdev/herdr-app
 ```
+
+herdr's runtime comes from [herdr-app](https://github.com/herdrdev/herdr-app),
+which Cargo fetches at the commit pinned in `app/Cargo.toml`.
 
 ```sh
 app/bundle.sh
