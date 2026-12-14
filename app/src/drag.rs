@@ -220,12 +220,11 @@ impl Rail {
         let natural = pitch * count.max(1) as f32;
         let current = (if pinned { self.pinned_size } else { self.spaces_size }).unwrap_or(natural).min(natural);
         let (from, start) = *self.section_from.get_or_insert((a, current));
-        let want = if pinned { start + (a - from) } else { start - (a - from) };
-        let size = if want >= natural - 1. { None } else { Some(want.max(pitch).round()) };
+        let size = section_size(pinned, from, start, a, pitch, natural);
         let (field, key) = if pinned { (&mut self.pinned_size, "pinned_size") } else { (&mut self.spaces_size, "spaces_size") };
         if *field != size {
             *field = size;
-            settings::set("self", key, size.map_or(serde_json::Value::Null, |v| serde_json::Value::from(v as f64)));
+            settings::set(SECTIONS_BLOCK, key, size.map_or(serde_json::Value::Null, |v| serde_json::Value::from(v as f64)));
             cx.notify();
         }
     }
@@ -241,15 +240,7 @@ impl Rail {
         } else {
             (e.event.position.y.as_f32(), y, h, win.height.as_f32() - 2. * self.margin)
         };
-        let middle = start + len / 2.;
-        let want = match (self.anchor, end) {
-            (items::Anchor::Start, true) => a - start,
-            (items::Anchor::End, false) => start + len - a,
-            (items::Anchor::Center, true) => 2. * (a - middle),
-            (items::Anchor::Center, false) => 2. * (middle - a),
-            _ => return,
-        };
-        let length = if want >= avail - 2. { None } else { Some(want.max(MIN_LENGTH).round()) };
+        let Some(length) = dragged_length(self.anchor, end, a, start, len, avail) else { return };
         if length != self.length {
             self.run(&items::Do::SetLength(length), cx);
         }
@@ -262,14 +253,7 @@ impl Rail {
         let from = *self.resize_from.get_or_insert(x);
         // Outward is toward the screen's middle.
         let outward = if self.right { from - x } else { x - from };
-        let to = if outward > RESIZE_STEP && !self.pinned {
-            Some(items::RailWidth::Wide)
-        } else if outward < -RESIZE_STEP && self.pinned {
-            Some(items::RailWidth::Narrow)
-        } else {
-            None
-        };
-        if let Some(width) = to {
+        if let Some(width) = width_after(outward, self.pinned) {
             self.resize_from = Some(x);
             self.run(&items::Do::SetRailWidth(width), cx);
         }
@@ -281,13 +265,7 @@ impl Rail {
         let (rail_x, rail_y, rail_w, _) = self.rect(window.viewport_size());
         // Past the rail's inner edge, toward the screen's middle.
         let (x, y) = (e.event.position.x.as_f32(), e.event.position.y.as_f32());
-        let out = if self.at_bottom {
-            y < rail_y - 24.
-        } else if self.right {
-            x < rail_x - 24.
-        } else {
-            x > rail_x + rail_w + 24.
-        };
+        let out = dragged_out(self.at_bottom, self.right, (rail_x, rail_y, rail_w), (x, y));
         if self.popover.is_some() {
             self.close_popover();
             cx.notify();
@@ -301,15 +279,8 @@ impl Rail {
         let at_bottom = self.at_bottom;
         let gap = |b: Option<Bounds<Pixels>>, shown: usize| {
             b.and_then(|b| {
-                if at_bottom {
-                    // Along the bottom rail: by x, a row every RAIL points.
-                    let (left, right) = (b.origin.x.as_f32(), b.origin.x.as_f32() + b.size.width.as_f32());
-                    let over = (rail_y..rail_y + RAIL).contains(&pos.y.as_f32()) && (left - 18.0..right + 18.0).contains(&pos.x.as_f32());
-                    return over.then(|| (((pos.x.as_f32() - left) / RAIL).round().max(0.) as usize).min(shown));
-                }
-                let (top, bottom) = (b.origin.y.as_f32(), b.origin.y.as_f32() + b.size.height.as_f32());
-                let over = (rail_x..rail_x + rail_w).contains(&pos.x.as_f32()) && (top - 18.0..bottom + 18.0).contains(&pos.y.as_f32());
-                over.then(|| (((pos.y.as_f32() - top) / ROW_H).round().max(0.) as usize).min(shown))
+                let group = (b.origin.x.as_f32(), b.origin.y.as_f32(), b.size.width.as_f32(), b.size.height.as_f32());
+                drop_slot(at_bottom, (rail_x, rail_y, rail_w), group, (pos.x.as_f32(), pos.y.as_f32()), shown)
             })
         };
         let pinned_shown = self.pinned_apps.iter().filter(|a| a.bundle != app.bundle).count();
@@ -350,3 +321,159 @@ impl Rail {
         DRAG_OUT.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     }
+
+/// The settings block section sizes are saved in.
+const SECTIONS_BLOCK: &str = "rail";
+
+/// How far past the rail's inner edge (toward the screen's middle) a
+/// dragged app counts as out of the rail.
+const OUT_BY: f32 = 24.;
+
+/// Slack around a group of apps that still counts as over it.
+const GROUP_SLACK: f32 = 18.;
+
+/// A section's size with its divider dragged from `from` to `a` (along the
+/// rail), the section `start` big then: the pinned apps grow as their
+/// divider moves on, the spaces as theirs moves back. At least one row
+/// (`pitch`); at all of them (`natural`) or more, None: it fits its contents.
+pub(crate) fn section_size(pinned: bool, from: f32, start: f32, a: f32, pitch: f32, natural: f32) -> Option<f32> {
+    let want = if pinned { start + (a - from) } else { start - (a - from) };
+    if want >= natural - 1. { None } else { Some(want.max(pitch).round()) }
+}
+
+/// The rail's length with one end dragged to `a` (along the rail), the rail
+/// running from `start` for `len`, `avail` long at most. A rail at its
+/// start only grows from its end, at its end only from its start, centered
+/// from both. None: that end doesn't move it. Some(None): it fills the edge.
+pub(crate) fn dragged_length(position: items::Anchor, end: bool, a: f32, start: f32, len: f32, avail: f32) -> Option<Option<f32>> {
+    let middle = start + len / 2.;
+    let want = match (position, end) {
+        (items::Anchor::Start, true) => a - start,
+        (items::Anchor::End, false) => start + len - a,
+        (items::Anchor::Center, true) => 2. * (a - middle),
+        (items::Anchor::Center, false) => 2. * (middle - a),
+        _ => return None,
+    };
+    Some(if want >= avail - 2. { None } else { Some(want.max(MIN_LENGTH).round()) })
+}
+
+/// The width the rail's inner edge asks for, dragged `outward` (toward the
+/// screen's middle; negative is back): wide past RESIZE_STEP, narrow past
+/// it the other way, else no change.
+pub(crate) fn width_after(outward: f32, wide: bool) -> Option<items::RailWidth> {
+    if outward > RESIZE_STEP && !wide {
+        Some(items::RailWidth::Wide)
+    } else if outward < -RESIZE_STEP && wide {
+        Some(items::RailWidth::Narrow)
+    } else {
+        None
+    }
+}
+
+/// Whether a dragged app at `pos` is out of the rail (`rail`: x, y, width):
+/// past its inner edge by OUT_BY, toward the screen's middle.
+pub(crate) fn dragged_out(at_bottom: bool, right: bool, rail: (f32, f32, f32), pos: (f32, f32)) -> bool {
+    let (rail_x, rail_y, rail_w) = rail;
+    let (x, y) = pos;
+    if at_bottom {
+        y < rail_y - OUT_BY
+    } else if right {
+        x < rail_x - OUT_BY
+    } else {
+        x > rail_x + rail_w + OUT_BY
+    }
+}
+
+/// Where in a group of apps (`group`: x, y, width, height, as drawn) a
+/// dragged app at `pos` would land: the nearest gap between rows (a row
+/// every ROW_H on a side, every RAIL on the bottom), from 0 to `shown`.
+/// None when the pointer isn't over the group (or the rail, across it).
+pub(crate) fn drop_slot(at_bottom: bool, rail: (f32, f32, f32), group: (f32, f32, f32, f32), pos: (f32, f32), shown: usize) -> Option<usize> {
+    let (rail_x, rail_y, rail_w) = rail;
+    let (gx, gy, gw, gh) = group;
+    let (x, y) = pos;
+    let (over, offset, pitch) = if at_bottom {
+        ((rail_y..rail_y + RAIL).contains(&y) && (gx - GROUP_SLACK..gx + gw + GROUP_SLACK).contains(&x), x - gx, RAIL)
+    } else {
+        ((rail_x..rail_x + rail_w).contains(&x) && (gy - GROUP_SLACK..gy + gh + GROUP_SLACK).contains(&y), y - gy, ROW_H)
+    };
+    over.then(|| ((offset / pitch).round().max(0.) as usize).min(shown))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dividers_resize_their_section_by_rows() {
+        // Pinned apps: 4 rows of 40 = 160. Dragging the divider down grows them.
+        assert_eq!(section_size(true, 100., 80., 130., 40., 160.), Some(110.));
+        // Never under one row; at all of them, back to fitting.
+        assert_eq!(section_size(true, 100., 80., 0., 40., 160.), Some(40.));
+        assert_eq!(section_size(true, 100., 80., 200., 40., 160.), None);
+        // Spaces sit below their divider: dragging it up grows them.
+        assert_eq!(section_size(false, 100., 80., 70., 40., 160.), Some(110.));
+    }
+
+    #[test]
+    fn the_free_end_sets_the_length() {
+        use items::Anchor::*;
+        // A rail at the top (start 5, 300 long): its bottom end drags.
+        assert_eq!(dragged_length(Start, true, 405., 5., 300., 890.), Some(Some(400.)));
+        // Its top end doesn't move it.
+        assert_eq!(dragged_length(Start, false, 100., 5., 300., 890.), None);
+        // At the bottom: the top end drags, the length grows upward.
+        assert_eq!(dragged_length(End, false, 495., 595., 300., 890.), Some(Some(400.)));
+        // Centered: either end, both ways at once.
+        assert_eq!(dragged_length(Center, true, 700., 300., 300., 890.), Some(Some(500.)));
+        // Too short: the shortest. Past the edge: fill it.
+        assert_eq!(dragged_length(Start, true, 10., 5., 300., 890.), Some(Some(MIN_LENGTH)));
+        assert_eq!(dragged_length(Start, true, 2000., 5., 300., 890.), Some(None));
+    }
+
+    #[test]
+    fn the_inner_edge_switches_width_past_a_step() {
+        assert_eq!(width_after(RESIZE_STEP + 1., false), Some(items::RailWidth::Wide));
+        assert_eq!(width_after(RESIZE_STEP + 1., true), None);
+        assert_eq!(width_after(-RESIZE_STEP - 1., true), Some(items::RailWidth::Narrow));
+        assert_eq!(width_after(10., false), None);
+    }
+
+    #[test]
+    fn out_is_past_the_inner_edge_toward_the_middle() {
+        // Right rail at x 300: out means left of 276.
+        assert!(dragged_out(false, true, (300., 5., 56.), (270., 100.)));
+        assert!(!dragged_out(false, true, (300., 5., 56.), (290., 100.)));
+        // Left rail at x 5, 56 wide: out means right of 85.
+        assert!(dragged_out(false, false, (5., 5., 56.), (90., 100.)));
+        // Bottom rail at y 500: out means above 476.
+        assert!(dragged_out(true, false, (5., 500., 900.), (100., 470.)));
+        assert!(!dragged_out(true, false, (5., 500., 900.), (100., 490.)));
+    }
+
+    #[test]
+    fn drops_land_in_the_nearest_gap() {
+        let rail = (300., 5., 56.);
+        let group = (300., 100., 56., 120.); // three rows of 40
+        // Near the top: before the first; between rows 1 and 2: index 1.
+        assert_eq!(drop_slot(false, rail, group, (320., 105.), 3), Some(0));
+        assert_eq!(drop_slot(false, rail, group, (320., 142.), 3), Some(1));
+        // Past the end: after the last, never beyond.
+        assert_eq!(drop_slot(false, rail, group, (320., 235.), 3), Some(3));
+        // Off the rail, or far from the group: nowhere.
+        assert_eq!(drop_slot(false, rail, group, (200., 140.), 3), None);
+        assert_eq!(drop_slot(false, rail, group, (320., 400.), 3), None);
+        // On the bottom: by x, a row every RAIL.
+        let bottom = (5., 500., 900.);
+        let row = (100., 508., 3. * RAIL, 40.);
+        assert_eq!(drop_slot(true, bottom, row, (100. + RAIL + 5., 520.), 3), Some(1));
+    }
+
+    #[test]
+    fn section_sizes_are_saved_in_the_rails_block() {
+        let file = crate::settings::scratch("sections", "{}");
+        settings::set(SECTIONS_BLOCK, "pinned_size", serde_json::Value::from(120.));
+        assert_eq!(saved_size("pinned_size"), Some(120.));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+}
