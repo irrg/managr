@@ -103,10 +103,6 @@ pub enum Do {
     OpenTile(String),
     /// Closes a tile (its process).
     CloseTile(i32),
-    /// Opens the Preferences window.
-    OpenPreferences,
-    /// Shows or hides the rail (Managr stays reachable from the menu bar).
-    ToggleRail,
     /// Sets the rail's width: narrow (icons) or wide (names beside them).
     SetRailWidth(RailWidth),
     /// An app whose windows always open in a space (or no longer).

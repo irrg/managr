@@ -13,7 +13,6 @@ impl Rail {
             Self::watch_wm(cx);
         }
         Self::watch_herdr(cx);
-        Self::watch_menu_bar(cx);
         Self::watch_agents(cx);
         Self::tick_clock(cx);
     }
@@ -21,7 +20,6 @@ impl Rail {
     /// Spaces and windows from the window manager, as they change.
     fn watch_wm(cx: &mut Context<Self>) {
         let rx = wm::watch();
-        wm::remember_managed();
         cx.spawn(async move |this, cx| {
             while let Ok(update) = rx.recv().await {
                 let alive = this.update(cx, |rail, cx| {
@@ -29,7 +27,6 @@ impl Rail {
                         Ok(snapshot) => {
                             rail.workspaces = snapshot.workspaces;
                             rail.wm_status = None;
-                            rail.last_space.observe(&rail.workspaces, pin::frontmost_bundle().as_deref());
                         }
                         Err(e) => rail.wm_status = Some(e),
                     }
@@ -57,29 +54,6 @@ impl Rail {
         cx.spawn(async move |this, cx| {
             while herdr_rx.recv().await.is_ok() {
                 if this.update(cx, |rail, cx| rail.mods.refresh("herdr:asks", cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// Managr in the menu bar: a way in that doesn't need the rail. Made
-    /// once launch has finished: made earlier, macOS never lays it out (it
-    /// stays 0 points tall).
-    fn watch_menu_bar(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(800)).await;
-            let Some(menu_rx) = cx.update(|_| menubar::install()) else { return };
-            while let Ok(command) = menu_rx.recv().await {
-                let alive = this.update(cx, |rail, cx| match command {
-                    menubar::Command::Preferences => rail.run(&items::Do::OpenPreferences, cx),
-                    menubar::Command::ToggleRail => rail.run(&items::Do::ToggleRail, cx),
-                    menubar::Command::SwitchSpace(i) => rail.run(&items::Do::SwitchSpace(i), cx),
-                    menubar::Command::OpenTile(name) => rail.run(&items::Do::OpenTile(name), cx),
-                    menubar::Command::Quit => cx.quit(),
-                });
-                if alive.is_err() {
                     break;
                 }
             }

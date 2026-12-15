@@ -4,7 +4,7 @@
 //! second, a few microseconds each, nothing redrawn unless something
 //! changes. Each check: hover over the rail or its popover (closing the
 //! popover when the pointer leaves), click-through, auto-hide, and, about
-//! once a second, settings.json changes and what mods asked for.
+//! once a second, settings.json changes.
 
 use super::*;
 
@@ -54,29 +54,11 @@ impl Rail {
                 self.screen_seen = screen;
             }
         }
-        // An app came to the front: its finished signals are seen.
-        if chores {
-            let front = pin::frontmost_bundle();
-            if front != self.front_app {
-                if let Some(app) = &front {
-                    crate::bus::settle(app);
-                }
-                self.front_app = front;
-            }
-        }
         // Signals changed: badges and popovers redraw.
         let bus = crate::bus::version();
         if bus != self.bus_seen {
             self.bus_seen = bus;
             cx.notify();
-        }
-        // What mods asked Managr to do (the Preferences item).
-        for request in mods::take_requests() {
-            match request {
-                mods::Request::Preferences => self.run(&items::Do::OpenPreferences, cx),
-                mods::Request::OpenTile(name) => self.run(&items::Do::OpenTile(name), cx),
-                mods::Request::Quit => cx.quit(),
-            }
         }
         // In window points, from where the window is now (it moves
         // when the rail changes sides).

@@ -11,6 +11,16 @@ use serde_json::Value;
 
 const KEY: &str = "last_space";
 
+thread_local! {
+    /// The one record, shared by whoever reads or notes it.
+    static SHARED: std::cell::RefCell<Option<LastSpace>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` on the shared record (loaded the first time).
+pub fn with<R>(f: impl FnOnce(&mut LastSpace) -> R) -> R {
+    SHARED.with_borrow_mut(|s| f(s.get_or_insert_with(LastSpace::load)))
+}
+
 #[derive(Default)]
 pub struct LastSpace {
     spaces: HashMap<String, usize>,

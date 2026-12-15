@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowHandle, WindowOptions, div,
     px, size,
 };
 use gpui_base::input::{EditorState, InputEvent};
 
-use crate::{Rail, assets, json_edit, mods, palette::p, permissions};
+use crate::{assets, json_edit, mods, palette::p, permissions};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -47,7 +47,6 @@ impl Section {
 }
 
 pub struct Prefs {
-    rail: WeakEntity<Rail>,
     section: Section,
     perms: Vec<permissions::Permission>,
     checked: Option<Instant>,
@@ -281,7 +280,6 @@ impl Prefs {
 
     /// The list of mods: icon, name, and a switch for those that can be off.
     fn mod_list(&self, names: &[String], cx: &mut Context<Self>) -> impl IntoElement {
-        let rail = self.rail.clone();
         div()
             .id("mod-list")
             .w(px(210.))
@@ -301,7 +299,6 @@ impl Prefs {
                 let fixed = mods::is_fixed(&name);
                 let on = mods::is_enabled(&name);
                 let pick = name.clone();
-                let rail = rail.clone();
                 let toggle = name.clone();
                 div()
                     .id(SharedString::from(format!("mod-{name}")))
@@ -326,7 +323,8 @@ impl Prefs {
                             move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 mods::set_enabled(&toggle, !on);
-                                let _ = rail.update(cx, |_, cx| cx.notify());
+                                // Whatever shows mods draws again.
+                                cx.refresh_windows();
                                 cx.notify();
                             },
                         )))
@@ -542,7 +540,7 @@ impl Render for Prefs {
 }
 
 /// Opens Preferences, or brings it forward if it's open.
-pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &mut App) -> Option<WindowHandle<Prefs>> {
+pub fn open(existing: Option<WindowHandle<Prefs>>, cx: &mut App) -> Option<WindowHandle<Prefs>> {
     cx.activate(true);
     if let Some(handle) = existing
         && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
@@ -581,7 +579,6 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
                 })
                 .detach();
                 Prefs {
-                    rail,
                     section: Section::Mods,
                     perms: Vec::new(),
                     checked: None,

@@ -1,0 +1,135 @@
+//! What Managr does whatever surfaces are open (the Rust Rail, rail-next,
+//! or none): the menu bar item and its commands, what mods ask for
+//! (Preferences, a tile, quitting), the window engine's facts (which spaces
+//! are managed, the latest spaces and windows, where apps were last used),
+//! signals settling when their app comes to the front, and the spaces
+//! copied into Rift's config when they change.
+
+use std::time::Duration;
+
+use gpui::{App, WindowHandle};
+
+use crate::{last_space, menubar, mods, pin, prefs, settings, spaces, tile, wm};
+
+/// How often the quick chores run (mods' requests), and how many of those
+/// make a second (the rest).
+const TICK: Duration = Duration::from_millis(250);
+const SECOND: u32 = 4;
+
+thread_local! {
+    /// The Preferences window, when open.
+    static PREFS: std::cell::Cell<Option<WindowHandle<prefs::Prefs>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Opens Preferences, or brings it forward if it's open.
+pub fn open_preferences(cx: &mut App) {
+    let handle = prefs::open(PREFS.get(), cx);
+    PREFS.set(handle);
+}
+
+/// What the chores last saw, to act only on changes.
+#[derive(Default)]
+struct Seen {
+    front: Option<String>,
+    windows: Option<serde_json::Value>,
+    spaces: Option<Vec<spaces::Space>>,
+}
+
+/// Starts it all, once, at launch.
+pub fn start(wm_running: bool, cx: &mut App) {
+    if wm_running {
+        // Whether spaces are managed now (⌥Z), and the latest spaces and
+        // windows for whoever asks (wm::latest), whatever draws them.
+        wm::remember_managed();
+        let rx = wm::watch();
+        std::thread::spawn(move || while rx.recv_blocking().is_ok() {});
+    }
+    // The menu bar item, made once launch has finished: made earlier, macOS
+    // never lays it out (it stays 0 points tall).
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(800)).await;
+        let Some(menu_rx) = cx.update(|_| menubar::install()) else { return };
+        while let Ok(command) = menu_rx.recv().await {
+            cx.update(|cx| run(command, cx));
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        let mut seen = Seen::default();
+        let mut n: u32 = 0;
+        loop {
+            cx.background_executor().timer(TICK).await;
+            n = n.wrapping_add(1);
+            cx.update(|cx| {
+                requests(cx);
+                if n % SECOND == 0 {
+                    each_second(&mut seen);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// A menu bar command.
+fn run(command: menubar::Command, cx: &mut App) {
+    match command {
+        menubar::Command::Preferences => open_preferences(cx),
+        // The rail's `hidden` setting: whichever rail is showing follows it.
+        menubar::Command::ToggleRail => {
+            let hidden = settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+            settings::set("rail", "hidden", serde_json::Value::from(!hidden));
+        }
+        menubar::Command::SwitchSpace(index) => {
+            wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
+        }
+        menubar::Command::OpenTile(name) => tile::open(&name),
+        menubar::Command::Quit => cx.quit(),
+    }
+}
+
+/// What mods asked Managr to do.
+fn requests(cx: &mut App) {
+    for request in mods::take_requests() {
+        match request {
+            mods::Request::Preferences => open_preferences(cx),
+            mods::Request::OpenTile(name) => tile::open(&name),
+            mods::Request::Quit => cx.quit(),
+        }
+    }
+}
+
+fn each_second(seen: &mut Seen) {
+    // An app came to the front: its finished signals are seen.
+    let front = pin::frontmost_bundle();
+    if front != seen.front {
+        if let Some(app) = &front {
+            crate::bus::settle(app);
+        }
+        seen.front = front.clone();
+    }
+    // Where apps were last used: their windows, and the app in front.
+    let workspaces = wm::latest().unwrap_or_default();
+    let windows = serde_json::to_value(&workspaces).ok();
+    if windows != seen.windows {
+        last_space::with(|l| l.observe(&workspaces, front.as_deref()));
+        seen.windows = windows;
+    }
+    // Your spaces changed (in settings.json): Rift's copy follows.
+    let list = spaces::load();
+    if seen.spaces.as_ref() != Some(&list) {
+        if seen.spaces.is_some()
+            && let Err(e) = spaces::sync_rift_config(&list)
+        {
+            eprintln!("managr: cannot update Rift's config: {e}");
+        }
+        seen.spaces = Some(list.clone());
+    }
+    // What the menu bar item shows next time it opens.
+    let active = workspaces.iter().find(|w| w.is_active).map(|w| w.index);
+    menubar::update(menubar::Snapshot {
+        spaces: list.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect(),
+        rail_shown: !settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false),
+        tiles: mods::launchable().into_iter().filter(|(n, _)| mods::is_enabled(n)).collect(),
+    });
+}

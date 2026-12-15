@@ -6,6 +6,7 @@
 
 mod agents;
 mod assets;
+mod background;
 mod bus;
 mod calendar;
 mod capture;
@@ -135,8 +136,6 @@ struct Rail {
     /// The first space shown in the bottom row (wide rail), so the current
     /// one stays in view when there are more than fit.
     spaces_first: usize,
-    /// The Preferences window, when open.
-    prefs_window: Option<gpui::WindowHandle<prefs::Prefs>>,
     /// The rail is on the screen's right edge (the default), else the left.
     right: bool,
     /// The window needs moving to the rail's edge (at start, or after the
@@ -145,8 +144,6 @@ struct Rail {
     /// The screen the rail was last placed for (pin::screen_frames); when it
     /// changes (a new resolution, the Dock), the rail is placed again.
     screen_seen: Option<[f64; 8]>,
-    /// Which space each app was last used in.
-    last_space: last_space::LastSpace,
     /// The app being dragged, if any.
     dragging: Option<DragApp>,
     /// Where it would drop: which group, and the gap shown in it.
@@ -189,10 +186,8 @@ struct Rail {
     apps_scroll: gpui::ScrollHandle,
     /// The pinned apps' and the spaces' sizes along the rail (None: fit
     /// their contents), and where a divider drag started (pointer, size).
-    /// The bus's version last drawn, and the app last in front (focusing an
-    /// app settles its finished signals).
+    /// The bus's version last drawn.
     pub(crate) bus_seen: u64,
-    pub(crate) front_app: Option<String>,
     pinned_size: Option<f32>,
     spaces_size: Option<f32>,
     section_from: Option<(f32, f32)>,
@@ -228,7 +223,7 @@ impl Rail {
     fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         Self::start_services(wm_status.is_none(), cx);
-        Rail { bus_seen: bus::version(), front_app: pin::frontmost_bundle(), resize_from: None, icon_size: saved_icon_size(), apps_box: Rc::default(), trim: 0., rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, screen_seen: None, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), all_spaces: pinned::load_all_spaces(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
+        Rail { bus_seen: bus::version(), resize_from: None, icon_size: saved_icon_size(), apps_box: Rc::default(), trim: 0., rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, screen_seen: None, dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), all_spaces: pinned::load_all_spaces(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -306,13 +301,8 @@ impl Rail {
         }
         // The windows mod's settings: spaces (and Rift's copy of them) and
         // the apps pinned to all spaces.
-        let spaces = spaces::load();
-        if spaces != self.spaces {
-            if let Err(e) = spaces::sync_rift_config(&spaces) {
-                eprintln!("managr: cannot update Rift's config: {e}");
-            }
-            self.spaces = spaces;
-        }
+        // (Rift's copy of the spaces follows in the background.)
+        self.spaces = spaces::load();
         self.pinned_apps = pinned::load();
         self.all_spaces = pinned::load_all_spaces();
         // Edited by hand or in Preferences: resized like a drag, not saved again.
@@ -935,26 +925,6 @@ impl Rail {
             Do::SetIconSize(size) => {
                 self.set_icon_size(*size, true, cx);
             }
-            Do::ToggleRail => {
-                self.rail_hidden = !self.rail_hidden;
-                settings::set("rail", "hidden", serde_json::Value::from(self.rail_hidden));
-                // Hidden, the rail leaves windows the whole screen.
-                self.sync_gap();
-                self.close_popover();
-                cx.notify();
-            }
-            Do::OpenPreferences => {
-                self.close_popover();
-                // Opened once this update is over: Preferences reads the rail
-                // as it draws, which it can't while the rail is mid-update.
-                let rail = cx.entity().downgrade();
-                let existing = self.prefs_window;
-                cx.defer(move |cx| {
-                    let handle = prefs::open(rail.clone(), existing, cx);
-                    let _ = rail.update(cx, |r, _| r.prefs_window = handle);
-                });
-                cx.notify();
-            }
             Do::MoveWindows { windows, to } => {
                 wm::commands(
                     windows
@@ -1073,13 +1043,6 @@ impl Render for Rail {
             self.shown_as = Some(!self.rail_hidden);
             pin::set_visible(window, !self.rail_hidden);
         }
-        // What the menu bar item shows next time it opens.
-        let active = self.workspaces.iter().find(|w| w.is_active).map(|w| w.index);
-        menubar::update(menubar::Snapshot {
-            spaces: self.spaces.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect(),
-            rail_shown: !self.rail_hidden,
-            tiles: mods::launchable().into_iter().filter(|(n, _)| mods::is_enabled(n)).collect(),
-        });
         let (widget, widget_surface) = self.popover_widget(window, cx);
         let expanded = self.labels();
         // Owned, so drawing rows (which caches icons) can borrow self.
@@ -1207,7 +1170,7 @@ impl Render for Rail {
         for (name, bundle) in items::windowless(&running, &self.workspaces) {
             if !is_pinned(&name, Some(&bundle))
                 && !pin::is_system_helper(&bundle)
-                && self.last_space.here(&bundle, active_index)
+                && last_space::with(|l| l.here(&bundle, active_index))
                 && !space_entries.iter().any(|e| e.bundle.as_deref() == Some(bundle.as_str()))
             {
                 space_entries.push(entry(name, Some(bundle), false));
@@ -1592,6 +1555,9 @@ fn main() {
         if let Err(e) = &wm_started {
             eprintln!("managr: window engine not started: {e}");
         }
+        // What Managr does whatever draws: the menu bar, mods' requests,
+        // the window engine's facts, signals settling.
+        background::start(wm_started.is_ok(), cx);
         let height = screen.size.height;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(SIDE_WINDOW), height)))),
