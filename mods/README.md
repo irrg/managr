@@ -4,7 +4,7 @@
 
 This is everything needed to write a Managr mod from scratch, without reading Managr's code. It is written to be handed to a person or a language model as the whole brief.
 
-Managr is a macOS rail: a thin glass bar at the edge of the screen holding spaces and apps, Dock-style. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
+Managr does signal management for macOS: it reads what's going on in your apps and what wants you. Everything it shows is drawn by mods; the surface that ships today is a rail, a thin glass bar at the edge of the screen holding spaces and apps, Dock-style. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
 
 | Place | What it is | Typical size |
 | --- | --- | --- |

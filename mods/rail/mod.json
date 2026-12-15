@@ -46,6 +46,11 @@
       "min": 0,
       "title": "Space between the rail and the screen's edges"
     },
+    "liquid_glass": {
+      "type": "boolean",
+      "default": true,
+      "title": "Liquid Glass behind the rail and popovers. Off, or before macOS 26: the older frosted blur"
+    },
     "wide": {
       "type": "boolean",
       "default": false,

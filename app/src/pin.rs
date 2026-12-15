@@ -188,6 +188,32 @@ pub fn set_popover_glass(window: &gpui::Window, rect: Option<[f64; 5]>) {
     POPOVER_GLASS.with(|slot| place_glass(slot, window, rect));
 }
 
+/// Liquid Glass's view class: there from macOS 26, unless the rail's
+/// `liquid_glass` setting is off.
+fn glass_class() -> Option<&'static objc2::runtime::AnyClass> {
+    thread_local! {
+        // The setting, read at most once a second (this runs every frame).
+        static WANTED: std::cell::Cell<Option<(std::time::Instant, bool)>> = const { std::cell::Cell::new(None) };
+    }
+    let wanted = WANTED.with(|cell| match cell.get() {
+        Some((at, wanted)) if at.elapsed() < std::time::Duration::from_secs(1) => wanted,
+        _ => {
+            let wanted = crate::settings::get("rail", "liquid_glass").and_then(|v| v.as_bool()) != Some(false);
+            cell.set(Some((std::time::Instant::now(), wanted)));
+            wanted
+        }
+    });
+    wanted.then(|| objc2::runtime::AnyClass::get(c"NSGlassEffectView")).flatten()
+}
+
+/// Whether `view` is Liquid Glass (not the older blur).
+fn is_glass(view: *mut AnyObject) -> bool {
+    match objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
+        Some(class) => unsafe { msg_send![view, isKindOfClass: class] },
+        None => false,
+    }
+}
+
 fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui::Window, rect: Option<[f64; 5]>) {
     let Some(w) = ns_window(window) else { return };
     let Some(c) = container(w) else { return };
@@ -197,6 +223,7 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
         if let Some(r) = rect
             && !old.is_null()
             && same(r, last)
+            && is_glass(old) == glass_class().is_some()
         {
             return;
         }
@@ -209,15 +236,36 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
                     objc2_foundation::NSSize::new(width, height),
                 );
                 // Only moved: keep the view (and its sampling).
-                if !old.is_null() && (last[2] - width).abs() < 0.5 && (last[3] - height).abs() < 0.5 {
+                if !old.is_null() && (last[2] - width).abs() < 0.5 && (last[3] - height).abs() < 0.5 && is_glass(old) == glass_class().is_some() {
                     let _: () = msg_send![old, setFrame: frame];
                     slot.set((old, [x, y, width, height, radius]));
                     return;
                 }
-                // Liquid Glass (macOS 26 and later: Managr's minimum).
-                let v: *mut AnyObject = msg_send![objc2::class!(NSGlassEffectView), alloc];
-                let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
-                let _: () = msg_send![v, setCornerRadius: radius];
+                let v = match glass_class() {
+                    // Liquid Glass (macOS 26 and later).
+                    Some(class) => {
+                        let v: *mut AnyObject = msg_send![class, alloc];
+                        let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
+                        let _: () = msg_send![v, setCornerRadius: radius];
+                        v
+                    }
+                    // The frosted blur macOS had before: behind-window
+                    // blending (0), always active (1), the popover material (6).
+                    None => {
+                        let v: *mut AnyObject = msg_send![objc2::class!(NSVisualEffectView), alloc];
+                        let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
+                        let _: () = msg_send![v, setBlendingMode: 0isize];
+                        let _: () = msg_send![v, setState: 1isize];
+                        let _: () = msg_send![v, setMaterial: 6isize];
+                        let _: () = msg_send![v, setWantsLayer: true];
+                        let layer: *mut AnyObject = msg_send![v, layer];
+                        if !layer.is_null() {
+                            let _: () = msg_send![layer, setCornerRadius: radius];
+                            let _: () = msg_send![layer, setMasksToBounds: true];
+                        }
+                        v
+                    }
+                };
                 // Under GPUI's view.
                 let _: () = msg_send![c, addSubview: v, positioned: -1isize, relativeTo: gpui_view_in(c)];
                 v
