@@ -29,3 +29,10 @@ export function appsFor(holds, running, pinned, badges, iconOf) {
 export function menuFrame(anchor, count) {
   return { x: anchor.x + anchor.width + 6, y: anchor.y, width: 180, height: count * 28 + 12 };
 }
+
+// Where an app's popover opens: beside the icon (screen points), toward
+// the screen's middle, its top a little above the icon's. Its height
+// follows what it shows.
+export function popFrame(anchor) {
+  return { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: 300, height: 60 };
+}

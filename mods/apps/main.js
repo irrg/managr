@@ -6,10 +6,14 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces } from "managr";
-import { appsFor, menuFrame } from "./apps.js";
+import { appsFor, menuFrame, popFrame } from "./apps.js";
+
+// How long the pointer rests on an icon before its popover opens.
+const HOVER = 200;
 
 export default class Apps extends View {
   init(_props, cx) {
+    this.pending = null;
     this.badges = [];
     this.running = JSON.stringify(apps());
     this.readBadges(cx);
@@ -21,6 +25,17 @@ export default class Apps extends View {
       }
     });
     cx.timer.every(3000, (cx) => this.readBadges(cx));
+  }
+
+  hover(a, bounds, frame, cx) {
+    if (!bounds || !frame || this.pending === a.bundle) return;
+    this.pending = a.bundle;
+    const anchor = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
+    cx.timer.after(HOVER, () => {
+      if (this.pending !== a.bundle) return;
+      const at = popFrame(anchor);
+      openSurface("popover-next", { frame: at, key: "popover", fit: true, props: { bundle: a.bundle, name: a.name, anchor, at: { x: at.x, y: at.y } } });
+    });
   }
 
   readBadges(cx) {
@@ -45,9 +60,16 @@ export default class Apps extends View {
         cx.stop_propagation();
         activateApp(a.bundle);
       })
+      // Hover: after a moment, the app's popover beside the icon (a pop-up
+      // surface that closes itself once the pointer leaves it and the icon).
+      .on_mouse_move((e, cx) => this.hover(a, e.bounds, frame, cx))
+      .on_hover((h) => {
+        if (!h && this.pending === a.bundle) this.pending = null;
+      })
       // Right-click: the menu, a pop-up surface beside the icon.
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
+        this.pending = null;
         if (!e.bounds || !frame || !a.running) return;
         const anchor = { x: frame.x + e.bounds.x, y: frame.y + e.bounds.y, width: e.bounds.width, height: e.bounds.height };
         // Show, Hide and Quit, and a move to each other space.
