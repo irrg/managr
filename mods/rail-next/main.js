@@ -10,8 +10,26 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, settings, setSetting, setGaps } from "managr";
-import { railFrame, dragIcon, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gapsFor, SIDES, STANDARD_ICON } from "./rail.js";
+import { theme, screens, pointer, setFrame, settings, setSetting, setGaps, apps, spaces } from "managr";
+import {
+  railFrame,
+  resized,
+  outwardBy,
+  draggedLength,
+  sectionSize,
+  snapIcon,
+  thickness,
+  gap,
+  withAlpha,
+  sections,
+  endItems,
+  hiddenFrame,
+  touchesEdge,
+  inside,
+  gapsFor,
+  SIDES,
+  STANDARD_ICON,
+} from "./rail.js";
 
 // Auto-hide: how often it checks the pointer, and how long the pointer is
 // away before the rail slides out.
@@ -105,6 +123,80 @@ export default class RailNext extends View {
     return true;
   }
 
+  // Where the pointer is along the rail (y on a side, x on the bottom).
+  along(p) {
+    return this.side() === "bottom" ? p.x : p.y;
+  }
+
+  // A drag started on the inner edge, an end, or a section's line.
+  press(kind, extra = {}) {
+    const p = pointer();
+    this.drag = { kind, from: p, at: this.along(p), icon: this.icon, ...extra };
+  }
+
+  // Rows in a section (`pinned`: pinned apps and running all-spaces ones;
+  // else the spaces), for its size when it fits them.
+  rows(pinned) {
+    if (!pinned) return Math.max(1, (spaces() ?? []).length);
+    const w = settings("windows");
+    const list = w.pinned ?? [];
+    const running = new Set(apps().map((a) => a.bundle));
+    return Math.max(1, list.length + (w.all_spaces ?? []).filter((b) => running.has(b) && !list.includes(b)).length);
+  }
+
+  // The pointer moved with a drag on: the icon size (or wide), the length,
+  // or a section's size, as the Rust Rail's drags do.
+  dragged(cx) {
+    const d = this.drag;
+    const s = settings();
+    const side = this.side();
+    const p = pointer();
+    const icon = this.iconSize();
+    const pitch = icon + gap(icon);
+    if (d.kind === "edge") {
+      const r = resized(d.icon, outwardBy(d.from, p, side), this.wide(), side !== "bottom");
+      if (!r) return;
+      if (r.wide !== undefined) {
+        setSetting("wide", r.wide);
+        // Goes on from the new width.
+        this.drag = { ...d, from: p, icon: this.icon };
+      } else if (r.size !== this.icon) {
+        // A set length keeps the same icons: it scales with them.
+        if (typeof s.length === "number") setSetting("length", Math.round((s.length * r.size) / this.icon));
+        this.icon = r.size;
+      } else return;
+    } else if (d.kind === "length") {
+      const main = screens().find((x) => x.main);
+      if (!main || !this.frame) return;
+      const flat = side === "bottom";
+      const m = typeof s.margin === "number" ? s.margin : 5;
+      const start = flat ? this.frame.x : this.frame.y;
+      const len = flat ? this.frame.width : this.frame.height;
+      const avail = (flat ? main.visible.width : main.visible.height) - 2 * m;
+      const length = draggedLength(s.position ?? "center", d.end, this.along(p), start, len, avail, pitch);
+      if (length === undefined || length === (s.length ?? null)) return;
+      setSetting("length", length);
+    } else {
+      const key = d.pinned ? "pinned_size" : "spaces_size";
+      const natural = pitch * this.rows(d.pinned);
+      const start = Math.min(typeof s[key] === "number" ? s[key] : natural, natural);
+      d.start ??= start;
+      const size = sectionSize(d.pinned, d.at, d.start, this.along(p), pitch, natural);
+      if (size === (s[key] ?? null)) return;
+      setSetting(key, size);
+    }
+    this.place();
+    cx.notify();
+  }
+
+  // Let go: the icon size is saved (null for the standard size).
+  released(cx) {
+    const d = this.drag;
+    this.drag = null;
+    if (d?.kind === "edge" && d.icon !== this.icon) setSetting("icon_size", this.icon === STANDARD_ICON ? null : this.icon);
+    cx.notify();
+  }
+
   render() {
     const t = theme();
     const side = this.side();
@@ -115,21 +207,53 @@ export default class RailNext extends View {
     const thick = this.frame ? (flat ? this.frame.height : this.frame.width) : thickness(icon);
     const line = withAlpha(t.fg, 0.15);
     // Lines between the sections, inset as the Rust Rail's are.
-    const divider = (key) => (flat ? div().h(icon - 12).w(1).mx(4) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
+    const drawn = (key) => (flat ? div().h(icon - 12).w(1).mx(4) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
+    // The lines after the pinned apps and before the spaces drag to size
+    // those sections (a wider target than the line itself).
+    const divider = (key) => {
+      if (key !== "line-pinned" && key !== "line-spaces") return drawn(key);
+      const target = flat ? div().h_full().cursor_ew_resize() : div().w_full().cursor_ns_resize();
+      return target
+        .id(`drag-${key}`)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_mouse_down("left", (_e, cx) => {
+          cx.stop_propagation();
+          this.press("section", { pinned: key === "line-pinned" });
+        })
+        .child(drawn(key));
+    };
     const mod = (c) => {
       const el = Mod(c.mod, c.key, JSON.stringify(c.props)).flex_none();
       return flat ? el.h_full() : el.w_full();
     };
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
     // The inner edge (facing the screen's middle): press, then follow the
-    // pointer anywhere on screen. Not while wide: its size is fixed.
+    // pointer anywhere on screen: the icons grow a step at a time, and on a
+    // side, past the largest size the rail goes wide (and back in, narrow).
     let handle = div().id("resize").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
-    handle = flat ? handle.top(0).left(0).w_full().h(6) : side === "right" ? handle.top(0).left(0).w(6).h_full() : handle.top(0).right(0).w(6).h_full();
+    handle = flat
+      ? handle.top(0).left(0).w_full().h(6).cursor_ns_resize()
+      : (side === "right" ? handle.top(0).left(0) : handle.top(0).right(0)).w(6).h_full().cursor_ew_resize();
     handle = handle.on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
-      const p = pointer();
-      this.drag = { x: p.x, y: p.y, icon: this.icon };
+      this.press("edge");
     });
+    // The ends drag the rail's length, from whichever end is free: one end
+    // at the start or the end of its edge, both when centered.
+    const position = s.position ?? "center";
+    const end = (atEnd) => {
+      let el = div().id(atEnd ? "length-end" : "length-start").absolute();
+      el = flat
+        ? (atEnd ? el.right(0) : el.left(0)).top(0).h_full().w(6).cursor_ew_resize()
+        : (atEnd ? el.bottom(0) : el.top(0)).left(0).w_full().h(6).cursor_ns_resize();
+      return el.on_mouse_down("left", (_e, cx) => {
+        cx.stop_propagation();
+        this.press("length", { end: atEnd });
+      });
+    };
     // Pinned apps, this space's apps and the spaces each scroll on their
     // own (down a side, across the bottom); the items at the end never do.
     const section = (c) => {
@@ -164,21 +288,15 @@ export default class RailNext extends View {
     panel = floats ? panel.rounded(12).border_1() : flat ? panel.border_t(1) : side === "right" ? panel.border_l(1) : panel.border_r(1);
     return panel
       .on_window_mouse_move((_e, cx) => {
-        if (!this.drag) return;
-        const icon = dragIcon(this.drag, pointer(), side);
-        if (icon !== this.icon) {
-          this.icon = icon;
-          this.place();
-          cx.notify();
-        }
+        if (this.drag) this.dragged(cx);
       })
       .on_window_mouse_up("left", (_e, cx) => {
-        if (this.drag && this.drag.icon !== this.icon) setSetting("icon_size", this.icon);
-        this.drag = null;
-        cx.notify();
+        if (this.drag) this.released(cx);
       })
       .child(div().absolute().top(0).left(0).w_full().h(1).bg(withAlpha(t.dark ? t.fg : t.column, t.dark ? 0.18 : 0.6)))
       .child(body)
-      .when(!wide, (el) => el.child(handle));
+      .when(position !== "start", (el) => el.child(end(false)))
+      .when(position !== "end", (el) => el.child(end(true)))
+      .child(handle);
   }
 }

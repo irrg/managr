@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, dragIcon, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, EXPANDED } from "../mods/rail-next/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, EXPANDED } from "../mods/rail-next/rail.js";
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
@@ -32,14 +32,39 @@ test("icon sizes snap to 4 pt steps between 32 and 64", () => {
   assert.equal(thickness(40), 62);
 });
 
-test("dragging the inner edge toward the middle grows the icons, in steps", () => {
-  const drag = { x: 62, y: 500, icon: 40 };
-  assert.equal(dragIcon(drag, { x: 70, y: 500 }), 44);
-  assert.equal(dragIcon(drag, { x: 0, y: 500 }), 32);
-  assert.equal(dragIcon(drag, { x: 1700, y: 500 }), 64);
-  // Toward the middle: left on the right edge, up on the bottom.
-  assert.equal(dragIcon(drag, { x: 54, y: 500 }, "right"), 44);
-  assert.equal(dragIcon(drag, { x: 62, y: 492 }, "bottom"), 44);
+test("the inner edge: icons a step at a time, then wide, and back", () => {
+  assert.deepEqual(resized(40, 8, false, true), { size: 44 });
+  assert.deepEqual(resized(40, -100, false, true), { size: 32 });
+  // Past the largest size by 40: wide (sides only).
+  assert.deepEqual(resized(40, 99 - 62 + 41, false, true), { wide: true });
+  assert.deepEqual(resized(40, 200, false, false), { size: 64 });
+  // Wide: narrow once dragged 40 back in.
+  assert.equal(resized(40, -30, true, true), null);
+  assert.deepEqual(resized(40, -41, true, true), { wide: false });
+  assert.equal(outwardBy({ x: 62, y: 0 }, { x: 54, y: 0 }, "right"), 8);
+  assert.equal(outwardBy({ x: 0, y: 500 }, { x: 0, y: 492 }, "bottom"), 8);
+});
+
+test("the ends: the length from the free end, in whole icons", () => {
+  // At the start (the top): only the end moves it.
+  assert.equal(draggedLength("start", false, 100, 38, 600, 1074, 42), undefined);
+  assert.equal(draggedLength("start", true, 38 + 650, 38, 600, 1074, 42), 642);
+  // At the end: only the start.
+  assert.equal(draggedLength("end", true, 900, 38, 600, 1074, 42), undefined);
+  assert.equal(draggedLength("end", false, 100, 474, 600, 1074, 42), 978);
+  // Centered: both ends, twice as far.
+  assert.equal(draggedLength("center", true, 38 + 300 + 321, 38, 600, 1074, 42), 642);
+  // To the edge: it fills it; never under 160.
+  assert.equal(draggedLength("start", true, 2000, 38, 600, 1074, 42), null);
+  assert.equal(draggedLength("start", true, 40, 38, 600, 1074, 42), 160);
+});
+
+test("section lines: pinned grow as theirs moves on, spaces as theirs moves back", () => {
+  assert.equal(sectionSize(true, 300, 200, 260, 42, 400), 160);
+  assert.equal(sectionSize(false, 800, 200, 760, 42, 400), 240);
+  // At least a row; all of them fits again.
+  assert.equal(sectionSize(true, 300, 200, 0, 42, 400), 42);
+  assert.equal(sectionSize(true, 300, 200, 600, 42, 400), null);
 });
 
 test("wide is 240 on a side, and ignored on the bottom", () => {

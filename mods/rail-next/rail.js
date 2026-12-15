@@ -35,12 +35,53 @@ export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length
   return { x: visible.x + m, y: visible.y + along, width: thick, height: len };
 }
 
-// The icon size while dragging the inner edge (the one facing the
-// screen's middle) from `drag` ({ x, y, icon } at the press) to pointer
-// `p`: moving toward the middle makes it bigger, in steps.
-export function dragIcon(drag, p, side = "left") {
-  const by = side === "right" ? drag.x - p.x : side === "bottom" ? drag.y - p.y : p.x - drag.x;
-  return snapIcon((thickness(drag.icon) + by) / 1.55);
+// How far the inner edge is dragged past the largest size (or back in)
+// before the rail switches between narrow and wide.
+export const RESIZE_STEP = 40;
+
+// The inner edge (the one facing the screen's middle) dragged `outward`
+// (toward the middle; negative is back) from icon size `start`, as the
+// Rust Rail does it: the size whose rail reaches that far, a step at a
+// time; narrow on a side (`canWiden`), wide once dragged RESIZE_STEP past
+// the largest size; wide, narrow again once dragged RESIZE_STEP back in.
+// { size } | { wide: true | false } | null (nothing changes).
+export function resized(start, outward, wide, canWiden) {
+  if (wide) return outward < -RESIZE_STEP ? { wide: false } : null;
+  const reach = thickness(start) + outward;
+  if (canWiden && reach > thickness(MAX_ICON) + RESIZE_STEP) return { wide: true };
+  return { size: snapIcon((reach / thickness(STANDARD_ICON)) * STANDARD_ICON) };
+}
+
+// Toward the screen's middle from the rail's edge, from `from` to `p`.
+export function outwardBy(from, p, side = "left") {
+  return side === "right" ? from.x - p.x : side === "bottom" ? from.y - p.y : p.x - from.x;
+}
+
+// The rail's length with one end dragged to `a` (along the rail, in the
+// same points as `start`), the rail running from `start` for `len`, `avail`
+// long at most, in whole icons (`pitch` a step) from the length it has. A
+// rail at its start only grows from its end, at its end only from its
+// start, centered from both. undefined: that end doesn't move it; null: it
+// fills the edge.
+export function draggedLength(position, end, a, start, len, avail, pitch) {
+  const middle = start + len / 2;
+  let want;
+  if (position === "start" && end) want = a - start;
+  else if (position === "end" && !end) want = start + len - a;
+  else if (position !== "start" && position !== "end") want = end ? 2 * (a - middle) : 2 * (middle - a);
+  else return undefined;
+  if (want >= avail - 2) return null;
+  const snapped = len + Math.round((want - len) / pitch) * pitch;
+  return Math.round(Math.max(MIN_LENGTH, snapped));
+}
+
+// A section's size with its line dragged from `from` to `a` (along the
+// rail), the section `start` long then: the pinned apps (`pinned`) grow as
+// their line moves on, the spaces as theirs moves back. At least one row
+// (`pitch`); all of them (`natural`) or more is null: it fits.
+export function sectionSize(pinned, from, start, a, pitch, natural) {
+  const want = pinned ? start + (a - from) : start - (a - from);
+  return want >= natural - 1 ? null : Math.round(Math.max(pitch, want));
 }
 
 // A theme color ("#rrggbb" or "#rrggbbaa") at another opacity.
