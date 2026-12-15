@@ -55,6 +55,10 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * true) keeps its top edge, `"end"` its bottom (it grows upward).
    * Returns its id. */
   export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" }): number;
+  /** A mod's title (its mod.json's), or its name. */
+  export function modTitle(name: string): string;
+  /** The mod open as a surface under `key` (openSurface's), or null. */
+  export function openSurfaceKey(key: string): string | null;
   /** Closes a surface by id (one that's already closed is fine). */
   export function closeSurface(id: number): null;
   /** Moves and sizes the window this mod is in (a surface), in the same points. */
@@ -989,7 +993,10 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
         // Window controls, for title bar mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
         .function("closeWindow", |_| {
-            herdr_shell::with_current(|window, cx| window.defer(cx, |window, _| window.remove_window()));
+            herdr_shell::with_current(|window, cx| {
+                crate::surface::forget_window(window.window_handle().window_id().as_u64());
+                window.defer(cx, |window, _| window.remove_window())
+            });
             Ok(HostValue::Null)
         })
         .function("openPreferences", |_| {
@@ -1140,6 +1147,11 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 None => HostValue::Null,
             })
         })
+        .function("modTitle", |a| {
+            let name = a.string(0)?;
+            Ok(HostValue::Str(title(name).unwrap_or_else(|| name.to_string())))
+        })
+        .function("openSurfaceKey", |a| Ok(crate::surface::open_under(a.string(0)?).map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("hasIcon", |a| Ok(HostValue::Bool(crate::assets::has_icon(a.string(0)?))))
         .function("lastSpaces", |_| Ok(json_to_host(&crate::state::get("last_space").unwrap_or_else(|| serde_json::json!({})))))
         .function("setGaps", |a| {

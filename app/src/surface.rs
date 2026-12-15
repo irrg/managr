@@ -128,8 +128,29 @@ pub enum Fit {
 }
 
 thread_local! {
-    static OPEN: RefCell<HashMap<u64, (Option<String>, AnyWindowHandle)>> = RefCell::default();
+    static OPEN: RefCell<HashMap<u64, Opened>> = RefCell::default();
     static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+/// An open surface: its key, its window, and the mod and props it opened
+/// with (to tell an identical request from a new one).
+struct Opened {
+    key: Option<String>,
+    handle: AnyWindowHandle,
+    name: String,
+    props: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The mod open under `key`, if any.
+pub fn open_under(key: &str) -> Option<String> {
+    OPEN.with_borrow(|open| open.values().find(|o| o.key.as_deref() == Some(key)).map(|o| o.name.clone()))
+}
+
+/// Forgets the surface in a window that's closing by itself (its mod
+/// called closeWindow()).
+pub fn forget_window(window_id: u64) {
+    OPEN.with_borrow_mut(|open| open.retain(|_, o| o.handle.window_id().as_u64() != window_id));
+    crate::embed::forget_window(window_id);
 }
 
 /// Opens the surfaces named in `MANAGR_SURFACES`.
@@ -152,18 +173,27 @@ pub fn next_id() -> u64 {
 
 /// Closes a surface. Unknown ids (already closed) are fine.
 pub fn close(id: u64, cx: &mut App) {
-    if let Some((_, handle)) = OPEN.with_borrow_mut(|open| open.remove(&id)) {
-        crate::embed::forget_window(handle.window_id().as_u64());
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    if let Some(o) = OPEN.with_borrow_mut(|open| open.remove(&id)) {
+        crate::embed::forget_window(o.handle.window_id().as_u64());
+        let _ = o.handle.update(cx, |_, window, _| window.remove_window());
     }
 }
 
 /// Opens one mod as a surface, as `id`. Without a frame it starts small in
 /// the main screen's corner until the mod places it.
 pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
-    // The one it replaces goes first.
+    // The same mod with the same props under the same key is open already:
+    // it stays as it is (opening it again would flicker). Otherwise the one
+    // it replaces goes first.
     if let Some(key) = &options.key {
-        let same: Vec<u64> = OPEN.with_borrow(|open| open.iter().filter(|(_, (k, _))| k.as_ref() == Some(key)).map(|(id, _)| *id).collect());
+        let unchanged = OPEN.with_borrow(|open| {
+            open.values().find(|o| o.key.as_ref() == Some(key) && o.name == name && o.props == options.props).map(|o| o.handle)
+        });
+        // Still there (a window gone some other way doesn't count).
+        if unchanged.is_some_and(|h| h.update(cx, |_, _, _| ()).is_ok()) {
+            return;
+        }
+        let same: Vec<u64> = OPEN.with_borrow(|open| open.iter().filter(|(_, o)| o.key.as_ref() == Some(key)).map(|(id, _)| *id).collect());
         for old in same {
             close(old, cx);
         }
@@ -178,7 +208,8 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
         ..Default::default()
     };
     let key = format!("surface:{id}:{name}");
-    let extra = options.props;
+    let extra = options.props.clone();
+    let asked = options.props;
     let fit = options.fit;
     let opened = cx.open_window(window_options, |window, cx| {
         ui::follow_appearance(window);
@@ -207,7 +238,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 // Outside GPUI's update, or GPUI misses the size.
                 cx.spawn(async move |_| pin::set_frame_in(native, x, y, w, h)).detach();
             }
-            OPEN.with_borrow_mut(|open| open.insert(id, (options.key, handle.into())));
+            OPEN.with_borrow_mut(|open| open.insert(id, Opened { key: options.key, handle: handle.into(), name: name.clone(), props: asked }));
         }
         Err(e) => eprintln!("managr: cannot open surface {name}: {e}"),
     }
