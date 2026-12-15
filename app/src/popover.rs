@@ -206,7 +206,7 @@ impl Rail {
                 Some(Err(e)) => vec![div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()],
                 None => Vec::new(),
             },
-            Pop::Menu { name, bundle, pinned, running } => {
+            Pop::Menu { name, bundle, pinned: _, running } => {
                 let pid = self.workspaces.iter().flat_map(|w| &w.windows).find(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).map(|x| x.id.pid);
                 let windows = items::windows(&name, &self.workspaces, &self.spaces, pid.and_then(pin::front_window_of));
                 // Only a plugin of its own can be a tile (not the window picture).
@@ -226,7 +226,11 @@ impl Rail {
                     all: self.spaces.iter().enumerate().map(|(i, s)| (i, s.name.clone())).collect(),
                     assigned: self.spaces.iter().position(|s| s.apps.contains(&bundle)),
                 };
-                items::app_menu(&name, &bundle, windows, pinned, running, tile, moves).into_iter().map(|i| self.item_row(i, cx)).collect()
+                // Pinned on all spaces or to one; shown on all spaces pinned or not.
+                let pinned_all = self.pinned_apps.iter().any(|a| a.bundle == bundle);
+                let pinned = pinned_all || moves.assigned.is_some();
+                let everywhere = pinned_all || self.all_spaces.contains(&bundle);
+                items::app_menu(&name, &bundle, windows, pinned, everywhere, running, tile, moves).into_iter().map(|i| self.item_row(i, cx)).collect()
             }
             Pop::App { name, bundle } => {
                 let mut rows: Vec<gpui::AnyElement> = match widget {

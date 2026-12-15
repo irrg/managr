@@ -7,7 +7,7 @@ use super::*;
 
 /// The narrow rail's width (the wide rail is EXPANDED). Rift's gap on the
 /// rail's edge is this plus the space around it (`rail_gaps`).
-pub const RAIL: f32 = 56.;
+pub const RAIL: f32 = 62.;
 
 /// The wide rail's width: room for names beside the icons.
 pub(crate) const EXPANDED: f32 = 240.;
@@ -27,6 +27,8 @@ pub(crate) const POPOVER_MAX: f32 = 460.;
 
 /// The rail's rows, and the tile behind each icon.
 pub(crate) const TILE: f32 = 40.;
+/// Space between app icons, as in the Dock.
+pub(crate) const ROW_GAP: f32 = 2.;
 
 /// Which edge the rail is on (`side` in settings.json's rail block): right unless set
 /// otherwise, a nod to LiteStep.
@@ -203,7 +205,7 @@ mod tests {
 
     #[test]
     fn rift_keeps_room_for_the_rail_and_its_margin() {
-        assert_eq!((rail_width(false) + 2. * 5.) as u32, 66);
+        assert_eq!((rail_width(false) + 2. * 5.) as u32, 72);
         assert_eq!((rail_width(true) + 2. * 5.) as u32, (EXPANDED + 10.) as u32);
     }
 }

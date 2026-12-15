@@ -85,6 +85,12 @@ pub enum Do {
     /// Keep an app in the rail (name, bundle id), or stop keeping it.
     Pin { name: String, bundle: String },
     Unpin(String),
+    /// Shows an app on every space (on) or not: a pinned app moves between
+    /// all spaces and the current one, an unpinned one in or out of
+    /// `all_spaces`.
+    AllSpaces { name: String, bundle: String, on: bool },
+    /// Dragged off the rail: neither pinned to all spaces nor shown on them.
+    Forget(String),
     HideApp(String),
     QuitApp(String),
     /// Show the app's bundle in Finder.
@@ -312,7 +318,7 @@ pub struct Moves {
     pub assigned: Option<usize>,
 }
 
-pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, running: bool, tile: Option<String>, moves: Moves) -> Vec<Item> {
+pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, everywhere: bool, running: bool, tile: Option<String>, moves: Moves) -> Vec<Item> {
     let command = |id: &str, title: &str, icon: &'static str, label: &'static str, run: Do| Item {
         id: format!("menu-{id}"),
         kind: Kind::Command,
@@ -327,10 +333,25 @@ pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, runn
     if !running {
         out.push(command("open", &format!("Open {name}"), "play", "Open", Do::OpenApp(bundle.into())));
     }
+    // Pinned: the icon stays when it quits (on all spaces, or on the space
+    // it's pinned to). On all spaces: shown on every space.
     out.push(if pinned {
-        command("unpin", "Unpin from All Spaces", "pin-off", "Remove", Do::Unpin(bundle.into()))
+        command("unpin", "Unpin Application", "pin-off", "Unpin", Do::Unpin(bundle.into()))
     } else {
-        command("pin", "Pin to All Spaces", "pin", "Keep", Do::Pin { name: name.into(), bundle: bundle.into() })
+        command("pin", "Pin Application", "pin", "Pin", Do::Pin { name: name.into(), bundle: bundle.into() })
+    });
+    out.push(Item {
+        id: "menu-all-spaces".into(),
+        kind: Kind::Command,
+        title: "Show on All Spaces".into(),
+        subtitle: None,
+        glyph: Glyph::Icon(if everywhere { "check" } else { "layers" }),
+        current: everywhere,
+        switch: None,
+        actions: vec![Action {
+            label: if everywhere { "Stop" } else { "Show" },
+            run: Do::AllSpaces { name: name.into(), bundle: bundle.into(), on: !everywhere },
+        }],
     });
     // A plugin of its own (Music, Calendar): it can sit among the windows.
     if let Some(plugin) = tile {
@@ -516,20 +537,20 @@ mod tests {
     #[test]
     fn app_menu_follows_state() {
         let menu = |pinned, running| -> Vec<String> {
-            app_menu("Music", "com.apple.Music", Vec::new(), pinned, running, None, Moves::default()).into_iter().map(|i| i.title).collect()
+            app_menu("Music", "com.apple.Music", Vec::new(), pinned, pinned, running, None, Moves::default()).into_iter().map(|i| i.title).collect()
         };
-        assert_eq!(menu(true, true), ["Unpin from All Spaces", "Show in Finder", "Hide", "Quit"]);
-        assert_eq!(menu(false, false), ["Open Music", "Pin to All Spaces", "Show in Finder"]);
-        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, true, None, Moves::default());
+        assert_eq!(menu(true, true), ["Unpin Application", "Show on All Spaces", "Show in Finder", "Hide", "Quit"]);
+        assert_eq!(menu(false, false), ["Open Music", "Pin Application", "Show on All Spaces", "Show in Finder"]);
+        let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, false, true, None, Moves::default());
         assert_eq!(with_windows[0].kind, Kind::Window);
         // Windows here can move to the other spaces.
         let moves = Moves { spaces: vec![(1, "Code".into())], windows: vec![42], ..Default::default() };
-        let menu = app_menu("Finder", "com.apple.finder", Vec::new(), false, true, None, moves);
+        let menu = app_menu("Finder", "com.apple.finder", Vec::new(), false, false, true, None, moves);
         let mv = menu.iter().find(|i| i.title == "Move to Code").unwrap();
         assert_eq!(mv.main_action(), Some(&Do::MoveWindows { windows: vec![42], to: 1 }));
         // Always Open in: checked where assigned, and choosing it unassigns.
         let moves = Moves { all: vec![(0, "Home".into()), (1, "Code".into())], assigned: Some(1), ..Default::default() };
-        let menu = app_menu("Music", "com.apple.Music", Vec::new(), false, true, None, moves);
+        let menu = app_menu("Music", "com.apple.Music", Vec::new(), false, false, true, None, moves);
         let home = menu.iter().find(|i| i.title == "Always Open in Home").unwrap();
         let code = menu.iter().find(|i| i.title == "Always Open in Code").unwrap();
         assert!(!home.current && code.current);

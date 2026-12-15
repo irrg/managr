@@ -1,5 +1,8 @@
 //! Apps pinned to all spaces, Dock-style: shown in every space whether or
-//! not they're running. Kept in settings.json as the `windows` mod's `pinned`
+//! not they're running. Pinning and "on all spaces" are separate: an app
+//! pinned to one space is in that space's `apps` (its windows open there
+//! too), and an unpinned app on all spaces is in `all_spaces`, shown
+//! everywhere while it runs. Kept in settings.json as the `windows` mod's `pinned`
 //! (bundle ids, in order); pinned.toml before mod spec 0.2, moved over once.
 //! Seeded from the Dock's own kept apps the first time, then Managr's
 //! alone (changing it never touches the Dock).
@@ -42,7 +45,7 @@ pub fn load() -> Vec<App> {
 }
 
 /// An app by bundle id, named after where it's installed.
-fn app(bundle: &str) -> App {
+pub fn app(bundle: &str) -> App {
     let name = crate::pin::app_path(bundle)
         .and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| bundle.to_string());
@@ -169,4 +172,17 @@ mod tests {
         assert_eq!(with(&more, app("Music again", "com.apple.Music")).len(), 2);
         assert_eq!(without(&more, "com.apple.Music"), vec![app("Dia", "company.thebrowser.dia")]);
     }
+}
+
+/// Unpinned apps shown on every space while they run (`windows.all_spaces`).
+pub fn load_all_spaces() -> Vec<String> {
+    match crate::settings::get("windows", "all_spaces") {
+        Some(serde_json::Value::Array(list)) => list.iter().filter_map(|b| b.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn save_all_spaces(list: &[String]) {
+    let value = if list.is_empty() { serde_json::Value::Null } else { serde_json::Value::from(list.to_vec()) };
+    crate::settings::set("windows", "all_spaces", value);
 }

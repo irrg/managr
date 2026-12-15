@@ -148,12 +148,14 @@ impl Rail {
         if let Some((g, i)) = self.drop_at
             && g == group
         {
-            let room = if self.at_bottom { div().w(px(RAIL)).h(px(TILE)) } else { div().h(px(TILE)) };
+            let room = if self.at_bottom { div().w(px(TILE)).h(px(TILE)) } else { div().h(px(TILE)) };
             rows.insert(i.min(rows.len()), room.flex_none().into_any_element());
         }
         let bottom = self.at_bottom;
         let rows: Vec<gpui::AnyElement> =
-            if bottom { rows.into_iter().map(|r| div().flex_none().child(r).into_any_element()).collect() } else { rows };
+            // On the bottom each row is one icon wide: its label (hidden)
+            // mustn't widen it.
+            if bottom { rows.into_iter().map(|r| div().flex_none().w(px(TILE)).overflow_x_hidden().child(r).into_any_element()).collect() } else { rows };
         let measured = match group {
             Group::Pinned => self.pinned_box.clone(),
             Group::Space => self.space_box.clone(),
@@ -169,6 +171,7 @@ impl Rail {
             // and the apps area around it scrolls.
             .flex_none()
             .when(!bottom, |el| el.flex_col().min_h_4())
+            .gap(px(ROW_GAP))
             // Room to drop into when the group is empty.
             .when(bottom, |el| el.items_center().h_full().min_w_4())
             .child(
@@ -305,7 +308,7 @@ impl Rail {
             && app.pinned
             && DRAG_OUT.swap(false, std::sync::atomic::Ordering::Relaxed)
         {
-            self.run(&items::Do::Unpin(app.bundle), cx);
+            self.run(&items::Do::Forget(app.bundle), cx);
         }
     }
 
@@ -354,7 +357,11 @@ pub(crate) fn dragged_length(position: items::Anchor, end: bool, a: f32, start: 
         (items::Anchor::Center, false) => 2. * (middle - a),
         _ => return None,
     };
-    Some(if want >= avail - 2. { None } else { Some(want.max(MIN_LENGTH).round()) })
+    // In whole icons (one icon and its gap per step) from the length it has,
+    // so the rail grows and shrinks an app at a time.
+    let pitch = TILE + ROW_GAP;
+    let snapped = len + ((want - len) / pitch).round() * pitch;
+    Some(if want >= avail - 2. { None } else { Some(snapped.max(MIN_LENGTH).round()) })
 }
 
 /// The width the rail's inner edge asks for, dragged `outward` (toward the
@@ -386,14 +393,14 @@ pub(crate) fn dragged_out(at_bottom: bool, right: bool, rail: (f32, f32, f32), p
 
 /// Where in a group of apps (`group`: x, y, width, height, as drawn) a
 /// dragged app at `pos` would land: the nearest gap between rows (a row
-/// every ROW_H on a side, every RAIL on the bottom), from 0 to `shown`.
+/// every ROW_H on a side, every TILE + ROW_GAP on the bottom), from 0 to `shown`.
 /// None when the pointer isn't over the group (or the rail, across it).
 pub(crate) fn drop_slot(at_bottom: bool, rail: (f32, f32, f32), group: (f32, f32, f32, f32), pos: (f32, f32), shown: usize) -> Option<usize> {
     let (rail_x, rail_y, rail_w) = rail;
     let (gx, gy, gw, gh) = group;
     let (x, y) = pos;
     let (over, offset, pitch) = if at_bottom {
-        ((rail_y..rail_y + RAIL).contains(&y) && (gx - GROUP_SLACK..gx + gw + GROUP_SLACK).contains(&x), x - gx, RAIL)
+        ((rail_y..rail_y + RAIL).contains(&y) && (gx - GROUP_SLACK..gx + gw + GROUP_SLACK).contains(&x), x - gx, TILE + ROW_GAP)
     } else {
         ((rail_x..rail_x + rail_w).contains(&x) && (gy - GROUP_SLACK..gy + gh + GROUP_SLACK).contains(&y), y - gy, ROW_H)
     };
@@ -419,13 +426,13 @@ mod tests {
     fn the_free_end_sets_the_length() {
         use items::Anchor::*;
         // A rail at the top (start 5, 300 long): its bottom end drags.
-        assert_eq!(dragged_length(Start, true, 405., 5., 300., 890.), Some(Some(400.)));
+        assert_eq!(dragged_length(Start, true, 405., 5., 300., 890.), Some(Some(384.)));
         // Its top end doesn't move it.
         assert_eq!(dragged_length(Start, false, 100., 5., 300., 890.), None);
         // At the bottom: the top end drags, the length grows upward.
-        assert_eq!(dragged_length(End, false, 495., 595., 300., 890.), Some(Some(400.)));
+        assert_eq!(dragged_length(End, false, 495., 595., 300., 890.), Some(Some(384.)));
         // Centered: either end, both ways at once.
-        assert_eq!(dragged_length(Center, true, 700., 300., 300., 890.), Some(Some(500.)));
+        assert_eq!(dragged_length(Center, true, 700., 300., 300., 890.), Some(Some(510.)));
         // Too short: the shortest. Past the edge: fill it.
         assert_eq!(dragged_length(Start, true, 10., 5., 300., 890.), Some(Some(MIN_LENGTH)));
         assert_eq!(dragged_length(Start, true, 2000., 5., 300., 890.), Some(None));
@@ -463,10 +470,10 @@ mod tests {
         // Off the rail, or far from the group: nowhere.
         assert_eq!(drop_slot(false, rail, group, (200., 140.), 3), None);
         assert_eq!(drop_slot(false, rail, group, (320., 400.), 3), None);
-        // On the bottom: by x, a row every RAIL.
+        // On the bottom: by x, an icon every TILE + ROW_GAP.
         let bottom = (5., 500., 900.);
-        let row = (100., 508., 3. * RAIL, 40.);
-        assert_eq!(drop_slot(true, bottom, row, (100. + RAIL + 5., 520.), 3), Some(1));
+        let row = (100., 508., 3. * (TILE + ROW_GAP), 40.);
+        assert_eq!(drop_slot(true, bottom, row, (100. + TILE + 5., 520.), 3), Some(1));
     }
 
     #[test]

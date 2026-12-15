@@ -13,7 +13,7 @@
           "icon": "house"
         }
       ],
-      "title": "Your spaces, in order (⌥1 is the first): name, icon (a Lucide icon name, or any text) and apps (bundle ids whose windows always open there; optional)",
+      "title": "Your spaces, in order (⌥1 is the first): name, icon (a Lucide icon name, or any text) and apps (bundle ids pinned to that space: their icons stay there and their windows always open there; optional)",
       "example": [
         {
           "name": "Home",
@@ -31,10 +31,18 @@
     "pinned": {
       "type": "list",
       "default": [],
-      "title": "Apps on every space, by bundle id, in order. Default: none",
+      "title": "Apps pinned on every space, by bundle id, in order: shown whether or not they're running. Default: none",
       "example": [
         "com.apple.MobileSMS",
         "com.apple.Music"
+      ]
+    },
+    "all_spaces": {
+      "type": "list",
+      "default": [],
+      "title": "Apps shown on every space while they run, without being pinned, by bundle id. Default: none",
+      "example": [
+        "com.tinyspeck.slackmacgap"
       ]
     }
   }

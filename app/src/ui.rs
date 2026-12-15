@@ -77,6 +77,13 @@ pub(crate) fn switch(on: bool) -> impl IntoElement {
 /// A rail row whose icon column is `col` wide (the wide rail's is wider; the
 /// tile behind the icon fills it, less a margin).
 pub(crate) fn row_in(id: SharedString, expanded: bool, col: f32, lit: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
+    row_with(id, expanded, col, lit, true, icon, label)
+}
+
+/// [`row_in`], choosing whether the tile behind the icon lights when narrow.
+/// App icons don't (like the Dock's, they fill their tile); spaces and
+/// tiles, drawn as small symbols, do.
+pub(crate) fn row_with(id: SharedString, expanded: bool, col: f32, lit: bool, backed: bool, icon: impl IntoElement, label: impl IntoElement) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
@@ -89,19 +96,40 @@ pub(crate) fn row_in(id: SharedString, expanded: bool, col: f32, lit: bool, icon
         .child(
             div().w(px(col)).flex().justify_center().flex_none().child(
                 div()
-                    .w(px(col - (RAIL - TILE)))
+                    .relative()
+                    .w(px(TILE.min(col)))
                     .h(px(TILE))
-                    .rounded_xl()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(!expanded, |el| {
-                        el.when(lit, |el| el.bg(tile_current())).group_hover("rail-row", |s| s.bg(tile_hovered()))
-                    })
+                    .when(!expanded && backed, |el| el.child(backdrop(lit)))
                     .child(icon),
             ),
         )
         .child(div().flex_1().min_w_0().when(expanded, |el| el.pr(px(LABEL_MARGIN))).when(!expanded, |el| el.opacity(0.)).child(label))
+}
+
+/// The size of an app icon's visible shape in its 40 pt tile, and its
+/// corners: what spaces, tiles and rail items light up as, so they line up
+/// with the app icons around them.
+pub(crate) const ICON_BODY: f32 = 32.;
+pub(crate) const ICON_RADIUS: f32 = 7.;
+
+/// The icon-shaped background behind a tile's symbol: lit (its popover is
+/// open) or not, and lighter while its row (group "rail-row") is hovered.
+/// Put it first in a `relative` tile, before the symbol.
+pub(crate) fn backdrop(lit: bool) -> gpui::Div {
+    icon_shape().when(lit, |el| el.bg(tile_current())).group_hover("rail-row", |s| s.bg(tile_hovered()))
+}
+
+/// The icon-shaped background, filled: the current space, the focused tile.
+pub(crate) fn backdrop_filled() -> gpui::Div {
+    icon_shape().bg(tile_current())
+}
+
+fn icon_shape() -> gpui::Div {
+    let inset = (TILE - ICON_BODY) / 2.;
+    div().absolute().top(px(inset)).left(px(inset)).size(px(ICON_BODY)).rounded(px(ICON_RADIUS))
 }
 
 /// An empty label, for rows that never show one.
