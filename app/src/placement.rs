@@ -164,13 +164,10 @@ pub(crate) struct Placement {
 }
 
 /// How much to shorten the rail so its apps area, `room` long without any
-/// trim, ends on a whole icon: only when its `rows` don't all fit (they
-/// scroll), else none. Rows are `pitch` apart with `gap` between them.
-pub(crate) fn whole_icons_trim(room: f32, rows: usize, pitch: f32, gap: f32) -> f32 {
-    let content = rows as f32 * pitch - gap;
-    if rows == 0 || content <= room + 0.5 {
-        return 0.;
-    }
+/// trim, holds a whole number of icons (`pitch` apart, `gap` between them),
+/// however many apps the space has: the rail is the same length on every
+/// space, and apps that overflow end on a whole icon.
+pub(crate) fn whole_icons_trim(room: f32, pitch: f32, gap: f32) -> f32 {
     let over = (room + gap).rem_euclid(pitch);
     if over < 0.5 || pitch - over < 0.5 { 0. } else { over.round() }
 }
@@ -269,12 +266,10 @@ mod tests {
 
     #[test]
     fn overflowing_apps_end_on_a_whole_icon() {
-        // 42 apart, 2 between: 5 rows take 208.
-        assert_eq!(whole_icons_trim(300., 5, 42., 2.), 0.);
-        // 20 rows in 300: 7 whole rows take 292, so 8 comes off.
-        assert_eq!(whole_icons_trim(300., 20, 42., 2.), 8.);
+        // 42 apart, 2 between: 7 whole rows take 292 of 300, so 8 comes off,
+        // whether or not the space has that many apps.
+        assert_eq!(whole_icons_trim(300., 42., 2.), 8.);
         // Already whole: nothing.
-        assert_eq!(whole_icons_trim(292., 20, 42., 2.), 0.);
-        assert_eq!(whole_icons_trim(300., 0, 42., 2.), 0.);
+        assert_eq!(whole_icons_trim(292., 42., 2.), 0.);
     }
 }

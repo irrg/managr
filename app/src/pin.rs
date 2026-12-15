@@ -404,11 +404,20 @@ pub fn frontmost_bundle() -> Option<String> {
     }
 }
 
+/// An AppKit window, to act on later from outside GPUI's update (see
+/// [`resend_view_size_in`]). Main thread only.
+#[derive(Clone, Copy)]
+pub struct NativeWindow(*mut AnyObject);
+
+pub fn native(window: &gpui::Window) -> Option<NativeWindow> {
+    ns_window(window).map(NativeWindow)
+}
+
 /// Places the rail's window on its screen: along the left or right edge,
 /// from the Dock (if it's shown) up to the menu bar, `side_width` wide; or
 /// along the bottom, the full width, `bottom_height` tall.
-pub fn place_rail(window: &gpui::Window, right: bool, bottom: bool, side_width: f64, bottom_height: f64) {
-    let Some(w) = ns_window(window) else { return };
+pub fn place_rail_in(win: NativeWindow, right: bool, bottom: bool, side_width: f64, bottom_height: f64) {
+    let w = win.0;
     unsafe {
         let screen: *mut AnyObject = msg_send![w, screen];
         if screen.is_null() {
@@ -457,5 +466,40 @@ pub fn set_visible(window: &gpui::Window, visible: bool) {
         } else {
             let _: () = msg_send![w, orderOut: std::ptr::null::<AnyObject>()];
         }
+    }
+}
+
+/// The size of GPUI's view as AppKit has it, in points.
+pub fn view_size(window: &gpui::Window) -> Option<(f64, f64)> {
+    let w = ns_window(window)?;
+    unsafe {
+        let content: *mut AnyObject = msg_send![w, contentView];
+        let view = gpui_view_in(content);
+        let view = if view.is_null() { content } else { view };
+        let f: objc2_foundation::NSRect = msg_send![view, frame];
+        Some((f.size.width, f.size.height))
+    }
+}
+
+/// Makes GPUI hear its view's size again: GPUI learns a new size only
+/// when its view is resized, and can drop that report if it arrives while
+/// GPUI is busy (moving the rail to or from the bottom, for one); after
+/// that, the view already has its size and GPUI is never told. Resizing it
+/// a point and back reports it again.
+///
+/// Call it from outside GPUI's update (a spawned task): inside one, GPUI
+/// can't take the report and drops it again.
+pub fn resend_view_size_in(win: NativeWindow) {
+    let w = win.0;
+    unsafe {
+        let content: *mut AnyObject = msg_send![w, contentView];
+        let view = gpui_view_in(content);
+        if view.is_null() {
+            return;
+        }
+        let f: objc2_foundation::NSRect = msg_send![view, frame];
+        let off = objc2_foundation::NSSize::new(f.size.width, (f.size.height - 1.).max(1.));
+        let _: () = msg_send![view, setFrameSize: off];
+        let _: () = msg_send![view, setFrameSize: f.size];
     }
 }

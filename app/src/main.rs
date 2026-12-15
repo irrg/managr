@@ -593,7 +593,7 @@ impl Rail {
                         .on_scroll(swipe)
                         .child(div().flex().items_center().gap(px(gap())).ml(px(-shift)).children(spaces)),
                 )
-                .when(has_items, |el| el.child(div().flex_none().w(px(1.)).h(px(tile() - 12.)).mx(px(4.)).bg(p().border)))
+                .when(has_items, |el| el.child(div().flex_none().w(px(1.)).h(px(tile() - 12.)).mx(px(4.)).bg(line_color())))
                 .child(div().flex().items_center().gap(px(gap())).children(item_rows))
                 .into_any_element();
         }
@@ -1013,11 +1013,12 @@ impl Rail {
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_size();
-        // Overflowing apps end on a whole icon: the rail gives up the part
-        // of one that would show (measured last frame, so it settles next).
+        // The apps area holds whole icons: the rail gives up the part of one
+        // that would show, the same on every space (measured last frame, so
+        // it settles next).
         if let Some(b) = self.apps_box.get() {
             let room = if self.at_bottom { b.size.width } else { b.size.height }.as_f32() + self.trim;
-            let trim = whole_icons_trim(room, self.space_shown.len(), tile() + gap(), gap());
+            let trim = whole_icons_trim(room, tile() + gap(), gap());
             if (trim - self.trim).abs() > 0.5 {
                 self.trim = trim;
                 cx.notify();
@@ -1037,9 +1038,30 @@ impl Render for Rail {
         palette::set_glass_tint(clearest);
         // Move the window to the rail's edge (at start, or after the setting
         // changed).
+        // Moving to or from the bottom resizes the window; done during
+        // GPUI's update, GPUI misses the new size and lays the rail out for
+        // the old one (off the new window).
+        // GPUI can miss a resize (see pin::resend_view_size_in): when its size
+        // and the window's disagree, it hears it again after this frame.
+        if let Some((w, h)) = pin::view_size(window) {
+            let v = window.viewport_size();
+            if (v.width.as_f32() as f64 - w).abs() > 0.5 || (v.height.as_f32() as f64 - h).abs() > 0.5 {
+                eprintln!("managr: GPUI missed a resize ({}x{}, the window is {w}x{h}); sending it again", v.width.as_f32(), v.height.as_f32());
+                if let Some(native) = pin::native(window) {
+                    // A task runs on the next turn of the run loop, with GPUI
+                    // idle, so it can take the size this time.
+                    cx.spawn(async move |_, _| pin::resend_view_size_in(native)).detach();
+                }
+            }
+        }
         if self.reposition {
             self.reposition = false;
-            pin::place_rail(window, self.right, self.at_bottom, SIDE_WINDOW as f64, BOTTOM_WINDOW as f64);
+            let (right, bottom) = (self.right, self.at_bottom);
+            if let Some(native) = pin::native(window) {
+                // Outside GPUI's update (a task, on the next turn of the run
+                // loop), so GPUI hears the new size.
+                cx.spawn(async move |_, _| pin::place_rail_in(native, right, bottom, SIDE_WINDOW as f64, BOTTOM_WINDOW as f64)).detach();
+            }
         }
         // Switched off: the window goes; back on: it returns.
         if self.shown_as != Some(!self.rail_hidden) {
@@ -1290,7 +1312,7 @@ impl Render for Rail {
         // bottom. Pinned apps, the space's apps and the spaces each scroll on
         // their own; the lines between them drag to resize.
         let body: gpui::AnyElement = if at_bottom {
-            let line = || div().flex_none().w(px(1.)).h(px(tile() - 12.)).mx(px(4.)).bg(p().border);
+            let line = || div().flex_none().w(px(1.)).h(px(tile() - 12.)).mx(px(4.)).bg(line_color());
             let show_pinned = !pinned_rows.is_empty() || self.dragging.is_some();
             let show_space = !space_rows.is_empty() || self.dragging.is_some();
             let pinned_rows: Vec<gpui::AnyElement> = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
@@ -1299,7 +1321,7 @@ impl Render for Rail {
             let space_group = show_space.then(|| self.drop_group(Group::Space, space_rows, cx));
             let strip = self.bottom(workspaces, false, cx);
             let pinned_size = self.pinned_size;
-            let pinned_divider = (has_pinned && space_group.is_some()).then(|| self.divider(true, line().into_any_element()));
+            let pinned_divider = has_pinned.then(|| self.divider(true, line().into_any_element()));
             let spaces_divider = self.divider(false, line().into_any_element());
             div()
                 .size_full()
@@ -1353,9 +1375,9 @@ impl Render for Rail {
                     .child(self.drop_group(Group::Pinned, pinned_rows, cx))
             });
             let space_group = show_space.then(|| self.drop_group(Group::Space, space_rows, cx));
-            // A line after the pinned apps: the apps below belong to this
-            // space. None when they lead.
-            let pinned_divider = (has_pinned && space_group.is_some()).then(|| self.divider(true, group_line_in(line_w).into_any_element()));
+            // A line after the pinned apps, on every space (the apps below
+            // belong to this one, if it has any).
+            let pinned_divider = has_pinned.then(|| self.divider(true, group_line_in(line_w).into_any_element()));
             // Wide stacks no spaces (they're a row), so that line is fixed.
             let spaces_divider = if expanded {
                 div().id("divider-spaces").child(group_line_in(line_w))
@@ -1592,7 +1614,7 @@ fn main() {
             })
             .expect("cannot open the managr rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
-        // The window is placed on its edge as it first draws (pin::place_rail:
+        // The window is placed on its edge as it first draws (pin::place_rail_in:
         // up to the menu bar on a side, along the bottom on the bottom).
         // Hover, click-through, auto-hide and chores, about 30 times a second.
         pointer::track(handle, cx);

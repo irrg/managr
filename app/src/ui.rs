@@ -142,7 +142,14 @@ pub(crate) fn label_placeholder() -> impl IntoElement {
 }
 
 pub(crate) fn group_line_in(width: f32) -> impl IntoElement {
-    div().flex_none().my(px(8.)).ml(px(3.)).w(px(width - 2. - 6.)).h(px(1.)).bg(p().border)
+    div().flex_none().my(px(8.)).ml(px(3.)).w(px(width - 2. - 6.)).h(px(1.)).bg(line_color())
+}
+
+/// The lines between the rail's groups: the text color, faint, so they read
+/// on glass whatever shows through it (a solid gray matches the glass over
+/// some wallpapers and disappears).
+pub(crate) fn line_color() -> Hsla {
+    p().fg.opacity(0.18)
 }
 
 /// Picks the palette for the window's current appearance.
