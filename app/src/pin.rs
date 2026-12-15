@@ -567,6 +567,19 @@ pub fn set_frame_in(win: NativeWindow, x: f64, y: f64, width: f64, height: f64) 
     }
 }
 
+/// Resizes a window, keeping its top-left corner where it is. From outside
+/// GPUI's update, as [`set_frame_in`].
+pub fn resize_keeping_top(win: NativeWindow, width: f64, height: f64) {
+    unsafe {
+        let old: objc2_foundation::NSRect = msg_send![win.0, frame];
+        let frame = objc2_foundation::NSRect::new(
+            objc2_foundation::NSPoint::new(old.origin.x, old.origin.y + old.size.height - height),
+            objc2_foundation::NSSize::new(width.max(1.), height.max(1.)),
+        );
+        let _: () = msg_send![win.0, setFrame: frame, display: true];
+    }
+}
+
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
 pub fn hide_window_buttons(window: &gpui::Window) {

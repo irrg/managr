@@ -7,7 +7,8 @@
 //! comma-separated; where the list lives for good is the Rail-as-a-container
 //! work), or from a mod: `openSurface(mod, { frame, props, key })` opens a
 //! pop-up (a menu, a popover) and `closeSurface(id)` closes it. A pop-up
-//! opened with a key another open one has replaces it.
+//! opened with a key another open one has replaces it; one opened with
+//! `fit` sizes its window to what the mod draws.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,6 +28,10 @@ struct Surface {
     id: u64,
     mods: mods::Mods,
     view: Option<Result<AnyView, String>>,
+    /// The window follows the mod's size (`fit`), and the size it was last
+    /// given.
+    fit: bool,
+    fitted: std::rc::Rc<std::cell::Cell<Option<(f64, f64)>>>,
 }
 
 impl Surface {
@@ -49,7 +54,8 @@ impl Render for Surface {
             None => {
                 let loaded = self.mods.load(&self.name, &self.key, props, window, cx);
                 match &loaded {
-                    Ok(_) => self.mods.fill(&self.key, cx),
+                    Ok(_) if !self.fit => self.mods.fill(&self.key, cx),
+                    Ok(_) => {}
                     Err(e) => eprintln!("managr: surface {}: {e}", self.name),
                 }
                 self.view = Some(loaded);
@@ -60,7 +66,37 @@ impl Render for Surface {
             }
         }
         let p = palette::p();
-        div().size_full().child(match &self.view {
+        div().size_full().flex().items_start().child(match &self.view {
+            // Fitted: drawn at its own size, measured, and the window made
+            // that size (its top left staying put).
+            Some(Ok(view)) if self.fit => {
+                let fitted = self.fitted.clone();
+                div()
+                    .flex_none()
+                    .relative()
+                    .child(view.clone())
+                    .child(
+                        gpui::canvas(
+                            move |b, window, cx| {
+                                let (w, h) = (b.size.width.as_f32() as f64, b.size.height.as_f32() as f64);
+                                let vp = window.viewport_size();
+                                let off = (w - vp.width.as_f32() as f64).abs() > 0.5 || (h - vp.height.as_f32() as f64).abs() > 0.5;
+                                if w >= 1. && h >= 1. && off && fitted.get() != Some((w, h)) {
+                                    fitted.set(Some((w, h)));
+                                    if let Some(native) = pin::native(window) {
+                                        cx.spawn(async move |_| pin::resize_keeping_top(native, w, h)).detach();
+                                    }
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
             Some(Ok(view)) => view.clone().into_any_element(),
             Some(Err(e)) => div().p_2().text_xs().text_color(p.fg).child(format!("{}: {e}", self.name)).into_any_element(),
             None => div().into_any_element(),
@@ -76,6 +112,8 @@ pub struct Options {
     pub props: serde_json::Map<String, serde_json::Value>,
     /// A pop-up with the same key replaces this one.
     pub key: Option<String>,
+    /// The window takes the mod's size, its top left staying put.
+    pub fit: bool,
 }
 
 thread_local! {
@@ -130,6 +168,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
     };
     let key = format!("surface:{id}:{name}");
     let extra = options.props;
+    let fit = options.fit;
     let opened = cx.open_window(window_options, |window, cx| {
         ui::follow_appearance(window);
         cx.new(|cx| {
@@ -141,7 +180,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 cx.notify();
             })
             .detach();
-            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None }
+            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None, fit, fitted: Default::default() }
         })
     });
     match opened {

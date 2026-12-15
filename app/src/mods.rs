@@ -51,7 +51,7 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * windows, drawn entirely by that mod, at `frame` until it moves itself.
    * `props` reach its `props()`, with `surface` (its id). Opening one with
    * the `key` of an open one replaces it. Returns its id. */
-  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string }): number;
+  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean }): number;
   /** Closes a surface by id (one that's already closed is fine). */
   export function closeSurface(id: number): null;
   /** Moves and sizes the window this mod is in (a surface), in the same points. */
@@ -97,6 +97,9 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function appleScript(source: string): Promise<string>;
   /** The window the popover is about (for the window preview): its
    * window-server id, title and app, and when the popover opened. */
+  /** Which mod the routes (`routes` in the rail's or popover's settings)
+   * give an app, by bundle id: a mod name, or null for none. */
+  export function route(bundle: string, place: "rail" | "popover"): string | null;
   export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
@@ -1025,6 +1028,7 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                     options.props = p;
                 }
                 options.key = o.get("key").and_then(|k| k.as_str()).map(String::from);
+                options.fit = o.get("fit").and_then(|f| f.as_bool()).unwrap_or(false);
             }
             let id = crate::surface::next_id();
             // After the current event: a window can't open inside another's
@@ -1160,6 +1164,16 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 let text = rx.recv().await.map_err(|_| HostError::new("the script was lost"))?.map_err(HostError::new)?;
                 Ok(HostValue::from(text))
             })
+        })
+        // Which mod the routes (the rail's or popover's `routes` setting)
+        // give an app, skipping switched-off mods; null for none.
+        .function("route", |a| {
+            let place = match a.string(1)? {
+                "rail" => Place::Rail,
+                "popover" => Place::Popover,
+                other => return Err(HostError::new(format!("route: no place {other:?} (rail or popover)"))),
+            };
+            Ok(for_app(a.string(0)?, place).map(HostValue::Str).unwrap_or(HostValue::Null))
         })
         .function("popoverWindow", |_| {
             Ok(TARGET.with_borrow(|t| match t {
