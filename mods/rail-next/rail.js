@@ -105,7 +105,8 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}) {
     { line: true, key: "line-pinned" },
     { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
     { line: true, key: "line-spaces" },
-    { mod: "spaces", key: "spaces", props, size: size(sizes.spaces) },
+    // The spaces clip and slide themselves, so they get their size.
+    { mod: "spaces", key: "spaces", props: { ...props, size: size(sizes.spaces) }, size: size(sizes.spaces), clips: true },
   ];
 }
 

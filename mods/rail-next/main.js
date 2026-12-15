@@ -257,6 +257,7 @@ export default class RailNext extends View {
     // Pinned apps, this space's apps and the spaces each scroll on their
     // own (down a side, across the bottom); the items at the end never do.
     const section = (c) => {
+      if (c.clips) return mod(c);
       const box = (flat ? h_flex().id(`scroll-${c.key}`).overflow_x_scroll().h_full().min_w(0) : v_flex().id(`scroll-${c.key}`).overflow_y_scroll().w_full().min_h(0))
         .items_center()
         .child(mod(c));
@@ -273,7 +274,9 @@ export default class RailNext extends View {
       .items_center()
       .gap(Math.round(icon / 20))
       .children(parts)
-      .when(ends.length > 0, (el) => el.child(divider("line-items")).children(ends.map(draw)));
+      .when(ends.length > 0, (el) =>
+        el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(draw)))).when(!wide, (el) => el.children(ends.map(draw))),
+      );
     // Away from the screen's edges (a margin, or shorter than the edge), it
     // floats: rounded, with a hairline all round. Flush, only on its inner
     // edge.
