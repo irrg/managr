@@ -22,19 +22,19 @@ Underneath, Managr is a few pieces, none tied to one way of showing things:
 - **Mods**: small JavaScript views on [herdr](https://herdr.dev)'s mod
   runtime that draw everything you see and talk to apps through Managr.
 
-What you see is made of mods. The one that ships today is a rail, a thin
-bar at the edge of the screen with your spaces and apps, where pointing at
-an app opens a popover about it. The rail is an example, not the core:
-other surfaces can be built from the same pieces.
+What you see is made of mods. The first is the Rail, a Dock replacement
+in progress: your apps and spaces on any edge of the screen, with the
+running dot, badges and pinning you'd expect, and a popover for each app
+that shows what's going on in it. The Rail is one surface, not the core:
+others can be built from the same pieces.
 
-Early and changing quickly. It was called Sidestep until December 2026;
-the first launch under the new name moves its settings over.
+Early and changing quickly.
 
 ## Requirements
 
-- macOS 26 or 27, the last two releases. The rail and its popovers draw
+- macOS 26 or 27, the last two releases. The Rail and its popovers draw
   with Liquid Glass, or the older frosted blur where it's missing (or with
-  the rail's `liquid_glass` setting off). Nothing else depends on it; older
+  the Rail's `liquid_glass` setting off). Nothing else depends on it; older
   releases are untested, so the app still asks for macOS 26.
 - Accessibility permission, for the window manager. macOS reads it only at
   launch, so relaunch Managr after granting it.
