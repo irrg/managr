@@ -1,0 +1,153 @@
+//! One mod drawn inside another: `Mod(name, key, props)` from the
+//! `managr-ui` module is an element showing mod `name` inline, in the same
+//! window, sized like any element. A container (the Rail as a mod) is a mod
+//! that lays out others this way and draws nothing else of its own.
+//!
+//! ```js
+//! import { Mod } from "managr-ui";
+//! div().w(40).h(40).child(Mod("calendar", "cal", JSON.stringify({ size: "icon" })))
+//! ```
+//!
+//! An embedded mod is kept by its window and key, so it keeps its state while
+//! the container redraws; changed props reach it as `props()`. It loads on
+//! the frame after it first appears (not while its container is drawing).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{AnyElement, AnyView, App, IntoElement, ParentElement, Styled, Window, div};
+use herdr_shell::{
+    ArgumentDescriptor, ArgumentSchema, COMPONENT_REGISTRY_API_VERSION, ComponentArgument, ComponentDescriptor,
+    ComponentMaterializer, ComponentPayload, ComponentRegistry, ConstructorDescriptor, FrozenComponentRegistry,
+    MaterializeRequest,
+};
+
+use crate::{mods, palette};
+
+pub const MODULE: &str = "managr-ui";
+
+#[derive(Clone)]
+struct Args {
+    name: String,
+    key: String,
+    props: serde_json::Value,
+}
+
+/// The elements Managr adds to mods' vocabulary.
+pub fn components() -> FrozenComponentRegistry {
+    let built = (|| {
+        let mut registry = ComponentRegistry::new(COMPONENT_REGISTRY_API_VERSION, MODULE).ok()?;
+        let args = vec![
+            ArgumentDescriptor::new("name", ArgumentSchema::String),
+            ArgumentDescriptor::new("key", ArgumentSchema::Optional(Box::new(ArgumentSchema::String))),
+            ArgumentDescriptor::new("props", ArgumentSchema::Optional(Box::new(ArgumentSchema::String))),
+        ];
+        let constructor = ConstructorDescriptor::new("Mod", args, |a| {
+            let text = |i: usize| -> Option<String> {
+                match a.get(i)? {
+                    ComponentArgument::String(s) => Some(s.clone()),
+                    ComponentArgument::Optional(Some(b)) => match &**b {
+                        ComponentArgument::String(s) => Some(s.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            };
+            let name = text(0).ok_or("Mod needs a mod name")?;
+            let key = text(1).unwrap_or_else(|| name.clone());
+            let props = match text(2) {
+                Some(p) => serde_json::from_str(&p).map_err(|e| format!("Mod props aren't JSON: {e}"))?,
+                None => serde_json::json!({}),
+            };
+            Ok(ComponentPayload::new(Args { name, key, props }))
+        });
+        registry
+            .register(
+                ComponentDescriptor::new("ModView", Arc::new(Embed))
+                    .with_constructors(vec![constructor])
+                    .with_methods(Vec::new()),
+            )
+            .ok()?;
+        registry.freeze().ok()
+    })();
+    built.unwrap_or_else(|| {
+        eprintln!("managr: Mod() is unavailable: its component didn't register");
+        FrozenComponentRegistry::default()
+    })
+}
+
+struct Embed;
+
+impl ComponentMaterializer for Embed {
+    fn materialize(&self, mut request: MaterializeRequest<'_>) -> anyhow::Result<AnyElement> {
+        let args = request.payload().downcast_ref::<Args>().cloned().ok_or_else(|| anyhow::anyhow!("Mod: bad payload"))?;
+        let inner = request.with_window_app(|window, cx| Ok(view(args, window, cx)))?;
+        request.finish(div().relative().child(inner))
+    }
+}
+
+thread_local! {
+    static HOST: RefCell<Option<mods::Mods>> = const { RefCell::new(None) };
+    /// By window and key: the view, or why it didn't load.
+    static VIEWS: RefCell<HashMap<String, Result<AnyView, String>>> = RefCell::default();
+}
+
+fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = format!("embed:{}:{}", window.window_handle().window_id().as_u64(), args.key);
+    let mut props = args.props.clone();
+    if let Some(p) = props.as_object_mut() {
+        p.entry("place").or_insert("embedded".into());
+    }
+    match VIEWS.with_borrow(|v| v.get(&id).cloned()) {
+        Some(Ok(view)) => {
+            // Changed props after this frame, not while the container draws.
+            window.defer(cx, {
+                let id = id.clone();
+                move |_, cx| {
+                    HOST.with_borrow_mut(|h| {
+                        if let Some(h) = h.as_mut() {
+                            h.set_props(&id, props, cx);
+                        }
+                    })
+                }
+            });
+            view.into_any_element()
+        }
+        Some(Err(e)) if e == "loading" => div().into_any_element(),
+        Some(Err(e)) => div().text_xs().text_color(palette::p().fg).child(format!("{}: {e}", args.name)).into_any_element(),
+        None => {
+            // Marked so it loads once, then loaded after this frame.
+            VIEWS.with_borrow_mut(|v| v.insert(id.clone(), Err("loading".into())));
+            window.defer(cx, move |window, cx| {
+                let loaded = HOST.with_borrow_mut(|h| {
+                    let host = h.get_or_insert_with(|| mods::Mods::new(cx));
+                    // Sized by its content: the container sizes the element
+                    // around it, and the mod draws to `props().width`.
+                    host.load(&args.name, &id, props, window, cx)
+                });
+                if let Err(e) = &loaded {
+                    eprintln!("managr: embedded mod {}: {e}", args.name);
+                }
+                VIEWS.with_borrow_mut(|v| v.insert(id, loaded));
+                window.refresh();
+            });
+            div().into_any_element()
+        }
+    }
+}
+
+/// Draws every embedded mod again (the appearance changed).
+pub fn refresh_all(cx: &mut App) {
+    HOST.with_borrow(|h| {
+        if let Some(h) = h {
+            h.refresh_all(cx);
+        }
+    });
+}
+
+/// Forgets the mods embedded in a window that closed.
+pub fn forget_window(window_id: u64) {
+    let prefix = format!("embed:{window_id}:");
+    VIEWS.with_borrow_mut(|v| v.retain(|k, _| !k.starts_with(&prefix)));
+}

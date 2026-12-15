@@ -104,6 +104,7 @@ pub fn next_id() -> u64 {
 /// Closes a surface. Unknown ids (already closed) are fine.
 pub fn close(id: u64, cx: &mut App) {
     if let Some((_, handle)) = OPEN.with_borrow_mut(|open| open.remove(&id)) {
+        crate::embed::forget_window(handle.window_id().as_u64());
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
 }
@@ -136,6 +137,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 ui::follow_appearance(window);
                 mods::apply_theme(cx);
                 s.mods.refresh_all(cx);
+                crate::embed::refresh_all(cx);
                 cx.notify();
             })
             .detach();

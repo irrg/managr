@@ -820,7 +820,7 @@ impl Mods {
             static RUNTIME: std::cell::RefCell<Option<Rc<ShellRuntime>>> = const { std::cell::RefCell::new(None) };
         }
         let runtime = RUNTIME.with_borrow(|r| r.clone()).or_else(|| {
-            let made = ShellRuntime::new(cx).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
+            let made = ShellRuntime::new_with_components(cx, crate::embed::components()).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
             RUNTIME.set(made.clone());
             made
         });
