@@ -86,7 +86,19 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** An app's icon, running or not, as a path for `image()`, rendered for
    * drawing `size` points wide (default 40). Drawn much smaller than it was
    * rendered for, an icon turns jagged. */
-  export function appIcon(bundle: string, size?: number): string;
+  /** An app's icon for image(), drawn for `size` points (40 unless given);
+   * null when it has none. */
+  export function appIcon(bundle: string, size?: number): string | null;
+  /** A tile's mod (Managr's own window, by its title), or null. */
+  export function tileOf(windowTitle: string): { name: string; title: string; icon: string } | null;
+  /** Closes a tile (by its window's pid). */
+  export function closeTile(pid: number): null;
+  /** herdr's agents and terminals; is_agent false for a plain terminal. */
+  export function agents(): { terminal: string; name: string; detail: string; folder: string | null; activity: "blocked" | "error" | "working" | "done" | "idle"; is_agent: boolean; place: string | null }[];
+  /** Whether herdr's Asks panel is installed and has something waiting. */
+  export function asksWaiting(): boolean;
+  /** Shows a herdr terminal (agents()'s `terminal`) and brings Herdr forward. */
+  export function focusPane(terminal: string): null;
   /** The badges the Dock shows, by the Dock item's title (usually the app's
    * name). Needs Accessibility, which Managr has. */
   export function dockBadges(): Promise<{ name: string; badge: string }[]>;
@@ -1125,9 +1137,35 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 .collect();
             Ok(HostValue::Array(list))
         })
+        // Null when the app has no icon to show (draw its initials instead).
         .function("appIcon", |a| {
             let points = a.number(1).unwrap_or(40.);
-            Ok(HostValue::Str(crate::icons::asset_path(a.string(0)?, points)))
+            let path = crate::icons::asset_path(a.string(0)?, points);
+            Ok(if crate::icons::asset(&path).is_some() { HostValue::Str(path) } else { HostValue::Null })
+        })
+        .function("tileOf", |a| {
+            let title = a.string(0)?;
+            Ok(match by_tile_title(title) {
+                Some(name) => json_to_host(&serde_json::json!({
+                    "name": name,
+                    "title": title.strip_prefix("Managr · ").unwrap_or(title),
+                    "icon": icon(&name).filter(|i| crate::assets::has_icon(i)).unwrap_or_else(|| "app-window".into()),
+                })),
+                None => HostValue::Null,
+            })
+        })
+        .function("closeTile", |a| {
+            let pid = a.number(0)? as i64;
+            let _ = std::process::Command::new("kill").arg(pid.to_string()).spawn();
+            Ok(HostValue::Null)
+        })
+        .function("agents", |_| Ok(json_to_host(&serde_json::Value::Array(crate::agents::latest().iter().map(|a| a.to_json()).collect()))))
+        .function("asksWaiting", |_| Ok(HostValue::Bool(crate::herdr_compat::mod_dir("asks").is_some() && crate::herdr_compat::asks_waiting())))
+        .function("focusPane", |a| {
+            let terminal = a.string(0)?.to_owned();
+            let _ = std::process::Command::new("herdr-app").args(["do", "pane.focus", "--terminal", &terminal]).spawn();
+            let _ = std::process::Command::new("open").args(["-a", "Herdr"]).spawn();
+            Ok(HostValue::Null)
         })
         .async_function("dockBadges", |_| {
             let (tx, rx) = async_channel::bounded(1);

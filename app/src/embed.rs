@@ -124,7 +124,11 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
                     let host = h.get_or_insert_with(|| mods::Mods::new(cx));
                     // Sized by its content: the container sizes the element
                     // around it, and the mod draws to `props().width`.
-                    host.load(&args.name, &id, props, window, cx)
+                    // One of herdr's own mods (herdr's Asks panel).
+                    match args.name.strip_prefix("herdr:") {
+                        Some(name) => host.load_herdr_mod(name, window, cx),
+                        None => host.load(&args.name, &id, props, window, cx),
+                    }
                 });
                 if let Err(e) = &loaded {
                     eprintln!("managr: embedded mod {}: {e}", args.name);

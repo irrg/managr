@@ -164,6 +164,37 @@ fn apply(t: &mut Value, kind: &str, data: &Value) {
     }
 }
 
+/// The agent list as last read, for mods (`agents()`).
+static LATEST: Mutex<Vec<Agent>> = Mutex::new(Vec::new());
+
+/// The agents and terminals as last read. The first call starts following
+/// herdr-core, so a list is kept whoever else is watching.
+pub fn latest() -> Vec<Agent> {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let rx = watch();
+        std::thread::spawn(move || while rx.recv_blocking().is_ok() {});
+    });
+    LATEST.lock().unwrap().clone()
+}
+
+impl Agent {
+    /// As mods see it (`agents()`).
+    pub fn to_json(&self) -> Value {
+        let activity = match self.activity {
+            Activity::Blocked => "blocked",
+            Activity::Error => "error",
+            Activity::Working => "working",
+            Activity::Done => "done",
+            Activity::Idle => "idle",
+        };
+        json!({
+            "terminal": self.terminal, "name": self.name, "detail": self.detail, "folder": self.folder,
+            "activity": activity, "is_agent": self.is_agent, "place": self.place,
+        })
+    }
+}
+
 /// Follows herdr-core on a thread, sending the agent list after every change.
 pub fn watch() -> async_channel::Receiver<Vec<Agent>> {
     let (tx, rx) = async_channel::unbounded();
@@ -230,6 +261,7 @@ pub fn watch() -> async_channel::Receiver<Vec<Agent>> {
             }
             loop {
                 let agents = list(&terminals.lock().unwrap());
+                *LATEST.lock().unwrap() = agents.clone();
                 if tx.send_blocking(agents).is_err() {
                     return;
                 }
