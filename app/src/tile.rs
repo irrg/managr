@@ -260,9 +260,10 @@ pub fn run(plugin: String) {
                 crate::ui::follow_appearance(window);
                 crate::pin::hide_window_buttons(window);
                 cx.new(|cx| {
-                    cx.observe_window_appearance(window, |_, window, cx| {
+                    cx.observe_window_appearance(window, |tile: &mut Tile, window, cx| {
                         crate::ui::follow_appearance(window);
                         mods::apply_theme(cx);
+                        tile.mods.refresh_all(cx);
                         cx.refresh_windows();
                     })
                     .detach();

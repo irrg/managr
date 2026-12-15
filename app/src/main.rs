@@ -1605,9 +1605,11 @@ fn main() {
                 follow_appearance(window);
                 cx.new(|cx| {
                     // Repaint in the other palette when the system switches.
-                    cx.observe_window_appearance(window, |_, window, cx| {
+                    cx.observe_window_appearance(window, |rail: &mut Rail, window, cx| {
                         follow_appearance(window);
                         mods::apply_theme(cx);
+                        // Mods draw from theme() only when they render again.
+                        rail.mods.refresh_all(cx);
                         cx.refresh_windows();
                         cx.notify();
                     })

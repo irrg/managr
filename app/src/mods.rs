@@ -828,6 +828,14 @@ impl Mods {
         Ok(root.into())
     }
 
+    /// Draws every loaded mod again (the appearance changed: theme() reads
+    /// the other palette).
+    pub fn refresh_all(&self, cx: &mut App) {
+        for name in self.roots.keys() {
+            self.refresh(name, cx);
+        }
+    }
+
     /// Draws a mod again, for when what it reads from Managr changed.
     pub fn refresh(&self, name: &str, cx: &mut App) {
         OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
