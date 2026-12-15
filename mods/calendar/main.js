@@ -52,8 +52,10 @@ export default class Today extends View {
   // default spacing pushes the block off-center.
   stack(top, topColor, main, t) {
     return v_flex()
-      .w(34)
+      .size(32)
       .flex_none()
+      .rounded(7)
+      .bg(t.border)
       .items_center()
       .justify_center()
       .child(div().text_size(9).line_height(1.1).font_weight(700).text_color(topColor).child(top))

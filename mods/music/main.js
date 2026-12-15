@@ -70,7 +70,7 @@ export default class Music extends View {
       .id("rail-toggle")
       .size(32)
       .flex_none()
-      .rounded(16)
+      .rounded(7)
       .flex()
       .items_center()
       .justify_center()
