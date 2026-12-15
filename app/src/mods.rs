@@ -73,6 +73,9 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function closeSurface(id: number): null;
   /** Moves and sizes the window this mod is in (a surface), in the same points. */
   export function setFrame(rect: Rect): null;
+  /** Shows or hides the window this mod is in (a surface); hidden, it
+   * keeps running. */
+  export function setVisible(visible: boolean): null;
   /** While true, clicks pass through this mod's window to what's under it. */
   export function ignoreMouse(through: boolean): null;
   export type Rect = { x: number; y: number; width: number; height: number };
@@ -1094,6 +1097,11 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                     cx.spawn(async move |_| crate::pin::set_frame_in(native, x, y, w, h)).detach();
                 }
             });
+            Ok(HostValue::Null)
+        })
+        .function("setVisible", |a| {
+            let on = a.boolean(0)?;
+            herdr_shell::with_current(|window, _| crate::pin::set_visible(window, on));
             Ok(HostValue::Null)
         })
         .function("ignoreMouse", |a| {
