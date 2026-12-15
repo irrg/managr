@@ -48,16 +48,35 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
   return list.map((a) => ({ running: true, ...a, badge: badge.get(a.name) ?? null }));
 }
 
-// A pop-up menu's frame beside an anchor (an icon, in screen points),
-// toward the screen's middle: `count` rows of 28 with 6 of padding, 180
-// wide. Beside the icon on a side rail (top aligned), above it on the
-// bottom.
-export function menuFrame(anchor, count, side = "left") {
-  const width = 180;
-  const height = count * 28 + 12;
-  if (side === "right") return { x: anchor.x - 6 - width, y: anchor.y, width, height };
-  if (side === "bottom") return { x: anchor.x, y: anchor.y - 6 - height, width, height };
-  return { x: anchor.x + anchor.width + 6, y: anchor.y, width, height };
+// Where an app's right-click menu opens, toward the screen's middle, and
+// which end stays put as it fits its rows (openSurface's `fit`): beside the
+// icon on a side rail (top aligned, growing down), above it on the bottom
+// (growing up).
+export const MENU_WIDTH = 220;
+export function menuFrame(anchor, side = "left") {
+  const width = MENU_WIDTH;
+  if (side === "right") return { frame: { x: anchor.x - 6 - width, y: anchor.y, width, height: 40 }, fit: "start" };
+  if (side === "bottom") return { frame: { x: anchor.x, y: anchor.y - 6 - 40, width, height: 40 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 6, y: anchor.y, width, height: 40 }, fit: "start" };
+}
+
+// What clicking an app does, as the Rust Rail does it: its window here
+// comes forward; else a pinned app's window from another space is brought
+// here, an unpinned one's space is switched to; with no window, the app
+// opens (or reopens, which opens a window). Steps: { focus: window,
+// switchTo?: index } | { bring: window, to: index } | { open: bundle }.
+export function clickPlan(bundle, spaces = [], pinned = false) {
+  const active = spaces.find((s) => s.is_active);
+  const mine = (w) => w.bundle_id === bundle;
+  const here = active?.windows.find(mine);
+  if (here) return { focus: here };
+  for (const s of spaces) {
+    const w = s.windows.find(mine);
+    if (!w) continue;
+    if (pinned && w.window_server_id != null && active) return { bring: w, to: active.index };
+    return { focus: w, switchTo: s.index };
+  }
+  return { open: bundle };
 }
 
 // Where an app's popover opens, toward the screen's middle, and which end

@@ -1,12 +1,29 @@
-// App menu: a right-click menu as a pop-up surface, drawn and
-// run entirely here. The apps mod opens it with openSurface(), passing the
-// app and where the menu sits; it acts on the app and closes itself, or
-// closes on a press anywhere outside it. It can move the app's windows to
-// another space.
-import { View, div } from "gpui-kit";
+// App menu: an app's right-click menu as a pop-up surface, drawn and run
+// entirely here, with the Rust Rail's items (see menu.js). The apps mod
+// opens it with openSurface(), passing the app, where the menu sits (`at`)
+// and which end stays put as it fits its rows (`fit`); it acts on the app
+// and closes itself, or closes on a press anywhere outside it.
+import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, pointer, closeWindow, activateApp, hideApp, quitApp, spaces, moveWindowToSpace } from "managr";
-import { menuItems, windowsOf, outside, ROW, PAD } from "./menu.js";
+import {
+  theme,
+  props,
+  pointer,
+  closeWindow,
+  activateApp,
+  hideApp,
+  quitApp,
+  revealApp,
+  spaces,
+  moveWindowToSpace,
+  focusWindow,
+  switchSpace,
+  settings,
+  setSetting,
+  route,
+  openTile,
+} from "managr";
+import { menuItems, menuEffect, outside, menuRect, ROW, PAD } from "./menu.js";
 
 export default class AppMenu extends View {
   init(_props, cx) {
@@ -15,19 +32,44 @@ export default class AppMenu extends View {
     this.armed = false;
     cx.timer.every(50, () => {
       const p = pointer();
+      const q = props();
       if (!p.buttons) this.armed = true;
-      else if (this.armed && props().frame && outside(props().frame, p)) closeWindow();
+      else if (this.armed && q.at && outside(menuRect(q.at, { width: q.width, height: q.height }, q.fit), p)) closeWindow();
     });
   }
 
-  run(id) {
+  // What the menu works from: the window engine's spaces and the windows
+  // mod's settings.
+  state() {
+    const w = settings("windows");
+    // Its own mod (Music, Calendar) can be a tile; the window picture can't.
+    const own = route(props().bundle, "popover");
+    return {
+      spaces: spaces() ?? [],
+      defs: w.spaces ?? [],
+      pinned: w.pinned ?? [],
+      allSpaces: w.all_spaces ?? [],
+      tile: own && own !== "window" ? own : null,
+    };
+  }
+
+  run(item, state) {
     const { bundle } = props();
-    if (id === "show") activateApp(bundle);
-    if (id === "hide") hideApp(bundle);
-    if (id === "quit") quitApp(bundle);
-    if (id.startsWith("move:")) {
-      const to = Number(id.slice(5));
-      for (const w of windowsOf(bundle, spaces() ?? [])) moveWindowToSpace(w, to);
+    const id = item.id;
+    if (item.window) {
+      const active = state.spaces.find((s) => s.is_active);
+      if (active && item.space !== active.index) switchSpace(item.space);
+      focusWindow(item.window);
+    } else if (id === "open") activateApp(bundle);
+    else if (id === "hide") hideApp(bundle);
+    else if (id === "quit") quitApp(bundle);
+    else if (id === "reveal") revealApp(bundle);
+    else if (id === "tile" && state.tile) openTile(state.tile);
+    else {
+      const active = state.spaces.find((s) => s.is_active)?.index ?? 0;
+      const { set, moves } = menuEffect(id, bundle, state, active);
+      for (const [key, value] of Object.entries(set)) setSetting(key, value, "windows");
+      for (const m of moves) moveWindowToSpace(m.id, m.to);
     }
     closeWindow();
   }
@@ -35,31 +77,34 @@ export default class AppMenu extends View {
   render() {
     const t = theme();
     const p = props();
+    const state = this.state();
     return v_flex()
-      .size_full()
+      .w(p.width ?? 220)
       .p(PAD)
       .rounded(10)
       .bg(t.column)
       .border(1)
       .border_color(t.border)
-      .child(div().h(0))
       .children(
-        menuItems(p, spaces() ?? []).map((item) =>
+        menuItems(p, state).map((item) =>
           div()
             .id(item.id)
             .h(ROW)
             .px(10)
             .flex()
             .items_center()
+            .gap(8)
             .rounded(6)
             .text_size(13)
             .text_color(t.fg)
             .hover((s) => s.bg(t.tile))
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              this.run(item.id);
+              this.run(item, state);
             })
-            .child(item.title),
+            .child(div().flex_1().min_w(0).truncate().child(item.title))
+            .when(Boolean(item.detail), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(item.detail ?? "")))
+            .when(Boolean(item.checked), (el) => el.child(svg("icons/check.svg").size(14).text_color(t.fg))),
         ),
       );
   }

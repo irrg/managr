@@ -8,9 +8,9 @@
 // `wide` (names beside the icons).
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces } from "managr";
+import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps } from "./apps.js";
+import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan } from "./apps.js";
 
 // How long the pointer rests on an icon before its popover opens.
 const HOVER = 200;
@@ -66,6 +66,27 @@ export default class Apps extends View {
     });
   }
 
+  // An app's name when it isn't running (looked up once).
+  nameOf(bundle) {
+    this.names ??= new Map();
+    if (!this.names.has(bundle)) this.names.set(bundle, appName(bundle));
+    return this.names.get(bundle);
+  }
+
+  // A click, as the Rust Rail handles it (see clickPlan).
+  click(a) {
+    const pinned = (settings("windows").pinned ?? []).includes(a.bundle);
+    const plan = clickPlan(a.bundle, spaces() ?? [], pinned);
+    if (plan.open) activateApp(plan.open);
+    else if (plan.bring) {
+      moveWindowToSpace(plan.bring.window_server_id, plan.to);
+      focusWindow(plan.bring);
+    } else {
+      if (plan.switchTo != null) switchSpace(plan.switchTo);
+      focusWindow(plan.focus);
+    }
+  }
+
   app(a, t, sigs) {
     const frame = props().frame;
     const size = props().icon ?? 40;
@@ -86,7 +107,7 @@ export default class Apps extends View {
       .when(wide, (el) => el.w_full().h(size).px(10).flex().items_center().gap(10))
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        activateApp(a.bundle);
+        this.click(a);
       })
       // Hover: after a moment, the app's popover beside the icon (a pop-up
       // surface that closes itself once the pointer leaves it and the icon).
@@ -100,10 +121,9 @@ export default class Apps extends View {
         this.pending = null;
         if (!e.bounds || !frame || !a.running) return;
         const anchor = { x: frame.x + e.bounds.x, y: frame.y + e.bounds.y, width: e.bounds.width, height: e.bounds.height };
-        // Show, Hide and Quit, and a move to each other space.
-        const others = (spaces() ?? []).filter((s) => !s.is_active).length;
-        const at = menuFrame(anchor, 3 + others, props().side);
-        openSurface("app-menu", { frame: at, key: "app-menu", props: { bundle: a.bundle, name: a.name, hidden: a.hidden, frame: at } });
+        // Its windows, then what you can do with the app (app-menu).
+        const { frame: at, fit } = menuFrame(anchor, props().side);
+        openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, at, fit } });
       })
       .child(
         box.when(Boolean(badge), (el) =>
@@ -140,6 +160,7 @@ export default class Apps extends View {
     const size = props().icon ?? 40;
     const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, this.badges, (b) => appIcon(b, size), where).map((a) => ({
       ...a,
+      name: a.running ? a.name : this.nameOf(a.bundle),
       icon: appIcon(a.bundle, size),
     }));
     const sigs = JSON.parse(this.signals);

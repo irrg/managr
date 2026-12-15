@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { railFrame, dragIcon, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, EXPANDED } from "../mods/rail-next/rail.js";
-import { appsFor, menuFrame, routedProps } from "../mods/apps/apps.js";
-import { menuItems, windowsOf, outside } from "../mods/app-menu/menu.js";
+import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
+import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
 test("the frame follows the Rust Rail's settings", () => {
   const v = { x: 0, y: 33, width: 1728, height: 1084 };
@@ -125,35 +125,69 @@ test("the rail holds spaces and apps, then the items at its end", () => {
   assert.deepEqual(endItems(undefined, frame, 40), []);
 });
 
-test("the menu opens beside the icon, sized to its rows", () => {
+test("the menu opens beside the icon, growing away from the rail's end", () => {
   const icon = { x: 10, y: 100, width: 40, height: 40 };
-  assert.deepEqual(menuFrame(icon, 3), { x: 56, y: 100, width: 180, height: 96 });
-  assert.deepEqual(menuFrame(icon, 3, "right"), { x: -176, y: 100, width: 180, height: 96 });
-  assert.deepEqual(menuFrame(icon, 3, "bottom"), { x: 10, y: -2, width: 180, height: 96 });
+  assert.deepEqual(menuFrame(icon), { frame: { x: 56, y: 100, width: 220, height: 40 }, fit: "start" });
+  assert.equal(menuFrame(icon, "right").frame.x, -216);
+  assert.deepEqual(menuFrame(icon, "bottom"), { frame: { x: 10, y: 54, width: 220, height: 40 }, fit: "end" });
+  assert.equal(menuRect({ x: 10, y: 54, width: 220, height: 40 }, { width: 220, height: 200 }, "end").y, -106);
 });
 
-test("menu items follow the app's state", () => {
-  assert.deepEqual(menuItems({ hidden: true }).map((i) => i.title), ["Show", "Hide", "Quit"]);
-  assert.equal(menuItems({ hidden: false })[0].title, "Bring Forward");
+const MENU_SPACES = [
+  { index: 0, name: "S0", is_active: true, windows: [{ id: { pid: 1, idx: 1 }, window_server_id: 11, title: "Inbox", bundle_id: "com.fastmail" }] },
+  { index: 1, name: "S1", is_active: false, windows: [{ id: { pid: 1, idx: 2 }, window_server_id: 12, title: "", bundle_id: "com.fastmail" }] },
+];
+const DEFS = [{ name: "Home", icon: "house" }, { name: "Code", icon: "code", apps: ["com.microsoft.VSCode"] }];
+
+test("menu: windows, then what you can do, as the Rust Rail's", () => {
+  const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { spaces: MENU_SPACES, defs: DEFS });
+  assert.deepEqual(
+    items.map((i) => [i.title, i.detail ?? null]),
+    [["Inbox", null], ["Untitled", "Code"], ["Pin Application", null], ["Show on All Spaces", null], ["Move to Code", null], ["Show in Finder", null], ["Hide", null], ["Quit", null]],
+  );
+  // Not running: Open, no Hide or Quit; pinned to Code: Unpin, no move there.
+  const off = menuItems({ bundle: "com.microsoft.VSCode", name: "Code", running: false }, { spaces: MENU_SPACES, defs: DEFS, tile: "x" });
+  assert.deepEqual(off.map((i) => i.title), ["Open Code", "Unpin Application", "Show on All Spaces", "Show as Tile", "Show in Finder"]);
+  // On all spaces: checked.
+  assert.equal(menuItems({ bundle: "a", running: true }, { allSpaces: ["a"] }).find((i) => i.id === "all-spaces").checked, true);
 });
 
-test("a press outside the menu's frame is outside", () => {
+test("menu: pin, unpin, all spaces and move, as the Rust Rail does them", () => {
+  const state = { spaces: MENU_SPACES, defs: DEFS, pinned: ["p"], allSpaces: ["e"] };
+  // Pin: to this space, its windows elsewhere moved here.
+  const pin = menuEffect("pin", "com.fastmail", state, 0);
+  assert.deepEqual(pin.set.spaces[0].apps, ["com.fastmail"]);
+  assert.deepEqual(pin.moves, [{ id: 12, to: 0 }]);
+  // Pin one shown on all spaces: pinned everywhere.
+  assert.deepEqual(menuEffect("pin", "e", state, 0).set, { all_spaces: [], pinned: ["p", "e"] });
+  // Unpin one pinned everywhere: still shown on all spaces.
+  assert.deepEqual(menuEffect("unpin", "p", state, 0).set, { pinned: [], all_spaces: ["e", "p"] });
+  // Unpin one pinned to a space.
+  assert.deepEqual(menuEffect("unpin", "com.microsoft.VSCode", state, 0).set.spaces[1].apps, []);
+  // All spaces on: pinned to a space becomes pinned everywhere.
+  assert.deepEqual(menuEffect("all-spaces", "com.microsoft.VSCode", state, 0).set.pinned, ["p", "com.microsoft.VSCode"]);
+  // Off for one pinned everywhere: pinned to this space instead.
+  const off = menuEffect("all-spaces", "p", state, 1);
+  assert.deepEqual(off.set.pinned, []);
+  assert.deepEqual(off.set.spaces[1].apps, ["com.microsoft.VSCode", "p"]);
+  // Move: pinned there, other settings kept.
+  const move = menuEffect("move:1", "com.fastmail", state, 0);
+  assert.deepEqual(move.set.spaces[1], { name: "Code", icon: "code", apps: ["com.microsoft.VSCode", "com.fastmail"] });
+  assert.deepEqual(move.moves, [{ id: 11, to: 1 }]);
+});
+
+test("a click: the window here, else bring or switch, else open", () => {
+  assert.equal(clickPlan("com.fastmail", MENU_SPACES).focus.window_server_id, 11);
+  const away = [{ ...MENU_SPACES[0], windows: [] }, MENU_SPACES[1]];
+  assert.deepEqual(clickPlan("com.fastmail", away), { focus: MENU_SPACES[1].windows[0], switchTo: 1 });
+  assert.deepEqual(clickPlan("com.fastmail", away, true), { bring: MENU_SPACES[1].windows[0], to: 0 });
+  assert.deepEqual(clickPlan("com.other", MENU_SPACES), { open: "com.other" });
+});
+
+test("a press outside the menu is outside", () => {
   const f = { x: 56, y: 100, width: 180, height: 96 };
   assert.equal(outside(f, { x: 60, y: 120 }), false);
   assert.equal(outside(f, { x: 20, y: 120 }), true);
-});
-
-test("the menu offers a move to every other space", () => {
-  const spaces = [{ index: 0, name: "Main", is_active: true, windows: [] }, { index: 1, name: "Mail", is_active: false, windows: [] }];
-  assert.deepEqual(menuItems({ hidden: false }, spaces).slice(3), [{ id: "move:1", title: "Move to Mail" }]);
-});
-
-test("an app's windows are found on every space", () => {
-  const spaces = [
-    { windows: [{ bundle_id: "a", window_server_id: 1 }, { bundle_id: "b", window_server_id: 2 }] },
-    { windows: [{ bundle_id: "a", window_server_id: 3 }, { bundle_id: "a" }] },
-  ];
-  assert.deepEqual(windowsOf("a", spaces), [1, 3]);
 });
 
 const SPACES = [
