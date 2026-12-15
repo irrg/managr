@@ -55,6 +55,16 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * true) keeps its top edge, `"end"` its bottom (it grows upward).
    * Returns its id. */
   export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" }): number;
+  /** A value every mod can read (null if unset), kept in memory while
+   * Managr runs: for mods that work together, like two app groups sharing
+   * a drag. */
+  export function shared(key: string): any;
+  /** Sets a shared value (null clears it). */
+  export function share(key: string, value: any): null;
+  /** The order this space's apps were dragged into (bundle ids), as the
+   * Rail keeps it; apps not in it go after. */
+  export function appOrder(): string[];
+  export function setAppOrder(order: string[]): null;
   /** A mod's title (its mod.json's), or its name. */
   export function modTitle(name: string): string;
   /** The mod open as a surface under `key` (openSurface's), or null. */
@@ -1147,6 +1157,25 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 None => HostValue::Null,
             })
         })
+        .function("shared", |a| {
+            let key = a.string(0)?;
+            Ok(SHARED.with_borrow(|m| m.get(key).map(json_to_host)).unwrap_or(HostValue::Null))
+        })
+        .function("share", |a| {
+            let key = a.string(0)?.to_owned();
+            let value = host_to_json(a.value(1)?);
+            SHARED.with_borrow_mut(|m| if value.is_null() { m.remove(&key) } else { m.insert(key, value) });
+            Ok(HostValue::Null)
+        })
+        .function("appOrder", |_| Ok(json_to_host(&serde_json::json!(crate::order::load()))))
+        .function("setAppOrder", |a| {
+            let list: Vec<String> = match host_to_json(a.value(0)?) {
+                serde_json::Value::Array(l) => l.into_iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+                _ => return Err(HostError::new("setAppOrder takes a list of bundle ids")),
+            };
+            crate::order::save(&list);
+            Ok(HostValue::Null)
+        })
         .function("modTitle", |a| {
             let name = a.string(0)?;
             Ok(HostValue::Str(title(name).unwrap_or_else(|| name.to_string())))
@@ -1319,6 +1348,11 @@ pub fn apply_theme(cx: &mut App) {
         }
         Err(e) => eprintln!("managr: cannot apply the theme to mods: {e}"),
     }
+}
+
+thread_local! {
+    /// What mods share with each other while Managr runs (`share()`).
+    static SHARED: std::cell::RefCell<std::collections::HashMap<String, serde_json::Value>> = std::cell::RefCell::default();
 }
 
 /// Whether a mod declared it writes another mod's settings (`"writes"` in
