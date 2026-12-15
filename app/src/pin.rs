@@ -442,6 +442,22 @@ pub fn place_rail_in(win: NativeWindow, right: bool, bottom: bool, side_width: f
 }
 
 
+/// The window's screen, whole and without the menu bar and Dock, as
+/// (x, y, width, height) twice: it changes with the resolution (screen
+/// sharing, a display plugged in) and the Dock.
+pub fn screen_frames(window: &gpui::Window) -> Option<[f64; 8]> {
+    let w = ns_window(window)?;
+    unsafe {
+        let screen: *mut AnyObject = msg_send![w, screen];
+        if screen.is_null() {
+            return None;
+        }
+        let f: objc2_foundation::NSRect = msg_send![screen, frame];
+        let v: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
+        Some([f.origin.x, f.origin.y, f.size.width, f.size.height, v.origin.x, v.origin.y, v.size.width, v.size.height])
+    }
+}
+
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
 pub fn hide_window_buttons(window: &gpui::Window) {

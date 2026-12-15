@@ -41,6 +41,19 @@ impl Rail {
         if chores && settings::changed() {
             self.reload_settings(cx);
         }
+        // The screen changed (its resolution, when screen sharing starts or
+        // ends; the Dock): the rail is placed on it again.
+        if chores {
+            let screen = pin::screen_frames(window);
+            if screen.is_some() && screen != self.screen_seen {
+                if self.screen_seen.is_some() {
+                    eprintln!("managr: the screen changed; placing the rail again");
+                    self.reposition = true;
+                    cx.notify();
+                }
+                self.screen_seen = screen;
+            }
+        }
         // An app came to the front: its finished signals are seen.
         if chores {
             let front = pin::frontmost_bundle();
