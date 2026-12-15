@@ -1,6 +1,6 @@
-// Sidestep inbox: every live signal in one panel, each with the action that resolves it.
-// Reads signals through bin/sidestep-signal (docs/signal-format.md) and long-polls
-// `sidestep-signal wait` so changes show up as they happen.
+// Managr inbox: every live signal in one panel, each with the action that resolves it.
+// Reads signals through bin/managr-signal (docs/signal-format.md) and long-polls
+// `managr-signal wait` so changes show up as they happen.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -9,8 +9,8 @@ import { checking, exec, home, nextCommand, run, theme } from "herdr";
 const WAIT_SECONDS = 300;
 const SNOOZE_MS = 60 * 60 * 1000;
 
-const cli = () => `${home()}/src/sidestep/bin/sidestep-signal`;
-const sidestep = (args, timeout) => exec("node", [cli(), ...args], timeout ? { timeout } : undefined);
+const cli = () => `${home()}/src/managr/bin/managr-signal`;
+const managr = (args, timeout) => exec("node", [cli(), ...args], timeout ? { timeout } : undefined);
 
 function age(iso) {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -36,7 +36,7 @@ export default class Inbox extends View {
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
-        const r = await sidestep(["wait", String(WAIT_SECONDS)], (WAIT_SECONDS + 10) * 1000).catch(() => null);
+        const r = await managr(["wait", String(WAIT_SECONDS)], (WAIT_SECONDS + 10) * 1000).catch(() => null);
         if (!r || r.code !== 0) await cx.sleep(5000); // core down or node missing: don't spin
         this.refresh(cx);
       }
@@ -52,8 +52,8 @@ export default class Inbox extends View {
   refresh(cx) {
     cx.spawn(async (cx) => {
       try {
-        const r = await sidestep(["ls"]);
-        if (r.code !== 0) throw new Error(r.stderr.trim() || `sidestep-signal exited ${r.code}`);
+        const r = await managr(["ls"]);
+        if (r.code !== 0) throw new Error(r.stderr.trim() || `managr-signal exited ${r.code}`);
         this.signals = JSON.parse(r.stdout);
         this.error = null;
       } catch (e) {
@@ -81,7 +81,7 @@ export default class Inbox extends View {
 
   setState(sig, args, cx) {
     cx.spawn(async (cx) => {
-      await sidestep(["state", sig.source, sig.id, ...args]);
+      await managr(["state", sig.source, sig.id, ...args]);
       this.refresh(cx);
     });
   }

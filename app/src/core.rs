@@ -100,10 +100,10 @@ impl Drop for Core {
     }
 }
 
-/// Where `hc` is: `SIDESTEP_HC`, else herdr's install in ~/.local/bin, else
+/// Where `hc` is: `MANAGR_HC`, else herdr's install in ~/.local/bin, else
 /// the PATH (apps opened from Finder get a short one).
 pub fn hc_path() -> String {
-    if let Ok(hc) = std::env::var("SIDESTEP_HC") {
+    if let Ok(hc) = std::env::var("MANAGR_HC") {
         return hc;
     }
     let local = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/bin/hc");

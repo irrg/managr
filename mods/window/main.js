@@ -1,9 +1,9 @@
 // Window: a picture of an app's only window, for apps without a widget of
-// their own. Sidestep says which window (popoverWindow); the picture is taken
+// their own. Managr says which window (popoverWindow); the picture is taken
 // each time the popover opens, never in the background.
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, popoverWindow, windowImage } from "sidestep";
+import { theme, popoverWindow, windowImage } from "managr";
 import { fit } from "./fit.js";
 
 // The popover's inner width, and the tallest a preview may be.

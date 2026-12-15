@@ -22,7 +22,7 @@ unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
 }
 
-/// Whether Sidestep may capture the screen, without asking.
+/// Whether Managr may capture the screen, without asking.
 pub fn allowed() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }

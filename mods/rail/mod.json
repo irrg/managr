@@ -54,7 +54,7 @@
     "hidden": {
       "type": "boolean",
       "default": false,
-      "title": "Rail switched off; Sidestep stays in the menu bar"
+      "title": "Rail switched off; Managr stays in the menu bar"
     },
     "autohide": {
       "type": "boolean",

@@ -3,7 +3,7 @@
 // rail. Reading checks Music runs first, so it never launches it.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, appleScript, props } from "sidestep";
+import { theme, appleScript, props } from "managr";
 import { parse } from "./track.js";
 
 // One line back: state, then name, artist, position and duration, split by tabs.
@@ -131,7 +131,7 @@ export default class Music extends View {
     if (p.place === "rail") return this.rail(p, t);
     if (p.place === "tile") return this.big(p, t);
     const now = this.now;
-    if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child("Music can't be read. Allow Sidestep to control Music when asked.");
+    if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child("Music can't be read. Allow Managr to control Music when asked.");
     if (!now) return div().h(64);
     const playing = now.state === "playing";
     const done = now.duration > 0 ? Math.min(1, now.position / now.duration) : 0;

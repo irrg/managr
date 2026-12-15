@@ -1,4 +1,4 @@
-//! Sidestep in the menu bar: a way in that doesn't depend on the rail.
+//! Managr in the menu bar: a way in that doesn't depend on the rail.
 //! Preferences…, Show/Hide Rail, the mods that open as tiles (Open Desk),
 //! the spaces, Quit.
 //!
@@ -58,7 +58,7 @@ const TAG_TILE: isize = 200;
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SidestepMenuTarget"]
+    #[name = "ManagrMenuTarget"]
     struct Target;
 
     impl Target {
@@ -102,7 +102,7 @@ define_class!(
                     add(menu, self, name, TAG_SPACE + i as isize, "", *current);
                 }
                 separator(menu);
-                add(menu, self, "Quit Sidestep", TAG_QUIT, "q", false);
+                add(menu, self, "Quit Managr", TAG_QUIT, "q", false);
             }
         }
     }
@@ -131,16 +131,16 @@ unsafe fn separator(menu: *mut AnyObject) {
     }
 }
 
-/// Puts Sidestep in the menu bar. Commands arrive on the returned channel.
+/// Puts Managr in the menu bar. Commands arrive on the returned channel.
 /// Call once, on the main thread.
 pub fn install() -> Option<async_channel::Receiver<Command>> {
     let Some(mtm) = MainThreadMarker::new() else {
-        eprintln!("sidestep: menu bar item: not on the main thread");
+        eprintln!("managr: menu bar item: not on the main thread");
         return None;
     };
     let (tx, rx) = async_channel::unbounded();
     if sender().set(tx).is_err() {
-        eprintln!("sidestep: menu bar item: already installed");
+        eprintln!("managr: menu bar item: already installed");
         return None;
     }
     unsafe {
@@ -152,15 +152,15 @@ pub fn install() -> Option<async_channel::Receiver<Command>> {
         // NSVariableStatusItemLength = -1.
         let item: *mut AnyObject = msg_send![bar, statusItemWithLength: -1.0f64];
         if item.is_null() {
-            eprintln!("sidestep: macOS refused the menu bar item");
+            eprintln!("managr: macOS refused the menu bar item");
             return None;
         }
         let _: *mut AnyObject = msg_send![item, retain];
         let button: *mut AnyObject = msg_send![item, button];
         // Apple's sidebar symbol for now (whatever edge the rail is on), until
-        // there's a template version of Sidestep's own icon.
+        // there's a template version of Managr's own icon.
         let name = objc2_foundation::NSString::from_str("sidebar.right");
-        let label = objc2_foundation::NSString::from_str("Sidestep");
+        let label = objc2_foundation::NSString::from_str("Managr");
         let image: *mut AnyObject = msg_send![objc2::class!(NSImage), imageWithSystemSymbolName: &*name, accessibilityDescription: &*label];
         if !image.is_null() {
             let _: () = msg_send![image, setTemplate: true];

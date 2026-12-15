@@ -1,4 +1,4 @@
-//! The order of the rail's unpinned apps ("this space"), which Sidestep
+//! The order of the rail's unpinned apps ("this space"), which Managr
 //! keeps itself: Rift's window order shifts as windows come and go.
 //!
 //! One list of bundle ids for every space, in `state.json` as `order`. Apps

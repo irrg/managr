@@ -1,5 +1,5 @@
-//! Small things Sidestep remembers between launches, in
-//! `~/.config/sidestep/state.json`: whether ⌥Z was on, whether the rail is
+//! Small things Managr remembers between launches, in
+//! `~/.config/managr/state.json`: whether ⌥Z was on, whether the rail is
 //! pinned, the order of unpinned apps.
 
 use serde_json::{Map, Value};
@@ -10,7 +10,7 @@ fn path() -> std::path::PathBuf {
     if let Some(dir) = crate::settings::scratch_dir() {
         return dir.join("state.json");
     }
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/state.json")
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/state.json")
 }
 
 fn read() -> Map<String, Value> {
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn remembers_and_keeps_other_keys() {
-        let path = std::env::temp_dir().join(format!("sidestep-state-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("managr-state-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         assert!(read_at(&path).is_empty());
         set_at(&path, "managed", true);

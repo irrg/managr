@@ -1,4 +1,4 @@
-//! Assets compiled into sidestep: Lucide's icons (assets/icons, ISC license in
+//! Assets compiled into managr: Lucide's icons (assets/icons, ISC license in
 //! assets/icons/LICENSE-lucide). Drawn with `icon("house")`, tinted by the
 //! text color.
 

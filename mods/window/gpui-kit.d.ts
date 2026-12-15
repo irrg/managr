@@ -22358,15 +22358,15 @@ interface ShellFetchOptions {
 declare function fetch(url: string, options?: ShellFetchOptions): Promise<ShellFetchResponse>;
 declare const process: typeof import("process").default;
 
-declare module "sidestep" {
-  declare module "sidestep" {
-    /** Sidestep's colors, as hex strings, for the current appearance. */
+declare module "managr" {
+  declare module "managr" {
+    /** Managr's colors, as hex strings, for the current appearance. */
     export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string };
     /** Runs AppleScript and resolves to its result as text. Each app asks once
-     * before Sidestep may control it. */
+     * before Managr may control it. */
     export function appleScript(source: string): Promise<string>;
     /** Calendar events overlapping [from, to), in seconds since 1970, all-day
-     * ones first. macOS asks once before Sidestep may read calendars. */
+     * ones first. macOS asks once before Managr may read calendars. */
     /** The window the popover is about, when it shows the default window
      * name: its window-server id, title and app. */
     export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;

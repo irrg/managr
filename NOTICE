@@ -1,4 +1,4 @@
-Sidestep
+Managr
 Copyright 2026 Robb Irrgang
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
@@ -6,7 +6,7 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 It includes software developed by others:
 
 - Rift (https://github.com/acsandmann/rift), a window manager, built into
-  Sidestep in modified form from the fork at https://github.com/irrg/rift.
+  Managr in modified form from the fork at https://github.com/irrg/rift.
   Copyright for portions of Rift are held by tmandry, 2025, as part of
   glide-wm. All other copyright for Rift is held by acsandmann, 2025.
   Licensed under the Apache License, Version 2.0.

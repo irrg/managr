@@ -1,4 +1,4 @@
-//! The window layer: Rift running inside Sidestep's process (irrg/rift, Sidestep
+//! The window layer: Rift running inside Managr's process (irrg/rift, managr
 //! branch), read through its own client the same way its CLI does.
 
 use std::time::Duration;
@@ -9,18 +9,18 @@ use rift_client::{EventKind, RiftCommand, RiftMachClient, WorkspaceData};
 /// windows but moves nothing until a space is activated.
 pub fn start() -> Result<(), String> {
     let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
-    // Sidestep's own Rift config, so a standalone Rift's config stays separate.
+    // Managr's own Rift config, so a standalone Rift's config stays separate.
     let config = Some(crate::spaces::rift_config());
     rift_wm::embed::start(mtm, rift_wm::embed::Options {
         config,
         stack_line: false,
-        // Manage from the start if ⌥Z was on when Sidestep last ran.
+        // Manage from the start if ⌥Z was on when Managr last ran.
         default_disable: !managed_last_time(),
         ..Default::default()
     })
 }
 
-/// Whether Rift was managing windows (⌥Z on) when Sidestep last ran.
+/// Whether Rift was managing windows (⌥Z on) when Managr last ran.
 pub fn managed_last_time() -> bool {
     crate::state::get_bool("managed").unwrap_or(false)
 }
@@ -126,7 +126,7 @@ pub fn commands(cmds: Vec<RiftCommand>) {
         let Ok(client) = RiftMachClient::connect() else { return };
         for cmd in cmds {
             if let Err(e) = client.execute(cmd) {
-                eprintln!("sidestep: rift command failed: {e:?}");
+                eprintln!("managr: rift command failed: {e:?}");
             }
         }
     });
@@ -136,7 +136,7 @@ pub fn command(cmd: RiftCommand) {
     std::thread::spawn(move || {
         let result = RiftMachClient::connect().and_then(|c| c.execute(cmd));
         if let Err(e) = result {
-            eprintln!("sidestep: rift command failed: {e:?}");
+            eprintln!("managr: rift command failed: {e:?}");
         }
     });
 }

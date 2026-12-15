@@ -57,7 +57,7 @@ impl Rail {
             self.bus_seen = bus;
             cx.notify();
         }
-        // What mods asked Sidestep to do (the Preferences item).
+        // What mods asked Managr to do (the Preferences item).
         for request in mods::take_requests() {
             match request {
                 mods::Request::Preferences => self.run(&items::Do::OpenPreferences, cx),

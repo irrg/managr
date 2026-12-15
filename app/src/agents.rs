@@ -251,7 +251,7 @@ mod tests {
     use super::*;
 
     fn term(v: Value) -> Value {
-        let mut base = json!({"address": "t1", "state": "live", "foreground": {"name": "zsh", "cwd": "/Users/x/src/sidestep"}});
+        let mut base = json!({"address": "t1", "state": "live", "foreground": {"name": "zsh", "cwd": "/Users/x/src/managr"}});
         for (k, val) in v.as_object().unwrap() {
             base[k] = val.clone();
         }
@@ -310,11 +310,11 @@ mod tests {
     #[test]
     fn events_apply_as_herdr_core_documents() {
         let mut t = json!({"address": "t5", "state": "live", "foreground": {"name": "zsh", "cwd": "/x"}});
-        apply(&mut t, "foreground", &json!({"pid": 9, "name": "claude", "argv": ["claude"], "cwd": "/Users/x/src/sidestep"}));
+        apply(&mut t, "foreground", &json!({"pid": 9, "name": "claude", "argv": ["claude"], "cwd": "/Users/x/src/managr"}));
         assert_eq!(t["foreground"]["name"], "claude");
         assert!(t.get("name").is_none(), "foreground fields stay inside foreground");
         apply(&mut t, "status", &json!({"status": {"app": "claude-code", "state": "working"}, "reported": true}));
-        assert_eq!(agent(&t).unwrap().folder.as_deref(), Some("sidestep"));
+        assert_eq!(agent(&t).unwrap().folder.as_deref(), Some("managr"));
         // A finished turn leaves the terminal live.
         apply(&mut t, "turn", &json!({"turn": 3, "state": "done"}));
         assert_eq!(t["state"], "live");
@@ -329,7 +329,7 @@ mod tests {
     fn plain_terminals_follow_agents() {
         let mut m = BTreeMap::new();
         m.insert("t3".into(), json!({"address": "t3", "state": "live", "title": "", "foreground": {"name": "zsh", "cwd": "/Users/x/src/gogeekout"}, "labels": {"where": "gogeekout / 1"}}));
-        m.insert("t5".into(), json!({"address": "t5", "state": "live", "title": "Fix", "foreground": {"name": "claude", "cwd": "/Users/x/src/sidestep"}, "status": {"app": "claude-code", "state": "working"}}));
+        m.insert("t5".into(), json!({"address": "t5", "state": "live", "title": "Fix", "foreground": {"name": "claude", "cwd": "/Users/x/src/managr"}, "status": {"app": "claude-code", "state": "working"}}));
         m.insert("t9".into(), json!({"address": "t9", "state": "finished", "foreground": null}));
         let all = list(&m);
         assert_eq!(all.iter().map(|a| (a.terminal.as_str(), a.is_agent)).collect::<Vec<_>>(), [("t5", true), ("t3", false)]);

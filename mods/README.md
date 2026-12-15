@@ -1,10 +1,10 @@
-# Writing a Sidestep mod
+# Writing a Managr mod
 
 **Mod spec 0.3**
 
-This is everything needed to write a Sidestep mod from scratch, without reading Sidestep's code. It is written to be handed to a person or a language model as the whole brief.
+This is everything needed to write a Managr mod from scratch, without reading Managr's code. It is written to be handed to a person or a language model as the whole brief.
 
-Sidestep is a macOS rail: a thin glass bar at the edge of the screen holding spaces and apps, Dock-style. A **mod** is a small piece of UI written in JavaScript that Sidestep draws in one of its **places**:
+Managr is a macOS rail: a thin glass bar at the edge of the screen holding spaces and apps, Dock-style. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
 
 | Place | What it is | Typical size |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ This spec is versioned, and a mod says which version it was written for (`"spec"
 - **0.x (now):** the format is still settling. Any 0.x release may change or remove something, and the changes are listed at the end of this file.
 - **From 1.0:** every 1.x release is backwards compatible. A 1.x release only adds; a mod written for 1.0 keeps working in every 1.x. Anything that breaks a mod waits for 2.0.
 
-Sidestep loads mods written for its own spec or an older one. A mod written for a newer spec still loads, with a note in Preferences and in the log, since it may use something this Sidestep doesn't have.
+Managr loads mods written for its own spec or an older one. A mod written for a newer spec still loads, with a note in Preferences and in the log, since it may use something this Managr doesn't have.
 
 ## 1. Files
 
@@ -38,8 +38,8 @@ The folder's name is the mod's name: lowercase, with dashes, such as `pomodoro` 
 
 Where mods live:
 
-- **Your mods:** `~/Library/Application Support/Sidestep/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it.
-- **Built-in mods:** inside the app, at `Sidestep.app/Contents/Resources/mods/`. Don't edit these.
+- **Your mods:** `~/Library/Application Support/Managr/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it.
+- **Built-in mods:** inside the app, at `Managr.app/Contents/Resources/mods/`. Don't edit these.
 
 Mods reload when you save, once they have loaded. A new folder is picked up the next time a place asks for it.
 
@@ -61,7 +61,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
-| `launch` | no | `true` if the mod can be opened by itself as a tile (Sidestep's menu bar item offers to open it). |
+| `launch` | no | `true` if the mod can be opened by itself as a tile (Managr's menu bar item offers to open it). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
@@ -88,7 +88,7 @@ A mod declares what the user can change under `"settings"` in `mod.json`, each w
 | `example` | when the default doesn't show what the setting takes (`null`, an empty list, objects missing optional properties) | Shown commented out in place of the default, so the user sees every property it takes. For objects, include every property, optional ones too; then say what the default is in `title`. |
 | `unit`, `min`, `max` | no | For numbers. |
 
-The user's values live in `~/.config/sidestep/settings.json`, one block per mod by its folder name, holding only what they changed:
+The user's values live in `~/.config/managr/settings.json`, one block per mod by its folder name, holding only what they changed:
 
 ```json
 {
@@ -97,7 +97,7 @@ The user's values live in `~/.config/sidestep/settings.json`, one block per mod 
 }
 ```
 
-Read them with `settings()` from the `sidestep` module. It returns every key in your schema, defaults filled in. Call it in `render` (it's cheap), so a change shows the next time the mod draws; Sidestep redraws mods within a second of the file changing. Treat the values as untrusted: the file is hand-edited, so check types and fall back to your default.
+Read them with `settings()` from the `managr` module. It returns every key in your schema, defaults filled in. Call it in `render` (it's cheap), so a change shows the next time the mod draws; Managr redraws mods within a second of the file changing. Treat the values as untrusted: the file is hand-edited, so check types and fall back to your default.
 
 A `surface` block in a mod's settings overrides its `mod.json` surface, key by key. That's how users restyle the rail and popovers.
 
@@ -108,7 +108,7 @@ A `surface` block in a mod's settings overrides its `mod.json` surface, key by k
 ```js
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, props } from "sidestep";
+import { theme, props } from "managr";
 
 export default class Hello extends View {
   // Called once, when the mod loads. Set up state here, not in a constructor.
@@ -141,7 +141,7 @@ export default class Hello extends View {
 ### The lifecycle
 
 - **`init(props, cx)`** runs once. Set fields, start timers and kick off the first read here.
-- **`render(cx)`** builds the tree. Sidestep calls it again after `cx.notify()`, after a reload, a theme change, or when the place's size changes.
+- **`render(cx)`** builds the tree. Managr calls it again after `cx.notify()`, after a reload, a theme change, or when the place's size changes.
 - **State is plain fields** on `this`. After changing state, call `cx.notify()` to redraw. Never call `cx.notify()` inside `render`: that loops.
 
 ### Async work and timers
@@ -176,24 +176,24 @@ refresh(cx) {
 - **Give every element that handles events a unique `.id("…")`.** Without an id, clicks and hover don't work.
 - **In the rail, call `cx.stop_propagation()`** in your click handler if the click shouldn't also count as clicking the app's row, which switches to that app.
 
-## 4. The `sidestep` module
+## 4. The `managr` module
 
-Import what you use: `import { theme, props, appleScript } from "sidestep";`
+Import what you use: `import { theme, props, appleScript } from "managr";`
 
 | Call | Returns | Notes |
 | --- | --- | --- |
 | `theme()` | `{ dark, rail, column, fg, muted, dim, border, alert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `alert` (red) for what needs attention, like today's date. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `props()` | `{ place, size, width, height, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
-| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Sidestep may control it. Rejects if the user refuses. |
+| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. |
 | `popoverWindow()` | `{ id, title, app, opened } \| null` | In a popover: the window it's about. `opened` changes each time the popover opens; use it to know when to refresh. |
 | `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs Screen Recording permission. |
-| `openPreferences()` | `null` | Opens Sidestep's Preferences (the Preferences rail item uses it). |
+| `openPreferences()` | `null` | Opens Managr's Preferences (the Preferences rail item uses it). |
 | `tiles()` | `[{ name, title }]` | The mods that open as tiles (`launch`), switched on. |
 | `openTile(name)` | `null` | Opens a mod (by folder name) as a tile in the current space. |
-| `quit()` | `null` | Quits Sidestep. |
-| `signals()` | `[{ source, id, kind, title, detail?, urgency?, app?, created, updated, actions? }]` | The live signals sent to Sidestep's bus (things that want you), most urgent first, without the ones you dismissed. `app` is the bundle id a signal belongs to; without one it belongs to no app on the rail. |
+| `quit()` | `null` | Quits Managr. |
+| `signals()` | `[{ source, id, kind, title, detail?, urgency?, app?, created, updated, actions? }]` | The live signals sent to Managr's bus (things that want you), most urgent first, without the ones you dismissed. `app` is the bundle id a signal belongs to; without one it belongs to no app on the rail. |
 | `openSignal(source, id)` | `null` | Runs the signal's first action: opens its URL, brings its app forward, focuses its herdr pane or runs its command. |
 | `dismissSignal(source, id)` | `null` | Hides the signal until its sender sends it again with a newer `updated`. |
 | `closeWindow()` | `null` | In a tile: closes the tile's window. |
@@ -231,13 +231,13 @@ Numbers are points. Common methods:
 - **Conditionals:** `.when(condition, (el) => el.child(…))` keeps one chain instead of branching.
 - **Widths in percent:** `.w("40%")` works, handy for progress bars.
 
-Icons: `svg("icons/<lucide-name>.svg").size(16).text_color(t.fg)`. Sidestep ships the whole Lucide set. The SVG is tinted by `text_color`.
+Icons: `svg("icons/<lucide-name>.svg").size(16).text_color(t.fg)`. Managr ships the whole Lucide set. The SVG is tinted by `text_color`.
 
 The full API, every method with its documentation, is in `gpui-kit.d.ts`. The runtime writes a copy into your mod's folder the first time it loads the mod, with a `jsconfig.json`, so an editor can check your code. Don't edit `gpui-kit.d.ts`.
 
 ## 6. Design rules
 
-Mods should look like part of Sidestep:
+Mods should look like part of Managr:
 
 - **Colors only from `theme()`.** The rail and popovers are translucent glass, so a mod has no background of its own unless it needs one (a progress track, a hovered button).
 - **Text:** 13 for primary text in popovers, 12 for secondary, 11 and 10 in the rail. `font_weight(600)` for titles only. The system font is San Francisco; don't set a font.
@@ -245,7 +245,7 @@ Mods should look like part of Sidestep:
 - **Popovers:** padding `px(12)`, `py(10)`. Never wider than `props().width`. Let height follow your content.
 - **Tiles:** pad your content (24 works) and give it a natural size when first drawn, because the window fits itself to that. After the tile settles, fill `props().width` and `props().height`.
 - **Hover:** clickable things get `.hover((s) => s.bg(t.border))` and rounded corners.
-- **Empty and error states** are a short sentence in `t.dim`, in plain words that say what to do: "Allow Sidestep to control Music when asked." Never show a raw exception as the only content if you can explain it.
+- **Empty and error states** are a short sentence in `t.dim`, in plain words that say what to do: "Allow Managr to control Music when asked." Never show a raw exception as the only content if you can explain it.
 - **Words:** sentence case everywhere ("Nothing playing", not "Nothing Playing"). No exclamation marks, no emoji.
 
 ## 6a. Your box, and only your box
@@ -272,7 +272,7 @@ Without `surface`, your mod has no box of its own and draws straight onto its ho
 
 The rail and popovers are mods like this too: `rail` and `popover` in the mods folder, with `"host": true`. They have a surface and no script. To change how the rail and popovers look, override their `surface` in `settings.json`.
 
-The window preview (`window`, popovers' default content) has `"fixed": true`: part of Sidestep, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
+The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
 
 ### Coming: talking to your host
 
@@ -282,12 +282,12 @@ These aren't built yet. They're listed so mods written today fit them:
 - **`store`:** shared state by key (the current space, the agent list), read and subscribed to, instead of every mod polling for it.
 - **`slot(name)`:** a host mod placing children, the way routes place mods in the rail and popovers.
 
-Until then, keep a mod self-contained: everything it shows comes from its own state, `props()`, `theme()` and the `sidestep` calls.
+Until then, keep a mod self-contained: everything it shows comes from its own state, `props()`, `theme()` and the `managr` calls.
 
 ## 7. Rules that bite
 
 - **`line_height` is a multiplier.** `.line_height(1.1)`, not `.line_height(14)`; 14 means fourteen times the font size.
-- **No browser APIs.** There's no `document`, no `fetch` you can count on, and no DOM events. `localStorage` exists and survives restarts (values are strings: `JSON.stringify` objects). For anything on the Mac, use `appleScript()` or the `sidestep` calls.
+- **No browser APIs.** There's no `document`, no `fetch` you can count on, and no DOM events. `localStorage` exists and survives restarts (values are strings: `JSON.stringify` objects). For anything on the Mac, use `appleScript()` or the `managr` calls.
 - **Times from `events()` are in seconds,** while JavaScript `Date` uses milliseconds: `new Date(e.start * 1000)`.
 - **Don't do work in `render`.** No `appleScript`, no `spawn`, no timers there. One exception: kicking off a fetch when something it depends on changed, guarded so it happens once (see how the Window mod takes a new picture only when `popoverWindow().opened` changes).
 - **AppleScript launches apps** if you `tell` one that isn't running. Check first: `if application "Music" is not running then return "stopped"`.
@@ -331,11 +331,11 @@ Some mods don't belong to an app: Trash, Preferences. They go at the rail's end,
 
 That's the default. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. Items never scroll.
 
-Tiles don't need a route: a mod with `"launch": true` is opened from Sidestep's menu bar item (Open Desk).
+Tiles don't need a route: a mod with `"launch": true` is opened from Managr's menu bar item (Open Desk).
 
 ## 9. Testing
 
-Keep logic that doesn't draw (parsing AppleScript output, formatting times) in a sibling file such as `logic.js`, with plain exports and no imports from `gpui-kit` or `sidestep`. Then Node can test it:
+Keep logic that doesn't draw (parsing AppleScript output, formatting times) in a sibling file such as `logic.js`, with plain exports and no imports from `gpui-kit` or `managr`. Then Node can test it:
 
 ```js
 // logic.js
@@ -347,9 +347,9 @@ export function shortClock(date) { /* … */ }
 import { shortClock } from "./logic.js";
 ```
 
-In Sidestep's repo, tests live in `test/<mod>-widget.test.js` and run with `npm test`.
+In Managr's repo, tests live in `test/<mod>-widget.test.js` and run with `npm test`.
 
-To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), or set `"launch": true` and open it as a tile. Sidestep's log is at `/tmp/sidestep.log` when it's started with `open --stdout /tmp/sidestep.log --stderr /tmp/sidestep.log /Applications/Sidestep.app`; load errors appear there and in place of the mod.
+To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), or set `"launch": true` and open it as a tile. Managr's log is at `/tmp/managr.log` when it's started with `open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`; load errors appear there and in place of the mod.
 
 ## 10. A complete example
 
@@ -384,7 +384,7 @@ export function clock(seconds) {
 ```js
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, props, settings } from "sidestep";
+import { theme, props, settings } from "managr";
 import { clock } from "./clock.js";
 
 // The run's length from settings, checked: the file is hand-edited.
@@ -462,7 +462,7 @@ export default class Pomodoro extends View {
 }
 ```
 
-To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pomodoro/`, then add a route to it in the `rail` or `popover` block (Preferences › Mods), or open it from Sidestep's menu bar item.
+To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomodoro/`, then add a route to it in the `rail` or `popover` block (Preferences › Mods), or open it from Managr's menu bar item.
 
 ## 11. Checklist before you're done
 
@@ -474,12 +474,12 @@ To use it: copy the folder into `~/Library/Application Support/Sidestep/mods/pom
 - Async work runs in `cx.spawn` and ends with `cx.notify()`; nothing async in `render`.
 - The rail version is one glyph at 40 × 40, and click handlers there stop propagation.
 - Empty and error states say what to do, in sentence case.
-- Pure logic sits in its own file, with a Node test if it's in Sidestep's repo.
+- Pure logic sits in its own file, with a Node test if it's in Managr's repo.
 
 ## Changes
 
 | Version | Changes |
 | --- | --- |
-| 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. Adds only; 0.2 mods work unchanged. |
-| 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/sidestep/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
-| 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `sidestep` module, places and `props()`, routes. |
+| 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; `"sidestep"` still imports it). Adds only; 0.2 mods work unchanged. |
+| 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
+| 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `managr` module, places and `props()`, routes. |

@@ -1,7 +1,7 @@
 //! Apps pinned to all spaces, Dock-style: shown in every space whether or
 //! not they're running. Kept in settings.json as the `windows` mod's `pinned`
 //! (bundle ids, in order); pinned.toml before mod spec 0.2, moved over once.
-//! Seeded from the Dock's own kept apps the first time, then Sidestep's
+//! Seeded from the Dock's own kept apps the first time, then Managr's
 //! alone (changing it never touches the Dock).
 
 use objc2::msg_send;
@@ -21,7 +21,7 @@ struct File {
 }
 
 fn path() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/pinned.toml")
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/pinned.toml")
 }
 
 /// The pinned apps; the first time, moved over from pinned.toml (renamed
@@ -51,7 +51,7 @@ fn app(bundle: &str) -> App {
 
 pub fn save(list: &[App]) {
     if let Err(e) = store(list) {
-        eprintln!("sidestep: cannot save pinned apps in settings.json: {e}");
+        eprintln!("managr: cannot save pinned apps in settings.json: {e}");
     }
 }
 
@@ -62,7 +62,7 @@ fn store(list: &[App]) -> Result<(), String> {
 
 fn parse(text: &str) -> Vec<App> {
     toml::from_str::<File>(text).map(|f| f.app).unwrap_or_else(|e| {
-        eprintln!("sidestep: pinned.toml: {e}");
+        eprintln!("managr: pinned.toml: {e}");
         Vec::new()
     })
 }
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn old_pinned_toml_reads_in_order() {
         // The file pinned apps lived in before settings.json, moved over once.
-        let text = "# Apps kept in sidestep's rail\n\n[[app]]\nname = \"Music\"\nbundle = \"com.apple.Music\"\n\n[[app]]\nname = \"Dia\"\nbundle = \"company.thebrowser.dia\"\n";
+        let text = "# Apps kept in managr's rail\n\n[[app]]\nname = \"Music\"\nbundle = \"com.apple.Music\"\n\n[[app]]\nname = \"Dia\"\nbundle = \"company.thebrowser.dia\"\n";
         assert_eq!(parse(text), vec![app("Music", "com.apple.Music"), app("Dia", "company.thebrowser.dia")]);
     }
 

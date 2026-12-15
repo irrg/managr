@@ -169,7 +169,7 @@ impl Prefs {
                 self.at_launch = self.perms.iter().map(|p| (p.title.clone(), p.status)).collect();
             }
         }
-        // Allowed since Sidestep started: the window engine and screen
+        // Allowed since Managr started: the window engine and screen
         // pictures only pick that up on a fresh start.
         let changed = self
             .perms
@@ -180,7 +180,7 @@ impl Prefs {
             .flex_col()
             .child(Self::heading("Permissions"))
             .child(div().text_xs().text_color(p().muted).pb_2().child(
-                "macOS asks the first time Sidestep needs each one. This page re-checks every two seconds while it's open.",
+                "macOS asks the first time Managr needs each one. This page re-checks every two seconds while it's open.",
             ))
             .when(changed, |el| {
                 el.child(
@@ -192,7 +192,7 @@ impl Prefs {
                         .p_3()
                         .rounded_md()
                         .bg(p().wash(0.05))
-                        .child(div().flex_1().text_sm().child("A permission changed. Relaunch Sidestep so it takes hold."))
+                        .child(div().flex_1().text_sm().child("A permission changed. Relaunch Managr so it takes hold."))
                         .child(Self::button("relaunch".into(), "Relaunch").on_click(cx.listener(|_, _, _, cx| relaunch(cx)))),
                 )
             })
@@ -320,7 +320,7 @@ impl Prefs {
                     .child(assets::icon(&icon).size_4().text_color(if on { p().fg } else { p().dim }))
                     .child(div().flex_1().min_w_0().truncate().text_sm().text_color(if on { p().fg } else { p().muted }).child(title))
                     // Hosts, the window manager and the window preview can't
-                    // be off: they're how Sidestep works.
+                    // be off: they're how Managr works.
                     .when(!fixed, |el| {
                         el.child(div().id(SharedString::from(format!("switch-{name}"))).child(crate::ui::switch(on)).on_click(cx.listener(
                             move |_, _, _, cx| {
@@ -369,10 +369,10 @@ impl Prefs {
         } else if mods::is_host(&name) {
             notes.push("A place mods go".into());
         } else if mods::is_fixed(&name) {
-            notes.push("Part of Sidestep: always on".into());
+            notes.push("Part of Managr: always on".into());
         }
         if let Some(v) = mods::newer_spec(&name) {
-            notes.push(format!("Written for mod spec {v}, newer than this Sidestep"));
+            notes.push(format!("Written for mod spec {v}, newer than this Managr"));
         }
         if let Some(stack) = mods::stack(&name) {
             notes.push(format!("Made of {}", stack.join(", ")));
@@ -381,7 +381,7 @@ impl Prefs {
         let note = match &self.note {
             Some(Ok(())) => div().text_xs().text_color(good()).child("✅ Saved. Changes apply within a second."),
             Some(Err(e)) => div().text_xs().text_color(bad()).child(format!("⛔️ {e}")),
-            None => div().text_xs().text_color(p().dim).child(format!("\"{name}\" in ~/.config/sidestep/settings.json. Uncomment a setting to change it; your comments are kept.")),
+            None => div().text_xs().text_color(p().dim).child(format!("\"{name}\" in ~/.config/managr/settings.json. Uncomment a setting to change it; your comments are kept.")),
         };
         let (save, revert) = (editor.clone(), editor.clone());
         let (save_name, revert_name) = (name.clone(), name.clone());
@@ -401,7 +401,7 @@ impl Prefs {
                         .bg(p().wash(0.05))
                         .text_xs()
                         .text_color(bad())
-                        .child(format!("⛔️ {problem}. Until it's fixed, every setting counts as unset; Sidestep won't write to it.")),
+                        .child(format!("⛔️ {problem}. Until it's fixed, every setting counts as unset; Managr won't write to it.")),
                 )
             })
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
@@ -451,7 +451,7 @@ impl Prefs {
     }
 
     fn mods(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Sidestep's own first (hosts, window manager, window preview),
+        // Managr's own first (hosts, window manager, window preview),
         // then the rest by name.
         let mut names = mods::names();
         names.sort_by_key(|n| (!mods::is_fixed(n), n.clone()));
@@ -464,7 +464,7 @@ impl Prefs {
     }
 }
 
-/// Starts Sidestep afresh (permissions it only reads at launch).
+/// Starts Managr afresh (permissions it only reads at launch).
 fn relaunch(cx: &mut App) {
     let app = std::env::current_exe()
         .ok()
@@ -517,7 +517,7 @@ pub fn open(rail: WeakEntity<Rail>, existing: Option<WindowHandle<Prefs>>, cx: &
     }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(980.), px(680.)), cx))),
-        titlebar: Some(gpui::TitlebarOptions { title: Some("Sidestep Preferences".into()), appears_transparent: true, ..Default::default() }),
+        titlebar: Some(gpui::TitlebarOptions { title: Some("Managr Preferences".into()), appears_transparent: true, ..Default::default() }),
         ..Default::default()
     };
     let handle = cx

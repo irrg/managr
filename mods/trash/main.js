@@ -5,7 +5,7 @@
 // reading ~/.Trash directly would need Full Disk Access.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, props, settings, appleScript } from "sidestep";
+import { theme, props, settings, appleScript } from "managr";
 import { describe, parseCount, interval } from "./count.js";
 
 export default class Trash extends View {
@@ -72,7 +72,7 @@ end tell`).catch(() => null);
         .when(full, (el) => el.child(div().absolute().top(9).right(10).size(5).rounded(3).bg(t.fg)));
     }
     if (this.error) {
-      return div().px(12).py(10).text_size(12).text_color(t.dim).child("Trash can't be read. Allow Sidestep to control Finder when asked.");
+      return div().px(12).py(10).text_size(12).text_color(t.dim).child("Trash can't be read. Allow Managr to control Finder when asked.");
     }
     const button = (id, label, onClick, strong) =>
       div()

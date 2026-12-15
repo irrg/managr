@@ -43,7 +43,7 @@ fn ensure_access(store: *mut AnyObject) -> Result<(), String> {
     let status: isize = unsafe { msg_send![objc2::class!(EKEventStore), authorizationStatusForEntityType: 0usize] };
     match status {
         3 => return Ok(()),
-        1 | 2 => return Err("Sidestep isn't allowed to read your calendars (System Settings › Privacy & Security › Calendars)".into()),
+        1 | 2 => return Err("Managr isn't allowed to read your calendars (System Settings › Privacy & Security › Calendars)".into()),
         _ => {}
     }
     let (tx, rx) = mpsc::channel::<bool>();
@@ -78,7 +78,7 @@ fn worker() -> &'static mpsc::Sender<Job> {
     TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::Builder::new()
-            .name("sidestep-calendar".into())
+            .name("managr-calendar".into())
             .spawn(move || {
                 for job in rx {
                     job();

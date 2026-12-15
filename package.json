@@ -1,10 +1,10 @@
 {
-  "name": "sidestep",
+  "name": "managr",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "sidestep-signal": "bin/sidestep-signal"
+    "managr-signal": "bin/managr-signal"
   },
   "scripts": {
     "test": "node --test 'test/*.test.js' && cd app && cargo test"

@@ -87,7 +87,7 @@ impl Rail {
                     None => self.mods.load(&name, &name, popover_props.clone(), window, cx),
                 };
                 if let Err(e) = &loaded {
-                    eprintln!("sidestep: widget {name}: {e}");
+                    eprintln!("managr: widget {name}: {e}");
                 }
                 self.widget_views.insert(name.clone(), loaded);
             }
@@ -389,7 +389,7 @@ impl Rail {
                                 Ok(list) => {
                                     rail.tabs.insert(bundle, list);
                                 }
-                                Err(e) => eprintln!("sidestep: cannot read tabs of {bundle}: {e}"),
+                                Err(e) => eprintln!("managr: cannot read tabs of {bundle}: {e}"),
                             }
                             cx.notify();
                         });

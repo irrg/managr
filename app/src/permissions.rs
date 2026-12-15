@@ -1,4 +1,4 @@
-//! What Sidestep is allowed to do, checked without asking: for the
+//! What Managr is allowed to do, checked without asking: for the
 //! Preferences window's Permissions section. Nothing here shows a prompt.
 
 use objc2::msg_send;
@@ -7,7 +7,7 @@ use objc2::msg_send;
 pub enum Status {
     Allowed,
     Denied,
-    /// macOS hasn't asked yet; it will the first time Sidestep needs it.
+    /// macOS hasn't asked yet; it will the first time Managr needs it.
     NotAsked,
     /// Automation: the app isn't running, so macOS can't say.
     Unknown,
@@ -51,7 +51,7 @@ struct AEDesc {
 const TYPE_APPLICATION_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
 const TYPE_WILDCARD: u32 = u32::from_be_bytes(*b"****");
 
-/// Whether Sidestep may control `bundle` with Apple Events, without asking.
+/// Whether Managr may control `bundle` with Apple Events, without asking.
 fn automation(bundle: &str) -> Status {
     let mut desc = AEDesc { kind: 0, data: std::ptr::null_mut() };
     unsafe {
@@ -90,7 +90,7 @@ fn app_name(bundle: &str) -> Option<String> {
     })
 }
 
-/// The apps Sidestep scripts, and why: browsers it reads tabs from, Music,
+/// The apps Managr scripts, and why: browsers it reads tabs from, Music,
 /// and Finder (for Trash).
 const SCRIPTED: &[(&str, &str)] = &[
     ("com.apple.Safari", "Read and switch tabs"),

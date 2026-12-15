@@ -1,6 +1,6 @@
 //! Spaces, Arc-style: each Rift workspace has a name and an icon, kept in
 //! settings.json as the `windows` mod's `spaces` (spaces.toml before mod spec
-//! 0.2, moved over once). Sidestep writes the names, the count and the
+//! 0.2, moved over once). Managr writes the names, the count and the
 //! shortcuts (⌥1 is the first space, ⌥⇧1 moves a window there) into its Rift
 //! config, so settings.json is the only file to edit.
 
@@ -13,7 +13,7 @@ pub struct Space {
     pub name: String,
     pub icon: String,
     /// Apps (bundle ids) whose new windows always open here, however they're
-    /// launched: Sidestep writes these as Rift app rules.
+    /// launched: Managr writes these as Rift app rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<String>,
 }
@@ -24,15 +24,15 @@ struct File {
 }
 
 fn dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep")
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr")
 }
 
 pub fn rift_config() -> PathBuf {
     dir().join("rift.toml")
 }
 
-const DEFAULT: &str = r#"# sidestep spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.
-# icon is a Lucide icon name (https://lucide.dev/icons), or any text. Sidestep copies names and shortcuts into rift.toml on launch.
+const DEFAULT: &str = r#"# managr spaces, in order: ⌥1 is the first, ⌥⇧1 moves the focused window there.
+# icon is a Lucide icon name (https://lucide.dev/icons), or any text. Managr copies names and shortcuts into rift.toml on launch.
 
 [[space]]
 name = "Home"
@@ -62,7 +62,7 @@ pub fn load() -> Vec<Space> {
             Ok(spaces) if !spaces.is_empty() => spaces.into_iter().take(9).collect(),
             Ok(_) => defaults(),
             Err(e) => {
-                eprintln!("sidestep: windows.spaces in settings.json can't be used ({e}); using the default spaces");
+                eprintln!("managr: windows.spaces in settings.json can't be used ({e}); using the default spaces");
                 defaults()
             }
         };
@@ -90,7 +90,7 @@ fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
         Ok(f) if !f.space.is_empty() => f.space.into_iter().take(9).collect(),
         Ok(_) => toml::from_str::<File>(DEFAULT).unwrap().space,
         Err(e) => {
-            eprintln!("sidestep: {}: {e}", path.display());
+            eprintln!("managr: {}: {e}", path.display());
             toml::from_str::<File>(DEFAULT).unwrap().space
         }
     }
@@ -102,12 +102,12 @@ pub fn save(spaces: &[Space]) -> Result<(), String> {
     sync_rift_config(spaces)
 }
 
-/// The mark on the app rules Sidestep writes for spaces' apps, so a sync can
+/// The mark on the app rules Managr writes for spaces' apps, so a sync can
 /// replace them without touching rules written by hand.
-const SPACE_RULE: &str = "# sidestep: space app";
+const SPACE_RULE: &str = "# managr: space app";
 
 /// Writes the spaces' count, names and shortcuts into Rift's config, and
-/// keeps the pointer settings Sidestep depends on.
+/// keeps the pointer settings Managr depends on.
 pub fn sync_rift_config(spaces: &[Space]) -> Result<(), String> {
     let path = rift_config();
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -125,14 +125,14 @@ fn toml_str(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
 }
 
-/// Sidestep's shortcuts: ⌥1… switch to a space, ⌥⇧1… move a window there.
+/// Managr's shortcuts: ⌥1… switch to a space, ⌥⇧1… move a window there.
 fn space_keys(count: usize) -> Vec<String> {
     let mut out: Vec<String> = (0..count).map(|i| format!("\"Alt + {}\" = {{ switch_to_workspace = {i} }}", i + 1)).collect();
     out.extend((0..count).map(|i| format!("\"comb1 + {}\" = {{ move_window_to_workspace = {i} }}", i + 1)));
     out
 }
 
-/// Rift's config text with Sidestep's spaces and settings written in.
+/// Rift's config text with Managr's spaces and settings written in.
 fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();
@@ -145,7 +145,7 @@ fn rewrite_rift_config(text: &str, spaces: &[Space]) -> String {
     let workspace_key = regex::Regex::new(r#"^"(Alt|comb1) \+ \d" = .*workspace"#).unwrap();
     while let Some(line) = lines.next() {
         if line == "[settings.ui.stack_line]" {
-            // Sidestep doesn't draw Rift's stack bar, and Rift reserves its
+            // Managr doesn't draw Rift's stack bar, and Rift reserves its
             // thickness beside windows while it is enabled.
             out.push(line.to_string());
             in_stack_line = true;
@@ -251,15 +251,23 @@ fn with_outer_gaps(text: &str, left: u32, right: u32, bottom: u32) -> String {
     new.join("\n") + "\n"
 }
 
-/// Rift's config text with the rule for plugin tiles ("Sidestep · <plugin>"
+/// Rift's config text with the rules written when Managr was Sidestep
+/// (its bundle id, its tiles' titles, the mark on space rules) renamed.
+pub fn renamed_rules(text: &str) -> String {
+    text.replace("\"dev.irrg.sidestep\"", "\"dev.irrg.managr\"")
+        .replace("title_substring = \"Sidestep · \"", "title_substring = \"Managr · \"")
+        .replace("# sidestep: space app", SPACE_RULE)
+}
+
+/// Rift's config text with the rule for plugin tiles ("Managr · <plugin>"
 /// windows): managed (they belong to a space) but floating, so each keeps the
-/// size its content needs. Put just before the rule that ignores Sidestep's
+/// size its content needs. Put just before the rule that ignores Managr's
 /// rail; an older, non-floating version is upgraded. Unchanged if it's
 /// already there or there's no rail rule.
 pub fn with_tile_rule(text: &str) -> String {
-    const RAIL: &str = "{ app_id = \"dev.irrg.sidestep\", manage = false },";
-    const OLD: &str = "{ app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true },";
-    const TILE: &str = "{ app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true, floating = true },";
+    const RAIL: &str = "{ app_id = \"dev.irrg.managr\", manage = false },";
+    const OLD: &str = "{ app_id = \"dev.irrg.managr\", title_substring = \"Managr · \", manage = true },";
+    const TILE: &str = "{ app_id = \"dev.irrg.managr\", title_substring = \"Managr · \", manage = true, floating = true },";
     if text.contains(TILE) {
         return text.to_string();
     }
@@ -300,6 +308,17 @@ mod tests {
 
     fn spaces(names: &[&str]) -> Vec<Space> {
         names.iter().map(|n| Space { name: n.to_string(), icon: "x".into(), apps: vec![] }).collect()
+    }
+
+    #[test]
+    fn rules_from_when_managr_was_sidestep_are_renamed() {
+        let old = "app_rules = [\n  { app_id = \"com.apple.Music\", workspace = 1 }, # sidestep: space app\n  { app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true, floating = true },\n  { app_id = \"dev.irrg.sidestep\", manage = false },\n]\n";
+        let new = renamed_rules(old);
+        assert!(!new.to_lowercase().contains("sidestep"));
+        assert!(new.contains("workspace = 1 }, # managr: space app"));
+        // Renamed, the tile rule is the one with_tile_rule looks for.
+        assert_eq!(with_tile_rule(&new), new);
+        assert_eq!(renamed_rules(&new), new);
     }
 
     const RIFT: &str = r#"[settings]
@@ -360,35 +379,35 @@ left = 9
 
     #[test]
     fn the_tile_rule_goes_before_the_rail_rule_once() {
-        let text = "app_rules = [\n  { app_id = \"dev.irrg.sidestep\", manage = false },\n]\n";
+        let text = "app_rules = [\n  { app_id = \"dev.irrg.managr\", manage = false },\n]\n";
         let out = with_tile_rule(text);
-        let tile = out.find("title_substring = \"Sidestep · \"").unwrap();
+        let tile = out.find("title_substring = \"Managr · \"").unwrap();
         let rail = out.find("manage = false").unwrap();
         assert!(tile < rail);
         assert!(out.contains("floating = true"));
         assert_eq!(with_tile_rule(&out), out);
         // The first, tiled version becomes the floating one.
-        let old = "  { app_id = \"dev.irrg.sidestep\", title_substring = \"Sidestep · \", manage = true },\n";
+        let old = "  { app_id = \"dev.irrg.managr\", title_substring = \"Managr · \", manage = true },\n";
         assert!(with_tile_rule(old).contains("manage = true, floating = true"));
         assert_eq!(with_tile_rule("nothing here\n"), "nothing here\n");
     }
 
     #[test]
     fn spaces_apps_become_app_rules_and_are_replaced() {
-        let text = "app_rules = [\n  { app_id = \"dev.irrg.sidestep\", manage = false },\n]\n";
+        let text = "app_rules = [\n  { app_id = \"dev.irrg.managr\", manage = false },\n]\n";
         let mut spaces = vec![
             Space { name: "Home".into(), icon: "house".into(), apps: vec![] },
             Space { name: "Music".into(), icon: "music".into(), apps: vec!["com.apple.Music".into()] },
         ];
         let out = rewrite_rift_config(text, &spaces);
-        assert!(out.contains("{ app_id = \"com.apple.Music\", workspace = 1 }, # sidestep: space app"));
+        assert!(out.contains("{ app_id = \"com.apple.Music\", workspace = 1 }, # managr: space app"));
         assert!(out.contains("manage = false"));
         // Moved to the first space: the old rule goes, the new one comes.
         spaces[1].apps.clear();
         spaces[0].apps.push("com.apple.Music".into());
         let again = rewrite_rift_config(&out, &spaces);
-        assert!(again.contains("workspace = 0 }, # sidestep: space app"));
-        assert!(!again.contains("workspace = 1 }, # sidestep: space app"));
+        assert!(again.contains("workspace = 0 }, # managr: space app"));
+        assert!(!again.contains("workspace = 1 }, # managr: space app"));
         assert_eq!(rewrite_rift_config(&again, &spaces), again);
     }
 

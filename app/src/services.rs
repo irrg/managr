@@ -64,7 +64,7 @@ impl Rail {
         .detach();
     }
 
-    /// Sidestep in the menu bar: a way in that doesn't need the rail. Made
+    /// Managr in the menu bar: a way in that doesn't need the rail. Made
     /// once launch has finished: made earlier, macOS never lays it out (it
     /// stays 0 points tall).
     fn watch_menu_bar(cx: &mut Context<Self>) {

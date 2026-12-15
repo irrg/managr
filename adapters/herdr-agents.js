@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Adapter: herdr agents → Sidestep signals.
+// Adapter: herdr agents → Managr signals.
 //
 // Follows herdr-core's event stream. An agent that is blocked (a question,
 // a permission, a sign-in), errored, or done becomes a signal with a

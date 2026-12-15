@@ -1,15 +1,15 @@
 //! The signal bus: anything that can run a command or open a socket tells
-//! Sidestep what wants you. A signal (docs/signal-format.md, plus `app` and
+//! Managr what wants you. A signal (docs/signal-format.md, plus `app` and
 //! `settle`) is one thing that wants attention and the actions that deal
 //! with it.
 //!
-//! Sidestep listens on `bus.sock` in its Application Support folder, which
+//! Managr listens on `bus.sock` in its Application Support folder, which
 //! only you can open. One JSON message per line, each answered with one line:
 //! `{"op":"put","signal":{…}}`, `{"op":"done","source":…,"id":…}`,
 //! `{"op":"dismiss","source":…,"id":…}`, `{"op":"list"}`, and
-//! `{"op":"watch"}`, which then streams every change. `sidestep signal`
+//! `{"op":"watch"}`, which then streams every change. `managr signal`
 //! sends them from a shell. Live signals and dismissals are kept in
-//! `~/.config/sidestep/signals.json`, so a relaunch keeps them.
+//! `~/.config/managr/signals.json`, so a relaunch keeps them.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,13 +19,13 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value, json};
 
-/// Where Sidestep listens.
+/// Where Managr listens.
 pub fn socket_path() -> PathBuf {
     crate::mods::support().join("bus.sock")
 }
 
 fn file() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/signals.json")
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/signals.json")
 }
 
 /// Live signals by key (`source:id`), and what you dismissed: the `updated`
@@ -235,7 +235,7 @@ fn publish(bus: &mut Bus, change: &Value) {
     VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let text = bus.store.to_json().to_string();
     if let Err(e) = crate::settings::write_atomic(&file(), &text) {
-        eprintln!("sidestep: cannot save signals: {e}");
+        eprintln!("managr: cannot save signals: {e}");
     }
     let line = format!("{}\n", json!({ "changed": change, "signals": bus.store.live() }));
     bus.watchers.retain_mut(|w| w.write_all(line.as_bytes()).is_ok());
@@ -279,16 +279,16 @@ pub fn act(source: &str, id: &str) {
         _ => return,
     };
     if let Err(e) = spawned {
-        eprintln!("sidestep: signal action failed: {e}");
+        eprintln!("managr: signal action failed: {e}");
     }
 }
 
 /// Listens on the socket, each connection on its own thread. Does nothing if
-/// another Sidestep is already listening.
+/// another Managr is already listening.
 pub fn serve() {
     let path = socket_path();
     if UnixStream::connect(&path).is_ok() {
-        eprintln!("sidestep: another Sidestep is listening on {}", path.display());
+        eprintln!("managr: another Managr is listening on {}", path.display());
         return;
     }
     let _ = std::fs::remove_file(&path);
@@ -298,13 +298,13 @@ pub fn serve() {
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("sidestep: cannot listen on {}: {e}", path.display());
+            eprintln!("managr: cannot listen on {}: {e}", path.display());
             return;
         }
     };
     use std::os::unix::fs::PermissionsExt;
     if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
-        eprintln!("sidestep: cannot make the bus private: {e}");
+        eprintln!("managr: cannot make the bus private: {e}");
         return;
     }
     // Live signals reach the rail before anything is sent.
@@ -436,24 +436,24 @@ fn hook_message(event: &Value, app: Option<&str>) -> Option<Value> {
     }
 }
 
-/// `sidestep signal put|done|ls`: talks to the running Sidestep. Returns
+/// `managr signal put|done|ls`: talks to the running Managr. Returns
 /// the exit code.
 pub fn command(args: &[String]) -> i32 {
     match run_command(args) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("sidestep signal: {e}");
+            eprintln!("managr signal: {e}");
             1
         }
     }
 }
 
 const USAGE: &str = "usage:
-  sidestep signal put --source S --id I --kind K --title T [--detail D] [--urgency low|normal|high] [--app BUNDLE_ID] [--url URL]
-  sidestep signal put < signal.json
-  sidestep signal done --source S --id I
-  sidestep signal ls [--json]
-  sidestep signal hook   (as a Claude Code hook: reads the hook's JSON on stdin)
+  managr signal put --source S --id I --kind K --title T [--detail D] [--urgency low|normal|high] [--app BUNDLE_ID] [--url URL]
+  managr signal put < signal.json
+  managr signal done --source S --id I
+  managr signal ls [--json]
+  managr signal hook   (as a Claude Code hook: reads the hook's JSON on stdin)
 
 put fills in --app with the app it runs inside (the terminal); --no-app sends
 a signal that belongs to no app.";
@@ -478,7 +478,7 @@ fn run_command(args: &[String]) -> Result<(), String> {
     }
     let no_app = flags.remove("no-app").is_some();
     let msg = match verb.as_str() {
-        // A hook never fails Claude Code: nothing to send, or no Sidestep
+        // A hook never fails Claude Code: nothing to send, or no Managr
         // running, is quietly fine.
         "hook" => {
             let mut text = String::new();
@@ -544,9 +544,9 @@ fn run_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Sends one message to the running Sidestep and returns its reply.
+/// Sends one message to the running Managr and returns its reply.
 fn request(msg: &Value) -> Result<Value, String> {
-    let mut stream = UnixStream::connect(socket_path()).map_err(|_| "Sidestep isn't running (no bus to send to)".to_owned())?;
+    let mut stream = UnixStream::connect(socket_path()).map_err(|_| "Managr isn't running (no bus to send to)".to_owned())?;
     writeln!(stream, "{msg}").map_err(|e| e.to_string())?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
@@ -675,13 +675,13 @@ mod tests {
 
     #[test]
     fn claude_code_hooks() {
-        let ev = |name: &str| json!({"hook_event_name": name, "session_id": "s1", "cwd": "/Users/me/src/sidestep", "message": "Claude needs your permission to use Bash"});
+        let ev = |name: &str| json!({"hook_event_name": name, "session_id": "s1", "cwd": "/Users/me/src/managr", "message": "Claude needs your permission to use Bash"});
         let q = hook_message(&ev("Notification"), Some("com.mitchellh.ghostty")).unwrap();
         assert_eq!(q["op"], "put");
         assert_eq!(q["signal"]["kind"], "question");
         assert_eq!(q["signal"]["urgency"], "high");
         assert_eq!(q["signal"]["title"], "Claude needs your permission to use Bash");
-        assert_eq!(q["signal"]["detail"], "sidestep");
+        assert_eq!(q["signal"]["detail"], "managr");
         assert_eq!(q["signal"]["app"], "com.mitchellh.ghostty");
         assert_eq!(q["signal"]["actions"][0]["type"], "focus-app");
         let done = hook_message(&ev("Stop"), Some("com.mitchellh.ghostty")).unwrap();

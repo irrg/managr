@@ -1,0 +1,7 @@
+{
+  "place": "right",
+  "size": 320,
+  "palette": [
+    { "title": "managr: refresh signals", "command": "managr-inbox.refresh", "words": "inbox signals" }
+  ]
+}

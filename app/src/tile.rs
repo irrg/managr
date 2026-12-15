@@ -1,10 +1,10 @@
-//! A plugin as a tile among windows: `Sidestep --tile <plugin>` opens one
-//! ordinary window, titled "Sidestep · <title>", that hosts the plugin.
+//! A plugin as a tile among windows: `Managr --tile <plugin>` opens one
+//! ordinary window, titled "Managr · <title>", that hosts the plugin.
 //!
-//! It runs as its own process because Rift (embedded in the main Sidestep)
-//! never manages windows of its own process. To the main Sidestep's Rift
+//! It runs as its own process because Rift (embedded in the main Managr)
+//! never manages windows of its own process. To the main Managr's Rift
 //! this is another app's window: a title rule (`title_substring =
-//! "Sidestep · "`) has Rift manage it, floating, so it stays in its space
+//! "Managr · "`) has Rift manage it, floating, so it stays in its space
 //! but keeps its own size.
 //!
 //! A tile hosts one plugin, or a stack of them (`"stack"` in a plugin's
@@ -119,7 +119,7 @@ impl Render for Tile {
                     None => self.mods.load(&name, &key, props, window, cx),
                 };
                 if let Err(e) = &view {
-                    eprintln!("sidestep: tile plugin {name}: {e}");
+                    eprintln!("managr: tile plugin {name}: {e}");
                 }
                 self.children[i].view = Some(view);
             }
@@ -213,7 +213,7 @@ impl Render for Tile {
     }
 }
 
-/// Opens `plugin` as a tile: a new Sidestep process in tile mode. It lands
+/// Opens `plugin` as a tile: a new Managr process in tile mode. It lands
 /// in the space you're in, where Rift places it.
 pub fn open(plugin: &str) {
     // This app's bundle, found from the running executable.
@@ -221,7 +221,7 @@ pub fn open(plugin: &str) {
         .ok()
         .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()))
     else {
-        eprintln!("sidestep: cannot find Sidestep.app to open a tile");
+        eprintln!("managr: cannot find Managr.app to open a tile");
         return;
     };
     let _ = std::process::Command::new("open").arg("-n").arg(&app).args(["--args", "--tile", plugin]).spawn();
@@ -249,7 +249,7 @@ pub fn run(plugin: String) {
             // No macOS title bar: a titlebar mod or the tile draws one. The
             // title stays (unseen): Rift's rule finds tiles by it.
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(format!("Sidestep · {title}").into()),
+                title: Some(format!("Managr · {title}").into()),
                 appears_transparent: true,
                 ..Default::default()
             }),

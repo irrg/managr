@@ -2,7 +2,7 @@
 // dragged to move the window, and a close button. A stack puts it first.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, props, closeWindow, moveWindow } from "sidestep";
+import { theme, props, closeWindow, moveWindow } from "managr";
 
 export default class TitleBar extends View {
   render() {

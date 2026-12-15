@@ -1,6 +1,6 @@
 //! Mods: views written the way herdr mods are, as a folder with a
 //! `main.js` that exports a `View`, run by herdr's own mod runtime
-//! (herdr-shell). Sidestep's host module, `sidestep`, plays the part herdr's
+//! (herdr-shell). Managr's host module, `managr`, plays the part herdr's
 //! `herdr` module does: what a mod can read and do.
 //!
 //! Which mod goes where is decided by routes in the rail's and popovers'
@@ -20,10 +20,10 @@
 //! A mod asks `props()` where it is and how big (`place`, `size`: icon,
 //! tile or card, `width`, `height`, and the `app` it's drawn for).
 //!
-//! Mods live in `~/Library/Application Support/Sidestep/mods/` (yours) and
+//! Mods live in `~/Library/Application Support/Managr/mods/` (yours) and
 //! built into the app (the repo's `mods/` folder); one folder each, yours
 //! overriding a built-in of the same name. Their storage is in
-//! `~/Library/Application Support/Sidestep/storage/`.
+//! `~/Library/Application Support/Managr/storage/`.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -34,14 +34,14 @@ use herdr_shell::{Capabilities, HostError, HostModule, HostObject, HostValue, Sh
 
 use crate::palette;
 
-/// What a mod sees of the `sidestep` module, for editors.
-const DECLARATIONS: &str = r#"declare module "sidestep" {
-  /** Sidestep's colors, as hex strings, for the current appearance; text
+/// What a mod sees of the `managr` module, for editors.
+const DECLARATIONS: &str = r#"declare module "managr" {
+  /** Managr's colors, as hex strings, for the current appearance; text
    * colors fit the glass they're drawn on. `alert` is for what needs
    * attention (today's date, an event about to start). */
   export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; alert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
-   * before Sidestep may control it. */
+   * before Managr may control it. */
   export function appleScript(source: string): Promise<string>;
   /** The window the popover is about (for the window preview): its
    * window-server id, title and app, and when the popover opened. */
@@ -50,7 +50,7 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
   /** This mod's settings: the defaults from its mod.json `settings`, then
-   * what the user set in ~/.config/sidestep/settings.json. */
+   * what the user set in ~/.config/managr/settings.json. */
   export function settings(): Record<string, any>;
   /** Where this copy of the mod is and how big: place "rail", "popover" or
    * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
@@ -61,15 +61,15 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   export function closeWindow(): null;
   /** Starts moving the window with the pointer; call on mouse down. */
   export function moveWindow(): null;
-  /** Opens Sidestep's Preferences. */
+  /** Opens Managr's Preferences. */
   export function openPreferences(): null;
   /** The mods that open as tiles, by folder name and title. */
   export function tiles(): Array<{ name: string; title: string }>;
   /** Opens a mod (by folder name) as a tile in the current space. */
   export function openTile(name: string): null;
-  /** Quits Sidestep. */
+  /** Quits Managr. */
   export function quit(): null;
-  /** The live signals (things that want you, sent to Sidestep's bus), most
+  /** The live signals (things that want you, sent to Managr's bus), most
    * urgent first. A signal with no `app` belongs to no app on the rail. */
   export function signals(): Array<{ source: string; id: string; kind: string; title: string; detail?: string; urgency?: "low" | "normal" | "high"; app?: string; created: string; updated: string; actions?: Array<{ type: string; label?: string }> }>;
   /** Runs a signal's first action (opens its URL, brings its app forward…). */
@@ -77,17 +77,17 @@ const DECLARATIONS: &str = r#"declare module "sidestep" {
   /** Hides a signal until its sender sends it again with a newer `updated`. */
   export function dismissSignal(source: string, id: string): null;
   /** Calendar events overlapping [from, to), in seconds since 1970, all-day
-   * ones first. macOS asks once before Sidestep may read calendars. */
+   * ones first. macOS asks once before Managr may read calendars. */
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
 }
 "#;
 
-/// Sidestep's folder in Application Support (mods you install, mod storage).
+/// Managr's folder in Application Support (mods you install, mod storage).
 pub fn support() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Sidestep")
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Managr")
 }
 
-/// Your mods: `~/Library/Application Support/Sidestep/mods/`.
+/// Your mods: `~/Library/Application Support/Managr/mods/`.
 pub fn user_dir() -> PathBuf {
     support().join("mods")
 }
@@ -137,7 +137,7 @@ pub fn seed() {
         let dst = to.join(e.file_name());
         if src.join("mod.json").is_file() && !dst.exists() {
             if let Err(err) = copy_dir(&src, &dst) {
-                eprintln!("sidestep: cannot copy mod {}: {err}", src.display());
+                eprintln!("managr: cannot copy mod {}: {err}", src.display());
             }
         }
     }
@@ -342,7 +342,7 @@ pub fn is_service(name: &str) -> bool {
     manifest(name).get("service").and_then(|x| x.as_bool()).unwrap_or(false)
 }
 
-/// Part of Sidestep: can't be switched off (the window preview, popovers'
+/// Part of Managr: can't be switched off (the window preview, popovers'
 /// default content). Hosts and services are fixed too.
 pub fn is_fixed(name: &str) -> bool {
     let m = manifest(name);
@@ -365,7 +365,7 @@ pub fn has_card(name: &str) -> bool {
     manifest(name).get("card").and_then(|x| x.as_bool()) != Some(false)
 }
 
-/// What a mod asked Sidestep itself to do: open Preferences, open a mod as
+/// What a mod asked Managr itself to do: open Preferences, open a mod as
 /// a tile, quit. The rail carries these out.
 #[derive(Clone, Debug)]
 pub enum Request {
@@ -386,12 +386,12 @@ pub fn take_requests() -> Vec<Request> {
 }
 
 /// A host: a mod that's a place others go (the rail, popovers), drawn by
-/// Sidestep. It has a surface but no script, and can't be routed to.
+/// Managr. It has a surface but no script, and can't be routed to.
 pub fn is_host(name: &str) -> bool {
     manifest(name).get("host").and_then(|x| x.as_bool()).unwrap_or(false)
 }
 
-/// The mod spec this Sidestep implements (mods/README.md). 0.x may break
+/// The mod spec this Managr implements (mods/README.md). 0.x may break
 /// between versions; from 1.0, every 1.x only adds.
 pub const SPEC: (u32, u32) = (0, 3);
 
@@ -401,17 +401,17 @@ fn parse_spec(v: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// The spec a mod was written for, when it's newer than this Sidestep's:
+/// The spec a mod was written for, when it's newer than this Managr's:
 /// it may use something not here yet.
 pub fn newer_spec(name: &str) -> Option<String> {
     let v = manifest(name).get("spec")?.as_str()?.to_string();
     (parse_spec(&v)? > SPEC).then_some(v)
 }
 
-/// A tile's mod, from its window title ("Sidestep · Desk" → "desk"): the
+/// A tile's mod, from its window title ("Managr · Desk" → "desk"): the
 /// mod whose `mod.json` title matches, else none.
 pub fn by_tile_title(window_title: &str) -> Option<String> {
-    let title = window_title.strip_prefix("Sidestep · ")?;
+    let title = window_title.strip_prefix("Managr · ")?;
     names().into_iter().find(|name| manifest(name).get("title").and_then(|x| x.as_str()) == Some(title))
 }
 
@@ -479,7 +479,7 @@ impl Route {
 /// The routes, in order, from `routes.json`'s text.
 pub fn parse_routes(text: &str) -> Vec<Route> {
     let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(text) else {
-        eprintln!("sidestep: routes.json isn't a list");
+        eprintln!("managr: routes.json isn't a list");
         return Vec::new();
     };
     list.iter()
@@ -562,11 +562,11 @@ fn routes() -> Vec<Route> {
     list
 }
 
-/// Routes lived in ~/.config/sidestep/routes.json before mod spec 0.2: moved
+/// Routes lived in ~/.config/managr/routes.json before mod spec 0.2: moved
 /// into the rail's and popovers' settings once (yours first, then the
 /// defaults), the file renamed routes.json.moved. Switched-off mods too.
 pub fn migrate() {
-    // Beside settings.json (in ~/.config/sidestep; a test's scratch folder).
+    // Beside settings.json (in ~/.config/managr; a test's scratch folder).
     let old = crate::settings::path().with_file_name("routes.json");
     if let Ok(text) = std::fs::read_to_string(&old) {
         let mut moved = true;
@@ -754,7 +754,7 @@ impl Mods {
     pub fn new(cx: &mut App) -> Self {
         herdr_shell::init(cx);
         apply_theme(cx);
-        let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("sidestep: mods are off: {e:#}")).ok();
+        let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
         Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default() }
     }
 
@@ -765,7 +765,7 @@ impl Mods {
         let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
         self.props.insert(key.to_string(), cell.clone());
         if let Some(v) = newer_spec(name) {
-            eprintln!("sidestep: mod {name} is written for spec {v}, newer than this Sidestep's {}.{}", SPEC.0, SPEC.1);
+            eprintln!("managr: mod {name} is written for spec {v}, newer than this Managr's {}.{}", SPEC.0, SPEC.1);
         }
         let policy = policy(name, key, cell).map_err(|e| e.to_string())?;
         self.load_from(key, dir(name), policy, window, cx)
@@ -790,13 +790,13 @@ impl Mods {
     }
 
     /// Loads one of herdr-app's own mods (`~/.config/herdr-app/mods/<name>`),
-    /// with Sidestep standing in for herdr's module. Kept as `herdr:<name>`.
+    /// with Managr standing in for herdr's module. Kept as `herdr:<name>`.
     pub fn load_herdr_mod(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr's mod {name} isn't installed"))?;
         let store = support().join("storage").join(format!("herdr-{name}.json"));
         let _ = std::fs::create_dir_all(store.parent().unwrap_or(&support()));
         let policy = Policy::new()
-            .with_application(format!("sidestep.herdr.{name}"))
+            .with_application(format!("managr.herdr.{name}"))
             .with_capabilities(Capabilities::new().read_roots([dir.clone(), crate::herdr_compat::home()]).storage(true))
             .with_shared_storage_path(store)
             .with_host_module(crate::herdr_compat::module())
@@ -817,13 +817,13 @@ impl Mods {
             Ok(watcher) => {
                 self.watchers.insert(name.to_string(), watcher);
             }
-            Err(e) => eprintln!("sidestep: mod {name} won't reload on edits: {e:#}"),
+            Err(e) => eprintln!("managr: mod {name} won't reload on edits: {e:#}"),
         }
         self.roots.insert(name.to_string(), root.clone());
         Ok(root.into())
     }
 
-    /// Draws a mod again, for when what it reads from Sidestep changed.
+    /// Draws a mod again, for when what it reads from Managr changed.
     pub fn refresh(&self, name: &str, cx: &mut App) {
         OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let (Some(runtime), Some(root)) = (&self.runtime, self.roots.get(name)) {
@@ -833,21 +833,23 @@ impl Mods {
 }
 
 /// What a mod may do: read its own folder, keep its own storage, and use
-/// the `sidestep` module. No network, no running programs.
+/// the `managr` module. No network, no running programs.
 fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
     let store = support().join("storage").join(format!("{}.json", key.replace(':', "-")));
     if let Some(parent) = store.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     Policy::new()
-        .with_application(format!("sidestep.{}", key.replace(':', ".")))
+        .with_application(format!("managr.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true))
         .with_shared_storage_path(store)
-        .with_host_module(module(name.to_string(), props))
+        .with_host_module(module("managr", name.to_string(), props.clone()))?
+        // Mods written when Managr was Sidestep import "sidestep".
+        .with_host_module(module("sidestep", name.to_string(), props))
 }
 
-fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
-    HostModule::new("sidestep")
+fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
+    HostModule::new(id)
         .function("props", move |_| Ok(json_to_host(&props.borrow())))
         // This mod's settings: its schema's defaults, then what you set in
         // settings.json.
@@ -957,10 +959,10 @@ fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>
                 Ok(json_to_host(&serde_json::to_value(list).unwrap_or_default()))
             })
         })
-        .declarations(DECLARATIONS)
+        .declarations(DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1))
 }
 
-/// Gives herdr's base components Sidestep's colors. Call again when the
+/// Gives herdr's base components Managr's colors. Call again when the
 /// appearance changes.
 pub fn apply_theme(cx: &mut App) {
     let p = palette::p();
@@ -981,7 +983,7 @@ pub fn apply_theme(cx: &mut App) {
             theme.appearance = if p.dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
             theme.tokens.colors = colors;
         }
-        Err(e) => eprintln!("sidestep: cannot apply the theme to mods: {e}"),
+        Err(e) => eprintln!("managr: cannot apply the theme to mods: {e}"),
     }
 }
 

@@ -1,4 +1,4 @@
-//! Sidestep: a rail on an edge of the screen (right by default, left or
+//! Managr: a rail on an edge of the screen (right by default, left or
 //! bottom): the apps pinned to every space, this space's apps, the spaces,
 //! and rail items (Trash, Preferences). Hovering an icon opens a popover
 //! with what's inside it; mods (mods.rs) can draw in place of an icon, in a
@@ -84,7 +84,7 @@ const SPACE_PITCH: f32 = TILE + 2.;
 /// The height of an app's row in the rail.
 const ROW_H: f32 = TILE;
 
-/// An entry in this space's group: an app, or one of Sidestep's tiles.
+/// An entry in this space's group: an app, or one of Managr's tiles.
 enum SpaceItem {
     App(AppEntry),
     Tile(rift_client::WindowData),
@@ -102,14 +102,14 @@ impl SpaceItem {
 
 /// A tile's key in the saved order, from its window title.
 fn tile_key(window_title: &str) -> String {
-    let plugin = mods::by_tile_title(window_title).unwrap_or_else(|| window_title.trim_start_matches("Sidestep · ").to_lowercase());
+    let plugin = mods::by_tile_title(window_title).unwrap_or_else(|| window_title.trim_start_matches("Managr · ").to_lowercase());
     format!("tile:{plugin}")
 }
 
 struct Rail {
     /// Where a drag of the rail's inner edge started (or last switched).
     resize_from: Option<f32>,
-    /// The rail is switched off (Sidestep stays in the menu bar).
+    /// The rail is switched off (Managr stays in the menu bar).
     rail_hidden: bool,
     /// Whether the window is shown as `rail_hidden` says (set when drawing).
     shown_as: Option<bool>,
@@ -210,7 +210,7 @@ impl Rail {
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
     fn save_spaces(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = spaces::save(&self.spaces) {
-            eprintln!("sidestep: cannot save spaces: {e}");
+            eprintln!("managr: cannot save spaces: {e}");
         }
         cx.notify();
     }
@@ -279,7 +279,7 @@ impl Rail {
         let spaces = spaces::load();
         if spaces != self.spaces {
             if let Err(e) = spaces::sync_rift_config(&spaces) {
-                eprintln!("sidestep: cannot update Rift's config: {e}");
+                eprintln!("managr: cannot update Rift's config: {e}");
             }
             self.spaces = spaces;
         }
@@ -454,15 +454,15 @@ impl Rail {
                 el.child(
                     if self.at_bottom {
                         // On the bottom: under the icon, pointing up.
-                        assets::icon("sidestep-running-up").absolute().bottom(px(-6.)).left(px((RAIL - 8.) / 2.)).w(px(8.)).h(px(4.)).text_color(p().dim)
+                        assets::icon("managr-running-up").absolute().bottom(px(-6.)).left(px((RAIL - 8.) / 2.)).w(px(8.)).h(px(4.)).text_color(p().dim)
                     } else if self.right && expanded {
                         // With labels, the right edge is the label's: the
                         // triangle moves to the row's left edge, pointing in.
-                        assets::icon("sidestep-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
+                        assets::icon("managr-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
                     } else if self.right {
-                        assets::icon("sidestep-running-left").absolute().right_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
+                        assets::icon("managr-running-left").absolute().right_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
                     } else {
-                        assets::icon("sidestep-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
+                        assets::icon("managr-running").absolute().left_0().top(px((TILE - 8.) / 2.)).w(px(4.)).h(px(8.)).text_color(p().dim)
                     },
                 )
             });
@@ -654,7 +654,7 @@ impl Rail {
             let props = serde_json::json!({"place": "rail", "size": "icon", "width": tile_w, "height": TILE});
             let loaded = self.mods.load(&name, &format!("item:{name}"), props, window, cx);
             if let Err(e) = &loaded {
-                eprintln!("sidestep: rail item {name}: {e}");
+                eprintln!("managr: rail item {name}: {e}");
             }
             self.item_views.insert(name, loaded);
         }
@@ -665,7 +665,7 @@ impl Rail {
     /// tile is already on screen (collapsed, hovering names it).
     fn tile_row(&mut self, win: rift_client::WindowData, expanded: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let plugin = mods::by_tile_title(&win.title);
-        let title = win.title.strip_prefix("Sidestep · ").unwrap_or(&win.title).to_string();
+        let title = win.title.strip_prefix("Managr · ").unwrap_or(&win.title).to_string();
         let icon_name = plugin.as_deref().and_then(mods::icon).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "app-window".into());
         let focused = win.is_focused;
         let col = RAIL;
@@ -1011,12 +1011,12 @@ impl Render for Rail {
             self.pinned_apps.iter().any(|a| Some(a.bundle.as_str()) == bundle || a.name == name)
         };
         let mut space_entries: Vec<AppEntry> = Vec::new();
-        // Sidestep's own windows here are tiles: listed as themselves below.
+        // Managr's own windows here are tiles: listed as themselves below.
         let tiles: Vec<rift_client::WindowData> = active
-            .map(|w| w.windows.iter().filter(|x| x.bundle_id.as_deref() == Some(pin::SIDESTEP)).cloned().collect())
+            .map(|w| w.windows.iter().filter(|x| x.bundle_id.as_deref() == Some(pin::MANAGR)).cloned().collect())
             .unwrap_or_default();
         for win in active.map(|w| w.windows.as_slice()).unwrap_or_default() {
-            if win.bundle_id.as_deref() == Some(pin::SIDESTEP) {
+            if win.bundle_id.as_deref() == Some(pin::MANAGR) {
                 continue;
             }
             let name = win.app_name.clone().unwrap_or_else(|| "?".into());
@@ -1065,7 +1065,7 @@ impl Render for Rail {
                 self.rail_mod.insert(bundle.clone(), plugin.clone());
                 let loaded = self.mods.load(&plugin, &key, props, window, cx);
                 if let Err(err) = &loaded {
-                    eprintln!("sidestep: plugin {plugin} for {bundle}: {err}");
+                    eprintln!("managr: plugin {plugin} for {bundle}: {err}");
                 }
                 self.rail_views.insert(bundle, loaded);
             }
@@ -1291,21 +1291,35 @@ impl Render for Rail {
     }
 }
 
-/// Sidestep was called marmot: move its settings folder over once.
+/// Managr was called marmot, then Sidestep: move their folders over once,
+/// and point Rift's rules for Managr's own windows at the new bundle id.
 fn move_old_config() {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let (old, new) = (home.join(".config/marmot"), home.join(".config/sidestep"));
-    if old.is_dir() && !new.exists() {
-        if let Err(e) = std::fs::rename(&old, &new) {
-            eprintln!("sidestep: cannot move {} to {}: {e}", old.display(), new.display());
+    let moves = [
+        (home.join(".config/sidestep"), home.join(".config/managr")),
+        (home.join(".config/marmot"), home.join(".config/managr")),
+        (home.join("Library/Application Support/Sidestep"), mods::support()),
+    ];
+    for (old, new) in moves {
+        if old.is_dir() && !new.exists() {
+            if let Err(e) = std::fs::rename(&old, &new) {
+                eprintln!("managr: cannot move {} to {}: {e}", old.display(), new.display());
+            }
+        }
+    }
+    let rift = spaces::rift_config();
+    if let Ok(text) = std::fs::read_to_string(&rift) {
+        let new = spaces::renamed_rules(&text);
+        if new != text {
+            let _ = settings::write_atomic(&rift, &new);
         }
     }
     // Mod storage moved to Application Support when widgets became mods.
-    let (old, new) = (home.join(".config/sidestep/widgets"), mods::support().join("storage"));
+    let (old, new) = (home.join(".config/managr/widgets"), mods::support().join("storage"));
     if old.is_dir() && !new.exists() {
         let _ = std::fs::create_dir_all(mods::support());
         if let Err(e) = std::fs::rename(&old, &new) {
-            eprintln!("sidestep: cannot move {} to {}: {e}", old.display(), new.display());
+            eprintln!("managr: cannot move {} to {}: {e}", old.display(), new.display());
         }
     }
 }
@@ -1313,7 +1327,7 @@ fn move_old_config() {
 fn main() {
     // Rift's crash-recovery helper re-runs this executable.
     rift_wm::embed::handle_recovery_arg();
-    // `Sidestep --tile <plugin>`: the plugin alone in an ordinary window,
+    // `Managr --tile <plugin>`: the plugin alone in an ordinary window,
     // for Rift to tile among app windows (no rail, no second Rift).
     if let [_, flag, plugin, ..] = std::env::args().collect::<Vec<_>>().as_slice()
         && flag == "--tile"
@@ -1321,7 +1335,7 @@ fn main() {
         tile::run(plugin.clone());
         return;
     }
-    // `sidestep signal …`: sends to the running Sidestep's bus, then exits.
+    // `managr signal …`: sends to the running Managr's bus, then exits.
     if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
         && verb == "signal"
     {
@@ -1334,9 +1348,9 @@ fn main() {
     mods::migrate();
     // The built-in mods, copied into your mods folder to work on there.
     mods::seed();
-    // `sidestep --tabs <bundle id>`: print a browser's tabs and how long reading took.
+    // `managr --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
-    // `sidestep --agents`: print the first agent lists herdr-core gives.
+    // `managr --agents`: print the first agent lists herdr-core gives.
     if args.get(1).map(String::as_str) == Some("--agents") {
         let rx = agents::watch();
         for _ in 0..2 {
@@ -1367,7 +1381,7 @@ fn main() {
     gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {
-            eprintln!("sidestep: cannot update Rift's config: {e}");
+            eprintln!("managr: cannot update Rift's config: {e}");
         }
         spaces::ensure_tile_rule();
         let screen = cx
@@ -1382,7 +1396,7 @@ fn main() {
         rail_gaps(saved_side(), pinned, saved_margin(), hidden || saved_autohide());
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
-            eprintln!("sidestep: window engine not started: {e}");
+            eprintln!("managr: window engine not started: {e}");
         }
         let height = screen.size.height;
         let options = WindowOptions {
@@ -1409,7 +1423,7 @@ fn main() {
                     Rail::new(wm_started, spaces, pinned, cx)
                 })
             })
-            .expect("cannot open the sidestep rail");
+            .expect("cannot open the managr rail");
         let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
         // The window is placed on its edge as it first draws (pin::place_rail:
         // up to the menu bar on a side, along the bottom on the bottom).

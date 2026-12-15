@@ -1,4 +1,4 @@
-//! Items: everything Sidestep shows (apps, windows, tabs, spaces, agents,
+//! Items: everything Managr shows (apps, windows, tabs, spaces, agents,
 //! commands) as one kind of thing, with one set of actions. Places (the rail,
 //! popovers, a launcher, tiles) draw items; they don't each invent their own.
 //!
@@ -97,7 +97,7 @@ pub enum Do {
     CloseTile(i32),
     /// Opens the Preferences window.
     OpenPreferences,
-    /// Shows or hides the rail (Sidestep stays reachable from the menu bar).
+    /// Shows or hides the rail (Managr stays reachable from the menu bar).
     ToggleRail,
     /// Sets the rail's width: narrow (icons) or wide (names beside them).
     SetRailWidth(RailWidth),
@@ -407,12 +407,12 @@ mod tests {
     #[test]
     fn signals_open_first_and_dismiss() {
         let list = vec![
-            serde_json::json!({"source":"claude","id":"s1","kind":"question","title":"Allow Bash?","detail":"sidestep","actions":[{"type":"focus-app"}]}),
+            serde_json::json!({"source":"claude","id":"s1","kind":"question","title":"Allow Bash?","detail":"managr","actions":[{"type":"focus-app"}]}),
             serde_json::json!({"source":"test","id":"x","kind":"note","title":"No action"}),
         ];
         let items = signals(&list);
         assert_eq!(items[0].glyph, Glyph::Icon("message-circle-question"));
-        assert_eq!(items[0].subtitle.as_deref(), Some("sidestep"));
+        assert_eq!(items[0].subtitle.as_deref(), Some("managr"));
         assert_eq!(items[0].main_action(), Some(&Do::Signal { source: "claude".into(), id: "s1".into() }));
         assert_eq!(items[0].actions[1].label, "Dismiss");
         // Nothing to run: Open is still first, so a click never dismisses.
@@ -491,13 +491,13 @@ mod tests {
             terminal: "w1:p2".into(),
             name: "Claude".into(),
             detail: "Allow edit?".into(),
-            folder: Some("sidestep".into()),
+            folder: Some("managr".into()),
             activity: Activity::Blocked,
             is_agent: true,
             place: None,
         };
         let items = agents(&[a]);
-        assert_eq!(items[0].subtitle.as_deref(), Some("Allow edit? · sidestep"));
+        assert_eq!(items[0].subtitle.as_deref(), Some("Allow edit? · managr"));
         assert_eq!(items[0].glyph, Glyph::Badged { icon: "bot", badge: "circle-alert", tone: Tone::High });
         assert_eq!(items[0].main_action(), Some(&Do::FocusPane("w1:p2".into())));
     }

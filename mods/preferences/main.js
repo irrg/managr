@@ -1,14 +1,14 @@
 // Preferences: the gear at the rail's end. Its card is a small menu, the
-// same as Sidestep's menu bar item: Preferences…, the mods that open as
-// tiles, Quit Sidestep. A click opens the card at once (the rail does that:
+// same as Managr's menu bar item: Preferences…, the mods that open as
+// tiles, Quit Managr. A click opens the card at once (the rail does that:
 // the gear doesn't take the click itself).
 //
-// Signals that belong to no app (sent to Sidestep's bus without an `app`)
+// Signals that belong to no app (sent to Managr's bus without an `app`)
 // show here too: a red dot on the gear, drawn like the Trash's dot, and the
 // signals at the top of the card. Nothing on the rail moves for them.
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal } from "sidestep";
+import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal } from "managr";
 import { orphans, fingerprint } from "./orphans.js";
 
 export default class Preferences extends View {
@@ -114,6 +114,6 @@ export default class Preferences extends View {
         el.child(this.line(t)).children(list.map((m) => this.row(`tile-${m.name}`, `Open ${m.title}`, t, () => openTile(m.name)))),
       )
       .child(this.line(t))
-      .child(this.row("quit", "Quit Sidestep", t, () => quit()));
+      .child(this.row("quit", "Quit Managr", t, () => quit()));
   }
 }

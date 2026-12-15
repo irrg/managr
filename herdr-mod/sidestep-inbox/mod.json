@@ -1,7 +1,0 @@
-{
-  "place": "right",
-  "size": 320,
-  "palette": [
-    { "title": "sidestep: refresh signals", "command": "sidestep-inbox.refresh", "words": "inbox signals" }
-  ]
-}

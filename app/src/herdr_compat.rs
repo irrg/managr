@@ -1,5 +1,5 @@
 //! A stand-in for herdr-app's `herdr` module, so a herdr mod (the Asks panel)
-//! can run inside Sidestep unchanged.
+//! can run inside Managr unchanged.
 //!
 //! herdr-app owns the real thing; this rebuilds what a mod reads from outside
 //! it: spaces, tabs and agents from `herdr-app ls`, terminals from `hc ls`,
@@ -97,18 +97,18 @@ pub fn poll() -> bool {
 pub fn focus_pane(terminal: &str) {
     let args = json!({ "terminal": terminal }).to_string();
     if let Err(e) = Command::new(herdr_app_path()).args(["do", "pane.focus", &args]).spawn() {
-        eprintln!("sidestep: cannot focus the pane: {e}");
+        eprintln!("managr: cannot focus the pane: {e}");
     }
 }
 
 fn herdr_app_path() -> String {
-    std::env::var("SIDESTEP_HERDR_APP").unwrap_or_else(|_| {
+    std::env::var("MANAGR_HERDR_APP").unwrap_or_else(|_| {
         let local = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/bin/herdr-app");
         if local.is_file() { local.to_string_lossy().into_owned() } else { "herdr-app".into() }
     })
 }
 
-/// herdr-app's shared.json, with Sidestep's own writes laid over it until
+/// herdr-app's shared.json, with Managr's own writes laid over it until
 /// herdr-app writes the file again (its version is the truth then).
 #[derive(Default)]
 struct Shared {
@@ -229,7 +229,7 @@ fn terminals(list: &[Value]) -> Value {
     )
 }
 
-/// herdr's `focused()`: the shown space and tab (Sidestep can't know the pane).
+/// herdr's `focused()`: the shown space and tab (Managr can't know the pane).
 fn focused(layout: &Value) -> Value {
     let Some(space) = layout["spaces"].as_array().into_iter().flatten().find(|s| s["active"] == true) else {
         return Value::Null;
@@ -241,7 +241,7 @@ fn focused(layout: &Value) -> Value {
     })
 }
 
-/// herdr's theme names, in Sidestep's colors.
+/// herdr's theme names, in Managr's colors.
 fn theme() -> Value {
     let p = crate::palette::p();
     let hex = crate::mods::hex;
@@ -314,7 +314,7 @@ fn to_json(v: &HostValue) -> Value {
 
 /// The part of herdr's module this stands in for (the runtime checks that
 /// declarations and functions match).
-const DECLARATIONS: &str = r#"// Sidestep's stand-in for herdr-app's `herdr` module.
+const DECLARATIONS: &str = r#"// Managr's stand-in for herdr-app's `herdr` module.
 export interface ExecResult { code: number; stdout: string; stderr: string; }
 export function appHome(): string;
 export function home(): string;
@@ -371,7 +371,7 @@ pub fn module() -> HostModule {
                 Ok(std::fs::read_to_string(path).map(HostValue::from).unwrap_or(HostValue::Null))
             })
         })
-        // Sidestep sends mods no key commands: this never answers.
+        // Managr sends mods no key commands: this never answers.
         .async_function("nextCommand", |_| Ok(std::future::pending::<Result<HostValue, HostError>>()))
         .declarations(DECLARATIONS)
 }
@@ -394,7 +394,7 @@ mod tests {
         json!({"spaces": [
             {"id": "sp1", "name": "gogeekout", "folder": "/x", "machine": null, "active": false,
              "tabs": [{"id": "tb1", "name": "1", "active": true, "terminals": [{"terminal": "t3", "pane": "p3", "status": null, "app": null, "name": null}]}]},
-            {"id": "sp2", "name": "sidestep", "folder": "/y", "machine": null, "active": true,
+            {"id": "sp2", "name": "managr", "folder": "/y", "machine": null, "active": true,
              "tabs": [{"id": "tb2", "name": "1", "active": true, "terminals": [{"terminal": "t5", "pane": "p5", "status": "working", "app": "claude-code", "name": null}]}]}
         ]})
     }
@@ -406,7 +406,7 @@ mod tests {
         let list = list.as_array().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0]["address"], "t5");
-        assert_eq!(list[0]["space_name"], "sidestep");
+        assert_eq!(list[0]["space_name"], "managr");
         assert_eq!(list[0]["status"], "working");
         assert_eq!(list[0]["title"], "Fix it");
         assert_eq!(list[0]["program"]["name"], "Claude Code");

@@ -1,4 +1,4 @@
-//! Your settings, in `~/.config/sidestep/settings.json`: one block per mod,
+//! Your settings, in `~/.config/managr/settings.json`: one block per mod,
 //! holding only what you changed from its defaults. Each mod declares its
 //! settings, with defaults, under `"settings"` in its `mod.json` (mod spec
 //! 0.2); the rail's own settings are the `rail` mod's.
@@ -7,7 +7,7 @@
 //! { "rail": { "side": "right", "margin": 5 }, "calendar": { "refresh": 60 } }
 //! ```
 //!
-//! What Sidestep only tracks for itself (app order, the last space) stays in
+//! What Managr only tracks for itself (app order, the last space) stays in
 //! state.json.
 
 use std::cell::RefCell;
@@ -23,7 +23,7 @@ pub fn path() -> PathBuf {
     if let Some(p) = TEST_PATH.with_borrow(|p| p.clone()) {
         return p;
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sidestep/settings.json")
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/settings.json")
 }
 
 #[cfg(test)]
@@ -38,7 +38,7 @@ thread_local! {
 /// tests anywhere in the app.
 #[cfg(test)]
 pub(crate) fn scratch(tag: &str, text: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sidestep-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("managr-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("settings.json");
@@ -85,7 +85,7 @@ fn all() -> Map<String, Value> {
             Err(e) => (Map::new(), Some(format!("settings.json can't be read: {e}"))),
         };
         if let Some(p) = &problem {
-            eprintln!("sidestep: {p}");
+            eprintln!("managr: {p}");
         }
         PROBLEM.with_borrow_mut(|slot| *slot = problem);
         *cache = Some((stamp, map.clone()));
@@ -211,7 +211,7 @@ pub fn get(name: &str, key: &str) -> Option<Value> {
 /// layout stay; bundle ids get their app's name as a comment.
 pub fn set(name: &str, key: &str, value: Value) {
     if let Err(e) = try_set(name, key, value) {
-        eprintln!("sidestep: cannot save {name}.{key} in settings.json: {e}");
+        eprintln!("managr: cannot save {name}.{key} in settings.json: {e}");
     }
 }
 
@@ -279,7 +279,7 @@ pub(crate) fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), Str
 /// file.
 fn mark() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    format!("__sidestep_value_{}_{now}__", std::process::id())
+    format!("__managr_value_{}_{now}__", std::process::id())
 }
 
 /// Puts `raw` (JSON text, comments allowed) as the value of `name`, or of
@@ -664,7 +664,7 @@ mod cst {
     #[test]
     fn an_unreadable_file_is_never_written_over() {
         // A folder where the file should be: reading fails (not "missing").
-        let dir = std::env::temp_dir().join(format!("sidestep-unreadable-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("managr-unreadable-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         TEST_PATH.with_borrow_mut(|p| *p = Some(dir.clone()));
         assert!(try_set("rail", "side", Value::from("left")).is_err());
@@ -685,7 +685,7 @@ mod cst {
 
     #[test]
     fn edits_keep_comments_and_name_apps() {
-        let file = std::env::temp_dir().join(format!("sidestep-settings-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("managr-settings-{}.json", std::process::id()));
         TEST_PATH.with_borrow_mut(|p| *p = Some(file.clone()));
         std::fs::write(&file, "{\n  // my note about the rail\n  \"rail\": {\n    \"side\": \"right\", // I like right\n    \"length\": 904\n  }\n}\n").unwrap();
         set("rail", "length", Value::from(700));

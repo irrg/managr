@@ -214,7 +214,7 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
                     slot.set((old, [x, y, width, height, radius]));
                     return;
                 }
-                // Liquid Glass (macOS 26 and later: Sidestep's minimum).
+                // Liquid Glass (macOS 26 and later: Managr's minimum).
                 let v: *mut AnyObject = msg_send![objc2::class!(NSGlassEffectView), alloc];
                 let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
                 let _: () = msg_send![v, setCornerRadius: radius];
@@ -231,11 +231,11 @@ fn place_glass(slot: &std::cell::Cell<(*mut AnyObject, [f64; 5])>, window: &gpui
     }
 }
 
-/// Sidestep's bundle id (the rail's, and every tile's).
-pub const SIDESTEP: &str = "dev.irrg.sidestep";
+/// Managr's bundle id (the rail's, and every tile's).
+pub const MANAGR: &str = "dev.irrg.managr";
 
 /// Running apps that show in the Dock (regular activation policy), as
-/// (name, bundle id), in launch order. Sidestep itself is left out.
+/// (name, bundle id), in launch order. Managr itself is left out.
 pub fn running_apps() -> Vec<(String, String)> {
     let mut out = Vec::new();
     unsafe {
@@ -260,9 +260,9 @@ pub fn running_apps() -> Vec<(String, String)> {
             let name: *mut AnyObject = msg_send![app, localizedName];
             let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
             if let (Some(name), Some(bundle)) = (text(name), text(bundle)) {
-                // Sidestep's tiles are their own processes; they show as tiles,
-                // never as a "Sidestep" app.
-                if bundle != SIDESTEP {
+                // Managr's tiles are their own processes; they show as tiles,
+                // never as a "Managr" app.
+                if bundle != MANAGR {
                     out.push((name, bundle));
                 }
             }
@@ -290,7 +290,7 @@ pub fn app_command(bundle: &str, command: AppCommand) {
                 AppCommand::Quit => msg_send![app, terminate],
             };
             if !done {
-                eprintln!("sidestep: macOS refused to {} {bundle}", if matches!(command, AppCommand::Hide) { "hide" } else { "quit" });
+                eprintln!("managr: macOS refused to {} {bundle}", if matches!(command, AppCommand::Hide) { "hide" } else { "quit" });
             }
         }
     }

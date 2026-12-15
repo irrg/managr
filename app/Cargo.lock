@@ -4722,6 +4722,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "managr"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "block2 0.6.2",
+ "gpui-base",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "herdr-shell",
+ "jsonc-parser",
+ "libc",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "regex",
+ "rift-client",
+ "rift-wm",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "markdown"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7632,31 +7657,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "sidestep"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "async-channel",
- "block2 0.6.2",
- "gpui-base",
- "gpui-pre",
- "gpui-pre-platform",
- "herdr-shell",
- "jsonc-parser",
- "libc",
- "objc2 0.6.4",
- "objc2-foundation 0.3.2",
- "raw-window-handle",
- "regex",
- "rift-client",
- "rift-wm",
- "rust-embed",
- "serde",
- "serde_json",
- "toml 0.8.23",
-]
 
 [[package]]
 name = "signal-hook-registry"

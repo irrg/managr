@@ -1,8 +1,8 @@
 // Today: the day's events from every calendar, in order, with the one on now
-// lit and past ones faded. A Sidestep mod.
+// lit and past ones faded. A Managr mod.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, events, props } from "sidestep";
+import { theme, events, props } from "managr";
 import { today, rows, next, until, weekday, shortClock, soon } from "./day.js";
 
 export default class Today extends View {
@@ -22,7 +22,7 @@ export default class Today extends View {
         this.error = null;
       } catch (e) {
         // Almost always the permission; said in words, not as the raw error.
-        this.error = "Calendars can't be read. Allow Sidestep in System Settings › Privacy & Security › Calendars.";
+        this.error = "Calendars can't be read. Allow Managr in System Settings › Privacy & Security › Calendars.";
       }
       cx.notify();
     });
