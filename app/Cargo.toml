@@ -19,7 +19,8 @@ rift-wm = { path = "../../rift" }
 rift-client = { path = "../../rift/crates/rift-client" }
 objc2 = "0.6"
 raw-window-handle = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString", "NSBundle"] }
+libc = "0.2"
 toml = "0.8"
 regex = "1"
 block2 = "0.6"

@@ -299,6 +299,102 @@ fn connection(stream: UnixStream) {
     }
 }
 
+/// The app a command runs inside: up its parent processes to the first one
+/// whose program lives in an app bundle, as that bundle's id. A shell in a
+/// herdr terminal descends from herdr-core's own bundle, so that counts as
+/// Herdr. None when nothing above is an app (launchd started it).
+pub fn calling_app() -> Option<String> {
+    let mut pid = std::process::id() as libc::c_int;
+    for _ in 0..32 {
+        pid = parent(pid)?;
+        if pid <= 1 {
+            return None;
+        }
+        if let Some(bundle) = program(pid).as_deref().and_then(outer_bundle)
+            && let Some(id) = bundle_id(bundle)
+        {
+            return Some(as_shown(&id).to_owned());
+        }
+    }
+    None
+}
+
+/// What the rail shows for a bundle id: herdr's core is Herdr.
+fn as_shown(id: &str) -> &str {
+    if id == "dev.herdr.core" { HERDR } else { id }
+}
+
+const HERDR: &str = "dev.herdr.app";
+
+fn parent(pid: libc::c_int) -> Option<libc::c_int> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (n == size).then_some(info.pbi_ppid as libc::c_int)
+}
+
+fn program(pid: libc::c_int) -> Option<String> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: proc_pidpath writes at most the buffer's length.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
+/// The outermost app bundle a program sits in: `/Applications/Claude.app`
+/// for a helper deep inside it. None for a program outside any app.
+fn outer_bundle(path: &str) -> Option<&str> {
+    let end = path.find(".app/")?;
+    Some(&path[..end + 4])
+}
+
+fn bundle_id(bundle: &str) -> Option<String> {
+    use objc2_foundation::{NSBundle, NSString};
+    let b = NSBundle::bundleWithPath(&NSString::from_str(bundle))?;
+    b.bundleIdentifier().map(|id| id.to_string())
+}
+
+/// The bus message a Claude Code hook event becomes (the JSON Claude Code
+/// passes the hook on stdin), sent from inside `app`. Waiting for you is a
+/// question; your next prompt or a tool running means it's moving again;
+/// finished clears once you look at its app. Agents in herdr send nothing:
+/// herdr reports them itself.
+fn hook_message(event: &Value, app: Option<&str>) -> Option<Value> {
+    if app == Some(HERDR) {
+        return None;
+    }
+    let session = event.get("session_id").and_then(Value::as_str)?;
+    let folder = event
+        .get("cwd")
+        .and_then(Value::as_str)
+        .and_then(|c| std::path::Path::new(c).file_name())
+        .map(|f| f.to_string_lossy().into_owned());
+    let signal = |kind: &str, title: String, urgency: &str| {
+        let mut s = json!({ "source": "claude", "id": session, "kind": kind, "title": title, "urgency": urgency });
+        if let Some(f) = &folder {
+            s["detail"] = json!(f);
+        }
+        if let Some(a) = app {
+            s["app"] = json!(a);
+            s["actions"] = json!([{ "type": "focus-app", "label": "Open" }]);
+        }
+        s
+    };
+    match event.get("hook_event_name").and_then(Value::as_str)? {
+        "Notification" => {
+            let message = event.get("message").and_then(Value::as_str).unwrap_or("Claude Code is waiting for you");
+            Some(json!({ "op": "put", "signal": signal("question", message.to_owned(), "high") }))
+        }
+        "Stop" => {
+            let mut s = signal("finished", "Claude Code finished".to_owned(), "normal");
+            s["settle"] = json!("on-focus");
+            Some(json!({ "op": "put", "signal": s }))
+        }
+        "UserPromptSubmit" | "PostToolUse" | "SessionEnd" => Some(json!({ "op": "done", "source": "claude", "id": session })),
+        _ => None,
+    }
+}
+
 /// `sidestep signal put|done|ls`: talks to the running Sidestep. Returns
 /// the exit code.
 pub fn command(args: &[String]) -> i32 {
@@ -315,7 +411,11 @@ const USAGE: &str = "usage:
   sidestep signal put --source S --id I --kind K --title T [--detail D] [--urgency low|normal|high] [--app BUNDLE_ID] [--url URL]
   sidestep signal put < signal.json
   sidestep signal done --source S --id I
-  sidestep signal ls [--json]";
+  sidestep signal ls [--json]
+  sidestep signal hook   (as a Claude Code hook: reads the hook's JSON on stdin)
+
+put fills in --app with the app it runs inside (the terminal); --no-app sends
+a signal that belongs to no app.";
 
 fn run_command(args: &[String]) -> Result<(), String> {
     let (verb, rest) = args.split_first().ok_or(USAGE)?;
@@ -325,6 +425,9 @@ fn run_command(args: &[String]) -> Result<(), String> {
     while let Some(a) = it.next() {
         match a.strip_prefix("--") {
             Some("json") => json_out = true,
+            Some("no-app") => {
+                flags.insert("no-app".to_owned(), String::new());
+            }
             Some(name) => {
                 let value = it.next().ok_or(format!("--{name} needs a value"))?;
                 flags.insert(name.to_owned(), value.clone());
@@ -332,11 +435,31 @@ fn run_command(args: &[String]) -> Result<(), String> {
             None => return Err(format!("unexpected {a:?}\n{USAGE}")),
         }
     }
+    let no_app = flags.remove("no-app").is_some();
     let msg = match verb.as_str() {
+        // A hook never fails Claude Code: nothing to send, or no Sidestep
+        // running, is quietly fine.
+        "hook" => {
+            let mut text = String::new();
+            let _ = std::io::stdin().read_to_string(&mut text);
+            let event: Value = serde_json::from_str(&text).unwrap_or_default();
+            if let Some(msg) = hook_message(&event, calling_app().as_deref()) {
+                let _ = request(&msg);
+            }
+            return Ok(());
+        }
         "put" if flags.is_empty() => {
             let mut text = String::new();
             std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
-            let signal: Value = serde_json::from_str(&text).map_err(|e| format!("stdin is not a JSON signal: {e}"))?;
+            let mut signal: Value = serde_json::from_str(&text).map_err(|e| format!("stdin is not a JSON signal: {e}"))?;
+            // Only when the signal doesn't say: `"app": null` means no app.
+            if !no_app
+                && let Some(obj) = signal.as_object_mut()
+                && !obj.contains_key("app")
+                && let Some(app) = calling_app()
+            {
+                obj.insert("app".into(), json!(app));
+            }
             json!({ "op": "put", "signal": signal })
         }
         "put" => {
@@ -345,6 +468,12 @@ fn run_command(args: &[String]) -> Result<(), String> {
                 if let Some(v) = flags.remove(k) {
                     s.insert(k.into(), json!(v));
                 }
+            }
+            if !no_app
+                && !s.contains_key("app")
+                && let Some(app) = calling_app()
+            {
+                s.insert("app".into(), json!(app));
             }
             if let Some(url) = flags.remove("url") {
                 s.insert("actions".into(), json!([{ "type": "open-url", "url": url }]));
@@ -358,15 +487,7 @@ fn run_command(args: &[String]) -> Result<(), String> {
         "ls" => json!({ "op": "list" }),
         _ => return Err(USAGE.to_owned()),
     };
-    let path = socket_path();
-    let mut stream = UnixStream::connect(&path).map_err(|_| "Sidestep isn't running (no bus to send to)".to_owned())?;
-    writeln!(stream, "{msg}").map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
-    let reply: Value = serde_json::from_str(&line).map_err(|_| format!("odd reply: {line}"))?;
-    if let Some(e) = reply.get("error").and_then(Value::as_str) {
-        return Err(e.to_owned());
-    }
+    let reply = request(&msg)?;
     if verb == "ls" {
         let list = reply.get("signals").cloned().unwrap_or_default();
         if json_out {
@@ -380,6 +501,19 @@ fn run_command(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Sends one message to the running Sidestep and returns its reply.
+fn request(msg: &Value) -> Result<Value, String> {
+    let mut stream = UnixStream::connect(socket_path()).map_err(|_| "Sidestep isn't running (no bus to send to)".to_owned())?;
+    writeln!(stream, "{msg}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
+    let reply: Value = serde_json::from_str(&line).map_err(|_| format!("odd reply: {line}"))?;
+    match reply.get("error").and_then(Value::as_str) {
+        Some(e) => Err(e.to_owned()),
+        None => Ok(reply),
+    }
 }
 
 #[cfg(test)]
@@ -471,6 +605,45 @@ mod tests {
         let back = Store::load(&s.to_json().to_string());
         assert_eq!(back.live().len(), 1);
         assert_eq!(back.dismissed.len(), 1);
+    }
+
+    #[test]
+    fn outermost_app_bundle() {
+        assert_eq!(outer_bundle("/Applications/Claude.app/Contents/Helpers/disclaimer"), Some("/Applications/Claude.app"));
+        assert_eq!(
+            outer_bundle("/Applications/Herdr.app/Contents/Frameworks/Helper.app/Contents/MacOS/helper"),
+            Some("/Applications/Herdr.app")
+        );
+        assert_eq!(outer_bundle("/bin/zsh"), None);
+        assert_eq!(as_shown("dev.herdr.core"), "dev.herdr.app");
+        assert_eq!(as_shown("com.mitchellh.ghostty"), "com.mitchellh.ghostty");
+    }
+
+    #[test]
+    fn claude_code_hooks() {
+        let ev = |name: &str| json!({"hook_event_name": name, "session_id": "s1", "cwd": "/Users/me/src/sidestep", "message": "Claude needs your permission to use Bash"});
+        let q = hook_message(&ev("Notification"), Some("com.mitchellh.ghostty")).unwrap();
+        assert_eq!(q["op"], "put");
+        assert_eq!(q["signal"]["kind"], "question");
+        assert_eq!(q["signal"]["urgency"], "high");
+        assert_eq!(q["signal"]["title"], "Claude needs your permission to use Bash");
+        assert_eq!(q["signal"]["detail"], "sidestep");
+        assert_eq!(q["signal"]["app"], "com.mitchellh.ghostty");
+        assert_eq!(q["signal"]["actions"][0]["type"], "focus-app");
+        let done = hook_message(&ev("Stop"), Some("com.mitchellh.ghostty")).unwrap();
+        assert_eq!(done["signal"]["kind"], "finished");
+        assert_eq!(done["signal"]["settle"], "on-focus");
+        for moving in ["UserPromptSubmit", "PostToolUse", "SessionEnd"] {
+            assert_eq!(hook_message(&ev(moving), None).unwrap(), json!({"op":"done","source":"claude","id":"s1"}));
+        }
+        // In herdr: herdr reports the agent itself.
+        assert_eq!(hook_message(&ev("Notification"), Some("dev.herdr.app")), None);
+        // Unknown events and events without a session send nothing.
+        assert_eq!(hook_message(&ev("PreCompact"), None), None);
+        assert_eq!(hook_message(&json!({"hook_event_name": "Stop"}), None), None);
+        // Without an app it's still sent, as a signal for the gear.
+        let orphan = hook_message(&ev("Notification"), None).unwrap();
+        assert!(orphan["signal"].get("app").is_none() && orphan["signal"].get("actions").is_none());
     }
 
     #[test]
