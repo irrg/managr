@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
 import { theme, props, pointer, closeWindow, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal } from "managr";
-import { appWindows, contentFor, keepsOpen, capped } from "./pop.js";
+import { appWindows, contentFor, keepsOpen, capped, popRect } from "./pop.js";
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
@@ -41,8 +41,8 @@ export default class PopoverNext extends View {
     }
     cx.timer.every(50, () => {
       const q = props();
-      const at = { ...q.at, width: q.width, height: q.height };
-      if (keepsOpen(pointer(), q.anchor, at)) this.away = 0;
+      const here = popRect(q.at, { width: q.width, height: q.height }, q.fit);
+      if (keepsOpen(pointer(), q.anchor, here)) this.away = 0;
       else if ((this.away += 50) >= GRACE) closeWindow();
     });
   }
@@ -144,13 +144,33 @@ export default class PopoverNext extends View {
     const p = props();
     const c = this.content;
     const sigs = JSON.parse(this.signals);
+    // Nothing to show (no windows, nothing wanting you): only the app's
+    // name, as a tooltip beside the icon (toward it, in this clear window).
+    if (!c.mod && !this.tabs?.length && !c.list.length && sigs.length === 0) {
+      return div()
+        .w(300)
+        .flex()
+        .when(p.side === "right", (el) => el.justify_end())
+        .when(p.fit !== "end", (el) => el.pt(14))
+        .child(
+          div()
+            .px(10)
+            .py(5)
+            .rounded(8)
+            .bg(t.column)
+            .border(1)
+            .border_color(t.border)
+            .text_size(13)
+            .font_weight(600)
+            .text_color(t.fg)
+            .child(p.name),
+        );
+    }
     const body = c.mod
       ? Mod(c.mod, "content", JSON.stringify({ place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null }))
       : this.tabs?.length
         ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
-        : c.list.length
-        ? this.rows(c.list, (x, t) => this.windowRow(x, t), t)
-        : div().px(8).py(4).text_size(12).text_color(t.muted).child("No windows");
+        : this.rows(c.list, (x, t) => this.windowRow(x, t), t);
     return v_flex()
       .w(300)
       .p(12)

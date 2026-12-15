@@ -23,12 +23,22 @@ function area(w) {
   return (w.frame?.size?.width ?? 0) * (w.frame?.size?.height ?? 0);
 }
 
+// Where the popover is now: opened at `at`, then fitted to `size` with
+// its top kept ("start") or its bottom ("end").
+export function popRect(at, size, fit) {
+  const y = fit === "end" ? at.y + at.height - size.height : at.y;
+  return { x: at.x, y, width: size.width, height: size.height };
+}
+
 // Whether the pointer keeps the popover open: over the icon, over the
-// popover, or crossing the gap between them.
+// popover, or crossing the gap between them (whichever side it's on).
 export function keepsOpen(p, anchor, pop) {
   const inside = (r) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
-  const bridge = { x: anchor.x, y: Math.min(anchor.y, pop.y), width: pop.x - anchor.x, height: Math.max(anchor.height, 40) };
-  return inside(anchor) || inside(pop) || inside(bridge);
+  let bridge = null;
+  if (pop.x >= anchor.x + anchor.width) bridge = { x: anchor.x + anchor.width, y: anchor.y, width: pop.x - anchor.x - anchor.width, height: anchor.height };
+  else if (pop.x + pop.width <= anchor.x) bridge = { x: pop.x + pop.width, y: anchor.y, width: anchor.x - pop.x - pop.width, height: anchor.height };
+  else if (pop.y + pop.height <= anchor.y) bridge = { x: anchor.x, y: pop.y + pop.height, width: anchor.width, height: anchor.y - pop.y - pop.height };
+  return inside(anchor) || inside(pop) || (bridge !== null && inside(bridge));
 }
 
 // The most rows a list shows; the rest are counted.
