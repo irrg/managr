@@ -24,26 +24,30 @@ impl Icons {
     }
 }
 
-/// Where mods find an app's icon: `image(appIcon(bundle))`.
-pub fn asset_path(bundle_id: &str) -> String {
-    format!("app-icons/{bundle_id}.png")
+/// Where mods find an app's icon, rendered for drawing `points` wide:
+/// `image(appIcon(bundle, 40)).size(40)`. Drawn at the size it was rendered
+/// for, it stays sharp; shrunk a lot, GPUI's sampling makes it jagged.
+pub fn asset_path(bundle_id: &str, points: f64) -> String {
+    format!("app-icons/{bundle_id}@{}.png", points.round().clamp(8., 512.) as u32)
 }
 
-/// Mods' icons: 128 pixels, 2x the largest icon size. Rendered once each.
-const ASSET_PIXELS: f64 = 128.0;
-
 /// The PNG for an asset path, if it's an app icon (see [`asset_path`]).
+/// NSImage renders it at the screen's scale (2 pixels a point on Retina).
 pub fn asset(path: &str) -> Option<Vec<u8>> {
     static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Option<Vec<u8>>>>> = std::sync::LazyLock::new(Default::default);
-    let bundle = path.strip_prefix("app-icons/")?.strip_suffix(".png")?;
+    let name = path.strip_prefix("app-icons/")?.strip_suffix(".png")?;
+    let (bundle, points) = match name.rsplit_once('@') {
+        Some((b, p)) => (b, p.parse::<f64>().ok()?.clamp(8., 512.)),
+        None => (name, 64.),
+    };
     if bundle.is_empty() || bundle.contains('/') {
         return None;
     }
-    if let Some(hit) = CACHE.lock().unwrap().get(bundle) {
+    if let Some(hit) = CACHE.lock().unwrap().get(name) {
         return hit.clone();
     }
-    let made = png(bundle, ASSET_PIXELS);
-    CACHE.lock().unwrap().insert(bundle.to_string(), made.clone());
+    let made = png(bundle, points);
+    CACHE.lock().unwrap().insert(name.to_string(), made.clone());
     made
 }
 

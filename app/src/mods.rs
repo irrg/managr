@@ -60,11 +60,13 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function ignoreMouse(through: boolean): null;
   export type Rect = { x: number; y: number; width: number; height: number };
   /** Running apps that show in the Dock, in launch order. `icon` is a path
-   * for `image()`; `active` is the app in front; `helper` marks macOS helpers
+   * for `image()`, rendered for 40 pt (appIcon for other sizes); `active` is the app in front; `helper` marks macOS helpers
    * (in /System/Library) that most surfaces leave out. */
   export function apps(): { name: string; bundle: string; icon: string; active: boolean; hidden: boolean; helper: boolean }[];
-  /** An app's icon, running or not, as a path for `image()`. */
-  export function appIcon(bundle: string): string;
+  /** An app's icon, running or not, as a path for `image()`, rendered for
+   * drawing `size` points wide (default 40). Drawn much smaller than it was
+   * rendered for, an icon turns jagged. */
+  export function appIcon(bundle: string, size?: number): string;
   /** The badges the Dock shows, by the Dock item's title (usually the app's
    * name). Needs Accessibility, which Managr has. */
   export function dockBadges(): Promise<{ name: string; badge: string }[]>;
@@ -1058,7 +1060,7 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 .map(|a| {
                     HostObject::new()
                         .field("name", a.name)
-                        .field("icon", crate::icons::asset_path(&a.bundle))
+                        .field("icon", crate::icons::asset_path(&a.bundle, 40.))
                         .field("helper", crate::pin::is_system_helper(&a.bundle))
                         .field("bundle", a.bundle)
                         .field("active", a.active)
@@ -1068,7 +1070,10 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 .collect();
             Ok(HostValue::Array(list))
         })
-        .function("appIcon", |a| Ok(HostValue::Str(crate::icons::asset_path(a.string(0)?))))
+        .function("appIcon", |a| {
+            let points = a.number(1).unwrap_or(40.);
+            Ok(HostValue::Str(crate::icons::asset_path(a.string(0)?, points)))
+        })
         .async_function("dockBadges", |_| {
             let (tx, rx) = async_channel::bounded(1);
             std::thread::spawn(move || {
