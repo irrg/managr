@@ -10,7 +10,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share } from "managr";
+import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share, windowEngineStatus } from "managr";
 import {
   railFrame,
   resized,
@@ -335,6 +335,9 @@ export default class RailNext extends View {
       .items_center()
       .gap(Math.round(icon / 20))
       .children(parts)
+      // The window engine's trouble, when there is any (wide: there's room
+      // to say it).
+      .when(wide && Boolean(windowEngineStatus()), (el) => el.child(div().w_full().px(16).py(8).text_size(11).text_color(t.dim).child(windowEngineStatus() ?? "")))
       .when(ends.length > 0, (el) =>
         el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(ends.map(item))),
       );

@@ -109,6 +109,8 @@ const DECLARATIONS: &str = r#"declare module "managr" {
     index: number; name: string; is_active: boolean; window_count: number;
     windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
   }[];
+  /** Why the window engine isn't answering, while it isn't; else null. */
+  export function windowEngineStatus(): string | null;
   /** Whether the window engine manages windows now (⌥Z): when off, it
    * watches windows but moves none, and switching spaces shows nothing. */
   export function managed(): boolean;
@@ -1234,6 +1236,7 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             crate::spaces::set_rail_gap(n(0)?, n(1)?, n(2)?);
             Ok(HostValue::Null)
         })
+        .function("windowEngineStatus", |_| Ok(crate::background::wm_status().map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("managed", |_| Ok(HostValue::Bool(crate::wm::managed_now())))
         .function("setManaged", |a| {
             crate::wm::set_managed(a.boolean(0)?);

@@ -16,6 +16,14 @@ use crate::{last_space, menubar, mods, pin, prefs, settings, spaces, tile, wm};
 const TICK: Duration = Duration::from_millis(250);
 const SECOND: u32 = 4;
 
+/// Why the window engine isn't answering, while it isn't.
+static STATUS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The window engine's trouble, if any ("waiting for the window engine").
+pub fn wm_status() -> Option<String> {
+    STATUS.lock().unwrap().clone()
+}
+
 thread_local! {
     /// The Preferences window, when open.
     static PREFS: std::cell::Cell<Option<WindowHandle<prefs::Prefs>>> = const { std::cell::Cell::new(None) };
@@ -42,7 +50,11 @@ pub fn start(wm_running: bool, cx: &mut App) {
         // windows for whoever asks (wm::latest), whatever draws them.
         wm::remember_managed();
         let rx = wm::watch();
-        std::thread::spawn(move || while rx.recv_blocking().is_ok() {});
+        std::thread::spawn(move || {
+            while let Ok(update) = rx.recv_blocking() {
+                *STATUS.lock().unwrap() = update.err();
+            }
+        });
     }
     // The menu bar item, made once launch has finished: made earlier, macOS
     // never lays it out (it stays 0 points tall).
