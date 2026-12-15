@@ -6,7 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, props, pointer, closeWindow, spaces, route, settings, focusWindow, tabs, focusTab } from "managr";
+import { theme, props, pointer, closeWindow, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal } from "managr";
 import { appWindows, contentFor, keepsOpen, capped } from "./pop.js";
 
 // How long the pointer may be away before it closes.
@@ -18,6 +18,15 @@ export default class PopoverNext extends View {
     const windows = appWindows(p.bundle, spaces() ?? []);
     this.content = contentFor(route(p.bundle, "popover"), windows, settings("window").preview, Date.now());
     this.away = 0;
+    // What wants you in this app, first in the card; re-read each second.
+    this.signals = JSON.stringify(signals().filter((x) => x.app === p.bundle));
+    cx.timer.every(1000, (cx) => {
+      const now = JSON.stringify(signals().filter((x) => x.app === props().bundle));
+      if (now !== this.signals) {
+        this.signals = now;
+        cx.notify();
+      }
+    });
     // A browser lists its tabs instead of its windows (null: not a browser).
     this.tabs = null;
     if (this.content.list) {
@@ -57,6 +66,51 @@ export default class PopoverNext extends View {
       .child(div().truncate().child(w.title || "Untitled"));
   }
 
+  // A signal: what it is and its detail. Click runs it (its first action);
+  // the × hides it until it's sent again.
+  signalRow(sig, t) {
+    return div()
+      .id(`s-${sig.source}-${sig.id}`)
+      .px(8)
+      .py(6)
+      .flex()
+      .items_center()
+      .gap(8)
+      .rounded(6)
+      .hover((s) => s.bg(t.tile))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        openSignal(sig.source, sig.id);
+        closeWindow();
+      })
+      .child(div().size(8).flex_none().rounded(4).bg(sig.urgency === "high" ? t.alert : t.muted))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().truncate().text_size(13).text_color(t.fg).child(sig.title))
+          .when(Boolean(sig.detail), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(sig.detail))),
+      )
+      .child(
+        div()
+          .id(`x-${sig.source}-${sig.id}`)
+          .size(18)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .rounded(9)
+          .text_size(12)
+          .text_color(t.dim)
+          .hover((s) => s.bg(t.border).text_color(t.fg))
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            dismissSignal(sig.source, sig.id);
+          })
+          .child("×"),
+      );
+  }
+
   tabRow(tab, t) {
     return div()
       .id(`t-${tab.window}-${tab.index}`)
@@ -89,6 +143,7 @@ export default class PopoverNext extends View {
     const t = theme();
     const p = props();
     const c = this.content;
+    const sigs = JSON.parse(this.signals);
     const body = c.mod
       ? Mod(c.mod, "content", JSON.stringify({ place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null }))
       : this.tabs?.length
@@ -105,6 +160,7 @@ export default class PopoverNext extends View {
       .border(1)
       .border_color(t.border)
       .child(div().px(8).text_size(13).font_weight(600).text_color(t.fg).child(p.name))
+      .when(sigs.length > 0, (el) => el.child(v_flex().children(sigs.map((x) => this.signalRow(x, t)))).child(div().h(1).mx(8).bg(t.border)))
       .child(body);
   }
 }

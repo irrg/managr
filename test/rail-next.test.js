@@ -47,9 +47,9 @@ test("the container's items: mods with keys and props, lines, junk dropped", () 
   const frame = { x: 0, y: 33, width: 62, height: 1000 };
   const got = children([{ mod: "a", props: { holds: "pinned" } }, { line: true }, { nope: 1 }, null, { mod: "b" }], frame, 62);
   assert.deepEqual(got, [
-    { mod: "a", key: "item-0", props: { holds: "pinned", frame, width: 62 } },
+    { mod: "a", key: "item-0", props: { holds: "pinned", frame, width: 62, side: "left" } },
     { line: true, key: "line-1" },
-    { mod: "b", key: "item-4", props: { frame, width: 62 } },
+    { mod: "b", key: "item-4", props: { frame, width: 62, side: "left" } },
   ]);
   assert.deepEqual(children(undefined, frame, 62), []);
 });

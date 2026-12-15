@@ -40,7 +40,7 @@ export default class RailNext extends View {
 
   render() {
     const t = theme();
-    const items = children(settings().items, this.frame, this.width);
+    const items = children(settings().items, this.frame, this.width, "left");
     // The inner edge: press, then follow the pointer anywhere on screen.
     const handle = div()
       .id("resize")
@@ -79,10 +79,14 @@ export default class RailNext extends View {
       })
       .child(div().absolute().top(0).left(0).w_full().h(1).bg(withAlpha(t.dark ? t.fg : t.column, t.dark ? 0.18 : 0.6)))
       .child(
+        // Scrolls when what it holds is taller than the screen.
         v_flex()
+          .id("items")
           .size_full()
+          .overflow_y_scroll()
           .items_center()
           .pt(12)
+          .pb(12)
           .gap(10)
           .children(
             items.map((c) =>

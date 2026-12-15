@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appWindows, contentFor, keepsOpen, capped } from "../mods/popover-next/pop.js";
-import { popFrame } from "../mods/apps/apps.js";
+import { popFrame, badgeFor, dotPlace } from "../mods/apps/apps.js";
 
 const win = (title, w, h, id = 1) => ({ title, bundle_id: "com.x", app_name: "X", window_server_id: id, frame: { size: { width: w, height: h } } });
 const SPACES = [
@@ -42,4 +42,18 @@ test("the pointer keeps it open over the icon, the popover, or the gap between",
 test("long lists are capped, with a count of the rest", () => {
   assert.deepEqual(capped([1, 2, 3], 2), { shown: [1, 2], more: 1 });
   assert.deepEqual(capped([1], 2), { shown: [1], more: 0 });
+});
+
+test("an app's badge: its signals first, urgent if any is high, else the Dock's", () => {
+  const sigs = [{ app: "com.x", urgency: "normal" }, { app: "com.x", urgency: "high" }, { app: "com.y" }];
+  assert.deepEqual(badgeFor("com.x", sigs, "5"), { text: "2", urgent: true });
+  assert.deepEqual(badgeFor("com.y", sigs, null), { text: "1", urgent: false });
+  assert.deepEqual(badgeFor("com.z", sigs, "5"), { text: "5", urgent: true });
+  assert.equal(badgeFor("com.z", sigs, null), null);
+});
+
+test("the running dot sits on the rail's outer edge", () => {
+  assert.deepEqual(dotPlace("left"), { left: -6, top: 18 });
+  assert.deepEqual(dotPlace("right"), { right: -6, top: 18 });
+  assert.deepEqual(dotPlace("bottom"), { bottom: -5, left: 18 });
 });

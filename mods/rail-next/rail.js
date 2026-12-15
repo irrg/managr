@@ -21,11 +21,11 @@ export function withAlpha(hex, alpha) {
 
 // The settings' items as what to draw: each mod with a stable key (its
 // place in the list) and the props it gets (its own, plus where the
-// window is and how wide), or a line. Anything else is dropped.
-export function children(items, frame, width) {
+// window is, how wide, and which screen edge it's on), or a line. Anything else is dropped.
+export function children(items, frame, width, side = "left") {
   return (Array.isArray(items) ? items : []).flatMap((item, i) => {
     if (item && item.line) return [{ line: true, key: `line-${i}` }];
     if (!item || typeof item.mod !== "string") return [];
-    return [{ mod: item.mod, key: `item-${i}`, props: { ...(item.props ?? {}), frame, width } }];
+    return [{ mod: item.mod, key: `item-${i}`, props: { ...(item.props ?? {}), frame, width, side } }];
   });
 }

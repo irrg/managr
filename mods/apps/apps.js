@@ -36,3 +36,21 @@ export function menuFrame(anchor, count) {
 export function popFrame(anchor) {
   return { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: 300, height: 60 };
 }
+
+// An app's badge: how many signals want you in it (urgent if any is
+// high), else the Dock's badge, else none.
+export function badgeFor(bundle, signals, dockBadge) {
+  const mine = signals.filter((s) => s.app === bundle);
+  if (mine.length) return { text: String(mine.length), urgent: mine.some((s) => s.urgency === "high") };
+  if (dockBadge) return { text: dockBadge, urgent: true };
+  return null;
+}
+
+// Where the running dot sits around a 40 pt icon: on the rail's outer
+// edge (toward the screen's edge), centered along the icon, as the Dock
+// does. As { top | bottom | left | right } offsets in points.
+export function dotPlace(side) {
+  if (side === "left") return { left: -6, top: 18 };
+  if (side === "right") return { right: -6, top: 18 };
+  return { bottom: -5, left: 18 };
+}

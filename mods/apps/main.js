@@ -2,25 +2,36 @@
 // holds ("pinned", "unpinned" or "running"; see apps.js). Icons with a dot
 // (running; brighter in front) and the Dock's badges; click to switch,
 // right-click for a menu. Drawn inside a container, which passes its
-// window's `frame` (to place the menu) and `width`.
+// window's `frame` (to place the menu), `width`, and `side` (the screen
+// edge it's on, for the dot).
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces } from "managr";
-import { appsFor, menuFrame, popFrame } from "./apps.js";
+import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals } from "managr";
+import { appsFor, menuFrame, popFrame, badgeFor, dotPlace } from "./apps.js";
 
 // How long the pointer rests on an icon before its popover opens.
 const HOVER = 200;
+
+// An absolutely placed div at a dotPlace() position.
+function dot(at) {
+  let el = div().absolute();
+  for (const [k, v] of Object.entries(at)) el = el[k](v);
+  return el;
+}
 
 export default class Apps extends View {
   init(_props, cx) {
     this.pending = null;
     this.badges = [];
     this.running = JSON.stringify(apps());
+    this.signals = JSON.stringify(signals());
     this.readBadges(cx);
     cx.timer.every(1000, (cx) => {
       const now = JSON.stringify(apps());
-      if (now !== this.running) {
+      const sig = JSON.stringify(signals());
+      if (now !== this.running || sig !== this.signals) {
         this.running = now;
+        this.signals = sig;
         cx.notify();
       }
     });
@@ -49,8 +60,10 @@ export default class Apps extends View {
     });
   }
 
-  app(a, t) {
+  app(a, t, sigs) {
     const frame = props().frame;
+    // What wants you in it (the bus), else the Dock's badge.
+    const badge = badgeFor(a.bundle, sigs, a.badge);
     return div()
       .id(`app-${a.bundle}`)
       .relative()
@@ -78,8 +91,8 @@ export default class Apps extends View {
         openSurface("app-menu", { frame: at, key: "app-menu", props: { bundle: a.bundle, name: a.name, hidden: a.hidden, frame: at } });
       })
       .child(image(a.icon).size(40).when(!a.running, (el) => el.opacity(0.85)))
-      .when(a.running, (el) => el.child(div().absolute().bottom(-5).left(18).size(4).rounded(2).bg(a.active ? t.fg : t.dim)))
-      .when(Boolean(a.badge), (el) =>
+      .when(a.running, (el) => el.child(dot(dotPlace(props().side)).size(4).rounded(2).bg(a.active ? t.fg : t.dim)))
+      .when(Boolean(badge), (el) =>
         el.child(
           div()
             .absolute()
@@ -89,14 +102,14 @@ export default class Apps extends View {
             .h(16)
             .px(4)
             .rounded(8)
-            .bg(t.alert)
+            .bg(badge?.urgent ? t.alert : t.muted)
             .flex()
             .items_center()
             .justify_center()
             .text_size(10)
             .font_weight(700)
             .text_color(t.column)
-            .child(a.badge),
+            .child(badge?.text ?? ""),
         ),
       );
   }
@@ -105,6 +118,7 @@ export default class Apps extends View {
     const t = theme();
     const pinned = settings("windows").pinned ?? [];
     const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, this.badges, appIcon);
-    return v_flex().w_full().items_center().gap(10).children(list.map((a) => this.app(a, t)));
+    const sigs = JSON.parse(this.signals);
+    return v_flex().w_full().items_center().gap(10).children(list.map((a) => this.app(a, t, sigs)));
   }
 }
