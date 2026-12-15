@@ -319,6 +319,50 @@ pub fn running_apps() -> Vec<(String, String)> {
     out
 }
 
+/// A running app for mods (`apps()`): what's in the Dock now.
+pub struct RunningApp {
+    pub name: String,
+    pub bundle: String,
+    pub active: bool,
+    pub hidden: bool,
+}
+
+/// Running apps that show in the Dock, in launch order, with which is in
+/// front and which are hidden. Managr itself is left out.
+pub fn running() -> Vec<RunningApp> {
+    let front = frontmost_bundle();
+    let mut out = Vec::new();
+    unsafe {
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let apps: *mut AnyObject = msg_send![ws, runningApplications];
+        let n: usize = msg_send![apps, count];
+        for i in 0..n {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            let policy: isize = msg_send![app, activationPolicy];
+            if policy != 0 {
+                continue;
+            }
+            let name: *mut AnyObject = msg_send![app, localizedName];
+            let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
+            let (Some(name), Some(bundle)) = (ns_text(name), ns_text(bundle)) else { continue };
+            if bundle == MANAGR {
+                continue;
+            }
+            let hidden: bool = msg_send![app, isHidden];
+            out.push(RunningApp { active: front.as_deref() == Some(bundle.as_str()), name, bundle, hidden });
+        }
+    }
+    out
+}
+
+fn ns_text(s: *mut AnyObject) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    let utf8: *const std::ffi::c_char = unsafe { msg_send![s, UTF8String] };
+    (!utf8.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(utf8) }.to_string_lossy().into_owned())
+}
+
 pub enum AppCommand {
     Hide,
     Quit,
@@ -501,10 +545,12 @@ pub fn screens() -> Vec<ScreenInfo> {
     out
 }
 
-/// The pointer, in points from the main screen's top left.
-pub fn pointer() -> (f64, f64) {
+/// The pointer, in points from the main screen's top left, and the mouse
+/// buttons held down anywhere (bit 0 left, bit 1 right).
+pub fn pointer() -> (f64, f64, usize) {
     let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
-    (p.x, main_height() - p.y)
+    let buttons: usize = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
+    (p.x, main_height() - p.y, buttons)
 }
 
 /// Moves and sizes a window, given in points from the main screen's top

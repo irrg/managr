@@ -79,6 +79,14 @@ pub struct Snapshot {
     pub workspaces: Vec<WorkspaceData>,
 }
 
+/// The latest spaces Rift reported, for mods (`spaces()`). None until the
+/// window engine answers, or when it isn't running.
+static LATEST: std::sync::Mutex<Option<Vec<WorkspaceData>>> = std::sync::Mutex::new(None);
+
+pub fn latest() -> Option<Vec<WorkspaceData>> {
+    LATEST.lock().unwrap().clone()
+}
+
 /// A snapshot, re-sent after every Rift event.
 pub fn watch() -> async_channel::Receiver<Result<Snapshot, String>> {
     let (tx, rx) = async_channel::unbounded();
@@ -106,6 +114,9 @@ pub fn watch() -> async_channel::Receiver<Result<Snapshot, String>> {
             };
             loop {
                 let list = client.get_workspaces(None).map_err(|e| format!("{e:?}")).map(|workspaces| Snapshot { workspaces });
+                if let Ok(snapshot) = &list {
+                    *LATEST.lock().unwrap() = Some(snapshot.workspaces.clone());
+                }
                 if tx.send_blocking(list).is_err() {
                     return;
                 }
@@ -141,6 +152,28 @@ pub fn command(cmd: RiftCommand) {
     });
 }
 
+/// Whether Rift manages windows now (⌥Z), as last checked: for mods.
+static MANAGED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn managed_now() -> bool {
+    MANAGED_NOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Turns managing windows on or off (what ⌥Z toggles), off the UI thread.
+pub fn set_managed(on: bool) {
+    std::thread::spawn(move || {
+        let Ok(client) = RiftMachClient::connect() else { return };
+        let now = client.get_displays().map(|d| d.iter().any(|d| d.is_active_space)).unwrap_or(false);
+        if now != on {
+            if let Err(e) = client.execute(RiftCommand::Reactor(rift_client::ReactorCommand::ToggleSpaceActivated)) {
+                eprintln!("managr: rift command failed: {e:?}");
+            } else {
+                MANAGED_NOW.store(on, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    });
+}
+
 /// Saves ⌥Z whenever it changes. Rift sends no event for it, so this checks
 /// every 2 seconds on a thread of its own (one small query; nothing redraws).
 pub fn remember_managed() {
@@ -150,7 +183,9 @@ pub fn remember_managed() {
             std::thread::sleep(Duration::from_secs(2));
             let Ok(client) = RiftMachClient::connect() else { continue };
             if let Ok(displays) = client.get_displays() {
-                memory.observe(displays.iter().any(|d| d.is_active_space));
+                let managed = displays.iter().any(|d| d.is_active_space);
+                MANAGED_NOW.store(managed, std::sync::atomic::Ordering::Relaxed);
+                memory.observe(managed);
             }
         }
     });

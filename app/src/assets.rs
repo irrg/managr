@@ -15,7 +15,7 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(png) = crate::capture::asset(path) {
+        if let Some(png) = crate::capture::asset(path).or_else(|| crate::icons::asset(path)) {
             return Ok(Some(Cow::Owned(png)));
         }
         if let Some(f) = Embedded::get(path) {

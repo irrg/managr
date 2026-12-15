@@ -19,12 +19,35 @@ impl Icons {
     pub fn get(&mut self, bundle_id: &str) -> Option<Arc<Image>> {
         self.0
             .entry(bundle_id.to_string())
-            .or_insert_with(|| png(bundle_id).map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))))
+            .or_insert_with(|| png(bundle_id, PIXELS).map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))))
             .clone()
     }
 }
 
-fn png(bundle_id: &str) -> Option<Vec<u8>> {
+/// Where mods find an app's icon: `image(appIcon(bundle))`.
+pub fn asset_path(bundle_id: &str) -> String {
+    format!("app-icons/{bundle_id}.png")
+}
+
+/// Mods' icons: 128 pixels, 2x the largest icon size. Rendered once each.
+const ASSET_PIXELS: f64 = 128.0;
+
+/// The PNG for an asset path, if it's an app icon (see [`asset_path`]).
+pub fn asset(path: &str) -> Option<Vec<u8>> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Option<Vec<u8>>>>> = std::sync::LazyLock::new(Default::default);
+    let bundle = path.strip_prefix("app-icons/")?.strip_suffix(".png")?;
+    if bundle.is_empty() || bundle.contains('/') {
+        return None;
+    }
+    if let Some(hit) = CACHE.lock().unwrap().get(bundle) {
+        return hit.clone();
+    }
+    let made = png(bundle, ASSET_PIXELS);
+    CACHE.lock().unwrap().insert(bundle.to_string(), made.clone());
+    made
+}
+
+fn png(bundle_id: &str, pixels: f64) -> Option<Vec<u8>> {
     unsafe {
         let workspace: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
         let id = NSString::from_str(bundle_id);
@@ -37,7 +60,7 @@ fn png(bundle_id: &str) -> Option<Vec<u8>> {
         if icon.is_null() {
             return None;
         }
-        let mut rect = NSRect::new(objc2_foundation::NSPoint::new(0., 0.), objc2_foundation::NSSize::new(PIXELS, PIXELS));
+        let mut rect = NSRect::new(objc2_foundation::NSPoint::new(0., 0.), objc2_foundation::NSSize::new(pixels, pixels));
         let none: *mut AnyObject = std::ptr::null_mut();
         let cg: *mut std::ffi::c_void =
             msg_send![icon, CGImageForProposedRect: &mut rect, context: none, hints: none];

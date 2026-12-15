@@ -1,15 +1,20 @@
 //! A surface: a mod in a window of its own, over other windows and on every
-//! space, with a clear background and nothing drawn by Managr. The
-//! mod places and sizes it (`setFrame`), lets clicks through
-//! (`ignoreMouse`), and draws everything in it.
+//! space, with a clear background and nothing drawn by Managr. The mod
+//! places and sizes it (`setFrame`), lets clicks through (`ignoreMouse`),
+//! and draws everything in it.
 //!
-//! For now surfaces are opened at launch from `MANAGR_SURFACES` (mod names,
-//! comma-separated): `open --env MANAGR_SURFACES=edge-demo Managr.app`.
-//! Where the list lives for good is the Rail-as-a-container work.
+//! Surfaces open at launch from `MANAGR_SURFACES` (mod names,
+//! comma-separated; where the list lives for good is the Rail-as-a-container
+//! work), or from a mod: `openSurface(mod, { frame, props, key })` opens a
+//! pop-up (a menu, a popover) and `closeSurface(id)` closes it. A pop-up
+//! opened with a key another open one has replaces it.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use gpui::{
-    AnyView, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, Window, WindowBounds,
-    WindowKind, WindowOptions, div, point, px, size,
+    AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, Window,
+    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 
 use crate::{mods, palette, pin, ui};
@@ -17,20 +22,29 @@ use crate::{mods, palette, pin, ui};
 struct Surface {
     name: String,
     key: String,
+    /// What the opener passed, merged into `props()`.
+    extra: serde_json::Map<String, serde_json::Value>,
+    id: u64,
     mods: mods::Mods,
     view: Option<Result<AnyView, String>>,
 }
 
 impl Surface {
-    fn props(window: &Window) -> serde_json::Value {
+    fn props(&self, window: &Window) -> serde_json::Value {
         let s = window.viewport_size();
-        serde_json::json!({"place": "surface", "size": "card", "width": s.width.as_f32(), "height": s.height.as_f32()})
+        let mut p = self.extra.clone();
+        p.insert("place".into(), "surface".into());
+        p.insert("size".into(), "card".into());
+        p.insert("width".into(), s.width.as_f32().into());
+        p.insert("height".into(), s.height.as_f32().into());
+        p.insert("surface".into(), self.id.into());
+        serde_json::Value::Object(p)
     }
 }
 
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let props = Self::props(window);
+        let props = self.props(window);
         match &self.view {
             None => {
                 let loaded = self.mods.load(&self.name, &self.key, props, window, cx);
@@ -54,19 +68,57 @@ impl Render for Surface {
     }
 }
 
+/// How a mod asks for a surface.
+#[derive(Default)]
+pub struct Options {
+    /// Where it opens, in points from the main screen's top left.
+    pub frame: Option<(f64, f64, f64, f64)>,
+    pub props: serde_json::Map<String, serde_json::Value>,
+    /// A pop-up with the same key replaces this one.
+    pub key: Option<String>,
+}
+
+thread_local! {
+    static OPEN: RefCell<HashMap<u64, (Option<String>, AnyWindowHandle)>> = RefCell::default();
+    static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
 /// Opens the surfaces named in `MANAGR_SURFACES`.
 pub fn open_from_env(cx: &mut App) {
     let Ok(list) = std::env::var("MANAGR_SURFACES") else { return };
     for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-        open(name, cx);
+        open(name.to_string(), Options::default(), next_id(), cx);
     }
 }
 
-/// Opens one mod as a surface. It starts small in the main screen's corner
-/// until the mod places it.
-pub fn open(name: &str, cx: &mut App) {
-    let name = name.to_string();
-    let options = WindowOptions {
+/// An id for a surface about to open (handed to the mod that asked, before
+/// the window exists).
+pub fn next_id() -> u64 {
+    NEXT.with(|n| {
+        let id = n.get();
+        n.set(id + 1);
+        id
+    })
+}
+
+/// Closes a surface. Unknown ids (already closed) are fine.
+pub fn close(id: u64, cx: &mut App) {
+    if let Some((_, handle)) = OPEN.with_borrow_mut(|open| open.remove(&id)) {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Opens one mod as a surface, as `id`. Without a frame it starts small in
+/// the main screen's corner until the mod places it.
+pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
+    // The one it replaces goes first.
+    if let Some(key) = &options.key {
+        let same: Vec<u64> = OPEN.with_borrow(|open| open.iter().filter(|(_, (k, _))| k.as_ref() == Some(key)).map(|(id, _)| *id).collect());
+        for old in same {
+            close(old, cx);
+        }
+    }
+    let window_options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size(px(200.), px(200.))))),
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         titlebar: None,
@@ -75,8 +127,9 @@ pub fn open(name: &str, cx: &mut App) {
         focus: false,
         ..Default::default()
     };
-    let key = format!("surface:{name}");
-    let opened = cx.open_window(options, |window, cx| {
+    let key = format!("surface:{id}:{name}");
+    let extra = options.props;
+    let opened = cx.open_window(window_options, |window, cx| {
         ui::follow_appearance(window);
         cx.new(|cx| {
             cx.observe_window_appearance(window, |s: &mut Surface, window, cx| {
@@ -86,12 +139,23 @@ pub fn open(name: &str, cx: &mut App) {
                 cx.notify();
             })
             .detach();
-            Surface { name: name.clone(), key, mods: mods::Mods::new(cx), view: None }
+            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None }
         })
     });
     match opened {
         Ok(handle) => {
-            let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
+            let native = handle
+                .update(cx, |_, window, _| {
+                    pin::always_on_top(window);
+                    pin::native(window)
+                })
+                .ok()
+                .flatten();
+            if let (Some(native), Some((x, y, w, h))) = (native, options.frame) {
+                // Outside GPUI's update, or GPUI misses the size.
+                cx.spawn(async move |_| pin::set_frame_in(native, x, y, w, h)).detach();
+            }
+            OPEN.with_borrow_mut(|open| open.insert(id, (options.key, handle.into())));
         }
         Err(e) => eprintln!("managr: cannot open surface {name}: {e}"),
     }

@@ -43,13 +43,52 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** The screens, in points from the main screen's top left: the whole
    * screen and the part the menu bar and Dock leave. The main screen first. */
   export function screens(): { frame: Rect; visible: Rect; main: boolean }[];
-  /** The pointer anywhere on screen, in the same points. */
-  export function pointer(): { x: number; y: number };
+  /** The pointer anywhere on screen, in the same points, and the mouse
+   * buttons held down anywhere (bit 1 left, bit 2 right): a pop-up closes
+   * itself on a press outside it. */
+  export function pointer(): { x: number; y: number; buttons: number };
+  /** Opens a mod as a pop-up surface (a menu, a popover): over other
+   * windows, drawn entirely by that mod, at `frame` until it moves itself.
+   * `props` reach its `props()`, with `surface` (its id). Opening one with
+   * the `key` of an open one replaces it. Returns its id. */
+  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string }): number;
+  /** Closes a surface by id (one that's already closed is fine). */
+  export function closeSurface(id: number): null;
   /** Moves and sizes the window this mod is in (a surface), in the same points. */
   export function setFrame(rect: Rect): null;
   /** While true, clicks pass through this mod's window to what's under it. */
   export function ignoreMouse(through: boolean): null;
   export type Rect = { x: number; y: number; width: number; height: number };
+  /** Running apps that show in the Dock, in launch order. `icon` is a path
+   * for `image()`; `active` is the app in front; `helper` marks macOS helpers
+   * (in /System/Library) that most surfaces leave out. */
+  export function apps(): { name: string; bundle: string; icon: string; active: boolean; hidden: boolean; helper: boolean }[];
+  /** An app's icon, running or not, as a path for `image()`. */
+  export function appIcon(bundle: string): string;
+  /** The badges the Dock shows, by the Dock item's title (usually the app's
+   * name). Needs Accessibility, which Managr has. */
+  export function dockBadges(): Promise<{ name: string; badge: string }[]>;
+  /** The spaces and their windows, from the window engine (Rift), in order;
+   * null while it isn't running or hasn't answered yet. A window's `id` and
+   * `window_server_id` are what focusWindow and moveWindowToSpace take. */
+  export function spaces(): null | {
+    index: number; name: string; is_active: boolean; window_count: number;
+    windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
+  }[];
+  /** Whether the window engine manages windows now (⌥Z): when off, it
+   * watches windows but moves none, and switching spaces shows nothing. */
+  export function managed(): boolean;
+  /** Turns managing windows on or off, as ⌥Z does. */
+  export function setManaged(on: boolean): null;
+  export function switchSpace(index: number): null;
+  /** Moves a window (by its window_server_id) to a space, staying here. */
+  export function moveWindowToSpace(windowServerId: number, index: number): null;
+  /** Brings a window from spaces() forward. */
+  export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
+  /** Brings an app forward, opening it (or a window of it) if needed. */
+  export function activateApp(bundle: string): null;
+  export function hideApp(bundle: string): null;
+  export function quitApp(bundle: string): null;
   export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Managr may control it. */
@@ -60,9 +99,14 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
-  /** This mod's settings: the defaults from its mod.json `settings`, then
-   * what the user set in ~/.config/managr/settings.json. */
-  export function settings(): Record<string, any>;
+  /** This mod's settings (or another mod's, by name): the defaults from its
+   * mod.json `settings`, then what the user set in
+   * ~/.config/managr/settings.json. */
+  export function settings(block?: string): Record<string, any>;
+  /** Saves one of this mod's settings in settings.json (null clears it),
+   * keeping the user's comments. Another mod's block only if this mod's
+   * mod.json lists it in `"writes"`. Throws if the save fails. */
+  export function setSetting(key: string, value: any, block?: string): null;
   /** Where this copy of the mod is and how big: place "rail", "popover" or
    * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
    * and height in points (0 height: as tall as it draws). In the rail and
@@ -886,9 +930,34 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
         .function("props", move |_| Ok(json_to_host(&props.borrow())))
         // This mod's settings: its schema's defaults, then what you set in
         // settings.json.
-        .function("settings", move |_| {
-            let schema = manifest(&name).get("settings").cloned().unwrap_or_default();
-            Ok(json_to_host(&serde_json::Value::Object(crate::settings::values(&name, &schema))))
+        .function("settings", {
+            let name = name.clone();
+            move |a| {
+                // Its own block, or another mod's (`settings("windows")`), with
+                // that mod's defaults filled in.
+                let block = match a.get(0) {
+                    Some(HostValue::Str(b)) => b.clone(),
+                    _ => name.clone(),
+                };
+                let schema = manifest(&block).get("settings").cloned().unwrap_or_default();
+                Ok(json_to_host(&serde_json::Value::Object(crate::settings::values(&block, &schema))))
+            }
+        })
+        .function("setSetting", {
+            let name = name.clone();
+            move |a| {
+                let key = a.string(0)?.to_owned();
+                let value = host_to_json(a.value(1)?);
+                let block = match a.get(2) {
+                    Some(HostValue::Str(b)) => b.clone(),
+                    _ => name.clone(),
+                };
+                if block != name && !may_write(&name, &block) {
+                    return Err(HostError::new(format!("{name} may not write {block}'s settings: add \"{block}\" to \"writes\" in its mod.json")));
+                }
+                crate::settings::try_set(&block, &key, value).map_err(HostError::new)?;
+                Ok(HostValue::Null)
+            }
         })
         // Window controls, for title bar mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
@@ -936,8 +1005,35 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             Ok(HostValue::Array(list))
         })
         .function("pointer", |_| {
-            let (x, y) = crate::pin::pointer();
-            Ok(HostObject::new().field("x", x).field("y", y).into())
+            let (x, y, buttons) = crate::pin::pointer();
+            Ok(HostObject::new().field("x", x).field("y", y).field("buttons", buttons as f64).into())
+        })
+        .function("openSurface", |a| {
+            let name = a.string(0)?.to_owned();
+            if !exists(&name) {
+                return Err(HostError::new(format!("there's no mod called {name}")));
+            }
+            let mut options = crate::surface::Options::default();
+            if let Some(o) = a.get(1) {
+                if let Some(r) = o.get("frame") {
+                    let n = |k: &str| r.get(k).and_then(|v| v.as_number()).ok_or_else(|| HostError::new(format!("frame needs a number {k}")));
+                    options.frame = Some((n("x")?, n("y")?, n("width")?, n("height")?));
+                }
+                if let Some(serde_json::Value::Object(p)) = o.get("props").map(host_to_json) {
+                    options.props = p;
+                }
+                options.key = o.get("key").and_then(|k| k.as_str()).map(String::from);
+            }
+            let id = crate::surface::next_id();
+            // After the current event: a window can't open inside another's
+            // handler without GPUI missing its first size.
+            herdr_shell::with_current_app(|cx| cx.defer(move |cx| crate::surface::open(name, options, id, cx)));
+            Ok(HostValue::Number(id as f64))
+        })
+        .function("closeSurface", |a| {
+            let id = a.number(0)? as u64;
+            herdr_shell::with_current_app(|cx| cx.defer(move |cx| crate::surface::close(id, cx)));
+            Ok(HostValue::Null)
         })
         .function("setFrame", |a| {
             let r = a.value(0)?;
@@ -954,6 +1050,81 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
         .function("ignoreMouse", |a| {
             let through = a.boolean(0)?;
             herdr_shell::with_current(|window, _| crate::pin::set_click_through(window, through));
+            Ok(HostValue::Null)
+        })
+        .function("apps", |_| {
+            let list: Vec<HostValue> = crate::pin::running()
+                .into_iter()
+                .map(|a| {
+                    HostObject::new()
+                        .field("name", a.name)
+                        .field("icon", crate::icons::asset_path(&a.bundle))
+                        .field("helper", crate::pin::is_system_helper(&a.bundle))
+                        .field("bundle", a.bundle)
+                        .field("active", a.active)
+                        .field("hidden", a.hidden)
+                        .into()
+                })
+                .collect();
+            Ok(HostValue::Array(list))
+        })
+        .function("appIcon", |a| Ok(HostValue::Str(crate::icons::asset_path(a.string(0)?))))
+        .async_function("dockBadges", |_| {
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(crate::dock::badges());
+            });
+            Ok(async move {
+                let list = rx.recv().await.map_err(|_| HostError::new("the Dock read was lost"))?.map_err(HostError::new)?;
+                Ok(HostValue::Array(list.into_iter().map(|(name, badge)| HostObject::new().field("name", name).field("badge", badge).into()).collect()))
+            })
+        })
+        .function("activateApp", |a| {
+            // `open` sends the reopen event, so an app with no windows opens one.
+            let _ = std::process::Command::new("open").args(["-b", a.string(0)?]).spawn();
+            Ok(HostValue::Null)
+        })
+        .function("hideApp", |a| {
+            crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Hide);
+            Ok(HostValue::Null)
+        })
+        .function("quitApp", |a| {
+            crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Quit);
+            Ok(HostValue::Null)
+        })
+        .function("spaces", |_| {
+            Ok(match crate::wm::latest() {
+                Some(list) => json_to_host(&serde_json::to_value(list).unwrap_or_default()),
+                None => HostValue::Null,
+            })
+        })
+        .function("managed", |_| Ok(HostValue::Bool(crate::wm::managed_now())))
+        .function("setManaged", |a| {
+            crate::wm::set_managed(a.boolean(0)?);
+            Ok(HostValue::Null)
+        })
+        .function("switchSpace", |a| {
+            let index = a.number(0)? as usize;
+            crate::wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)));
+            Ok(HostValue::Null)
+        })
+        .function("moveWindowToSpace", |a| {
+            let (server_id, index) = (a.number(0)? as u32, a.number(1)? as usize);
+            crate::wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::MoveWindowToWorkspace {
+                workspace: rift_client::WorkspaceSelector::Index(index),
+                follow: false,
+                window_id: Some(server_id),
+            }));
+            Ok(HostValue::Null)
+        })
+        .function("focusWindow", |a| {
+            // A window from spaces(): its id ({pid, idx}) and server id.
+            let w = a.value(0)?;
+            let id = w.get("id").ok_or_else(|| HostError::new("focusWindow needs a window from spaces()"))?;
+            let n = |k: &str| id.get(k).and_then(|v| v.as_number()).ok_or_else(|| HostError::new(format!("the window's id needs {k}")));
+            let window_id = rift_client::WindowId { pid: n("pid")? as i32, idx: n("idx")? as u32 };
+            let window_server_id = w.get("window_server_id").and_then(|v| v.as_number()).map(|v| v as u32);
+            crate::wm::command(rift_client::RiftCommand::Reactor(rift_client::ReactorCommand::FocusWindow { window_id, window_server_id }));
             Ok(HostValue::Null)
         })
         .function("moveWindow", |_| {
@@ -1047,6 +1218,27 @@ pub fn apply_theme(cx: &mut App) {
             theme.tokens.colors = colors;
         }
         Err(e) => eprintln!("managr: cannot apply the theme to mods: {e}"),
+    }
+}
+
+/// Whether a mod declared it writes another mod's settings (`"writes"` in
+/// its mod.json), as the Rail writes the windows mod's pinned apps.
+fn may_write(name: &str, block: &str) -> bool {
+    manifest(name).get("writes").and_then(|w| w.as_array()).is_some_and(|w| w.iter().any(|b| b.as_str() == Some(block)))
+}
+
+fn host_to_json(v: &HostValue) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        HostValue::Null => Value::Null,
+        HostValue::Bool(b) => Value::Bool(*b),
+        HostValue::Number(n) => serde_json::Number::from_f64(*n).map_or(Value::Null, |n| {
+            // Whole numbers stay whole in settings.json (40, not 40.0).
+            if n.as_f64().is_some_and(|f| f.fract() == 0.0 && f.abs() < 1e15) { Value::from(n.as_f64().unwrap() as i64) } else { Value::Number(n) }
+        }),
+        HostValue::Str(s) => Value::String(s.clone()),
+        HostValue::Array(a) => Value::Array(a.iter().map(host_to_json).collect()),
+        HostValue::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), host_to_json(v))).collect()),
     }
 }
 
