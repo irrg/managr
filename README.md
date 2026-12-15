@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.svg">
+  <img src="docs/icon-light.svg" alt="Managr's icon" width="128">
+</picture>
+
 # Managr
 
 Signal management for macOS, not just window management. A Dock or a window
