@@ -38,7 +38,7 @@ The folder's name is the mod's name: lowercase, with dashes, such as `pomodoro` 
 
 Where mods live:
 
-- **Your mods:** `~/Library/Application Support/Managr/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it.
+- **Your mods:** `~/Library/Application Support/Managr/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it: Preferences › Mods › Edit a Copy makes one to work on, and Use Built-in moves it to the Trash.
 - **Built-in mods:** inside the app, at `Managr.app/Contents/Resources/mods/`. Don't edit these.
 
 Mods reload when you save, once they have loaded. A new folder is picked up the next time a place asks for it.

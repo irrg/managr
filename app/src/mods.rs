@@ -127,20 +127,25 @@ pub fn set_enabled(name: &str, on: bool) {
     crate::settings::set(name, "enabled", if on { serde_json::Value::Null } else { serde_json::Value::Bool(false) });
 }
 
-/// Copies the built-in mods you don't have yet into your mods folder, so
-/// they can be worked on there (yours win over the built-ins by name).
-pub fn seed() {
-    let (from, to) = (builtin_dir(), user_dir());
-    let Ok(entries) = std::fs::read_dir(&from) else { return };
-    for e in entries.flatten() {
-        let src = e.path();
-        let dst = to.join(e.file_name());
-        if src.join("mod.json").is_file() && !dst.exists() {
-            if let Err(err) = copy_dir(&src, &dst) {
-                eprintln!("managr: cannot copy mod {}: {err}", src.display());
-            }
-        }
+/// Copies a built-in mod into your mods folder, to work on there (yours
+/// wins over the built-in by name), and returns where it went.
+pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
+    let (src, dst) = (builtin_dir().join(name), user_dir().join(name));
+    if dst.exists() {
+        return Err(format!("you already have a mod called {name}"));
     }
+    copy_dir(&src, &dst).map_err(|e| format!("cannot copy {name}: {e}"))?;
+    Ok(dst)
+}
+
+/// Moves your copy of a built-in mod to the Trash, so the built-in one
+/// shows again.
+pub fn drop_copy(name: &str) -> Result<(), String> {
+    let dir = user_dir().join(name);
+    let trash = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".Trash");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let to = trash.join(format!("{name} (Managr mod {stamp})"));
+    std::fs::rename(&dir, &to).map_err(|e| format!("cannot move {name} to the Trash: {e}"))
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {

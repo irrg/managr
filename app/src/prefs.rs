@@ -405,7 +405,41 @@ impl Prefs {
                 )
             })
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(div().text_xs().text_color(p().muted).child(notes.join(" · ")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().text_xs().text_color(p().muted).child(notes.join(" · ")))
+                    // A built-in mod is worked on as your copy: made on
+                    // request, dropped to go back to the built-in.
+                    .when(built_in && !mods::is_yours(&name), |el| {
+                        let n = name.clone();
+                        el.child(Self::button("copy-mod".into(), "Edit a Copy").on_click(cx.listener(move |prefs, _, _, cx| {
+                            match mods::copy_builtin(&n) {
+                                Ok(dir) => {
+                                    let _ = std::process::Command::new("open").arg(&dir).spawn();
+                                    prefs.note = None;
+                                }
+                                Err(e) => prefs.note = Some(Err(e)),
+                            }
+                            cx.notify();
+                        })))
+                    })
+                    .when(mods::is_yours(&name), |el| {
+                        let n = name.clone();
+                        el.child(Self::button("show-mod".into(), "Show in Finder").on_click(move |_, _, _| {
+                            let _ = std::process::Command::new("open").arg(mods::user_dir().join(&n)).spawn();
+                        }))
+                    })
+                    .when(built_in && mods::is_yours(&name), |el| {
+                        let n = name.clone();
+                        el.child(Self::button("drop-mod".into(), "Use Built-in").on_click(cx.listener(move |prefs, _, _, cx| {
+                            prefs.note = mods::drop_copy(&n).err().map(Err);
+                            cx.notify();
+                        })))
+                    }),
+            )
             .child(
                 div()
                     .flex_1()

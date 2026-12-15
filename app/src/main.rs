@@ -1347,8 +1347,6 @@ fn main() {
     settings::migrate();
     // So did routes (into the rail's and popovers' settings) and switched-off mods.
     mods::migrate();
-    // The built-in mods, copied into your mods folder to work on there.
-    mods::seed();
     // `managr --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
     // `managr --agents`: print the first agent lists herdr-core gives.
