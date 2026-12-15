@@ -906,7 +906,7 @@ fn module(name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>
                 .field("muted", hex(p.muted))
                 .field("dim", hex(p.dim))
                 .field("border", hex(p.border))
-                .field("alert", "#e5484d")
+                .field("alert", format!("#{:06x}", crate::ui::ALERT))
                 .into())
         })
         .async_function("appleScript", |a| {

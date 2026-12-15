@@ -179,12 +179,15 @@ impl Rail {
             Pop::Herdr => {
                 // A line between the agents and the plain terminals.
                 let split = self.agents.iter().position(|a| !a.is_agent).filter(|&i| i > 0);
-                // herdr's Asks panel first, when installed.
-                let mut rows: Vec<gpui::AnyElement> = match widget {
-                    Some(Ok(view)) => vec![div().px_2().pb_1().child(view).into_any_element()],
-                    Some(Err(e)) => vec![div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()],
-                    None => Vec::new(),
-                };
+                // Signals sent from herdr's terminals first, then herdr's
+                // Asks panel, when installed.
+                let mut rows: Vec<gpui::AnyElement> =
+                    items::signals(&crate::bus::for_app("dev.herdr.app")).into_iter().map(|i| self.item_row(i, cx)).collect();
+                match widget {
+                    Some(Ok(view)) => rows.push(div().px_2().pb_1().child(view).into_any_element()),
+                    Some(Err(e)) => rows.push(div().px_3().py_1().text_xs().text_color(p().dim).child(e).into_any_element()),
+                    None => {}
+                }
                 for (i, item) in items::agents(&self.agents).into_iter().enumerate() {
                     if Some(i) == split {
                         rows.push(div().mx_3().my_1().h(px(1.)).bg(p().border).into_any_element());
@@ -256,7 +259,11 @@ impl Rail {
                 // An app's own widget with one window: the title opens it.
                 let items = if previewed.is_none() && !rows.is_empty() && items.len() <= 1 { Vec::new() } else { items };
                 rows.extend(items.into_iter().map(|i| self.item_row(i, cx)));
-                rows
+                // What wants you in this app comes first.
+                let signals = bundle.as_deref().map(crate::bus::for_app).unwrap_or_default();
+                let mut first: Vec<gpui::AnyElement> = items::signals(&signals).into_iter().map(|i| self.item_row(i, cx)).collect();
+                first.extend(rows);
+                first
             }
         };
         // With names beside the icons, a card holding only the app's
@@ -538,6 +545,8 @@ impl Rail {
                 .into_any_element(),
         };
         let action = item.main_action().cloned();
+        // An item that can be dismissed (a signal) shows × at its end.
+        let dismiss = item.actions.iter().skip(1).find(|a| a.label == "Dismiss").map(|a| a.run.clone());
         div()
             .id(SharedString::from(item.id.clone()))
             .mx_1p5()
@@ -558,6 +567,21 @@ impl Rail {
                     .when_some(item.subtitle.clone(), |el, s| el.child(div().truncate().text_xs().text_color(p().dim).child(s))),
             )
             .when_some(item.switch, |el, on| el.child(switch(on)))
+            .when_some(dismiss, |el, dismiss| {
+                el.child(
+                    div()
+                        .id(SharedString::from(format!("{}-dismiss", item.id)))
+                        .flex_none()
+                        .px_1()
+                        .text_color(p().dim)
+                        .hover(|s| s.text_color(p().fg))
+                        .child("×")
+                        .on_click(cx.listener(move |rail, _, _, cx| {
+                            cx.stop_propagation();
+                            rail.run(&dismiss, cx);
+                        })),
+                )
+            })
             .when_some(action, |el, action| el.on_click(cx.listener(move |rail, _, _, cx| rail.run(&action, cx))))
             .into_any_element()
     }

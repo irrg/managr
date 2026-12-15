@@ -78,6 +78,20 @@ impl Store {
         list
     }
 
+    /// Clears the signals of `app` that settle when you look at it. Returns
+    /// whether any did.
+    fn settle(&mut self, app: &str) -> bool {
+        let before = self.signals.len();
+        self.signals.retain(|_, s| {
+            !(s.get("app").and_then(Value::as_str) == Some(app) && s.get("settle").and_then(Value::as_str) == Some("on-focus"))
+        });
+        let gone = before != self.signals.len();
+        let live: Vec<&String> = self.signals.keys().collect();
+        let keep: std::collections::BTreeSet<String> = live.into_iter().cloned().collect();
+        self.dismissed.retain(|k, _| keep.contains(k));
+        gone
+    }
+
     /// Answers one message. Returns the reply and whether the store changed.
     fn handle(&mut self, msg: &Value, now: &str) -> (Value, bool) {
         let target = || -> Result<String, String> {
@@ -175,7 +189,8 @@ fn iso(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
-// The app's store and who is watching it.
+// The app's store, who is watching it, and a number that moves with every
+// change (the rail redraws when it does).
 
 struct Bus {
     store: Store,
@@ -190,24 +205,50 @@ fn bus() -> &'static Mutex<Bus> {
     })
 }
 
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Moves with every change to the signals.
+pub fn version() -> u64 {
+    VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Answers a message as the socket would.
 pub fn send(msg: &Value) -> Value {
     let mut bus = bus().lock().unwrap();
     let (reply, changed) = bus.store.handle(msg, &now());
     if changed {
-        let text = bus.store.to_json().to_string();
-        if let Err(e) = crate::settings::write_atomic(&file(), &text) {
-            eprintln!("sidestep: cannot save signals: {e}");
-        }
-        let line = format!("{}\n", json!({ "changed": msg, "signals": bus.store.live() }));
-        bus.watchers.retain_mut(|w| w.write_all(line.as_bytes()).is_ok());
+        publish(&mut bus, msg);
     }
     reply
+}
+
+/// You looked at `app`: its signals that settle on focus are done.
+pub fn settle(app: &str) {
+    let mut bus = bus().lock().unwrap();
+    if bus.store.settle(app) {
+        publish(&mut bus, &json!({ "op": "settle", "app": app }));
+    }
+}
+
+/// After a change: saved, counted, and told to whoever watches.
+fn publish(bus: &mut Bus, change: &Value) {
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let text = bus.store.to_json().to_string();
+    if let Err(e) = crate::settings::write_atomic(&file(), &text) {
+        eprintln!("sidestep: cannot save signals: {e}");
+    }
+    let line = format!("{}\n", json!({ "changed": change, "signals": bus.store.live() }));
+    bus.watchers.retain_mut(|w| w.write_all(line.as_bytes()).is_ok());
 }
 
 /// The live signals.
 pub fn live() -> Vec<Value> {
     bus().lock().unwrap().store.live()
+}
+
+/// The live signals that belong to `app`, most urgent first.
+pub fn for_app(app: &str) -> Vec<Value> {
+    live().into_iter().filter(|s| s.get("app").and_then(Value::as_str) == Some(app)).collect()
 }
 
 /// Runs a signal's first action: opens its URL, brings its app forward,
@@ -605,6 +646,19 @@ mod tests {
         let back = Store::load(&s.to_json().to_string());
         assert_eq!(back.live().len(), 1);
         assert_eq!(back.dismissed.len(), 1);
+    }
+
+    #[test]
+    fn focusing_an_app_settles_only_its_on_focus_signals() {
+        let mut s = Store::default();
+        put(&mut s, json!({"source":"t","id":"done","kind":"finished","title":"t","app":"a","settle":"on-focus"}));
+        put(&mut s, json!({"source":"t","id":"ask","kind":"question","title":"t","app":"a"}));
+        put(&mut s, json!({"source":"t","id":"other","kind":"finished","title":"t","app":"b","settle":"on-focus"}));
+        assert!(s.settle("a"));
+        let ids: Vec<String> = s.live().iter().map(|v| v["id"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&"ask".to_owned()) && ids.contains(&"other".to_owned()));
+        assert!(!s.settle("a"));
     }
 
     #[test]

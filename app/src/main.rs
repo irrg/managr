@@ -167,6 +167,10 @@ struct Rail {
     apps_scroll: gpui::ScrollHandle,
     /// The pinned apps' and the spaces' sizes along the rail (None: fit
     /// their contents), and where a divider drag started (pointer, size).
+    /// The bus's version last drawn, and the app last in front (focusing an
+    /// app settles its finished signals).
+    pub(crate) bus_seen: u64,
+    pub(crate) front_app: Option<String>,
     pinned_size: Option<f32>,
     spaces_size: Option<f32>,
     section_from: Option<(f32, f32)>,
@@ -200,7 +204,7 @@ impl Rail {
     fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         Self::start_services(wm_status.is_none(), cx);
-        Rail { resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
+        Rail { bus_seen: bus::version(), front_app: pin::frontmost_bundle(), resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -370,6 +374,35 @@ impl Rail {
                     .child(assets::icon(name).size_3p5().text_color(rgb(color))),
             )
         });
+        // What wants you in this app: a count on the icon's corner, red when
+        // any of it is urgent, else grey.
+        let signals = bundle.as_deref().map(bus::for_app).unwrap_or_default();
+        let urgent = signals.iter().any(|s| s.get("urgency").and_then(|u| u.as_str()) == Some("high"));
+        let icon = icon.when(!signals.is_empty(), |el| {
+            el.child(
+                div()
+                    .absolute()
+                    // At the box's corner, its center on the picture's corner
+                    // (the 28 pt picture sits centered in the 40 pt box).
+                    .top_0()
+                    .right_0()
+                    .min_w(px(14.))
+                    .h(px(14.))
+                    .px(px(3.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // Not urgent: a dark grey, so white text reads on it.
+                    .bg(rgb(if urgent { ui::ALERT } else { ui::QUIET_BADGE }))
+                    .text_color(rgb(0xffffff))
+                    // The digits sit a touch high when centered: down half a point.
+                    .pt(px(1.))
+                    .text_size(px(9.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(signals.len().to_string()),
+            )
+        });
         let window_count = self
             .workspaces
             .iter()
@@ -381,7 +414,7 @@ impl Rail {
         let has_widget = self.widget_for(&name, bundle.as_deref()).0.is_some();
         let pop = if is_herdr && !self.agents.is_empty() {
             Some(Pop::Herdr)
-        } else if has_widget || (has_windows && (browser || window_count > 1)) {
+        } else if has_widget || !signals.is_empty() || (has_windows && (browser || window_count > 1)) {
             Some(Pop::App { name: name.clone(), bundle: bundle.clone() })
         } else {
             (!expanded).then(|| Pop::Tag { key: format!("app-{name}"), title: name.clone(), hint: None })
@@ -687,6 +720,11 @@ impl Rail {
                     let _ = this.update(cx, |_, cx| cx.notify());
                 })
                 .detach();
+            }
+            Do::Signal { source, id } => bus::act(source, id),
+            Do::DismissSignal { source, id } => {
+                bus::send(&serde_json::json!({ "op": "dismiss", "source": source, "id": id }));
+                cx.notify();
             }
             Do::SwitchSpace(index) => {
                 wm::command(RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(*index)))

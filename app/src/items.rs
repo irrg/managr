@@ -17,6 +17,8 @@ pub enum Kind {
     Tab,
     Agent,
     Command,
+    /// Something sent to the bus that wants you.
+    Signal,
 }
 
 /// How an item's state reads at a glance.
@@ -104,6 +106,10 @@ pub enum Do {
     UnassignApp { space: usize, bundle: String },
     /// Moves windows (window-server ids) to a space, staying where you are.
     MoveWindows { windows: Vec<u32>, to: usize },
+    /// Runs a signal's first action (opens its URL, brings its app forward…).
+    Signal { source: String, id: String },
+    /// Hides a signal until it's sent again.
+    DismissSignal { source: String, id: String },
 }
 
 /// A tab, as an action needs it.
@@ -139,6 +145,39 @@ impl Item {
     pub fn main_action(&self) -> Option<&Do> {
         self.actions.first().map(|a| &a.run)
     }
+}
+
+/// Signals (from the bus) as items: their title and detail, an icon for
+/// their kind, opening as their main action and Dismiss beside it.
+pub fn signals(list: &[serde_json::Value]) -> Vec<Item> {
+    list.iter()
+        .filter_map(|s| {
+            let text = |k: &str| s.get(k).and_then(serde_json::Value::as_str).map(str::to_owned);
+            let (source, id) = (text("source")?, text("id")?);
+            let icon = match (text("kind").as_deref(), text("urgency").as_deref()) {
+                (Some("question"), _) => "message-circle-question",
+                (Some("finished"), _) => "circle-check",
+                (_, Some("high")) => "circle-alert",
+                _ => "bell",
+            };
+            // Open first, always: with nothing to run it does nothing, and a
+            // click on the row never dismisses.
+            let actions = vec![
+                Action { label: "Open", run: Do::Signal { source: source.clone(), id: id.clone() } },
+                Action { label: "Dismiss", run: Do::DismissSignal { source: source.clone(), id: id.clone() } },
+            ];
+            Some(Item {
+                id: format!("signal-{source}-{id}"),
+                kind: Kind::Signal,
+                title: text("title").unwrap_or_default(),
+                subtitle: text("detail"),
+                glyph: Glyph::Icon(icon),
+                current: false,
+                switch: None,
+                actions,
+            })
+        })
+        .collect()
 }
 
 /// A browser's tabs.
@@ -364,6 +403,22 @@ fn host(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signals_open_first_and_dismiss() {
+        let list = vec![
+            serde_json::json!({"source":"claude","id":"s1","kind":"question","title":"Allow Bash?","detail":"sidestep","actions":[{"type":"focus-app"}]}),
+            serde_json::json!({"source":"test","id":"x","kind":"note","title":"No action"}),
+        ];
+        let items = signals(&list);
+        assert_eq!(items[0].glyph, Glyph::Icon("message-circle-question"));
+        assert_eq!(items[0].subtitle.as_deref(), Some("sidestep"));
+        assert_eq!(items[0].main_action(), Some(&Do::Signal { source: "claude".into(), id: "s1".into() }));
+        assert_eq!(items[0].actions[1].label, "Dismiss");
+        // Nothing to run: Open is still first, so a click never dismisses.
+        assert_eq!(items[1].actions[0].label, "Open");
+        assert_eq!(items[1].glyph, Glyph::Icon("bell"));
+    }
     use serde_json::json;
 
     fn workspaces() -> Vec<WorkspaceData> {

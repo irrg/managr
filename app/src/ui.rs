@@ -44,6 +44,10 @@ pub(crate) fn tile_hovered() -> Hsla {
 }
 
 pub(crate) const HIGH: u32 = 0xff6961;
+/// What wants you: signal badges, and mods' `theme().alert`.
+pub(crate) const ALERT: u32 = 0xe5484d;
+/// A signal badge that isn't urgent: dark enough for white text.
+pub(crate) const QUIET_BADGE: u32 = 0x636366;
 
 pub(crate) const NORMAL: u32 = 0x64d2ff;
 

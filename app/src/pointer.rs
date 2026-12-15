@@ -41,6 +41,22 @@ impl Rail {
         if chores && settings::changed() {
             self.reload_settings(cx);
         }
+        // An app came to the front: its finished signals are seen.
+        if chores {
+            let front = pin::frontmost_bundle();
+            if front != self.front_app {
+                if let Some(app) = &front {
+                    crate::bus::settle(app);
+                }
+                self.front_app = front;
+            }
+        }
+        // Signals changed: badges and popovers redraw.
+        let bus = crate::bus::version();
+        if bus != self.bus_seen {
+            self.bus_seen = bus;
+            cx.notify();
+        }
         // What mods asked Sidestep to do (the Preferences item).
         for request in mods::take_requests() {
             match request {
