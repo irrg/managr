@@ -8,9 +8,9 @@
 // `wide` (names beside the icons).
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey } from "managr";
+import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan } from "./apps.js";
+import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder } from "./apps.js";
 
 // How long the pointer rests on an icon before its popover opens. Once a
 // popover is open, moving to another icon switches at once.
@@ -43,10 +43,93 @@ export default class Apps extends View {
       }
     });
     cx.timer.every(3000, (cx) => this.readBadges(cx));
+    // Dragging apps (to reorder, pin, unpin, or out to remove), shared
+    // with the other app groups through `app-drag` and `app-drop`.
+    this.press = null;
+    this.drop = null;
+    this.lifted = null;
+    cx.timer.every(33, (cx) => this.dragTick(cx));
+  }
+
+  // A press on an app: a drag once it moves a few points.
+  pressed(a) {
+    const p = pointer();
+    this.press = { bundle: a.bundle, name: a.name, icon: a.icon, pinned: props().holds === "pinned", from: props().holds, x: p.x, y: p.y, dragging: false };
+  }
+
+  dragTick(cx) {
+    const p = pointer();
+    const d = this.press;
+    if (d) {
+      if (!p.buttons) {
+        if (d.dragging) this.finish();
+        this.press = null;
+      } else if (!d.dragging && Math.hypot(p.x - d.x, p.y - d.y) > 4) {
+        d.dragging = true;
+        this.pending = null;
+        share("app-drag", { bundle: d.bundle, pinned: d.pinned, from: d.from, out: false });
+        const size = props().icon ?? 40;
+        openSurface("drag-ghost", { frame: { x: p.x - size / 2, y: p.y - size / 2, width: 80, height: size + 24 }, key: "drag", props: { icon: d.icon, size } });
+      } else if (d.dragging) {
+        const drag = shared("app-drag");
+        const out = d.pinned && draggedOut(props().frame, props().side, p);
+        if (drag && drag.out !== out) share("app-drag", { ...drag, out });
+      }
+    }
+    // This group's gap and the app lifted out of it, as the drag stands.
+    const drag = shared("app-drag");
+    const drop = shared("app-drop");
+    const slot = drag && drop && drop.holds === props().holds ? drop.slot : null;
+    const lifted = drag?.bundle ?? null;
+    if (slot !== this.drop || lifted !== this.lifted) {
+      this.drop = slot;
+      this.lifted = lifted;
+      cx.notify();
+    }
+  }
+
+  // Let go: dropped in a group's gap, or out of the rail (a pinned app is
+  // removed), or anywhere else (it goes back).
+  finish() {
+    const drag = shared("app-drag");
+    const drop = shared("app-drop");
+    share("app-drag", null);
+    share("app-drop", null);
+    this.dropped = Date.now();
+    if (!drag) return;
+    const w = settings("windows");
+    const pinned = w.pinned ?? [];
+    const bundle = drag.bundle;
+    if (!drop) {
+      if (drag.out && drag.pinned) {
+        setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
+        if ((w.all_spaces ?? []).includes(bundle)) setSetting("all_spaces", w.all_spaces.filter((b) => b !== bundle), "windows");
+      }
+      return;
+    }
+    if (drop.holds === "pinned") setSetting("pinned", inserted(pinned, bundle, drop.slot), "windows");
+    else {
+      if (drag.pinned) setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
+      setAppOrder(reordered(appOrder(), drop.shown ?? [], bundle, drop.slot));
+    }
+  }
+
+  // The pointer over this group mid-drag: which gap it's nearest.
+  over(e, list) {
+    const drag = shared("app-drag");
+    if (!drag || !e.bounds) return;
+    const flat = props().side === "bottom";
+    const size = props().icon ?? 40;
+    const offset = flat ? e.position.x - e.bounds.x : e.position.y - e.bounds.y;
+    const shown = list.filter((a) => a.bundle !== drag.bundle).map((a) => a.bundle);
+    const slot = dropSlot(offset, size + Math.round(size / 20), shown.length);
+    const drop = shared("app-drop");
+    if (drop?.holds !== props().holds || drop.slot !== slot) share("app-drop", { holds: props().holds, slot, shown });
   }
 
   hover(a, bounds, frame, cx) {
-    if (!bounds || !frame || this.pending === a.bundle) return;
+    // No popovers mid-drag.
+    if (!bounds || !frame || this.pending === a.bundle || this.press?.dragging || shared("app-drag")) return;
     this.pending = a.bundle;
     const anchor = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
     cx.timer.after(openSurfaceKey("popover") ? 0 : HOVER, () => {
@@ -106,8 +189,11 @@ export default class Apps extends View {
       .flex_none()
       .when(!wide, (el) => el.size(size))
       .when(wide, (el) => el.w_full().h(size).px(10).flex().items_center().gap(10))
+      .on_mouse_down("left", () => this.pressed(a))
       .on_click((_e, cx) => {
         cx.stop_propagation();
+        // Not the release that ends a drag.
+        if (this.dropped && Date.now() - this.dropped < 300) return;
         this.click(a);
       })
       // Hover: after a moment, the app's popover beside the icon (a pop-up
@@ -164,10 +250,27 @@ export default class Apps extends View {
       name: a.running ? a.name : this.nameOf(a.bundle),
       icon: appIcon(a.bundle, size),
     }));
+    // This space's apps keep the order they were dragged into.
+    const ordered = props().holds === "space" ? sortByOrder(list, appOrder()) : list;
     const sigs = JSON.parse(this.signals);
-    // A row on the bottom rail, a column on the sides.
-    const box = props().side === "bottom" ? h_flex().h_full() : v_flex().w_full();
+    const flat = props().side === "bottom";
+    // The app being dragged leaves its place, and a gap opens where it would
+    // land, as in the Dock.
+    const rows = ordered.filter((a) => a.bundle !== this.lifted).map((a) => this.app(a, t, sigs));
+    if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
+    // A row on the bottom rail, a column on the sides; never empty, so an
+    // app can be dropped into it.
+    const box = flat ? h_flex().h_full().min_w(16) : v_flex().w_full().min_h(16);
     // Space between icons as in the Dock (2 at 40 pt); rows when wide.
-    return box.items_center().gap(Math.round(size / 20)).children(list.map((a) => this.app(a, t, sigs)));
+    return box
+      .id(`apps-${props().holds}`)
+      .items_center()
+      .gap(Math.round(size / 20))
+      .on_mouse_move((e) => this.over(e, ordered))
+      .on_hover((h) => {
+        const drop = shared("app-drop");
+        if (!h && drop?.holds === props().holds) share("app-drop", null);
+      })
+      .children(rows);
   }
 }

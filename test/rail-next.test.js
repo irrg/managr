@@ -259,3 +259,25 @@ test("Rift's room for the rail: on its edge, none when it's away", () => {
   assert.deepEqual(gapsFor({ x: 5, y: 1050, width: 1718, height: 62 }, "bottom"), { left: 0, right: 0, bottom: 72 });
   assert.deepEqual(gapsFor(side, "left", 5, true), { left: 0, right: 0, bottom: 0 });
 });
+
+import { draggedOut, dropSlot, inserted, reordered, sortByOrder } from "../mods/apps/apps.js";
+
+test("dragging apps: out past the inner edge, the nearest gap", () => {
+  const f = { x: 5, y: 38, width: 62, height: 1000 };
+  assert.equal(draggedOut(f, "left", { x: 90, y: 100 }), false);
+  assert.equal(draggedOut(f, "left", { x: 92, y: 100 }), true);
+  assert.equal(draggedOut({ ...f, x: 1600 }, "right", { x: 1575, y: 100 }), true);
+  assert.equal(draggedOut({ x: 0, y: 1000, width: 900, height: 62 }, "bottom", { x: 100, y: 970 }), true);
+  assert.equal(dropSlot(0, 42, 3), 0);
+  assert.equal(dropSlot(64, 42, 3), 2);
+  assert.equal(dropSlot(900, 42, 3), 3);
+});
+
+test("dropping apps: pinned at the gap, this space's order saved", () => {
+  assert.deepEqual(inserted(["a", "b", "c"], "c", 0), ["c", "a", "b"]);
+  assert.deepEqual(inserted(["a", "b"], "x", 9), ["a", "b", "x"]);
+  // Shown here: a b c (d is saved, from another space).
+  assert.deepEqual(reordered(["a", "b", "d"], ["a", "b", "c"], "c", 0), ["c", "a", "b", "d"]);
+  const apps = [{ bundle: "new" }, { bundle: "b" }, { bundle: "a" }, { bundle: "other" }];
+  assert.deepEqual(sortByOrder(apps, ["a", "b"]).map((a) => a.bundle), ["a", "b", "new", "other"]);
+});

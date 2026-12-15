@@ -123,3 +123,49 @@ export function routedProps(icon, bundle, name) {
     name,
   };
 }
+
+// Dragging apps, as the Rust Rail does it (drag.rs, order.rs).
+
+// How far past the rail's inner edge a dragged app counts as out of it
+// (letting go of a pinned one there removes it).
+export const OUT_BY = 24;
+
+// Whether pointer `p` is out of the rail (its screen `frame`), past its
+// inner edge toward the screen's middle.
+export function draggedOut(frame, side, p) {
+  if (!frame) return false;
+  if (side === "bottom") return p.y < frame.y - OUT_BY;
+  if (side === "right") return p.x < frame.x - OUT_BY;
+  return p.x > frame.x + frame.width + OUT_BY;
+}
+
+// The gap a dragged app would land in, `offset` along a group of `shown`
+// apps (the dragged one left out) `pitch` apart: from 0 to `shown`.
+export function dropSlot(offset, pitch, shown) {
+  return Math.min(shown, Math.max(0, Math.round(offset / pitch)));
+}
+
+// The pinned list with `bundle` dropped at `index` (wherever it was).
+export function inserted(pinned, bundle, index) {
+  const rest = pinned.filter((b) => b !== bundle);
+  rest.splice(Math.min(index, rest.length), 0, bundle);
+  return rest;
+}
+
+// The saved order after dropping `bundle` at `index` among the apps shown
+// (`shown`, without the dragged one); saved ones not shown here keep their
+// places after them.
+export function reordered(order, shown, bundle, index) {
+  const front = shown.filter((b) => b !== bundle);
+  front.splice(Math.min(index, front.length), 0, bundle);
+  return [...front, ...order.filter((b) => !front.includes(b))];
+}
+
+// Apps in the saved order; ones not in it keep theirs, after.
+export function sortByOrder(list, order) {
+  const rank = (a) => {
+    const i = order.indexOf(a.bundle);
+    return i < 0 ? Infinity : i;
+  };
+  return list.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(([a]) => a);
+}
