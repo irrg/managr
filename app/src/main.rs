@@ -80,13 +80,19 @@ const LABEL_MARGIN: f32 = 20.;
 /// The wide rail's row of spaces: how many show at once (more slide), and
 /// the distance from one tile to the next.
 const SPACES_FIT: usize = 4;
-const SPACE_PITCH: f32 = TILE + 2.;
+fn space_pitch() -> f32 {
+    tile() + 2.
+}
 
 /// The height of an app's row in the rail.
 /// The running dot's distance from the rail's edge.
-const DOT_INSET: f32 = 6.;
+fn dot_inset() -> f32 {
+    (tile() * 0.15).round()
+}
 /// From one app row to the next.
-const ROW_H: f32 = TILE + ROW_GAP;
+fn row_h() -> f32 {
+    tile() + gap()
+}
 
 /// An entry in this space's group: an app, or one of Managr's tiles.
 enum SpaceItem {
@@ -112,7 +118,10 @@ fn tile_key(window_title: &str) -> String {
 
 struct Rail {
     /// Where a drag of the rail's inner edge started (or last switched).
-    resize_from: Option<f32>,
+    /// Where a drag of the rail's inner edge started, and the icon size then.
+    resize_from: Option<(f32, f32)>,
+    /// `icon_size` in the rail's settings (wide always uses the standard).
+    icon_size: f32,
     /// The rail is switched off (Managr stays in the menu bar).
     rail_hidden: bool,
     /// Whether the window is shown as `rail_hidden` says (set when drawing).
@@ -210,7 +219,7 @@ impl Rail {
     fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         Self::start_services(wm_status.is_none(), cx);
-        Rail { bus_seen: bus::version(), front_app: pin::frontmost_bundle(), resize_from: None, rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), all_spaces: pinned::load_all_spaces(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
+        Rail { bus_seen: bus::version(), front_app: pin::frontmost_bundle(), resize_from: None, icon_size: saved_icon_size(), rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), all_spaces: pinned::load_all_spaces(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -255,7 +264,7 @@ impl Rail {
     /// on the bottom.
     /// From one row (an app or a space) to the next.
     fn pitch(&self) -> f32 {
-        TILE + ROW_GAP
+        tile() + gap()
     }
 
     /// Reads the rail's settings again (settings.json changed: edited in
@@ -297,6 +306,11 @@ impl Rail {
         }
         self.pinned_apps = pinned::load();
         self.all_spaces = pinned::load_all_spaces();
+        // Edited by hand or in Preferences: resized like a drag, not saved again.
+        let size = saved_icon_size();
+        if size != self.icon_size {
+            self.set_icon_size(size, false, cx);
+        }
         if placed(self) != before {
             self.reposition = true;
             self.sync_gap();
@@ -307,7 +321,36 @@ impl Rail {
     }
 
     /// Tells Rift how much room the rail takes.
+    /// A new icon size: a set length keeps the same icons (it scales with
+    /// them), the window manager's room for the rail follows, and the size
+    /// is saved when it came from a drag (`save`).
+    fn set_icon_size(&mut self, size: f32, save: bool, cx: &mut Context<Self>) {
+        let size = snap_icon(size);
+        if size == self.icon_size {
+            return;
+        }
+        if let Some(length) = self.length {
+            let scaled = (length * size / self.icon_size).round();
+            self.run(&items::Do::SetLength(Some(scaled)), cx);
+        }
+        self.icon_size = size;
+        if save {
+            let value = if size == STANDARD_ICON { serde_json::Value::Null } else { serde_json::Value::from(size as f64) };
+            settings::set("rail", "icon_size", value);
+        }
+        self.reposition = true;
+        self.sync_gap();
+        self.close_popover();
+        cx.notify();
+    }
+
+    /// The icon size in use: the saved one, or the standard with labels.
+    fn apply_size(&self) {
+        set_tile(if self.pinned { STANDARD_ICON } else { self.icon_size });
+    }
+
     fn sync_gap(&self) {
+        self.apply_size();
         // Hidden or hiding by itself: windows get the whole screen.
         rail_gaps(self.side(), self.pinned, self.margin, self.rail_hidden || self.autohide);
     }
@@ -337,10 +380,10 @@ impl Rail {
         let focused = here.as_ref().is_some_and(|_| {
             self.workspaces.iter().filter(|w| w.is_active).flat_map(|w| &w.windows).any(|x| x.is_focused && x.app_name.as_deref() == Some(&name))
         });
-        let tile_w = RAIL - (RAIL - TILE);
+        let tile_w = rail() - (rail() - tile());
         let icon = div()
             .w(px(tile_w))
-            .h(px(TILE))
+            .h(px(tile()))
             .rounded_xl()
             .flex()
             .items_center()
@@ -350,7 +393,7 @@ impl Rail {
                 Some(view) => view.into_any_element(),
                 None => match image {
                 // The whole tile, like the Dock: the picture has its own margin.
-                Some(image) => gpui::img(image).size(px(TILE)).into_any_element(),
+                Some(image) => gpui::img(image).size(px(tile())).into_any_element(),
                 None => div()
                     .size_6()
                     .rounded_md()
@@ -458,7 +501,7 @@ impl Rail {
         let menu = bundle.clone().map(|bundle| Pop::Menu { name: name.clone(), bundle, pinned, running });
         let lit = (pop.is_some() && self.popover == pop) || (menu.is_some() && self.popover == menu);
         // On the bottom each slot is one icon wide; on a side, the rail.
-        let col = if self.at_bottom { TILE } else { RAIL };
+        let col = if self.at_bottom { tile() } else { rail() };
         let row = ui::row_with(format!("app-{name}").into(), expanded, col, lit, false, icon, label)
 
             // Running: a dot at the row's outer edge, like the Dock's (under
@@ -467,16 +510,16 @@ impl Rail {
             .when(running, |el| {
                 let dot = div().absolute().size(px(4.)).rounded_full().bg(if focused { p().fg } else { p().dim });
                 el.child(if self.at_bottom {
-                    dot.bottom(px(-5.)).left(px((TILE - 4.) / 2.))
+                    dot.bottom(px(-5.)).left(px((tile() - 4.) / 2.))
                 } else if self.right && !expanded {
                     // The row is laid out wide (labels or not), so its right
                     // end is past the narrow rail: the dot sits at the rail's
                     // own edge.
-                    dot.left(px(RAIL - DOT_INSET - 4.)).top(px((TILE - 4.) / 2.))
+                    dot.left(px(rail() - dot_inset() - 4.)).top(px((tile() - 4.) / 2.))
                 } else {
                     // On the left, or with labels (their right edge is the
                     // label's): the row's left edge.
-                    dot.left(px(DOT_INSET)).top(px((TILE - 4.) / 2.))
+                    dot.left(px(dot_inset())).top(px((tile() - 4.) / 2.))
                 })
             });
         let drag = bundle.clone().map(|bundle| DragApp { name: name.clone(), bundle, pinned, image: drag_image, icon: None });
@@ -532,7 +575,7 @@ impl Rail {
         let has_items = !item_rows.is_empty();
         if self.at_bottom {
             // On the bottom rail: the spaces side by side, a line, the items.
-            let (size, shift) = self.spaces_window(TILE + ROW_GAP);
+            let (size, shift) = self.spaces_window(tile() + gap());
             return div()
                 .min_w_0()
                 .flex()
@@ -544,10 +587,10 @@ impl Rail {
                         .overflow_hidden()
                         .when_some(size, |el, w| el.w(px(w)).flex_none())
                         .on_scroll(swipe)
-                        .child(div().flex().items_center().gap(px(ROW_GAP)).ml(px(-shift)).children(spaces)),
+                        .child(div().flex().items_center().gap(px(gap())).ml(px(-shift)).children(spaces)),
                 )
-                .when(has_items, |el| el.child(div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border)))
-                .child(div().flex().items_center().gap(px(ROW_GAP)).children(item_rows))
+                .when(has_items, |el| el.child(div().flex_none().w(px(1.)).h(px(tile() - 12.)).mx(px(4.)).bg(p().border)))
+                .child(div().flex().items_center().gap(px(gap())).children(item_rows))
                 .into_any_element();
         }
         if expanded {
@@ -557,12 +600,12 @@ impl Rail {
             // of their own below, after a thin line.
             let active = self.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
             self.spaces_first = swipe::visible_from(self.spaces_first, active, SPACES_FIT);
-            let shift = self.spaces_first as f32 * SPACE_PITCH;
+            let shift = self.spaces_first as f32 * space_pitch();
             let row = div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .px(px((RAIL - TILE) / 2.))
+                .px(px((rail() - tile()) / 2.))
                 .w(px(EXPANDED))
                 .child(
                     div()
@@ -579,11 +622,11 @@ impl Rail {
                 .child(row)
                 .when(has_items, |el| {
                     el.child(group_line_in(EXPANDED))
-                        .child(div().flex().items_center().gap(px(ROW_GAP)).px(px((RAIL - TILE) / 2.)).children(item_rows))
+                        .child(div().flex().items_center().gap(px(gap())).px(px((rail() - tile()) / 2.)).children(item_rows))
                 })
                 .into_any_element();
         }
-        let (size, shift) = self.spaces_window(TILE + ROW_GAP);
+        let (size, shift) = self.spaces_window(tile() + gap());
         div()
             .min_h_0()
             .flex()
@@ -595,10 +638,10 @@ impl Rail {
                     .overflow_hidden()
                     .when_some(size, |el, h| el.h(px(h)).flex_none())
                     .on_scroll(swipe)
-                    .child(div().flex().flex_col().gap(px(ROW_GAP)).mt(px(-shift)).children(spaces)),
+                    .child(div().flex().flex_col().gap(px(gap())).mt(px(-shift)).children(spaces)),
             )
             .when(has_items, |el| el.child(group_line_in(rail_width(expanded))))
-            .child(div().flex().flex_col().gap(px(ROW_GAP)).children(item_rows))
+            .child(div().flex().flex_col().gap(px(gap())).children(item_rows))
             .into_any_element()
     }
 
@@ -627,7 +670,7 @@ impl Rail {
                         .id(id)
                         .group("rail-row")
                         .relative()
-                        .size(px(TILE))
+                        .size(px(tile()))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -636,7 +679,7 @@ impl Rail {
                         .child(view)
                 } else {
                     let title = mods::title(&name).unwrap_or_else(|| name.clone());
-                    row_in(id, false, RAIL, lit, view, div().child(title))
+                    row_in(id, false, rail(), lit, view, div().child(title))
                 };
                 // A click opens its card at once (no hover delay). Items that
                 // act on a click themselves (Trash opens the Trash) stop it
@@ -658,12 +701,12 @@ impl Rail {
     fn load_rail_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let names = rail_items();
         self.item_views.retain(|k, _| names.contains(k));
-        let tile_w = RAIL - (RAIL - TILE);
+        let tile_w = rail() - (rail() - tile());
         for name in names {
             if self.item_views.contains_key(&name) {
                 continue;
             }
-            let props = serde_json::json!({"place": "rail", "size": "icon", "width": tile_w, "height": TILE});
+            let props = serde_json::json!({"place": "rail", "size": "icon", "width": tile_w, "height": tile()});
             let loaded = self.mods.load(&name, &format!("item:{name}"), props, window, cx);
             if let Err(e) = &loaded {
                 eprintln!("managr: rail item {name}: {e}");
@@ -681,12 +724,12 @@ impl Rail {
         let icon_name = plugin.as_deref().and_then(mods::icon).filter(|i| assets::has_icon(i)).unwrap_or_else(|| "app-window".into());
         let focused = win.is_focused;
         // On the bottom each slot is one icon wide; on a side, the rail.
-        let col = if self.at_bottom { TILE } else { RAIL };
-        let tile_w = TILE;
+        let col = if self.at_bottom { tile() } else { rail() };
+        let tile_w = tile();
         let icon = div()
             .relative()
             .w(px(tile_w))
-            .h(px(TILE))
+            .h(px(tile()))
             .flex()
             .items_center()
             .justify_center()
@@ -880,6 +923,9 @@ impl Rail {
                 settings::set("rail", "length", length.map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.round() as f64)));
                 cx.notify();
             }
+            Do::SetIconSize(size) => {
+                self.set_icon_size(*size, true, cx);
+            }
             Do::ToggleRail => {
                 self.rail_hidden = !self.rail_hidden;
                 settings::set("rail", "hidden", serde_json::Value::from(self.rail_hidden));
@@ -962,6 +1008,7 @@ impl Rail {
 
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_size();
         // The rail's and popovers' looks are theirs: their mods' surfaces.
         let rail_surface = mods::surface("rail").unwrap_or_default();
         let pop_surface = mods::surface("popover").unwrap_or(mods::Surface { radius: 14., ..Default::default() });
@@ -1002,11 +1049,11 @@ impl Render for Rail {
         let workspaces = self.workspaces.clone();
         let workspaces = workspaces.iter().map(|w| {
             let index = w.index;
-            let tile_w = RAIL - (RAIL - TILE);
+            let tile_w = rail() - (rail() - tile());
             let icon = div()
                 .relative()
                 .w(px(tile_w))
-                .h(px(TILE))
+                .h(px(tile()))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1046,14 +1093,14 @@ impl Render for Rail {
                     .id(SharedString::from(format!("ws-{}", w.id)))
                     .group("rail-row")
                     .relative()
-                    .size(px(TILE))
+                    .size(px(tile()))
                     .flex_none()
                     .child(backdrop(lit))
                     .child(icon);
                 return self.hoverable(tile, pop, cx).on_click(switch);
             }
             // On the bottom each slot is one icon wide; on a side, the rail.
-        let col = if self.at_bottom { TILE } else { RAIL };
+        let col = if self.at_bottom { tile() } else { rail() };
             self.hoverable(row_in(format!("ws-{}", w.id).into(), false, col, lit, icon, label_placeholder()), pop, cx).on_click(switch)
         }).collect::<Vec<_>>();
 
@@ -1138,8 +1185,8 @@ impl Render for Rail {
         self.space_shown = indexed.iter().filter_map(|(k, _)| k.clone()).collect();
         let space_items: Vec<SpaceItem> = indexed.into_iter().map(|(_, item)| item).collect();
         // Plugins that take an app's place in the rail, told their size.
-        let (size, col) = ("icon", RAIL);
-        let tile_w = col - (RAIL - TILE);
+        let (size, col) = ("icon", rail());
+        let tile_w = col - (rail() - tile());
         let space_apps = space_items.iter().filter_map(|i| match i {
             SpaceItem::App(e) => Some(e),
             SpaceItem::Tile(_) => None,
@@ -1150,7 +1197,7 @@ impl Render for Rail {
                 self.rail_views.remove(&bundle);
                 continue;
             };
-            let props = serde_json::json!({"place": "rail", "size": size, "width": tile_w, "height": TILE, "app": bundle, "name": e.name});
+            let props = serde_json::json!({"place": "rail", "size": size, "width": tile_w, "height": tile(), "app": bundle, "name": e.name});
             // Keyed by the mod too: when the rail's routes give the app
             // another mod, that one loads.
             let key = format!("rail:{bundle}:{plugin}");
@@ -1229,7 +1276,7 @@ impl Render for Rail {
         // bottom. Pinned apps, the space's apps and the spaces each scroll on
         // their own; the lines between them drag to resize.
         let body: gpui::AnyElement = if at_bottom {
-            let line = || div().flex_none().w(px(1.)).h(px(TILE - 12.)).mx(px(4.)).bg(p().border);
+            let line = || div().flex_none().w(px(1.)).h(px(tile() - 12.)).mx(px(4.)).bg(p().border);
             let show_pinned = !pinned_rows.is_empty() || self.dragging.is_some();
             let show_space = !space_rows.is_empty() || self.dragging.is_some();
             let pinned_rows: Vec<gpui::AnyElement> = pinned_rows.into_iter().map(|r| r.into_any_element()).collect();
@@ -1244,7 +1291,7 @@ impl Render for Rail {
                 .size_full()
                 .flex()
                 .items_center()
-                .px(px((RAIL - TILE) / 2.))
+                .px(px((rail() - tile()) / 2.))
                 // Pinned apps, this space's apps and the spaces each scroll
                 // on their own; the lines between them drag to resize.
                 .when_some(pinned_group, |el, group| {
@@ -1378,6 +1425,18 @@ impl Render for Rail {
                     .when(self.right, |el| el.left_0())
                     .when(!self.right, |el| el.right_0())
                     .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .on_drag(ResizeRail, |_, _, _, cx| cx.new(|_| ResizeRail)),
+            ))
+            // On the bottom, the top edge: taller makes the icons bigger.
+            .when(at_bottom, |el| el.child(
+                div()
+                    .id("rail-resize")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(6.))
+                    .cursor(gpui::CursorStyle::ResizeUpDown)
                     .on_drag(ResizeRail, |_, _, _, cx| cx.new(|_| ResizeRail)),
             ))
             )

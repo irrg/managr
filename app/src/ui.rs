@@ -88,7 +88,7 @@ pub(crate) fn row_with(id: SharedString, expanded: bool, col: f32, lit: bool, ba
         .id(id)
         .flex()
         .items_center()
-        .h(px(TILE))
+        .h(px(tile()))
         .group("rail-row")
         // With labels, the whole row lights (the label is part of the
         // target); without, the tile behind the icon does, like the current one.
@@ -97,8 +97,8 @@ pub(crate) fn row_with(id: SharedString, expanded: bool, col: f32, lit: bool, ba
             div().w(px(col)).flex().justify_center().flex_none().child(
                 div()
                     .relative()
-                    .w(px(TILE.min(col)))
-                    .h(px(TILE))
+                    .w(px(tile().min(col)))
+                    .h(px(tile()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -112,8 +112,12 @@ pub(crate) fn row_with(id: SharedString, expanded: bool, col: f32, lit: bool, ba
 /// The size of an app icon's visible shape in its 40 pt tile, and its
 /// corners: what spaces, tiles and rail items light up as, so they line up
 /// with the app icons around them.
-pub(crate) const ICON_BODY: f32 = 32.;
-pub(crate) const ICON_RADIUS: f32 = 7.;
+pub(crate) fn icon_body() -> f32 {
+    tile() * 0.8
+}
+pub(crate) fn icon_radius() -> f32 {
+    tile() * 0.175
+}
 
 /// The icon-shaped background behind a tile's symbol: lit (its popover is
 /// open) or not, and lighter while its row (group "rail-row") is hovered.
@@ -128,8 +132,8 @@ pub(crate) fn backdrop_filled() -> gpui::Div {
 }
 
 fn icon_shape() -> gpui::Div {
-    let inset = (TILE - ICON_BODY) / 2.;
-    div().absolute().top(px(inset)).left(px(inset)).size(px(ICON_BODY)).rounded(px(ICON_RADIUS))
+    let inset = (tile() - icon_body()) / 2.;
+    div().absolute().top(px(inset)).left(px(inset)).size(px(icon_body())).rounded(px(icon_radius()))
 }
 
 /// An empty label, for rows that never show one.

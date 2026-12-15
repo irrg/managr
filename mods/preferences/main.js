@@ -91,6 +91,8 @@ export default class Preferences extends View {
     const t = theme();
     const p = props();
     if (p.place === "rail") {
+      // Sized from the rail's icon size (40 is standard).
+      const k = p.height / 40;
       return div()
         .id("preferences")
         .w(p.width)
@@ -99,9 +101,9 @@ export default class Preferences extends View {
         .items_center()
         .justify_center()
         .relative()
-        .child(svg("icons/settings.svg").size(16).text_color(t.muted))
+        .child(svg("icons/settings.svg").size(Math.round(16 * k)).text_color(t.muted))
         // Something wants you that belongs to no app: the Trash's dot, in red.
-        .when(this.orphans.length > 0, (el) => el.child(div().absolute().top(9).right(10).size(5).rounded(3).bg(t.alert)));
+        .when(this.orphans.length > 0, (el) => el.child(div().absolute().top(9 * k).right(10 * k).size(5).rounded(3).bg(t.alert)));
     }
     const list = tiles();
     return v_flex()

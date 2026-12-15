@@ -148,14 +148,14 @@ impl Rail {
         if let Some((g, i)) = self.drop_at
             && g == group
         {
-            let room = if self.at_bottom { div().w(px(TILE)).h(px(TILE)) } else { div().h(px(TILE)) };
+            let room = if self.at_bottom { div().w(px(tile())).h(px(tile())) } else { div().h(px(tile())) };
             rows.insert(i.min(rows.len()), room.flex_none().into_any_element());
         }
         let bottom = self.at_bottom;
         let rows: Vec<gpui::AnyElement> =
-            // On the bottom each row is one icon wide: its label (hidden)
-            // mustn't widen it.
-            if bottom { rows.into_iter().map(|r| div().flex_none().w(px(TILE)).overflow_x_hidden().child(r).into_any_element()).collect() } else { rows };
+            // On the bottom each row is one icon wide (its hidden label
+            // shrinks to nothing), with nothing clipped: the dot sits below.
+            if bottom { rows.into_iter().map(|r| div().flex_none().w(px(tile())).child(r).into_any_element()).collect() } else { rows };
         let measured = match group {
             Group::Pinned => self.pinned_box.clone(),
             Group::Space => self.space_box.clone(),
@@ -171,7 +171,7 @@ impl Rail {
             // and the apps area around it scrolls.
             .flex_none()
             .when(!bottom, |el| el.flex_col().min_h_4())
-            .gap(px(ROW_GAP))
+            .gap(px(gap()))
             // Room to drop into when the group is empty.
             .when(bottom, |el| el.items_center().h_full().min_w_4())
             .child(
@@ -249,16 +249,23 @@ impl Rail {
         }
     }
 
-    /// The inner edge dragged: past RESIZE_STEP outward goes wide, inward
-    /// goes narrow. Measured from where the drag started.
+    /// The inner edge dragged (the top edge on the bottom): the icons grow
+    /// or shrink a step at a time; on a side, past the largest size the
+    /// rail goes wide, and back in, narrow again. Measured from where the
+    /// drag started, and the size then.
     pub(crate) fn on_width_drag(&mut self, e: &gpui::DragMoveEvent<ResizeRail>, _window: &mut Window, cx: &mut Context<Self>) {
-        let x = e.event.position.x.as_f32();
-        let from = *self.resize_from.get_or_insert(x);
+        let a = if self.at_bottom { e.event.position.y.as_f32() } else { e.event.position.x.as_f32() };
+        let (from, start) = *self.resize_from.get_or_insert((a, self.icon_size));
         // Outward is toward the screen's middle.
-        let outward = if self.right { from - x } else { x - from };
-        if let Some(width) = width_after(outward, self.pinned) {
-            self.resize_from = Some(x);
-            self.run(&items::Do::SetRailWidth(width), cx);
+        let outward = if self.at_bottom || self.right { from - a } else { a - from };
+        match resized(start, outward, self.pinned, !self.at_bottom) {
+            Some(Resize::Size(size)) if size != self.icon_size => self.run(&items::Do::SetIconSize(size), cx),
+            Some(Resize::Width(width)) => {
+                // A new start: the drag goes on from the new width.
+                self.resize_from = Some((a, self.icon_size));
+                self.run(&items::Do::SetRailWidth(width), cx);
+            }
+            _ => {}
         }
     }
 
@@ -359,22 +366,32 @@ pub(crate) fn dragged_length(position: items::Anchor, end: bool, a: f32, start: 
     };
     // In whole icons (one icon and its gap per step) from the length it has,
     // so the rail grows and shrinks an app at a time.
-    let pitch = TILE + ROW_GAP;
+    let pitch = tile() + gap();
     let snapped = len + ((want - len) / pitch).round() * pitch;
     Some(if want >= avail - 2. { None } else { Some(snapped.max(MIN_LENGTH).round()) })
 }
 
-/// The width the rail's inner edge asks for, dragged `outward` (toward the
-/// screen's middle; negative is back): wide past RESIZE_STEP, narrow past
-/// it the other way, else no change.
-pub(crate) fn width_after(outward: f32, wide: bool) -> Option<items::RailWidth> {
-    if outward > RESIZE_STEP && !wide {
-        Some(items::RailWidth::Wide)
-    } else if outward < -RESIZE_STEP && wide {
-        Some(items::RailWidth::Narrow)
-    } else {
-        None
+/// What dragging the rail's inner edge asks for.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Resize {
+    Size(f32),
+    Width(items::RailWidth),
+}
+
+/// The rail's inner edge dragged `outward` (toward the screen's middle;
+/// negative is back) from icon size `start`: the size whose rail reaches
+/// that far, a step at a time. Narrow and allowed to (`can_widen`, on a
+/// side): wide once dragged RESIZE_STEP past the largest size. Wide: narrow
+/// again once dragged RESIZE_STEP back in.
+pub(crate) fn resized(start: f32, outward: f32, wide: bool, can_widen: bool) -> Option<Resize> {
+    if wide {
+        return (outward < -RESIZE_STEP).then_some(Resize::Width(items::RailWidth::Narrow));
     }
+    let reach = rail_for(start) + outward;
+    if can_widen && reach > rail_for(MAX_ICON) + RESIZE_STEP {
+        return Some(Resize::Width(items::RailWidth::Wide));
+    }
+    Some(Resize::Size(snap_icon(reach / rail_for(STANDARD_ICON) * STANDARD_ICON)))
 }
 
 /// Whether a dragged app at `pos` is out of the rail (`rail`: x, y, width):
@@ -393,16 +410,16 @@ pub(crate) fn dragged_out(at_bottom: bool, right: bool, rail: (f32, f32, f32), p
 
 /// Where in a group of apps (`group`: x, y, width, height, as drawn) a
 /// dragged app at `pos` would land: the nearest gap between rows (a row
-/// every ROW_H on a side, every TILE + ROW_GAP on the bottom), from 0 to `shown`.
+/// every row_h() on a side, every tile() + gap() on the bottom), from 0 to `shown`.
 /// None when the pointer isn't over the group (or the rail, across it).
 pub(crate) fn drop_slot(at_bottom: bool, rail: (f32, f32, f32), group: (f32, f32, f32, f32), pos: (f32, f32), shown: usize) -> Option<usize> {
     let (rail_x, rail_y, rail_w) = rail;
     let (gx, gy, gw, gh) = group;
     let (x, y) = pos;
     let (over, offset, pitch) = if at_bottom {
-        ((rail_y..rail_y + RAIL).contains(&y) && (gx - GROUP_SLACK..gx + gw + GROUP_SLACK).contains(&x), x - gx, TILE + ROW_GAP)
+        ((rail_y..rail_y + placement::rail()).contains(&y) && (gx - GROUP_SLACK..gx + gw + GROUP_SLACK).contains(&x), x - gx, tile() + gap())
     } else {
-        ((rail_x..rail_x + rail_w).contains(&x) && (gy - GROUP_SLACK..gy + gh + GROUP_SLACK).contains(&y), y - gy, ROW_H)
+        ((rail_x..rail_x + rail_w).contains(&x) && (gy - GROUP_SLACK..gy + gh + GROUP_SLACK).contains(&y), y - gy, row_h())
     };
     over.then(|| ((offset / pitch).round().max(0.) as usize).min(shown))
 }
@@ -439,11 +456,21 @@ mod tests {
     }
 
     #[test]
-    fn the_inner_edge_switches_width_past_a_step() {
-        assert_eq!(width_after(RESIZE_STEP + 1., false), Some(items::RailWidth::Wide));
-        assert_eq!(width_after(RESIZE_STEP + 1., true), None);
-        assert_eq!(width_after(-RESIZE_STEP - 1., true), Some(items::RailWidth::Narrow));
-        assert_eq!(width_after(10., false), None);
+    fn the_inner_edge_resizes_icons_then_goes_wide() {
+        use items::RailWidth::*;
+        // A little: the same size. A step's worth: one step bigger or smaller.
+        assert_eq!(resized(40., 2., false, true), Some(Resize::Size(40.)));
+        assert_eq!(resized(40., 6., false, true), Some(Resize::Size(44.)));
+        assert_eq!(resized(40., -6., false, true), Some(Resize::Size(36.)));
+        // Never past the range.
+        assert_eq!(resized(40., -200., false, true), Some(Resize::Size(MIN_ICON)));
+        assert_eq!(resized(40., 60., false, true), Some(Resize::Size(MAX_ICON)));
+        // Well past the largest, on a side: wide. On the bottom: no wide.
+        assert_eq!(resized(40., 200., false, true), Some(Resize::Width(Wide)));
+        assert_eq!(resized(40., 200., false, false), Some(Resize::Size(MAX_ICON)));
+        // Wide: back in a step goes narrow; out does nothing.
+        assert_eq!(resized(40., -RESIZE_STEP - 1., true, true), Some(Resize::Width(Narrow)));
+        assert_eq!(resized(40., 100., true, true), None);
     }
 
     #[test]
@@ -470,10 +497,10 @@ mod tests {
         // Off the rail, or far from the group: nowhere.
         assert_eq!(drop_slot(false, rail, group, (200., 140.), 3), None);
         assert_eq!(drop_slot(false, rail, group, (320., 400.), 3), None);
-        // On the bottom: by x, an icon every TILE + ROW_GAP.
+        // On the bottom: by x, an icon every tile() + gap().
         let bottom = (5., 500., 900.);
-        let row = (100., 508., 3. * (TILE + ROW_GAP), 40.);
-        assert_eq!(drop_slot(true, bottom, row, (100. + TILE + 5., 520.), 3), Some(1));
+        let row = (100., 508., 3. * (tile() + gap()), 40.);
+        assert_eq!(drop_slot(true, bottom, row, (100. + tile() + 5., 520.), 3), Some(1));
     }
 
     #[test]

@@ -5,9 +5,54 @@
 
 use super::*;
 
-/// The narrow rail's width (the wide rail is EXPANDED). Rift's gap on the
-/// rail's edge is this plus the space around it (`rail_gaps`).
-pub const RAIL: f32 = 62.;
+/// The icon size: each icon's tile, in points. `icon_size` in the rail's
+/// settings, between MIN_ICON and MAX_ICON in ICON_STEP steps; wide (with
+/// labels) always STANDARD_ICON. Everything on the rail is sized from it.
+pub(crate) const STANDARD_ICON: f32 = 40.;
+pub(crate) const MIN_ICON: f32 = 32.;
+pub(crate) const MAX_ICON: f32 = 64.;
+pub(crate) const ICON_STEP: f32 = 4.;
+
+thread_local! {
+    static ICON: std::cell::Cell<f32> = const { std::cell::Cell::new(STANDARD_ICON) };
+}
+
+/// The icon size in use now.
+pub(crate) fn tile() -> f32 {
+    ICON.with(|c| c.get())
+}
+
+/// Sets the icon size in use (the rail calls this when settings or its
+/// width change).
+pub(crate) fn set_tile(size: f32) {
+    ICON.with(|c| c.set(size));
+}
+
+/// `icon_size` from settings: a whole step within range, else standard.
+pub(crate) fn saved_icon_size() -> f32 {
+    settings::get("rail", "icon_size").and_then(|v| v.as_f64()).map_or(STANDARD_ICON, |v| snap_icon(v as f32))
+}
+
+/// A size rounded to a step and kept in range.
+pub(crate) fn snap_icon(size: f32) -> f32 {
+    ((size / ICON_STEP).round() * ICON_STEP).clamp(MIN_ICON, MAX_ICON)
+}
+
+/// The narrow rail's thickness (the wide rail is EXPANDED): the icon and
+/// room beside it for the running dot. 62 at the standard size. Rift's gap
+/// on the rail's edge is this plus the space around it (`rail_gaps`).
+pub(crate) fn rail() -> f32 {
+    rail_for(tile())
+}
+
+pub(crate) fn rail_for(icon: f32) -> f32 {
+    (icon * 1.55).round()
+}
+
+/// Space between icons, as in the Dock: 2 at the standard size.
+pub(crate) fn gap() -> f32 {
+    (tile() / 20.).round()
+}
 
 /// The wide rail's width: room for names beside the icons.
 pub(crate) const EXPANDED: f32 = 240.;
@@ -25,10 +70,6 @@ pub(crate) const POPOVER_GAP: f32 = 6.;
 /// Tallest a popover gets; longer lists (a browser's tabs) scroll inside.
 pub(crate) const POPOVER_MAX: f32 = 460.;
 
-/// The rail's rows, and the tile behind each icon.
-pub(crate) const TILE: f32 = 40.;
-/// Space between app icons, as in the Dock.
-pub(crate) const ROW_GAP: f32 = 2.;
 
 /// Which edge the rail is on (`side` in settings.json's rail block): right unless set
 /// otherwise, a nod to LiteStep.
@@ -101,7 +142,7 @@ pub(crate) fn rail_gaps(side: items::Side, labels: bool, margin: f32, hidden: bo
     match side {
         items::Side::Left => spaces::set_rail_gap(across, 0, 0),
         items::Side::Right => spaces::set_rail_gap(0, across, 0),
-        items::Side::Bottom => spaces::set_rail_gap(0, 0, (RAIL + 2. * margin) as u32),
+        items::Side::Bottom => spaces::set_rail_gap(0, 0, (rail() + 2. * margin) as u32),
     }
 }
 
@@ -124,7 +165,7 @@ pub(crate) struct Placement {
 /// edge by its own thickness, its margin and room for its shadow.
 pub(crate) fn rail_rect(p: &Placement, ww: f32, wh: f32, reveal: f32) -> (f32, f32, f32, f32) {
     let m = p.margin;
-    let thick = if p.at_bottom { RAIL } else { rail_width(p.labels) };
+    let thick = if p.at_bottom { rail() } else { rail_width(p.labels) };
     let avail = if p.at_bottom { ww - 2. * m } else { wh - 2. * m };
     let len = p.length.map_or(avail, |l| l.clamp(MIN_LENGTH.min(avail), avail.max(0.)));
     let start = m + match p.position {
@@ -150,11 +191,12 @@ pub(crate) const MIN_LENGTH: f32 = 160.;
 pub(crate) const SIDE_WINDOW: f32 = EXPANDED + POPOVER_GAP + POPOVER + SHADOW_ROOM + 16.;
 
 /// The rail window on the bottom: the rail, a popover above it, and room.
-pub(crate) const BOTTOM_WINDOW: f32 = RAIL + POPOVER_GAP + POPOVER_MAX + SHADOW_ROOM + 16.;
+/// Room for the bottom rail at its largest icon size.
+pub(crate) const BOTTOM_WINDOW: f32 = 100. + POPOVER_GAP + POPOVER_MAX + SHADOW_ROOM + 16.;
 
 /// How wide the rail is: labels on, else wide or narrow.
 pub(crate) fn rail_width(expanded: bool) -> f32 {
-    if expanded { EXPANDED } else { RAIL }
+    if expanded { EXPANDED } else { rail() }
 }
 
 #[cfg(test)]
@@ -168,10 +210,10 @@ mod tests {
     #[test]
     fn the_rail_fills_its_edge_inside_its_margin() {
         // Right edge of a 400 × 900 window: 5 pt in from the edge, top and bottom.
-        assert_eq!(rail_rect(&side(true), 400., 900., 1.), (400. - RAIL - 5., 5., RAIL, 890.));
-        assert_eq!(rail_rect(&side(false), 400., 900., 1.), (5., 5., RAIL, 890.));
+        assert_eq!(rail_rect(&side(true), 400., 900., 1.), (400. - rail() - 5., 5., rail(), 890.));
+        assert_eq!(rail_rect(&side(false), 400., 900., 1.), (5., 5., rail(), 890.));
         let bottom = Placement { at_bottom: true, ..side(true) };
-        assert_eq!(rail_rect(&bottom, 1000., 600., 1.), (5., 600. - RAIL - 5., 990., RAIL));
+        assert_eq!(rail_rect(&bottom, 1000., 600., 1.), (5., 600. - rail() - 5., 990., rail()));
     }
 
     #[test]

@@ -50,27 +50,28 @@ export default class Today extends View {
   // Two short lines, centered as a block: a small top line over a bold one.
   // Tight line heights (multipliers: a bare number here is not points), or
   // default spacing pushes the block off-center.
-  stack(top, topColor, main, t) {
+  // At the rail's icon size (`k`: 1 at the standard 40 points).
+  stack(top, topColor, main, t, k = 1) {
     return v_flex()
-      .size(32)
+      .size(Math.round(32 * k))
       .flex_none()
-      .rounded(7)
+      .rounded(7 * k)
       .bg(t.border)
       .items_center()
       .justify_center()
-      .child(div().text_size(9).line_height(1.1).font_weight(700).text_color(topColor).child(top))
-      .child(div().text_size(15).line_height(1.1).font_weight(600).text_color(t.fg).child(main));
+      .child(div().text_size(9 * k).line_height(1.1).font_weight(700).text_color(topColor).child(top))
+      .child(div().text_size(15 * k).line_height(1.1).font_weight(600).text_color(t.fg).child(main));
   }
 
   // Today's date, as Apple's Calendar icon shows it.
-  date(t) {
+  date(t, k) {
     const d = new Date();
-    return this.stack(weekday(d), t.alert, String(d.getDate()), t);
+    return this.stack(weekday(d), t.alert, String(d.getDate()), t, k);
   }
 
   // The next meeting today: how soon over its time ("25m" over "2:30").
-  nextUp(coming, now, t) {
-    return this.stack(soon(coming.start, now), coming.color || t.alert, shortClock(coming.start), t);
+  nextUp(coming, now, t, k) {
+    return this.stack(soon(coming.start, now), coming.color || t.alert, shortClock(coming.start), t, k);
   }
 
   // In the rail, in place of Calendar's icon: the next meeting if there is
@@ -78,7 +79,8 @@ export default class Today extends View {
   rail(p, t) {
     const now = Date.now() / 1000;
     const coming = this.events ? next(this.events, now) : null;
-    return div().w(p.width).h(p.height).flex().items_center().justify_center().child(coming ? this.nextUp(coming, now, t) : this.date(t));
+    const k = p.height / 40;
+    return div().w(p.width).h(p.height).flex().items_center().justify_center().child(coming ? this.nextUp(coming, now, t, k) : this.date(t, k));
   }
 
   // As a tile among windows: the day, at a readable size, in a centered

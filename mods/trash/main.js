@@ -55,6 +55,8 @@ end tell`).catch(() => null);
     const p = props();
     const full = (this.count ?? 0) > 0;
     if (p.place === "rail") {
+      // Sized from the rail's icon size (40 is standard).
+      const k = p.height / 40;
       return div()
         .id("trash")
         .w(p.width)
@@ -67,9 +69,9 @@ end tell`).catch(() => null);
           cx.stop_propagation();
           this.open();
         })
-        .child(svg("icons/trash-2.svg").size(16).text_color(full ? t.fg : t.muted))
+        .child(svg("icons/trash-2.svg").size(Math.round(16 * k)).text_color(full ? t.fg : t.muted))
         // Something in it: a small dot on the can, like a full bin.
-        .when(full, (el) => el.child(div().absolute().top(9).right(10).size(5).rounded(3).bg(t.fg)));
+        .when(full, (el) => el.child(div().absolute().top(9 * k).right(10 * k).size(5).rounded(3).bg(t.fg)));
     }
     if (this.error) {
       return div().px(12).py(10).text_size(12).text_color(t.dim).child("Trash can't be read. Allow Managr to control Finder when asked.");

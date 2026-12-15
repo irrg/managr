@@ -46,6 +46,14 @@
       "min": 0,
       "title": "Space between the rail and the screen's edges"
     },
+    "icon_size": {
+      "type": "number",
+      "default": 40,
+      "unit": "pt",
+      "min": 32,
+      "max": 64,
+      "title": "Icon size, in 4 pt steps; drag the rail's inner edge (the top edge on the bottom) to change it. With names beside the icons (wide), always 40"
+    },
     "liquid_glass": {
       "type": "boolean",
       "default": true,

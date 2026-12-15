@@ -66,11 +66,14 @@ export default class Music extends View {
     const now = this.now;
     const playing = now?.state === "playing";
     const stopped = !now || now.state === "stopped";
+    // Sized from the icon size the rail gives (40 is standard): an app
+    // icon's shape, 32 by 32 with 7-point corners at 40.
+    const k = p.height / 40;
     const button = div()
       .id("rail-toggle")
-      .size(32)
+      .size(Math.round(32 * k))
       .flex_none()
-      .rounded(7)
+      .rounded(7 * k)
       .flex()
       .items_center()
       .justify_center()
@@ -80,7 +83,7 @@ export default class Music extends View {
         cx.stop_propagation();
         this.send("toggle", cx);
       })
-      .child(svg(`icons/${stopped ? "music" : playing ? "pause" : "play"}.svg`).size(15).text_color(t.fg));
+      .child(svg(`icons/${stopped ? "music" : playing ? "pause" : "play"}.svg`).size(Math.round(15 * k)).text_color(t.fg));
     return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
   }
 

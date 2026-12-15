@@ -97,6 +97,8 @@ pub enum Do {
     RevealApp(String),
     /// The rail's length along its edge, in points; None fills the edge.
     SetLength(Option<f32>),
+    /// The rail's icon size, in points.
+    SetIconSize(f32),
     /// Opens a plugin as a tile among the windows of this space.
     OpenTile(String),
     /// Closes a tile (its process).
