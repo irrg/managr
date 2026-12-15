@@ -70,9 +70,21 @@ pub fn poll() -> bool {
     let hc = crate::core::hc_path();
     let app = herdr_app_path();
     let layout = run_json(&app, &["ls"]).unwrap_or(Value::Null);
-    let terminals = run_json(&hc, &["ls", "--json"])
+    let mut terminals = run_json(&hc, &["ls", "--json"])
         .and_then(|v| v["terminals"].as_array().cloned())
         .unwrap_or_default();
+    // `hc ls` gives a status as one word and leaves out what a blocked agent
+    // asks; Asks compares that message to know a dialog is still the same
+    // one. So a blocked terminal's whole report comes from `hc get`.
+    for t in terminals.iter_mut() {
+        if t["status"].as_str() == Some("blocked")
+            && let Some(address) = t["address"].as_str().map(str::to_owned)
+            && let Some(full) = run_json(&hc, &["get", &address, "--json"])
+            && full["status"].is_object()
+        {
+            t["status"] = full["status"].clone();
+        }
+    }
     let shared_changed = shared_file().reload();
     let mut s = snapshot().lock().unwrap();
     let changed = s.layout != layout || s.terminals != terminals;
@@ -199,10 +211,15 @@ fn terminals(list: &[Value]) -> Value {
         list.iter()
             .map(|t| {
                 let mut t = t.clone();
-                let word = t["status"]["state"].as_str().map(String::from);
+                // A report (`hc get`: {state, msg, …}) or just its word (`hc ls`).
+                let word = t["status"].as_str().or_else(|| t["status"]["state"].as_str()).map(String::from);
                 if let Some(o) = t.as_object_mut() {
-                    let report = o.remove("status");
-                    o.insert("report".into(), report.unwrap_or(Value::Null));
+                    let report = match o.remove("status") {
+                        Some(Value::String(w)) => json!({ "state": w }),
+                        Some(report) => report,
+                        None => Value::Null,
+                    };
+                    o.insert("report".into(), report);
                     o.insert("status".into(), word.map(Value::String).unwrap_or(Value::Null));
                     o.insert("selection".into(), Value::Null);
                 }
@@ -404,9 +421,15 @@ mod tests {
 
     #[test]
     fn terminals_carry_status_as_a_word() {
-        let t = terminals(&[json!({"address": "t5", "status": {"state": "blocked", "app": "claude-code"}})]);
+        let t = terminals(&[json!({"address": "t5", "status": {"state": "blocked", "app": "claude-code", "msg": "Allow Bash?"}})]);
         assert_eq!(t[0]["status"], "blocked");
         assert_eq!(t[0]["report"]["app"], "claude-code");
+        assert_eq!(t[0]["report"]["msg"], "Allow Bash?");
+        // `hc ls` gives only the word: still a status Asks can read.
+        let t = terminals(&[json!({"address": "t5", "status": "idle", "turn": 212, "state": "live"})]);
+        assert_eq!(t[0]["status"], "idle");
+        assert_eq!(t[0]["report"]["state"], "idle");
+        assert_eq!(t[0]["turn"], 212);
     }
 
     #[test]
