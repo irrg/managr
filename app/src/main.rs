@@ -24,6 +24,7 @@ mod pin;
 mod pinned;
 mod spaces;
 mod swipe;
+mod surface;
 mod tile;
 mod state;
 mod settings;
@@ -1623,5 +1624,7 @@ fn main() {
         // up to the menu bar on a side, along the bottom on the bottom).
         // Hover, click-through, auto-hide and chores, about 30 times a second.
         pointer::track(handle, cx);
+        // Mods in windows of their own (for now, named in MANAGR_SURFACES).
+        surface::open_from_env(cx);
     });
 }

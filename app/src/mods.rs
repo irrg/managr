@@ -40,6 +40,16 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance; text
    * colors fit the glass they're drawn on. `alert` is for what needs
    * attention (today's date, an event about to start). */
+  /** The screens, in points from the main screen's top left: the whole
+   * screen and the part the menu bar and Dock leave. The main screen first. */
+  export function screens(): { frame: Rect; visible: Rect; main: boolean }[];
+  /** The pointer anywhere on screen, in the same points. */
+  export function pointer(): { x: number; y: number };
+  /** Moves and sizes the window this mod is in (a surface), in the same points. */
+  export function setFrame(rect: Rect): null;
+  /** While true, clicks pass through this mod's window to what's under it. */
+  export function ignoreMouse(through: boolean): null;
+  export type Rect = { x: number; y: number; width: number; height: number };
   export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Managr may control it. */
@@ -915,6 +925,35 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
         })
         .function("dismissSignal", |a| {
             crate::bus::send(&serde_json::json!({ "op": "dismiss", "source": a.string(0)?, "id": a.string(1)? }));
+            Ok(HostValue::Null)
+        })
+        .function("screens", |_| {
+            let rect = |(x, y, w, h): (f64, f64, f64, f64)| HostObject::new().field("x", x).field("y", y).field("width", w).field("height", h);
+            let list: Vec<HostValue> = crate::pin::screens()
+                .into_iter()
+                .map(|s| HostObject::new().field("frame", rect(s.frame)).field("visible", rect(s.visible)).field("main", s.main).into())
+                .collect();
+            Ok(HostValue::Array(list))
+        })
+        .function("pointer", |_| {
+            let (x, y) = crate::pin::pointer();
+            Ok(HostObject::new().field("x", x).field("y", y).into())
+        })
+        .function("setFrame", |a| {
+            let r = a.value(0)?;
+            let n = |k: &str| r.get(k).and_then(|v| v.as_number()).ok_or_else(|| HostError::new(format!("setFrame needs a number {k}")));
+            let (x, y, w, h) = (n("x")?, n("y")?, n("width")?, n("height")?);
+            herdr_shell::with_current(|window, cx| {
+                if let Some(native) = crate::pin::native(window) {
+                    // Outside GPUI's update, or GPUI misses the new size.
+                    cx.spawn(async move |_| crate::pin::set_frame_in(native, x, y, w, h)).detach();
+                }
+            });
+            Ok(HostValue::Null)
+        })
+        .function("ignoreMouse", |a| {
+            let through = a.boolean(0)?;
+            herdr_shell::with_current(|window, _| crate::pin::set_click_through(window, through));
             Ok(HostValue::Null)
         })
         .function("moveWindow", |_| {

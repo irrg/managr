@@ -458,6 +458,69 @@ pub fn screen_frames(window: &gpui::Window) -> Option<[f64; 8]> {
     }
 }
 
+/// A screen for mods (`screens()`), in points from the main screen's top
+/// left, as GPUI and mods measure: the whole screen, the part the menu bar
+/// and Dock leave, and whether it's the main screen.
+pub struct ScreenInfo {
+    pub frame: (f64, f64, f64, f64),
+    pub visible: (f64, f64, f64, f64),
+    pub main: bool,
+}
+
+/// The main screen's height, to turn AppKit's bottom-up y around.
+fn main_height() -> f64 {
+    unsafe {
+        let all: *mut AnyObject = msg_send![objc2::class!(NSScreen), screens];
+        let count: usize = msg_send![all, count];
+        if count == 0 {
+            return 0.;
+        }
+        let first: *mut AnyObject = msg_send![all, objectAtIndex: 0usize];
+        let f: objc2_foundation::NSRect = msg_send![first, frame];
+        f.size.height
+    }
+}
+
+fn top_down(r: objc2_foundation::NSRect, h: f64) -> (f64, f64, f64, f64) {
+    (r.origin.x, h - (r.origin.y + r.size.height), r.size.width, r.size.height)
+}
+
+pub fn screens() -> Vec<ScreenInfo> {
+    let h = main_height();
+    let mut out = Vec::new();
+    unsafe {
+        let all: *mut AnyObject = msg_send![objc2::class!(NSScreen), screens];
+        let count: usize = msg_send![all, count];
+        for i in 0..count {
+            let screen: *mut AnyObject = msg_send![all, objectAtIndex: i];
+            let f: objc2_foundation::NSRect = msg_send![screen, frame];
+            let v: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
+            out.push(ScreenInfo { frame: top_down(f, h), visible: top_down(v, h), main: i == 0 });
+        }
+    }
+    out
+}
+
+/// The pointer, in points from the main screen's top left.
+pub fn pointer() -> (f64, f64) {
+    let p: objc2_foundation::NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
+    (p.x, main_height() - p.y)
+}
+
+/// Moves and sizes a window, given in points from the main screen's top
+/// left. Call it from outside GPUI's update (a spawned task), so GPUI hears
+/// the new size (see [`resend_view_size_in`]).
+pub fn set_frame_in(win: NativeWindow, x: f64, y: f64, width: f64, height: f64) {
+    let h = main_height();
+    let frame = objc2_foundation::NSRect::new(
+        objc2_foundation::NSPoint::new(x, h - (y + height)),
+        objc2_foundation::NSSize::new(width.max(1.), height.max(1.)),
+    );
+    unsafe {
+        let _: () = msg_send![win.0, setFrame: frame, display: true];
+    }
+}
+
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
 pub fn hide_window_buttons(window: &gpui::Window) {
