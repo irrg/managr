@@ -97,6 +97,12 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function appleScript(source: string): Promise<string>;
   /** The window the popover is about (for the window preview): its
    * window-server id, title and app, and when the popover opened. */
+  /** A browser's tabs (Safari, Chrome and its kin, Arc, Dia, Firefox…),
+   * through Apple Events: macOS asks for Automation the first time. Null
+   * for an app that isn't a browser Managr knows. */
+  export function tabs(bundle: string): Promise<null | { window: number; index: number; title: string; url: string; active: boolean }[]>;
+  /** Brings a tab from tabs() (and its window) to the front. */
+  export function focusTab(bundle: string, tab: { window: number; index: number }): null;
   /** Which mod the routes (`routes` in the rail's or popover's settings)
    * give an app, by bundle id: a mod name, or null for none. */
   export function route(bundle: string, place: "rail" | "popover"): string | null;
@@ -1174,6 +1180,35 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 other => return Err(HostError::new(format!("route: no place {other:?} (rail or popover)"))),
             };
             Ok(for_app(a.string(0)?, place).map(HostValue::Str).unwrap_or(HostValue::Null))
+        })
+        // A browser's tabs, through Apple Events (asks for Automation the
+        // first time); null for an app that isn't a browser Managr knows.
+        .async_function("tabs", |a| {
+            let bundle = a.string(0)?.to_owned();
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let got = if crate::tabs::is_browser(&bundle) { crate::tabs::list(&bundle).map(Some) } else { Ok(None) };
+                let _ = tx.send_blocking(got);
+            });
+            Ok(async move {
+                let got = rx.recv().await.map_err(|_| HostError::new("the tab read was lost"))?.map_err(HostError::new)?;
+                Ok(match got {
+                    None => HostValue::Null,
+                    Some(list) => json_to_host(&serde_json::Value::Array(
+                        list.into_iter()
+                            .map(|t| serde_json::json!({"window": t.window, "index": t.index, "title": t.title, "url": t.url, "active": t.active}))
+                            .collect(),
+                    )),
+                })
+            })
+        })
+        .function("focusTab", |a| {
+            let bundle = a.string(0)?.to_owned();
+            let t = a.value(1)?;
+            let n = |k: &str| t.get(k).and_then(|v| v.as_number()).map(|v| v as usize).ok_or_else(|| HostError::new(format!("focusTab needs a tab with {k}")));
+            let tab = crate::tabs::Tab { window: n("window")?, index: n("index")?, title: String::new(), url: String::new(), active: false };
+            crate::tabs::focus(&bundle, &tab);
+            Ok(HostValue::Null)
         })
         .function("popoverWindow", |_| {
             Ok(TARGET.with_borrow(|t| match t {
