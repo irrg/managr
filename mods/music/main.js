@@ -77,7 +77,7 @@ export default class Music extends View {
       .flex()
       .items_center()
       .justify_center()
-      .bg(t.border)
+      .bg(t.tile)
       .hover((s) => s.opacity(0.8))
       .on_click((_e, cx) => {
         cx.stop_propagation();

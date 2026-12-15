@@ -182,7 +182,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `theme()` | `{ dark, rail, column, fg, muted, dim, border, alert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `alert` (red) for what needs attention, like today's date. Use these, never hard-coded colors, so light and dark both work. |
+| `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (see-through, for glass) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `props()` | `{ place, size, width, height, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
 | `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. |

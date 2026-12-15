@@ -39,7 +39,7 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance; text
    * colors fit the glass they're drawn on. `alert` is for what needs
    * attention (today's date, an event about to start). */
-  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; alert: string };
+  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Managr may control it. */
   export function appleScript(source: string): Promise<string>;
@@ -921,6 +921,7 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 .field("muted", hex(p.muted))
                 .field("dim", hex(p.dim))
                 .field("border", hex(p.border))
+                .field("tile", hex(crate::ui::tile_current()))
                 .field("alert", format!("#{:06x}", crate::ui::ALERT))
                 .into())
         })

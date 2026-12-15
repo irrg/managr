@@ -56,7 +56,7 @@ export default class Today extends View {
       .size(Math.round(32 * k))
       .flex_none()
       .rounded(7 * k)
-      .bg(t.border)
+      .bg(t.tile)
       .items_center()
       .justify_center()
       .child(div().text_size(9 * k).line_height(1.1).font_weight(700).text_color(topColor).child(top))
