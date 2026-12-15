@@ -66,14 +66,15 @@ export default class Music extends View {
     const now = this.now;
     const playing = now?.state === "playing";
     const stopped = !now || now.state === "stopped";
-    // Sized from the icon size the rail gives (40 is standard): an app
-    // icon's shape, 32 by 32 with 7-point corners at 40.
-    const k = p.height / 40;
+    // In the app icon's shape the rail gives (props().icon), on our own
+    // background: theme().tile, which shows on glass in light and dark.
+    const icon = p.icon;
+    const k = icon.size / 32;
     const button = div()
       .id("rail-toggle")
-      .size(Math.round(32 * k))
+      .size(icon.size)
       .flex_none()
-      .rounded(7 * k)
+      .rounded(icon.radius)
       .flex()
       .items_center()
       .justify_center()

@@ -1,6 +1,6 @@
 # Writing a Managr mod
 
-**Mod spec 0.3**
+**Mod spec 0.4**
 
 This is everything needed to write a Managr mod from scratch, without reading Managr's code. It is written to be handed to a person or a language model as the whole brief.
 
@@ -47,7 +47,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 ```json
 {
-  "spec": "0.3",
+  "spec": "0.4",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -57,7 +57,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `spec` | yes | The spec version the mod was written for, as a string: `"0.3"`. |
+| `spec` | yes | The spec version the mod was written for, as a string: `"0.4"`. |
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
@@ -184,7 +184,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | --- | --- | --- |
 | `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (see-through, for glass) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
-| `props()` | `{ place, size, width, height, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
+| `props()` | `{ place, size, width, height, icon?, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
 | `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. |
 | `popoverWindow()` | `{ id, title, app, opened } \| null` | In a popover: the window it's about. `opened` changes each time the popover opens; use it to know when to refresh. |
@@ -203,9 +203,33 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 
 | `place` | `size` | `width` × `height` | Extra fields |
 | --- | --- | --- | --- |
-| `rail` | `"icon"` | The icon's box, 40 × 40 (the wide rail shows the app's name beside it, not the mod) | `app` (bundle id), `name` (app name); none for rail items |
+| `rail` | `"icon"` | The icon's box, 40 × 40 at the standard icon size (the user can make it 32 to 64; the wide rail shows the app's name beside it, not the mod) | `icon` (the app icon's shape, below); `app` (bundle id), `name` (app name), none for rail items |
 | `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app |
 | `tile` | `"card"` (or `"titlebar"` for the title bar mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
+
+### Drawing as an app icon
+
+In the rail, a mod stands in for an app's icon, so it should look like one. `props().icon` gives the shape macOS draws app icons in, for the current icon size:
+
+| Field | At the standard 40-point box | |
+| --- | --- | --- |
+| `size` | 32 | The icon's side. |
+| `radius` | 7 | Its corner radius. |
+| `inset` | 4 | From the box's edges to the icon. |
+
+Managr draws nothing behind your mod and clips it only to the box, not the shape. Its look is yours: draw a `size` × `size` element with `.rounded(radius)`, centered in the box, and give it a background that works in light and dark (`theme().tile`, a see-through wash that shows on the rail's glass in both, or your own colors chosen with `theme().dark`). Round images with the same radius. Scale text and glyphs with `size` too (`k = icon.size / 32`).
+
+```js
+rail(p, t) {
+  const { size, radius } = p.icon;
+  const k = size / 32;
+  return div().w(p.width).h(p.height).flex().items_center().justify_center()
+    .child(div().size(size).rounded(radius).bg(t.tile).flex().items_center().justify_center()
+      .child(svg("icons/timer.svg").size(Math.round(15 * k)).text_color(t.fg)));
+}
+```
+
+The corners are plain arcs: close to, but not quite, the continuous curve of Apple's icons.
 
 One mod can serve every place. Branch on `props().place`:
 
@@ -359,7 +383,7 @@ A countdown mod. In the rail, a ring shows the time left; in a popover, Start, P
 
 ```json
 {
-  "spec": "0.3",
+  "spec": "0.4",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -466,13 +490,13 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 ## 11. Checklist before you're done
 
-- `mod.json` has `spec` (`"0.3"`), `title` and `icon`; the folder name is lowercase with dashes.
+- `mod.json` has `spec` (`"0.4"`), `title` and `icon`; the folder name is lowercase with dashes.
 - `main.js` default-exports a class extending `View`, with state set in `init`.
 - Every color comes from `theme()`; every size fits `props()`.
 - Anything a user might want different is a setting with a default, read through `settings()`.
 - Every clickable element has a unique `.id()` and a hover state.
 - Async work runs in `cx.spawn` and ends with `cx.notify()`; nothing async in `render`.
-- The rail version is one glyph at 40 × 40, and click handlers there stop propagation.
+- The rail version draws in `props().icon`'s shape on a background that works in light and dark, and click handlers there stop propagation.
 - Empty and error states say what to do, in sentence case.
 - Pure logic sits in its own file, with a Node test if it's in Managr's repo.
 
@@ -480,6 +504,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
+| 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background. Adds only; 0.3 mods work unchanged. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; `"sidestep"` still imports it). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
 | 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `managr` module, places and `props()`, routes. |

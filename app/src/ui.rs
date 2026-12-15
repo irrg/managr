@@ -119,6 +119,13 @@ pub(crate) fn icon_radius() -> f32 {
     tile() * 0.175
 }
 
+/// An app icon's shape inside the rail's icon box, for mods drawn there
+/// (`props().icon`): its side, corner radius, and inset from the box's
+/// edges. Mods draw their own background in it.
+pub(crate) fn icon_props() -> serde_json::Value {
+    serde_json::json!({"size": icon_body(), "radius": icon_radius(), "inset": (tile() - icon_body()) / 2.})
+}
+
 /// The icon-shaped background behind a tile's symbol: lit (its popover is
 /// open) or not, and lighter while its row (group "rail-row") is hovered.
 /// Put it first in a `relative` tile, before the symbol.

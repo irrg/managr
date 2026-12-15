@@ -18,7 +18,7 @@ for (const name of mods) {
   test(`${name}: mod.json has the basics`, () => {
     const m = JSON.parse(readFileSync(join(root, name, "mod.json"), "utf8"));
     assert.match(String(m.spec), /^\d+\.\d+$/, "spec");
-    assert.equal(m.spec, "0.3", "spec is current");
+    assert.equal(m.spec, "0.4", "spec is current");
     assert.equal(typeof m.title, "string");
     assert.equal(typeof m.icon, "string");
     for (const [key, field] of Object.entries(m.settings ?? {})) {

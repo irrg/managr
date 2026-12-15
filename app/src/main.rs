@@ -713,7 +713,7 @@ impl Rail {
             if self.item_views.contains_key(&name) {
                 continue;
             }
-            let props = serde_json::json!({"place": "rail", "size": "icon", "width": tile_w, "height": tile()});
+            let props = serde_json::json!({"place": "rail", "size": "icon", "width": tile_w, "height": tile(), "icon": ui::icon_props()});
             let loaded = self.mods.load(&name, &format!("item:{name}"), props, window, cx);
             if let Err(e) = &loaded {
                 eprintln!("managr: rail item {name}: {e}");
@@ -1236,7 +1236,7 @@ impl Render for Rail {
                 self.rail_views.remove(&bundle);
                 continue;
             };
-            let props = serde_json::json!({"place": "rail", "size": size, "width": tile_w, "height": tile(), "app": bundle, "name": e.name});
+            let props = serde_json::json!({"place": "rail", "size": size, "width": tile_w, "height": tile(), "icon": ui::icon_props(), "app": bundle, "name": e.name});
             // Keyed by the mod too: when the rail's routes give the app
             // another mod, that one loads.
             let key = format!("rail:{bundle}:{plugin}");

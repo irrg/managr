@@ -18,7 +18,8 @@
 //! With no route for an app, the rail shows the app's icon and the popover
 //! its windows; `"none"` means the same.
 //! A mod asks `props()` where it is and how big (`place`, `size`: icon,
-//! tile or card, `width`, `height`, and the `app` it's drawn for).
+//! tile or card, `width`, `height`, the app `icon`'s shape in the rail,
+//! and the `app` it's drawn for).
 //!
 //! Mods live in `~/Library/Application Support/Managr/mods/` (yours) and
 //! built into the app (the repo's `mods/` folder); one folder each, yours
@@ -56,7 +57,7 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
    * and height in points (0 height: as tall as it draws). In the rail and
    * popovers, `app` (bundle id) and `name`; in tiles, `title`. */
-  export function props(): { place: string; size: string; width: number; height: number; app?: string; name?: string; title?: string };
+  export function props(): { place: string; size: string; width: number; height: number; icon?: { size: number; radius: number; inset: number }; app?: string; name?: string; title?: string };
   /** Closes the window this name is in (for title bar mods). */
   export function closeWindow(): null;
   /** Starts moving the window with the pointer; call on mouse down. */
@@ -398,7 +399,7 @@ pub fn is_host(name: &str) -> bool {
 
 /// The mod spec this Managr implements (mods/README.md). 0.x may break
 /// between versions; from 1.0, every 1.x only adds.
-pub const SPEC: (u32, u32) = (0, 3);
+pub const SPEC: (u32, u32) = (0, 4);
 
 /// A spec version, "0.1" → (0, 1).
 fn parse_spec(v: &str) -> Option<(u32, u32)> {
@@ -1027,8 +1028,8 @@ mod tests {
     fn spec_versions_compare() {
         assert_eq!(parse_spec("0.1"), Some((0, 1)));
         assert_eq!(parse_spec("1"), Some((1, 0)));
-        assert!(parse_spec("0.4").unwrap() > SPEC);
-        assert!(parse_spec("0.3").unwrap() <= SPEC);
+        assert!(parse_spec("0.5").unwrap() > SPEC);
+        assert!(parse_spec("0.4").unwrap() <= SPEC);
         assert_eq!(parse_spec("x"), None);
     }
 
