@@ -1,19 +1,43 @@
 // Pure logic for the app container, testable in Node.
 
-// The apps a container shows, by what it holds:
-// - "pinned": the pinned bundles, in order, running or not
+// The apps a container shows, by what it holds, as the Rust Rail picks
+// them:
+// - "pinned": the pinned bundles, in order, running or not; then apps shown
+//   on every space (`all_spaces`) while they run
+// - "space": this space's apps: those pinned to it (running or not), those
+//   with windows here, and running ones with no windows that were last used
+//   here (`lastSpaces`); never ones shown above
 // - "unpinned": running apps that aren't pinned
 // - "running": every running app
 // Helpers (no Dock icon) never show. Each gets the Dock's badge for it,
-// matched by name as the Dock titles its items.
-export function appsFor(holds, running, pinned, badges, iconOf) {
+// matched by name as the Dock titles its items. `where` is { spaces (the
+// window engine's), spaceApps (the windows mod's spaces' apps), allSpaces,
+// lastSpaces }, needed for "pinned" and "space".
+export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
   const shown = running.filter((a) => !a.helper);
   const byBundle = new Map(shown.map((a) => [a.bundle, a]));
+  const absent = (b) => ({ bundle: b, name: b.split(".").pop(), icon: iconOf(b), running: false, active: false, hidden: false });
+  const allSpaces = (where.allSpaces ?? []).filter((b) => byBundle.has(b) && !pinned.includes(b));
   let list;
   if (holds === "pinned") {
-    list = pinned.map(
-      (b) => byBundle.get(b) ?? { bundle: b, name: b.split(".").pop(), icon: iconOf(b), running: false, active: false, hidden: false },
-    );
+    list = [...pinned.map((b) => byBundle.get(b) ?? absent(b)), ...allSpaces.map((b) => byBundle.get(b))];
+  } else if (holds === "space") {
+    const above = new Set([...pinned, ...(where.allSpaces ?? [])]);
+    const spaces = where.spaces ?? [];
+    const active = spaces.find((s) => s.is_active);
+    const index = active?.index ?? 0;
+    const seen = new Set();
+    list = [];
+    const add = (a) => {
+      if (!a || above.has(a.bundle) || seen.has(a.bundle)) return;
+      seen.add(a.bundle);
+      list.push(a);
+    };
+    for (const b of (where.spaceApps ?? [])[index] ?? []) add(byBundle.get(b) ?? absent(b));
+    for (const w of active?.windows ?? []) if (w.bundle_id) add(byBundle.get(w.bundle_id));
+    const withWindows = new Set(spaces.flatMap((s) => s.windows.map((w) => w.bundle_id)));
+    const last = where.lastSpaces ?? {};
+    for (const a of shown) if (!withWindows.has(a.bundle) && (last[a.bundle] ?? index) === index) add(a);
   } else if (holds === "unpinned") {
     const set = new Set(pinned);
     list = shown.filter((a) => !set.has(a.bundle));
@@ -24,17 +48,27 @@ export function appsFor(holds, running, pinned, badges, iconOf) {
   return list.map((a) => ({ running: true, ...a, badge: badge.get(a.name) ?? null }));
 }
 
-// A pop-up menu's frame beside an anchor (an icon, in screen points), top
-// aligned with it: `count` rows of 28 with 6 of padding, 180 wide.
-export function menuFrame(anchor, count) {
-  return { x: anchor.x + anchor.width + 6, y: anchor.y, width: 180, height: count * 28 + 12 };
+// A pop-up menu's frame beside an anchor (an icon, in screen points),
+// toward the screen's middle: `count` rows of 28 with 6 of padding, 180
+// wide. Beside the icon on a side rail (top aligned), above it on the
+// bottom.
+export function menuFrame(anchor, count, side = "left") {
+  const width = 180;
+  const height = count * 28 + 12;
+  if (side === "right") return { x: anchor.x - 6 - width, y: anchor.y, width, height };
+  if (side === "bottom") return { x: anchor.x, y: anchor.y - 6 - height, width, height };
+  return { x: anchor.x + anchor.width + 6, y: anchor.y, width, height };
 }
 
-// Where an app's popover opens: beside the icon (screen points), toward
-// the screen's middle, its top a little above the icon's. Its height
-// follows what it shows.
-export function popFrame(anchor) {
-  return { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: 300, height: 60 };
+// Where an app's popover opens, toward the screen's middle, and which end
+// stays put as it fits what it shows (openSurface's `fit`): beside the
+// icon on a side rail, its top a little above the icon's ("start": it
+// grows down); above the icon on the bottom ("end": it grows up).
+export const POP_WIDTH = 300;
+export function popFrame(anchor, side = "left") {
+  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
+  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
 }
 
 // An app's badge: how many signals want you in it (urgent if any is
@@ -46,11 +80,27 @@ export function badgeFor(bundle, signals, dockBadge) {
   return null;
 }
 
-// Where the running dot sits around a 40 pt icon: on the rail's outer
+// Where the running dot sits around an icon (40 pt unless given): on the rail's outer
 // edge (toward the screen's edge), centered along the icon, as the Dock
 // does. As { top | bottom | left | right } offsets in points.
-export function dotPlace(side) {
-  if (side === "left") return { left: -6, top: 18 };
-  if (side === "right") return { right: -6, top: 18 };
-  return { bottom: -5, left: 18 };
+export function dotPlace(side, icon = 40) {
+  const mid = icon / 2 - 2;
+  if (side === "left") return { left: -6, top: mid };
+  if (side === "right") return { right: -6, top: mid };
+  return { bottom: -5, left: mid };
+}
+
+// The props a mod gets in an app's place on the rail (the rail's
+// `routes`), as the Rust Rail gives them: its box and the app icon's shape
+// inside it.
+export function routedProps(icon, bundle, name) {
+  return {
+    place: "rail",
+    size: "icon",
+    width: icon,
+    height: icon,
+    icon: { size: icon * 0.8, radius: icon * 0.175, inset: icon * 0.1 },
+    app: bundle,
+    name,
+  };
 }

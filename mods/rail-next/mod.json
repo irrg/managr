@@ -3,17 +3,85 @@
   "title": "Rail (next)",
   "icon": "panel-right",
   "settings": {
-    "width": { "type": "number", "default": 62, "min": 40, "max": 320, "unit": "pt", "title": "Width, saved when you finish dragging" },
-    "items": {
-      "type": "array",
-      "default": [
-        { "mod": "spaces" },
-        { "line": true },
-        { "mod": "apps", "props": { "holds": "pinned" } },
-        { "line": true },
-        { "mod": "apps", "props": { "holds": "unpinned" } }
+    "side": {
+      "type": "choice",
+      "options": [
+        "left",
+        "right",
+        "bottom"
       ],
-      "title": "What the panel holds, top to bottom: a mod (with props for it), or a line"
+      "default": "left",
+      "title": "Edge of the screen it sits on"
+    },
+    "length": {
+      "type": "number",
+      "default": null,
+      "unit": "pt",
+      "min": 160,
+      "title": "Length along the edge, in pt. Unset (null), it fills the edge; set, position says where along it the rail sits",
+      "example": 600
+    },
+    "position": {
+      "type": "choice",
+      "options": [
+        "start",
+        "center",
+        "end"
+      ],
+      "default": "center",
+      "title": "Where the rail sits along its edge: start is the top (or the left, on the bottom edge), end the bottom (or the right). Only matters when length is set"
+    },
+    "margin": {
+      "type": "number",
+      "default": 5,
+      "unit": "pt",
+      "min": 0,
+      "title": "Space between the rail and the screen's edges"
+    },
+    "icon_size": {
+      "type": "number",
+      "default": 40,
+      "unit": "pt",
+      "min": 32,
+      "max": 64,
+      "title": "Icon size, in 4 pt steps; drag the rail's inner edge (the top edge on the bottom) to change it"
+    },
+    "wide": {
+      "type": "boolean",
+      "default": false,
+      "title": "Names beside icons (sides only)"
+    },
+    "hidden": {
+      "type": "boolean",
+      "default": false,
+      "title": "Rail switched off; Managr stays in the menu bar"
+    },
+    "autohide": {
+      "type": "boolean",
+      "default": false,
+      "title": "Hide the rail until the pointer touches its edge; windows then use the whole screen"
+    },
+    "pinned_size": {
+      "type": "number",
+      "default": null,
+      "unit": "pt",
+      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them",
+      "example": 160
+    },
+    "spaces_size": {
+      "type": "number",
+      "default": null,
+      "unit": "pt",
+      "title": "Size of the spaces' section along the rail. Unset (null), it fits them",
+      "example": 120
+    },
+    "items": {
+      "type": "list",
+      "default": [
+        "trash",
+        "preferences"
+      ],
+      "title": "Mods at the rail's end, in order, for things that aren't apps. Default: Trash, then Preferences"
     }
   }
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appWindows, contentFor, keepsOpen, capped } from "../mods/popover-next/pop.js";
+import { appWindows, contentFor, keepsOpen, capped, popRect } from "../mods/popover-next/pop.js";
 import { popFrame, badgeFor, dotPlace } from "../mods/apps/apps.js";
 
 const win = (title, w, h, id = 1) => ({ title, bundle_id: "com.x", app_name: "X", window_server_id: id, frame: { size: { width: w, height: h } } });
@@ -26,7 +26,16 @@ test("the window preview gets the biggest window, or falls back to the list", ()
 });
 
 test("the popover opens beside the icon", () => {
-  assert.deepEqual(popFrame({ x: 10, y: 100, width: 40, height: 40 }), { x: 60, y: 92, width: 300, height: 60 });
+  const icon = { x: 10, y: 100, width: 40, height: 40 };
+  assert.deepEqual(popFrame(icon), { frame: { x: 60, y: 92, width: 300, height: 60 }, fit: "start" });
+  assert.deepEqual(popFrame(icon, "right"), { frame: { x: -300, y: 92, width: 300, height: 60 }, fit: "start" });
+  assert.deepEqual(popFrame(icon, "bottom"), { frame: { x: 2, y: 30, width: 300, height: 60 }, fit: "end" });
+});
+
+test("a fitted popover keeps its top, or its bottom when it grows up", () => {
+  const at = { x: 0, y: 100, width: 300, height: 60 };
+  assert.deepEqual(popRect(at, { width: 300, height: 200 }, "start"), { x: 0, y: 100, width: 300, height: 200 });
+  assert.deepEqual(popRect(at, { width: 300, height: 200 }, "end"), { x: 0, y: -40, width: 300, height: 200 });
 });
 
 test("the pointer keeps it open over the icon, the popover, or the gap between", () => {
@@ -37,6 +46,14 @@ test("the pointer keeps it open over the icon, the popover, or the gap between",
   assert.ok(keepsOpen({ x: 200, y: 250 }, anchor, pop));
   assert.ok(!keepsOpen({ x: 20, y: 300 }, anchor, pop));
   assert.ok(!keepsOpen({ x: 500, y: 110 }, anchor, pop));
+  // On the right: the popover to the icon's left.
+  const left = { x: -310, y: 92, width: 300, height: 200 };
+  assert.ok(keepsOpen({ x: -5, y: 110 }, anchor, left));
+  assert.ok(!keepsOpen({ x: -5, y: 160 }, anchor, left));
+  // On the bottom: the popover above the icon.
+  const above = { x: 2, y: -110, width: 300, height: 200 };
+  assert.ok(keepsOpen({ x: 20, y: 95 }, anchor, above));
+  assert.ok(!keepsOpen({ x: 60, y: 95 }, { ...anchor }, { ...above, width: 30 }));
 });
 
 test("long lists are capped, with a count of the rest", () => {
@@ -56,4 +73,5 @@ test("the running dot sits on the rail's outer edge", () => {
   assert.deepEqual(dotPlace("left"), { left: -6, top: 18 });
   assert.deepEqual(dotPlace("right"), { right: -6, top: 18 });
   assert.deepEqual(dotPlace("bottom"), { bottom: -5, left: 18 });
+  assert.deepEqual(dotPlace("left", 64), { left: -6, top: 30 });
 });

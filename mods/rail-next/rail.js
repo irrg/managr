@@ -1,16 +1,46 @@
 // Pure logic for rail-next, testable in Node.
 
-// The window's frame on the left edge of a screen's visible area.
-export function edgeFrame(visible, width) {
-  return { x: visible.x, y: visible.y, width, height: visible.height };
+export const SIDES = ["left", "right", "bottom"];
+
+// Sizes, as the Rust Rail has them: the icon size in 4 pt steps, the
+// rail's thickness from it (the icon and room for the running dot), and the
+// shortest it can be along its edge.
+export const MIN_ICON = 32;
+export const MAX_ICON = 64;
+export const STANDARD_ICON = 40;
+export const MIN_LENGTH = 160;
+
+// `icon_size` as used: a whole step within range, else standard.
+export function snapIcon(v) {
+  if (typeof v !== "number" || !Number.isFinite(v)) return STANDARD_ICON;
+  return Math.max(MIN_ICON, Math.min(MAX_ICON, Math.round(v / 4) * 4));
 }
 
-export const MIN = 40;
-export const MAX = 320;
+// The rail's thickness (its width, or its height on the bottom): 62 at the
+// standard icon size.
+export const thickness = (icon) => Math.round(icon * 1.55);
 
-// The width while dragging the inner (right) edge: moving right widens.
-export function dragWidth(drag, x) {
-  return Math.max(MIN, Math.min(MAX, Math.round(drag.width + (x - drag.x))));
+// The rail's frame in a screen's visible area, from its settings: on edge
+// `side`, `margin` from the screen's edges, `length` along it (null fills
+// it) at `position` ("start" is the top, or the left on the bottom).
+export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length = null, position = "center", margin = 5, wide = false } = {}) {
+  const thick = wide && side !== "bottom" ? EXPANDED : thickness(icon);
+  const m = Math.max(0, typeof margin === "number" ? margin : 5);
+  const bottom = side === "bottom";
+  const avail = Math.max(0, (bottom ? visible.width : visible.height) - 2 * m);
+  const len = typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
+  const along = m + Math.round(position === "start" ? 0 : position === "end" ? avail - len : (avail - len) / 2);
+  if (bottom) return { x: visible.x + along, y: visible.y + visible.height - thick - m, width: len, height: thick };
+  if (side === "right") return { x: visible.x + visible.width - thick - m, y: visible.y + along, width: thick, height: len };
+  return { x: visible.x + m, y: visible.y + along, width: thick, height: len };
+}
+
+// The icon size while dragging the inner edge (the one facing the
+// screen's middle) from `drag` ({ x, y, icon } at the press) to pointer
+// `p`: moving toward the middle makes it bigger, in steps.
+export function dragIcon(drag, p, side = "left") {
+  const by = side === "right" ? drag.x - p.x : side === "bottom" ? drag.y - p.y : p.x - drag.x;
+  return snapIcon((thickness(drag.icon) + by) / 1.55);
 }
 
 // A theme color ("#rrggbb" or "#rrggbbaa") at another opacity.
@@ -19,13 +49,71 @@ export function withAlpha(hex, alpha) {
   return hex.slice(0, 7) + a;
 }
 
-// The settings' items as what to draw: each mod with a stable key (its
-// place in the list) and the props it gets (its own, plus where the
-// window is, how wide, and which screen edge it's on), or a line. Anything else is dropped.
-export function children(items, frame, width, side = "left") {
-  return (Array.isArray(items) ? items : []).flatMap((item, i) => {
-    if (item && item.line) return [{ line: true, key: `line-${i}` }];
-    if (!item || typeof item.mod !== "string") return [];
-    return [{ mod: item.mod, key: `item-${i}`, props: { ...(item.props ?? {}), frame, width, side } }];
-  });
+// What the rail holds, as the Rust Rail lays it out, top down (left to
+// right on the bottom): pinned apps (and apps shown on all spaces), this
+// space's apps, the spaces, with lines between. Each is a mod with a stable
+// key and the props it gets (where the window is, its thickness, the icon
+// size, the edge, wide), and scrolls on its own: `size` is its length along
+// the rail (`pinned_size`, `spaces_size`; null fits it), and this space's
+// apps take what's left (`grow`).
+export function sections(frame, icon, side = "left", wide = false, sizes = {}) {
+  const props = { frame, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
+  const size = (v) => (typeof v === "number" && v > 0 ? v : null);
+  return [
+    { mod: "apps", key: "pinned", props: { ...props, holds: "pinned" }, size: size(sizes.pinned) },
+    { line: true, key: "line-pinned" },
+    { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
+    { line: true, key: "line-spaces" },
+    { mod: "spaces", key: "spaces", props, size: size(sizes.spaces) },
+  ];
+}
+
+// The `items` setting (mods' names, for the rail's end) as mods drawn in
+// the rail's place, an icon's size. Anything but a name is dropped.
+export function endItems(items, frame, icon, side = "left") {
+  return (Array.isArray(items) ? items : [])
+    .filter((name) => typeof name === "string" && name)
+    .map((name) => ({
+      mod: name,
+      key: `item-${name}`,
+      props: { place: "rail", frame, icon, side, width: side === "bottom" ? icon : thickness(icon), height: icon },
+    }));
+}
+
+// The wide rail (names beside icons, on a side): this wide, its icons
+// always the standard size.
+export const EXPANDED = 240;
+
+// Space between icons, as in the Dock: 2 at the standard size.
+export const gap = (icon) => Math.round(icon / 20);
+
+// Where the rail sits while auto-hidden: slid out past its edge by its
+// thickness and margin, so none of it shows.
+export function hiddenFrame(frame, visible, side = "left") {
+  if (side === "bottom") return { ...frame, y: visible.y + visible.height + 1 };
+  if (side === "right") return { ...frame, x: visible.x + visible.width + 1 };
+  return { ...frame, x: visible.x - frame.width - 1 };
+}
+
+// Whether pointer `p` touches the screen's edge the rail is on, along the
+// rail (its shown `frame`): what brings an auto-hidden rail back.
+export function touchesEdge(p, frame, visible, side = "left") {
+  if (side === "bottom") return p.y >= visible.y + visible.height - 2 && p.x >= frame.x && p.x <= frame.x + frame.width;
+  const along = p.y >= frame.y && p.y <= frame.y + frame.height;
+  if (side === "right") return along && p.x >= visible.x + visible.width - 2;
+  return along && p.x <= visible.x + 1;
+}
+
+// Whether `p` is inside `r`.
+export const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+
+// Rift's room for the rail ({ left, right, bottom }): its thickness and the
+// margin either side, on its edge; none when it's switched off or hides
+// itself (windows get the whole screen).
+export function gapsFor(frame, side = "left", margin = 5, away = false) {
+  const none = { left: 0, right: 0, bottom: 0 };
+  if (away || !frame) return none;
+  const m = Math.max(0, typeof margin === "number" ? margin : 5);
+  if (side === "bottom") return { ...none, bottom: frame.height + 2 * m };
+  return { ...none, [side === "right" ? "right" : "left"]: frame.width + 2 * m };
 }
