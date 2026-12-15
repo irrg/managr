@@ -214,3 +214,5 @@ Rail.
 - With auto-hide on, resting the pointer on the screen's edge made the rail
   come and go over and over (the edge, in its margin, counted as away).
   *Fixed: the edge beside it counts as on it.*
+- On a left rail, move the running dot and the icons a little to the right.
+  (Robb will test in more detail once the old rail retires.)
