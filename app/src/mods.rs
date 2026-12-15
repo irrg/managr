@@ -92,6 +92,10 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
   /** Brings an app forward, opening it (or a window of it) if needed. */
   export function activateApp(bundle: string): null;
+  /** An app's name, from where it's installed (its bundle id if it isn't). */
+  export function appName(bundle: string): string;
+  /** Shows an app in the Finder. */
+  export function revealApp(bundle: string): null;
   export function hideApp(bundle: string): null;
   export function quitApp(bundle: string): null;
   export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string };
@@ -1113,6 +1117,13 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
         .function("activateApp", |a| {
             // `open` sends the reopen event, so an app with no windows opens one.
             let _ = std::process::Command::new("open").args(["-b", a.string(0)?]).spawn();
+            Ok(HostValue::Null)
+        })
+        .function("appName", |a| Ok(HostValue::Str(crate::pinned::app(a.string(0)?).name)))
+        .function("revealApp", |a| {
+            if let Some(path) = crate::pin::app_path(a.string(0)?) {
+                let _ = std::process::Command::new("open").args(["-R", &path]).spawn();
+            }
             Ok(HostValue::Null)
         })
         .function("hideApp", |a| {
