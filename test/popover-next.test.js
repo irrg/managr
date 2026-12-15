@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appWindows, contentFor, keepsOpen, capped, popRect } from "../mods/popover-next/pop.js";
+import { hintFor } from "../mods/popover-next/pop.js";
 import { popFrame, badgeFor, dotPlace } from "../mods/apps/apps.js";
 
 const win = (title, w, h, id = 1) => ({ title, bundle_id: "com.x", app_name: "X", window_server_id: id, frame: { size: { width: w, height: h } } });
@@ -74,4 +75,10 @@ test("the running dot sits on the rail's outer edge", () => {
   assert.deepEqual(dotPlace("right"), { right: -6, top: 18 });
   assert.deepEqual(dotPlace("bottom"), { bottom: -5, left: 18 });
   assert.deepEqual(dotPlace("left", 64), { left: -6, top: 30 });
+});
+
+test("the hint: tabs once read, else windows", () => {
+  assert.equal(hintFor(null, 1), "1 window");
+  assert.equal(hintFor(null, 3), "3 windows");
+  assert.equal(hintFor([{}, {}], 3), "2 tabs");
 });

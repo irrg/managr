@@ -118,7 +118,8 @@ export function endItems(items, frame, icon, side = "left") {
     .map((name) => ({
       mod: name,
       key: `item-${name}`,
-      props: { place: "rail", frame, icon, side, width: side === "bottom" ? icon : thickness(icon), height: icon },
+      // An icon's box, as the Rust Rail gives its items.
+      props: { place: "rail", frame, icon, side, width: icon, height: icon },
     }));
 }
 
@@ -158,4 +159,13 @@ export function gapsFor(frame, side = "left", margin = 5, away = false) {
   const m = Math.max(0, typeof margin === "number" ? margin : 5);
   if (side === "bottom") return { ...none, bottom: frame.height + 2 * m };
   return { ...none, [side === "right" ? "right" : "left"]: frame.width + 2 * m };
+}
+
+// Where a popover opens beside an anchor (in screen points), toward the
+// screen's middle, and which end stays put as it fits (as the apps mod's).
+export const POP_WIDTH = 300;
+export function popFrame(anchor, side = "left") {
+  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
+  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
 }

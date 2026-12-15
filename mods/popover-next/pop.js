@@ -48,3 +48,10 @@ export const MAX_ROWS = 14;
 export function capped(list, max = MAX_ROWS) {
   return { shown: list.slice(0, max), more: Math.max(0, list.length - max) };
 }
+
+// The popover's hint, as the Rust Rail's: a browser's tab count once read,
+// else how many windows.
+export function hintFor(tabs, windows) {
+  if (Array.isArray(tabs)) return `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
+  return `${windows} ${windows === 1 ? "window" : "windows"}`;
+}

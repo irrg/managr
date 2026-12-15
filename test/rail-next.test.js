@@ -146,7 +146,7 @@ test("the rail holds spaces and apps, then the items at its end", () => {
   assert.equal(sized[4].clips, true);
   const ends = endItems(["trash", { nope: 1 }, "", "preferences"], frame, 40);
   assert.deepEqual(ends.map((c) => c.mod), ["trash", "preferences"]);
-  assert.deepEqual(ends[0].props, { place: "rail", frame, icon: 40, side: "left", width: 62, height: 40 });
+  assert.deepEqual(ends[0].props, { place: "rail", frame, icon: 40, side: "left", width: 40, height: 40 });
   assert.equal(endItems(["trash"], frame, 40, "bottom")[0].props.width, 40);
   assert.deepEqual(endItems(undefined, frame, 40), []);
 });

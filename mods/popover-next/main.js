@@ -6,8 +6,8 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, props, pointer, closeWindow, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal } from "managr";
-import { appWindows, contentFor, keepsOpen, capped, popRect } from "./pop.js";
+import { theme, props, pointer, closeWindow, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle } from "managr";
+import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor } from "./pop.js";
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
@@ -15,13 +15,15 @@ const GRACE = 250;
 export default class PopoverNext extends View {
   init(_props, cx) {
     const p = props();
-    const windows = appWindows(p.bundle, spaces() ?? []);
-    this.content = contentFor(route(p.bundle, "popover"), windows, settings("window").preview, Date.now());
+    // A rail item (Trash, Preferences): its own card, drawn by its mod.
+    // Else an app's.
+    const windows = p.item ? [] : appWindows(p.bundle, spaces() ?? []);
+    this.content = p.item ? { mod: p.item, item: true } : contentFor(route(p.bundle, "popover"), windows, settings("window").preview, Date.now());
     this.away = 0;
     // What wants you in this app, first in the card; re-read each second.
-    this.signals = JSON.stringify(signals().filter((x) => x.app === p.bundle));
+    this.signals = JSON.stringify(p.item ? [] : signals().filter((x) => x.app === p.bundle));
     cx.timer.every(1000, (cx) => {
-      const now = JSON.stringify(signals().filter((x) => x.app === props().bundle));
+      const now = JSON.stringify(props().item ? [] : signals().filter((x) => x.app === props().bundle));
       if (now !== this.signals) {
         this.signals = now;
         cx.notify();
@@ -63,7 +65,18 @@ export default class PopoverNext extends View {
         focusWindow(w);
         closeWindow();
       })
-      .child(div().truncate().child(w.title || "Untitled"));
+      .gap(8)
+      .child(div().flex_1().min_w(0).truncate().child(w.title || "Untitled"))
+      .when(w.elsewhere != null, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(w.elsewhere ?? "")));
+  }
+
+  // Clicking the title does what clicking the icon does: the app's window
+  // here, else the app.
+  openApp() {
+    const here = (spaces() ?? []).find((s) => s.is_active)?.windows.find((w) => w.bundle_id === props().bundle);
+    if (here) focusWindow(here);
+    else activateApp(props().bundle);
+    closeWindow();
   }
 
   // A signal: what it is and its detail. Click runs it (its first action);
@@ -131,6 +144,13 @@ export default class PopoverNext extends View {
       .child(div().truncate().child(tab.title || tab.url || "Untitled"));
   }
 
+  // Windows as rows: those on other spaces say which.
+  listed(list) {
+    const here = (spaces() ?? []).find((s) => s.is_active)?.index;
+    const names = settings("windows").spaces ?? [];
+    return list.map((w) => ({ ...w, elsewhere: w.space === here ? null : names[w.space]?.name ?? `Space ${w.space + 1}` }));
+  }
+
   // Rows, at most MAX_ROWS, then how many more.
   rows(list, row, t) {
     const { shown, more } = capped(list);
@@ -147,6 +167,8 @@ export default class PopoverNext extends View {
     // Nothing to show (no windows, nothing wanting you): only the app's
     // name, as a tooltip beside the icon (toward it, in this clear window).
     if (!c.mod && !this.tabs?.length && !c.list.length && sigs.length === 0) {
+      // The wide rail names it already.
+      if (p.wide) return div();
       return div()
         .w(300)
         .flex()
@@ -167,10 +189,40 @@ export default class PopoverNext extends View {
         );
     }
     const body = c.mod
-      ? Mod(c.mod, "content", JSON.stringify({ place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null }))
+      ? Mod(c.mod, "content", JSON.stringify(c.item ? { place: "popover", size: "card", width: 276, height: 0 } : { place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null }))
       : this.tabs?.length
         ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
-        : this.rows(c.list, (x, t) => this.windowRow(x, t), t);
+        : this.rows(this.listed(c.list), (x, t) => this.windowRow(x, t), t);
+    // The title (and a window's own, when the preview shows one), and how
+    // many windows or tabs; a card drawn by a mod says what matters itself.
+    const title = p.item ? modTitle(p.item) : p.name;
+    const shown = c.window?.title?.trim();
+    const hint = c.mod ? null : hintFor(this.tabs, c.list.length);
+    const header = div()
+      .id("title")
+      .h(28)
+      .px(8)
+      .flex()
+      .items_center()
+      .gap(8)
+      .rounded(6)
+      .text_size(13)
+      .when(!p.item, (el) =>
+        el.hover((st) => st.bg(t.tile)).on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.openApp();
+        }),
+      )
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .flex()
+          .gap(4)
+          .child(div().flex_none().font_weight(600).text_color(t.fg).child(title))
+          .when(Boolean(shown) && shown !== title, (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().min_w(0).truncate().text_color(t.muted).child(shown ?? ""))),
+      )
+      .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(hint ?? "")));
     return v_flex()
       .w(300)
       .p(12)
@@ -179,7 +231,7 @@ export default class PopoverNext extends View {
       .bg(t.column)
       .border(1)
       .border_color(t.border)
-      .child(div().px(8).text_size(13).font_weight(600).text_color(t.fg).child(p.name))
+      .child(header)
       .when(sigs.length > 0, (el) => el.child(v_flex().children(sigs.map((x) => this.signalRow(x, t)))).child(div().h(1).mx(8).bg(t.border)))
       .child(body);
   }

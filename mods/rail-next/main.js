@@ -10,7 +10,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, settings, setSetting, setGaps, apps, spaces } from "managr";
+import { theme, screens, pointer, setFrame, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey } from "managr";
 import {
   railFrame,
   resized,
@@ -29,7 +29,11 @@ import {
   gapsFor,
   SIDES,
   STANDARD_ICON,
+  popFrame,
 } from "./rail.js";
+
+// How long the pointer rests on an item before its card opens.
+const HOVER = 150;
 
 // Auto-hide: how often it checks the pointer, and how long the pointer is
 // away before the rail slides out.
@@ -121,6 +125,24 @@ export default class RailNext extends View {
     this.frame = frame;
     setFrame(at);
     return true;
+  }
+
+  // A rail item's card (its mod, in a popover beside it): after resting
+  // on it a moment (at once if a popover is open), or at once on a click.
+  card(name, bounds, now, cx) {
+    if (!bounds || !this.frame) return;
+    this.itemAt = { ...this.itemAt, [name]: bounds };
+    if (!now && this.pendingItem === name) return;
+    this.pendingItem = name;
+    const anchor = { x: this.frame.x + bounds.x, y: this.frame.y + bounds.y, width: bounds.width, height: bounds.height };
+    const side = this.side();
+    const open = () => {
+      if (this.pendingItem !== name) return;
+      const { frame: at, fit } = popFrame(anchor, side);
+      openSurface("popover-next", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
+    };
+    if (now || openSurfaceKey("popover")) open();
+    else cx.timer.after(HOVER, open);
   }
 
   // Where the pointer is along the rail (y on a side, x on the bottom).
@@ -230,6 +252,19 @@ export default class RailNext extends View {
       return flat ? el.h_full() : el.w_full();
     };
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
+    // An item at the rail's end: hovering (or clicking) opens its card.
+    // Items that act on a click themselves (Trash opens the Trash) stop it.
+    const item = (c) =>
+      div()
+        .id(`card-${c.mod}`)
+        .flex_none()
+        .on_mouse_move((e, cx) => this.card(c.mod, e.bounds, false, cx))
+        .on_hover((h) => {
+          if (!h && this.pendingItem === c.mod) this.pendingItem = null;
+        })
+        // A click has no bounds of its own: where the pointer last rested.
+        .on_click((_e, cx) => this.card(c.mod, this.itemAt?.[c.mod], true, cx))
+        .child(mod(c));
     // The inner edge (facing the screen's middle): press, then follow the
     // pointer anywhere on screen: the icons grow a step at a time, and on a
     // side, past the largest size the rail goes wide (and back in, narrow).
@@ -275,7 +310,7 @@ export default class RailNext extends View {
       .gap(Math.round(icon / 20))
       .children(parts)
       .when(ends.length > 0, (el) =>
-        el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(draw)))).when(!wide, (el) => el.children(ends.map(draw))),
+        el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(ends.map(item))),
       );
     // Away from the screen's edges (a margin, or shorter than the edge), it
     // floats: rounded, with a hairline all round. Flush, only on its inner

@@ -8,12 +8,13 @@
 // `wide` (names beside the icons).
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName } from "managr";
+import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey } from "managr";
 import { Mod } from "managr-ui";
 import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan } from "./apps.js";
 
-// How long the pointer rests on an icon before its popover opens.
-const HOVER = 200;
+// How long the pointer rests on an icon before its popover opens. Once a
+// popover is open, moving to another icon switches at once.
+const HOVER = 150;
 
 // An absolutely placed div at a dotPlace() position.
 function dot(at) {
@@ -48,10 +49,10 @@ export default class Apps extends View {
     if (!bounds || !frame || this.pending === a.bundle) return;
     this.pending = a.bundle;
     const anchor = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
-    cx.timer.after(HOVER, () => {
+    cx.timer.after(openSurfaceKey("popover") ? 0 : HOVER, () => {
       if (this.pending !== a.bundle) return;
       const { frame: at, fit } = popFrame(anchor, props().side);
-      openSurface("popover-next", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side } });
+      openSurface("popover-next", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
     });
   }
 
