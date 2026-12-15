@@ -212,7 +212,6 @@ impl Rail {
                 // Only a plugin of its own can be a tile (not the window picture).
                 let tile = mods::for_app(&bundle, mods::Place::Popover).filter(|p| p != mods::WINDOW);
                 // Its windows in this space can move to the others.
-                let active = self.workspaces.iter().find(|w| w.is_active);
                 let moves = items::Moves {
                     spaces: self
                         .workspaces
@@ -220,10 +219,6 @@ impl Rail {
                         .filter(|w| !w.is_active)
                         .map(|w| (w.index, self.spaces.get(w.index).map(|s| s.name.clone()).unwrap_or_else(|| w.name.clone())))
                         .collect(),
-                    windows: active
-                        .map(|w| w.windows.iter().filter(|x| x.bundle_id.as_deref() == Some(bundle.as_str())).filter_map(|x| x.window_server_id).collect())
-                        .unwrap_or_default(),
-                    all: self.spaces.iter().enumerate().map(|(i, s)| (i, s.name.clone())).collect(),
                     assigned: self.spaces.iter().position(|s| s.apps.contains(&bundle)),
                 };
                 // Pinned on all spaces or to one; shown on all spaces pinned or not.

@@ -312,11 +312,8 @@ pub fn tile_menu(pid: i32) -> Vec<Item> {
 /// those windows (window-server ids).
 #[derive(Default)]
 pub struct Moves {
+    /// The other spaces (index, name), and the one the app is pinned to.
     pub spaces: Vec<(usize, String)>,
-    pub windows: Vec<u32>,
-    /// Every space (index, name), for "Always Open in", and the one the app
-    /// is assigned to.
-    pub all: Vec<(usize, String)>,
     pub assigned: Option<usize>,
 }
 
@@ -359,39 +356,14 @@ pub fn app_menu(name: &str, bundle: &str, windows: Vec<Item>, pinned: bool, ever
     if let Some(plugin) = tile {
         out.push(command("tile", "Show as Tile", "app-window", "Show", Do::OpenTile(plugin)));
     }
-    // Its windows in this space, to another space.
-    if !moves.windows.is_empty() {
-        for (index, space) in moves.spaces {
-            out.push(command(
-                &format!("move-{index}"),
-                &format!("Move to {space}"),
-                "arrow-right-left",
-                "Move",
-                Do::MoveWindows { windows: moves.windows.clone(), to: index },
-            ));
+    // Move to: its windows go to that space, and it's pinned there (its
+    // icon stays there and new windows open there). Not the space it's
+    // already pinned to.
+    for (index, space) in moves.spaces {
+        if moves.assigned == Some(index) {
+            continue;
         }
-    }
-    // Always Open in: where its new windows go, however it's launched.
-    // Checked where it's assigned; choosing that one unassigns it.
-    for (index, space) in &moves.all {
-        let on = moves.assigned == Some(*index);
-        out.push(Item {
-            id: format!("menu-always-{index}"),
-            kind: Kind::Command,
-            title: format!("Always Open in {space}"),
-            subtitle: None,
-            glyph: Glyph::Icon(if on { "check" } else { "map-pin" }),
-            current: on,
-            switch: None,
-            actions: vec![Action {
-                label: if on { "Stop" } else { "Always" },
-                run: if on {
-                    Do::UnassignApp { space: *index, bundle: bundle.into() }
-                } else {
-                    Do::AssignApp { space: *index, bundle: bundle.into() }
-                },
-            }],
-        });
+        out.push(command(&format!("move-{index}"), &format!("Move to {space}"), "arrow-right-left", "Move", Do::AssignApp { space: index, bundle: bundle.into() }));
     }
     out.push(command("reveal", "Show in Finder", "folder-search", "Show", Do::RevealApp(bundle.into())));
     if running {
@@ -545,19 +517,13 @@ mod tests {
         assert_eq!(menu(false, false), ["Open Music", "Pin Application", "Show on All Spaces", "Show in Finder"]);
         let with_windows = app_menu("Finder", "com.apple.finder", windows("Finder", &workspaces(), &spaces(), None), false, false, true, None, Moves::default());
         assert_eq!(with_windows[0].kind, Kind::Window);
-        // Windows here can move to the other spaces.
-        let moves = Moves { spaces: vec![(1, "Code".into())], windows: vec![42], ..Default::default() };
+        // Move to: the other spaces, pinning it there; not the one it's
+        // pinned to.
+        let moves = Moves { spaces: vec![(1, "Code".into()), (2, "Reading".into())], assigned: Some(2) };
         let menu = app_menu("Finder", "com.apple.finder", Vec::new(), false, false, true, None, moves);
         let mv = menu.iter().find(|i| i.title == "Move to Code").unwrap();
-        assert_eq!(mv.main_action(), Some(&Do::MoveWindows { windows: vec![42], to: 1 }));
-        // Always Open in: checked where assigned, and choosing it unassigns.
-        let moves = Moves { all: vec![(0, "Home".into()), (1, "Code".into())], assigned: Some(1), ..Default::default() };
-        let menu = app_menu("Music", "com.apple.Music", Vec::new(), false, false, true, None, moves);
-        let home = menu.iter().find(|i| i.title == "Always Open in Home").unwrap();
-        let code = menu.iter().find(|i| i.title == "Always Open in Code").unwrap();
-        assert!(!home.current && code.current);
-        assert_eq!(code.main_action(), Some(&Do::UnassignApp { space: 1, bundle: "com.apple.Music".into() }));
-        assert_eq!(home.main_action(), Some(&Do::AssignApp { space: 0, bundle: "com.apple.Music".into() }));
+        assert_eq!(mv.main_action(), Some(&Do::AssignApp { space: 1, bundle: "com.apple.finder".into() }));
+        assert!(!menu.iter().any(|i| i.title == "Move to Reading" || i.title.starts_with("Always Open")));
     }
 
 }
