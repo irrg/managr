@@ -1,8 +1,19 @@
 {
   "spec": "0.4",
-  "title": "Edge demo",
+  "title": "Rail (next)",
   "icon": "panel-right",
   "settings": {
-    "width": { "type": "number", "default": 62, "min": 40, "max": 320, "unit": "pt", "title": "Width, saved when you finish dragging" }
+    "width": { "type": "number", "default": 62, "min": 40, "max": 320, "unit": "pt", "title": "Width, saved when you finish dragging" },
+    "items": {
+      "type": "array",
+      "default": [
+        { "mod": "spaces" },
+        { "line": true },
+        { "mod": "apps", "props": { "holds": "pinned" } },
+        { "line": true },
+        { "mod": "apps", "props": { "holds": "unpinned" } }
+      ],
+      "title": "What the panel holds, top to bottom: a mod (with props for it), or a line"
+    }
   }
 }

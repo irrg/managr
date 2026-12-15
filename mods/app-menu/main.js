@@ -1,5 +1,5 @@
-// Edge menu (throwaway): a right-click menu as a pop-up surface, drawn and
-// run entirely here. The edge demo opens it with openSurface(), passing the
+// App menu: a right-click menu as a pop-up surface, drawn and
+// run entirely here. The apps mod opens it with openSurface(), passing the
 // app and where the menu sits; it acts on the app and closes itself, or
 // closes on a press anywhere outside it. It can move the app's windows to
 // another space.
@@ -8,7 +8,7 @@ import { v_flex } from "gpui-base";
 import { theme, props, pointer, closeWindow, activateApp, hideApp, quitApp, spaces, moveWindowToSpace } from "managr";
 import { menuItems, windowsOf, outside, ROW, PAD } from "./menu.js";
 
-export default class EdgeMenu extends View {
+export default class AppMenu extends View {
   init(_props, cx) {
     // A press outside: polled, as the pointer is anywhere on screen. The
     // press that opened the menu is let go of first.

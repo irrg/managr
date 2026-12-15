@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { edgeFrame, dragWidth, withAlpha, withBadges, menuFrame, MIN, MAX } from "../mods/edge-demo/edge.js";
-import { menuItems, windowsOf, outside } from "../mods/edge-menu/menu.js";
+import { edgeFrame, dragWidth, withAlpha, children, MIN, MAX } from "../mods/rail-next/rail.js";
+import { appsFor, menuFrame } from "../mods/apps/apps.js";
+import { menuItems, windowsOf, outside } from "../mods/app-menu/menu.js";
 
 test("the frame hugs the left edge of the visible area", () => {
   assert.deepEqual(edgeFrame({ x: 0, y: 33, width: 1728, height: 1084 }, 62), { x: 0, y: 33, width: 62, height: 1084 });
@@ -19,14 +20,38 @@ test("withAlpha replaces the alpha", () => {
   assert.equal(withAlpha("#ffffff", 0), "#ffffff00");
 });
 
-test("helpers are left out and badges match by name", () => {
-  const apps = [
-    { name: "Fastmail", bundle: "com.fastmail", helper: false },
-    { name: "Warn", bundle: "com.apple.warn", helper: true },
-    { name: "Music", bundle: "com.apple.Music", helper: false },
-  ];
-  const shown = withBadges(apps, [{ name: "Fastmail", badge: "2" }]);
+const RUNNING = [
+  { name: "Fastmail", bundle: "com.fastmail", helper: false },
+  { name: "Warn", bundle: "com.apple.warn", helper: true },
+  { name: "Music", bundle: "com.apple.Music", helper: false },
+];
+const icon = (b) => `app-icons/${b}.png`;
+
+test("running: helpers are left out and badges match by name", () => {
+  const shown = appsFor("running", RUNNING, [], [{ name: "Fastmail", badge: "2" }], icon);
   assert.deepEqual(shown.map((a) => [a.name, a.badge]), [["Fastmail", "2"], ["Music", null]]);
+});
+
+test("pinned: in pinned order, running or not", () => {
+  const shown = appsFor("pinned", RUNNING, ["com.apple.iCal", "com.fastmail"], [], icon);
+  assert.deepEqual(shown.map((a) => [a.bundle, a.running]), [["com.apple.iCal", false], ["com.fastmail", true]]);
+  assert.equal(shown[0].icon, "app-icons/com.apple.iCal.png");
+});
+
+test("unpinned: running apps that aren't pinned", () => {
+  const shown = appsFor("unpinned", RUNNING, ["com.fastmail"], [], icon);
+  assert.deepEqual(shown.map((a) => a.name), ["Music"]);
+});
+
+test("the container's items: mods with keys and props, lines, junk dropped", () => {
+  const frame = { x: 0, y: 33, width: 62, height: 1000 };
+  const got = children([{ mod: "a", props: { holds: "pinned" } }, { line: true }, { nope: 1 }, null, { mod: "b" }], frame, 62);
+  assert.deepEqual(got, [
+    { mod: "a", key: "item-0", props: { holds: "pinned", frame, width: 62 } },
+    { line: true, key: "line-1" },
+    { mod: "b", key: "item-4", props: { frame, width: 62 } },
+  ]);
+  assert.deepEqual(children(undefined, frame, 62), []);
 });
 
 test("the menu opens beside the icon, sized to its rows", () => {

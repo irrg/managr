@@ -1,132 +1,28 @@
-// Edge demo (throwaway): proves a surface can be all JS. Managr gives the
+// Rail (next): the Rail as a container mod, to become `rail` when the
+// Rust Rail retires. A surface, all JS. Managr gives the
 // window (clear, over other windows, on every space) and the facts and
 // verbs; this mod places itself on the main screen's left edge, draws a
-// mostly opaque panel, resizes when its inner edge is dragged, and lists the
-// spaces (click to switch) and the running apps (icons, a dot, Dock
-// badges; click to switch, right-click for a menu).
-// Open it with: open --env MANAGR_SURFACES=edge-demo /Applications/Managr.app
-import { View, div, image } from "gpui-kit";
+// mostly opaque panel, resizes when its inner edge is dragged, and shows
+// the mods its `items` setting lists, top to bottom (spaces and apps
+// by default). It draws nothing of theirs.
+// Open it with: open --env MANAGR_SURFACES=rail-next /Applications/Managr.app
+import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, screens, pointer, setFrame, apps, dockBadges, activateApp, settings, setSetting, openSurface, spaces, switchSpace, managed, setManaged } from "managr";
-import { edgeFrame, dragWidth, withAlpha, withBadges, menuFrame } from "./edge.js";
+import { Mod } from "managr-ui";
+import { theme, screens, pointer, setFrame, settings, setSetting } from "managr";
+import { edgeFrame, dragWidth, withAlpha, children } from "./rail.js";
 
-// The spaces, for drawing: index, name, whether current (null-safe when
-// the window engine isn't running).
-function spaceList() {
-  return (spaces() ?? []).map((s) => ({ index: s.index, name: s.name, active: s.is_active }));
-}
-
-export default class EdgeDemo extends View {
+export default class RailNext extends View {
   init(_props, cx) {
     this.width = settings().width;
     this.drag = null;
     this.placedFor = "";
-    this.badges = [];
-    this.apps = JSON.stringify(apps());
-    this.spaces = JSON.stringify(spaceList());
-    this.turnedOn = false;
-    this.manage();
+    this.frame = null;
     this.place();
-    this.readBadges(cx);
-    // Each second: the screens (a resolution, the Dock) and the running apps.
+    // Each second: the screens (a resolution, the Dock).
     cx.timer.every(1000, (cx) => {
-      const now = JSON.stringify(apps());
-      const sp = JSON.stringify(spaceList());
-      this.manage();
-      const moved = this.place();
-      if (moved || now !== this.apps || sp !== this.spaces) {
-        this.apps = now;
-        this.spaces = sp;
-        cx.notify();
-      }
+      if (this.place()) cx.notify();
     });
-    cx.timer.every(3000, (cx) => this.readBadges(cx));
-  }
-
-  // Showing spaces means using them, and switching does nothing visible
-  // while Rift isn't managing windows: turn that on (as ⌥Z would), once,
-  // when Rift first reports spaces. ⌥Z can still turn it off after.
-  manage() {
-    if (this.turnedOn || spaceList().length === 0) return;
-    this.turnedOn = true;
-    if (!managed()) setManaged(true);
-  }
-
-  readBadges(cx) {
-    cx.spawn(async (cx) => {
-      try {
-        this.badges = await dockBadges();
-      } catch {
-        this.badges = [];
-      }
-      cx.notify();
-    });
-  }
-
-  // One space: its number on a tile, filled when it's the current one.
-  space(s, t) {
-    return div()
-      .id(`space-${s.index}`)
-      .size(28)
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(7)
-      .when(s.active, (el) => el.bg(t.tile))
-      .hover((st) => st.bg(t.tile))
-      .text_size(12)
-      .font_weight(600)
-      .text_color(s.active ? t.fg : t.muted)
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        switchSpace(s.index);
-      })
-      .child(String(s.index + 1));
-  }
-
-  // One app: its icon, a dot (brighter in front), the Dock's badge.
-  app(a, t) {
-    return div()
-      .id(`app-${a.bundle}`)
-      .relative()
-      .size(40)
-      .flex_none()
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        activateApp(a.bundle);
-      })
-      // Right-click: the menu, a pop-up surface beside the icon.
-      .on_mouse_down("right", (e, cx) => {
-        cx.stop_propagation();
-        if (!e.bounds || !this.frame) return;
-        const anchor = { x: this.frame.x + e.bounds.x, y: this.frame.y + e.bounds.y, width: e.bounds.width, height: e.bounds.height };
-        // The menu's Show, Hide and Quit, and a move to each other space.
-        const others = (spaces() ?? []).filter((s) => !s.is_active).length;
-        const frame = menuFrame(anchor, 3 + others);
-        openSurface("edge-menu", { frame, key: "edge-menu", props: { bundle: a.bundle, name: a.name, hidden: a.hidden, frame } });
-      })
-      .child(image(a.icon).size(40))
-      .child(div().absolute().bottom(-5).left(18).size(4).rounded(2).bg(a.active ? t.fg : t.dim))
-      .when(Boolean(a.badge), (el) =>
-        el.child(
-          div()
-            .absolute()
-            .top(-2)
-            .right(-2)
-            .min_w(16)
-            .h(16)
-            .px(4)
-            .rounded(8)
-            .bg(t.alert)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(10)
-            .font_weight(700)
-            .text_color(t.column)
-            .child(a.badge),
-        ),
-      );
   }
 
   // Sets the window's frame when the screen or width changed. True if it did.
@@ -144,7 +40,7 @@ export default class EdgeDemo extends View {
 
   render() {
     const t = theme();
-    const p = props();
+    const items = children(settings().items, this.frame, this.width);
     // The inner edge: press, then follow the pointer anywhere on screen.
     const handle = div()
       .id("resize")
@@ -159,7 +55,7 @@ export default class EdgeDemo extends View {
         this.drag = { x: pointer().x, width: this.width };
       });
     return div()
-      .id("edge-demo")
+      .id("rail-next")
       .relative()
       .size_full()
       // A mostly opaque fill, a hairline on the inner edge and a highlight
@@ -188,9 +84,13 @@ export default class EdgeDemo extends View {
           .items_center()
           .pt(12)
           .gap(10)
-          .child(div().text_size(11).text_color(t.muted).child(`${Math.round(p.width)}`))
-          .children(JSON.parse(this.spaces).map((s) => this.space(s, t)))
-          .children(withBadges(JSON.parse(this.apps), this.badges).map((a) => this.app(a, t))),
+          .children(
+            items.map((c) =>
+              c.line
+                ? div().w(this.width - 20).h(1).flex_none().bg(withAlpha(t.fg, 0.15))
+                : Mod(c.mod, c.key, JSON.stringify(c.props)).w_full().flex_none(),
+            ),
+          ),
       )
       .child(handle);
   }

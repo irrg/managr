@@ -1,4 +1,4 @@
-// Pure logic for the edge menu, testable in Node.
+// Pure logic for the app menu, testable in Node.
 
 // What the menu offers for an app: show, hide, quit, then a move to each
 // space but the current one.
