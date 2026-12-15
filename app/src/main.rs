@@ -10,6 +10,7 @@ mod bus;
 mod calendar;
 mod capture;
 mod core;
+mod dock;
 mod herdr_compat;
 mod icons;
 mod items;
@@ -1378,6 +1379,7 @@ fn main() {
     }
     // The signal bus: anything can tell the rail what wants you.
     bus::serve();
+    dock::probe();
     gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {
