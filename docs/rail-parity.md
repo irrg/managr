@@ -201,3 +201,13 @@ offers:
 - Routes and items are mods inside a mod, keyed per window.
 - Popovers are their own surfaces (fitted, clamped to the screen).
 - The app badge falls back to the Dock's badge.
+
+## Robb's notes, for after the port
+
+Collected as they come up; worked through once rail-next matches the Rust
+Rail.
+
+- Trash's dot sat further from its icon than on the Rust Rail (rail items
+  were given the rail's thickness as their width, not the icon's).
+  *Fixed in passing: items now get an icon-sized box.*
+- The inner edge lights up on hover but shows no resize cursor.
