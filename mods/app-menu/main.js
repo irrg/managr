@@ -22,6 +22,7 @@ import {
   setSetting,
   route,
   openTile,
+  closeTile,
   shared,
   share,
 } from "managr";
@@ -72,6 +73,7 @@ export default class AppMenu extends View {
     else if (id === "hide") hideApp(bundle);
     else if (id === "quit") quitApp(bundle);
     else if (id === "reveal") revealApp(bundle);
+    else if (id === "close-tile" && props().tile) closeTile(props().tile.pid);
     else if (id === "tile" && state.tile) openTile(state.tile);
     else {
       const active = state.spaces.find((s) => s.is_active)?.index ?? 0;

@@ -3,11 +3,11 @@
 // calendar, the window preview…) or, with none, the app's tabs (a browser)
 // or windows to pick from. Its window fits what it draws (openSurface's
 // `fit`), and it closes itself when the pointer leaves both it and the icon.
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share } from "managr";
-import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor } from "./pop.js";
+import { theme, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
+import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook } from "./pop.js";
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
@@ -25,11 +25,25 @@ export default class PopoverNext extends View {
     // A rail item (Trash, Preferences): its own card, drawn by its mod.
     // Else an app's.
     const windows = p.item ? [] : appWindows(p.bundle, spaces() ?? []);
-    this.content = p.item ? { mod: p.item, item: true } : contentFor(route(p.bundle, "popover"), windows, settings("window").preview, Date.now());
+    // Herdr, with agents or terminals: them, and its Asks panel.
+    this.herdr = !p.item && p.name?.toLowerCase() === "herdr" && agents().length > 0;
+    this.content = p.item
+      ? { mod: p.item, item: true }
+      : this.herdr
+        ? { list: [] }
+        : contentFor(route(p.bundle, "popover"), windows, settings("window").preview, Date.now());
     this.away = 0;
     // What wants you in this app, first in the card; re-read each second.
     this.signals = JSON.stringify(p.item ? [] : signals().filter((x) => x.app === p.bundle));
+    this.agents = JSON.stringify(this.herdr ? agents() : []);
     cx.timer.every(1000, (cx) => {
+      if (this.herdr) {
+        const list = JSON.stringify(agents());
+        if (list !== this.agents) {
+          this.agents = list;
+          cx.notify();
+        }
+      }
       const now = JSON.stringify(props().item ? [] : signals().filter((x) => x.app === props().bundle));
       if (now !== this.signals) {
         this.signals = now;
@@ -38,7 +52,7 @@ export default class PopoverNext extends View {
     });
     // A browser lists its tabs instead of its windows (null: not a browser).
     this.tabs = null;
-    if (this.content.list) {
+    if (this.content.list && !this.herdr) {
       cx.spawn(async (cx) => {
         try {
           this.tabs = await tabs(p.bundle);
@@ -75,6 +89,35 @@ export default class PopoverNext extends View {
       .gap(8)
       .child(div().flex_1().min_w(0).truncate().child(w.title || "Untitled"))
       .when(w.elsewhere != null, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(w.elsewhere ?? "")));
+  }
+
+  // An agent (its state, what it's doing, where) or a plain terminal;
+  // click shows it in Herdr.
+  agentRow(a, t) {
+    const look = agentLook(a);
+    const sub = a.is_agent ? [a.detail, a.folder].filter(Boolean).join(" · ") : [a.place, a.folder].filter(Boolean).join(" · ");
+    return div()
+      .id(`a-${a.terminal}`)
+      .px(8)
+      .py(5)
+      .flex()
+      .items_center()
+      .gap(8)
+      .rounded(6)
+      .hover((st) => st.bg(t.tile))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        focusPane(a.terminal);
+        closeWindow();
+      })
+      .child(svg(`icons/${look.icon}.svg`).size(14).flex_none().text_color(look.tone === "high" ? t.alert : look.tone === "dim" ? t.dim : t.fg))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().truncate().text_size(13).text_color(t.fg).child(a.name))
+          .when(Boolean(sub), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(sub))),
+      );
   }
 
   // Clicking the title does what clicking the icon does: the app's window
@@ -151,6 +194,22 @@ export default class PopoverNext extends View {
       .child(div().truncate().child(tab.title || tab.url || "Untitled"));
   }
 
+  // Herdr's card: its Asks panel when something's waiting, then its
+  // agents, a line, and the plain terminals.
+  herdrBody(t) {
+    const list = JSON.parse(this.agents);
+    const agentsFirst = [...list.filter((a) => a.is_agent), ...list.filter((a) => !a.is_agent)];
+    const split = agentsFirst.findIndex((a) => !a.is_agent);
+    const rows = [];
+    agentsFirst.forEach((a, i) => {
+      if (i === split && i > 0) rows.push(div().id("agents-line").h(1).mx(8).my(4).bg(t.border));
+      rows.push(this.agentRow(a, t));
+    });
+    return v_flex()
+      .when(asksWaiting(), (el) => el.child(div().pb(4).child(Mod("herdr:asks", "asks", JSON.stringify({ place: "popover", size: "card", width: 276, height: 0 })))))
+      .children(rows);
+  }
+
   // Windows as rows: those on other spaces say which.
   listed(list) {
     const here = (spaces() ?? []).find((s) => s.is_active)?.index;
@@ -173,7 +232,7 @@ export default class PopoverNext extends View {
     const sigs = JSON.parse(this.signals);
     // Nothing to show (no windows, nothing wanting you): only the app's
     // name, as a tooltip beside the icon (toward it, in this clear window).
-    if (!c.mod && !this.tabs?.length && !c.list.length && sigs.length === 0) {
+    if (!this.herdr && !c.mod && !this.tabs?.length && !c.list.length && sigs.length === 0) {
       // The wide rail names it already.
       if (p.wide) return div();
       return div()
@@ -195,7 +254,9 @@ export default class PopoverNext extends View {
             .child(p.name),
         );
     }
-    const body = c.mod
+    const body = this.herdr
+      ? this.herdrBody(t)
+      : c.mod
       ? Mod(c.mod, "content", JSON.stringify(c.item ? { place: "popover", size: "card", width: 276, height: 0 } : { place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null }))
       : this.tabs?.length
         ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
@@ -204,7 +265,7 @@ export default class PopoverNext extends View {
     // many windows or tabs; a card drawn by a mod says what matters itself.
     const title = p.item ? modTitle(p.item) : p.name;
     const shown = c.window?.title?.trim();
-    const hint = c.mod ? null : hintFor(this.tabs, c.list.length);
+    const hint = this.herdr ? agentHint(JSON.parse(this.agents)) : c.mod ? null : hintFor(this.tabs, c.list.length);
     const header = div()
       .id("title")
       .h(28)

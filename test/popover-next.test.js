@@ -82,3 +82,36 @@ test("the hint: tabs once read, else windows", () => {
   assert.equal(hintFor(null, 3), "3 windows");
   assert.equal(hintFor([{}, {}], 3), "2 tabs");
 });
+
+import { agentHint, agentLook } from "../mods/popover-next/pop.js";
+import { herdrBadge, initials, appsFor as appsFor2 } from "../mods/apps/apps.js";
+
+test("Herdr: its hint, each agent's look, and its badge", () => {
+  const list = [
+    { is_agent: true, activity: "working" },
+    { is_agent: true, activity: "blocked" },
+    { is_agent: false, activity: "idle" },
+  ];
+  assert.equal(agentHint(list), "2 agents");
+  assert.equal(agentHint([{ is_agent: false }]), "1 terminal");
+  assert.deepEqual(agentLook(list[1]), { icon: "circle-alert", tone: "high" });
+  assert.deepEqual(agentLook(list[2]), { icon: "terminal", tone: "plain" });
+  assert.deepEqual(herdrBadge(list), { icon: "circle-alert", urgent: true });
+  assert.deepEqual(herdrBadge([list[0]]), { icon: "loader", urgent: false });
+  assert.equal(herdrBadge([list[2]]), null);
+});
+
+test("initials for an app with no icon", () => {
+  assert.equal(initials("Visual Studio Code"), "VS");
+  assert.equal(initials("com.example"), "CE");
+  assert.equal(initials(""), "?");
+});
+
+test("tiles here are listed among this space's apps; Managr itself isn't", () => {
+  const spaces = [{ index: 0, is_active: true, windows: [{ bundle_id: "dev.irrg.managr", title: "Managr · Desk", is_focused: true, id: { pid: 9, idx: 1 } }] }];
+  const running = [{ name: "Managr", bundle: "dev.irrg.managr", helper: false }];
+  const tileOf = (t) => (t === "Managr · Desk" ? { name: "desk", title: "Desk", icon: "layout" } : null);
+  const got = appsFor2("space", running, [], [], (b) => b, { spaces, tileOf });
+  assert.deepEqual(got.map((a) => [a.bundle, a.name, a.tile, a.active]), [["tile:desk", "Desk", true, true]]);
+  assert.deepEqual(appsFor2("running", running, [], [], (b) => b), []);
+});

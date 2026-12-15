@@ -8,6 +8,8 @@
 // it runs. `state` is { spaces (the window engine's), defs (the windows
 // mod's spaces), pinned, allSpaces, tile (its own mod, or null) }.
 export function menuItems(app, state) {
+  // A tile (Managr's own window): only Close.
+  if (app.tile) return [{ id: "close-tile", title: "Close" }];
   const { spaces = [], defs = [], pinned = [], allSpaces = [], tile = null } = state;
   const { bundle, name, running } = app;
   const nameOf = (i) => defs[i]?.name ?? spaces.find((s) => s.index === i)?.name ?? `Space ${i + 1}`;

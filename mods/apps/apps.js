@@ -13,8 +13,11 @@
 // matched by name as the Dock titles its items. `where` is { spaces (the
 // window engine's), spaceApps (the windows mod's spaces' apps), allSpaces,
 // lastSpaces }, needed for "pinned" and "space".
+// Managr's own bundle id: its windows are tiles, not an app.
+export const MANAGR = "dev.irrg.managr";
+
 export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
-  const shown = running.filter((a) => !a.helper);
+  const shown = running.filter((a) => !a.helper && a.bundle !== MANAGR);
   const byBundle = new Map(shown.map((a) => [a.bundle, a]));
   const absent = (b) => ({ bundle: b, name: b.split(".").pop(), icon: iconOf(b), running: false, active: false, hidden: false });
   const allSpaces = (where.allSpaces ?? []).filter((b) => byBundle.has(b) && !pinned.includes(b));
@@ -34,7 +37,16 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
       list.push(a);
     };
     for (const b of (where.spaceApps ?? [])[index] ?? []) add(byBundle.get(b) ?? absent(b));
-    for (const w of active?.windows ?? []) if (w.bundle_id) add(byBundle.get(w.bundle_id));
+    for (const w of active?.windows ?? []) {
+      // Managr's own windows here are tiles, listed among the apps
+      // (`tileOf` names their mod).
+      if (w.bundle_id === MANAGR) {
+        const tile = where.tileOf?.(w.title);
+        if (tile) add({ tile: true, bundle: `tile:${tile.name}`, name: tile.title, icon: tile.icon, window: w, running: true, active: w.is_focused });
+        continue;
+      }
+      if (w.bundle_id) add(byBundle.get(w.bundle_id));
+    }
     const withWindows = new Set(spaces.flatMap((s) => s.windows.map((w) => w.bundle_id)));
     const last = where.lastSpaces ?? {};
     for (const a of shown) if (!withWindows.has(a.bundle) && (last[a.bundle] ?? index) === index) add(a);
@@ -168,4 +180,21 @@ export function sortByOrder(list, order) {
     return i < 0 ? Infinity : i;
   };
   return list.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(([a]) => a);
+}
+
+// Herdr's badge, from its agents: the most pressing state among them
+// (blocked, an error, working), as the Rust Rail's; else none.
+export function herdrBadge(agents = []) {
+  const live = agents.filter((a) => a.is_agent).map((a) => a.activity);
+  if (live.includes("blocked")) return { icon: "circle-alert", urgent: true };
+  if (live.includes("error")) return { icon: "circle-x", urgent: true };
+  if (live.includes("working")) return { icon: "loader", urgent: false };
+  return null;
+}
+
+// An app's initials, for one with no icon: the first letters of its first
+// two words.
+export function initials(name = "") {
+  const words = name.split(/[\s.\-_]+/).filter(Boolean);
+  return words.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 }

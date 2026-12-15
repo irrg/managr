@@ -211,3 +211,6 @@ Rail.
   were given the rail's thickness as their width, not the icon's).
   *Fixed in passing: items now get an icon-sized box.*
 - The inner edge lights up on hover but shows no resize cursor.
+- With auto-hide on, resting the pointer on the screen's edge made the rail
+  come and go over and over (the edge, in its margin, counted as away).
+  *Fixed: the edge beside it counts as on it.*

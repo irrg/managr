@@ -91,7 +91,9 @@ export default class RailNext extends View {
       this.awaySince = null;
       return touchesEdge(p, this.frame, main.visible, this.side());
     }
-    if (inside(p, this.frame) || openSurfaceKey("popover") || openSurfaceKey("app-menu") || shared("app-drag")) {
+    // On it, or still at the screen's edge beside it (its margin is room
+    // the pointer can rest in), or something of it still open.
+    if (inside(p, this.frame) || touchesEdge(p, this.frame, main.visible, this.side()) || openSurfaceKey("popover") || openSurfaceKey("app-menu") || shared("app-drag")) {
       this.awaySince = null;
       return true;
     }

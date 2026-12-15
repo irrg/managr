@@ -55,3 +55,24 @@ export function hintFor(tabs, windows) {
   if (Array.isArray(tabs)) return `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
   return `${windows} ${windows === 1 ? "window" : "windows"}`;
 }
+
+// Herdr's hint: how many agents, else how many terminals.
+export function agentHint(list = []) {
+  const n = list.filter((a) => a.is_agent).length;
+  if (n === 0) return `${list.length} ${list.length === 1 ? "terminal" : "terminals"}`;
+  return `${n} ${n === 1 ? "agent" : "agents"}`;
+}
+
+// How an agent's state looks: its icon and tone, as the Rust Rail's.
+export function agentLook(a) {
+  if (!a.is_agent) return { icon: "terminal", tone: "plain" };
+  return (
+    {
+      blocked: { icon: "circle-alert", tone: "high" },
+      error: { icon: "circle-x", tone: "high" },
+      working: { icon: "loader", tone: "normal" },
+      done: { icon: "circle-check", tone: "plain" },
+      idle: { icon: "circle-pause", tone: "dim" },
+    }[a.activity] ?? { icon: "circle", tone: "plain" }
+  );
+}

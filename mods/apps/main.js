@@ -6,11 +6,11 @@
 // which passes its window's `frame` (to place the menu), `width`, `icon`
 // (the icon size), `side` (the screen edge it's on, for the dot) and
 // `wide` (names beside the icons).
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting } from "managr";
+import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder } from "./apps.js";
+import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials } from "./apps.js";
 
 // How long the pointer rests on an icon before its popover opens. Once a
 // popover is open, moving to another icon switches at once.
@@ -33,6 +33,12 @@ export default class Apps extends View {
     cx.timer.every(1000, (cx) => {
       const now = JSON.stringify(apps());
       const sig = JSON.stringify(signals());
+      // herdr's agents, for Herdr's badge.
+      const ag = JSON.stringify(herdrBadge(agents()));
+      if (ag !== this.herdr) {
+        this.herdr = ag;
+        cx.notify();
+      }
       // Which space shows, and which apps have windows where.
       const where = JSON.stringify((spaces() ?? []).map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
       if (now !== this.running || sig !== this.signals || where !== this.where) {
@@ -110,7 +116,10 @@ export default class Apps extends View {
       }
       return;
     }
-    if (drop.holds === "pinned") setSetting("pinned", inserted(pinned, bundle, drop.slot), "windows");
+    // Pinning a tile isn't defined: it goes back to its place.
+    if (drop.holds === "pinned") {
+      if (!bundle.startsWith("tile:")) setSetting("pinned", inserted(pinned, bundle, drop.slot), "windows");
+    }
     else {
       if (drag.pinned) setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
       setAppOrder(reordered(appOrder(), drop.shown ?? [], bundle, drop.slot));
@@ -138,6 +147,12 @@ export default class Apps extends View {
     cx.timer.after(openSurfaceKey("popover") ? 0 : HOVER, () => {
       if (this.pending !== a.bundle) return;
       const { frame: at, fit } = popFrame(anchor, props().side);
+      // A tile is on screen already: hovering only names it (not when
+      // wide, where its name shows).
+      if (a.tile) {
+        if (!props().wide) openSurface("tag", { frame: at, key: "popover", props: { title: a.name, anchor, side: props().side, width: at.width } });
+        return;
+      }
       share("lit", a.bundle);
       openSurface("popover-next", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
     });
@@ -163,6 +178,8 @@ export default class Apps extends View {
 
   // A click, as the Rust Rail handles it (see clickPlan).
   click(a) {
+    // A tile: its window comes forward.
+    if (a.tile) return focusWindow(a.window);
     const pinned = (settings("windows").pinned ?? []).includes(a.bundle);
     const plan = clickPlan(a.bundle, spaces() ?? [], pinned);
     if (plan.open) activateApp(plan.open);
@@ -183,10 +200,58 @@ export default class Apps extends View {
     const wide = Boolean(props().wide) && props().side !== "bottom";
     // A mod in the icon's place, when the rail's routes give the app one.
     const routed = route(a.bundle, "rail");
-    const face = routed
-      ? div().size(size).child(Mod(routed, `rail:${a.bundle}:${routed}`, JSON.stringify(routedProps(size, a.bundle, a.name))))
-      : image(a.icon).size(size).when(!a.running, (el) => el.opacity(0.85));
-    const box = div().relative().size(size).flex_none().child(face);
+    const face = a.tile
+      ? // A tile: its mod's icon on the app icon's shape, filled while it's
+        // the focused window.
+        div()
+          .relative()
+          .size(size)
+          .flex()
+          .items_center()
+          .justify_center()
+          .child(div().absolute().top(size * 0.1).left(size * 0.1).size(size * 0.8).rounded(size * 0.175).when(a.active, (el) => el.bg(t.tile)))
+          .child(svg(`icons/${a.icon}.svg`).size(Math.round(size / 2)).text_color(a.active ? t.fg : t.muted))
+      : routed
+        ? div().size(size).child(Mod(routed, `rail:${a.bundle}:${routed}`, JSON.stringify(routedProps(size, a.bundle, a.name))))
+        : a.icon
+          ? image(a.icon).size(size).when(!a.running, (el) => el.opacity(0.85))
+          : // No icon: its initials on a square.
+            div()
+              .size(size)
+              .flex()
+              .items_center()
+              .justify_center()
+              .child(
+                div()
+                  .size(Math.round(size * 0.6))
+                  .rounded(Math.round(size * 0.15))
+                  .bg(t.muted)
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .text_size(Math.round(size * 0.28))
+                  .font_weight(600)
+                  .text_color(t.column)
+                  .child(initials(a.name)),
+              );
+    // Herdr: how its agents are doing, on the icon's corner.
+    const agentBadge = a.name?.toLowerCase() === "herdr" ? JSON.parse(this.herdr ?? "null") : null;
+    const box = div()
+      .relative()
+      .size(size)
+      .flex_none()
+      .child(face)
+      .when(Boolean(agentBadge), (el) =>
+        el.child(
+          div()
+            .absolute()
+            .bottom(-2)
+            .right(-2)
+            .rounded(8)
+            .bg(t.rail)
+            .child(svg(`icons/${agentBadge?.icon}.svg`).size(14).text_color(agentBadge?.urgent ? t.alert : t.fg)),
+        ),
+      );
     return div()
       .id(`app-${a.bundle}`)
       .relative()
@@ -222,12 +287,14 @@ export default class Apps extends View {
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
         this.pending = null;
-        if (!e.bounds || !frame || !a.running) return;
+        if (!e.bounds || !frame) return;
         const anchor = { x: frame.x + e.bounds.x, y: frame.y + e.bounds.y, width: e.bounds.width, height: e.bounds.height };
-        // Its windows, then what you can do with the app (app-menu).
+        // Its windows, then what you can do with the app (app-menu); a
+        // tile's menu offers Close.
         const { frame: at, fit } = menuFrame(anchor, props().side);
         share("lit", a.bundle);
-        openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, at, fit } });
+        const tile = a.tile ? { pid: a.window.id.pid, title: a.name } : null;
+        openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, tile, at, fit } });
       })
       .child(
         box.when(Boolean(badge), (el) =>
@@ -259,13 +326,15 @@ export default class Apps extends View {
     const t = theme();
     const w = settings("windows");
     const pinned = w.pinned ?? [];
-    const where = { spaces: spaces() ?? [], spaceApps: (w.spaces ?? []).map((s) => s.apps ?? []), allSpaces: w.all_spaces ?? [], lastSpaces: lastSpaces() };
+    const where = { spaces: spaces() ?? [], spaceApps: (w.spaces ?? []).map((s) => s.apps ?? []), allSpaces: w.all_spaces ?? [], lastSpaces: lastSpaces(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;
     const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, this.badges, (b) => appIcon(b, size), where).map((a) => ({
       ...a,
-      name: a.running ? a.name : this.nameOf(a.bundle),
-      icon: appIcon(a.bundle, size),
+      name: a.tile || a.running ? a.name : this.nameOf(a.bundle),
+      // A tile's icon is its mod's (a Lucide name); an app's, drawn at
+      // the icon size (null: it has none).
+      icon: a.tile ? a.icon : appIcon(a.bundle, size),
     }));
     // This space's apps keep the order they were dragged into.
     const ordered = props().holds === "space" ? sortByOrder(list, appOrder()) : list;
