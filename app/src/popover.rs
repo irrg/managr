@@ -60,8 +60,11 @@ impl Rail {
         // An app with one window and no widget of its own gets a preview.
         let (widget_name, target) = match self.popover.clone() {
             Some(Pop::App { name, bundle }) => self.widget_for(&name, bundle.as_deref()),
-            // herdr's Asks panel, when it's installed.
-            Some(Pop::Herdr) if herdr_compat::mod_dir("asks").is_some() => (Some("herdr:asks".to_string()), None),
+            // herdr's Asks panel, when it's installed and has something
+            // waiting (its empty state is only noise here).
+            Some(Pop::Herdr) if herdr_compat::mod_dir("asks").is_some() && herdr_compat::asks_waiting() => {
+                (Some("herdr:asks".to_string()), None)
+            }
             // A rail item's card, unless it has none (just its title).
             Some(Pop::Item { name }) if mods::has_card(&name) => (Some(name), None),
             _ => (None, None),

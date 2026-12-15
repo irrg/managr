@@ -28,6 +28,23 @@ pub fn mod_dir(name: &str) -> Option<PathBuf> {
     dir.join("main.js").is_file().then_some(dir)
 }
 
+/// Whether herdr's Asks panel has a card waiting for you (in any space):
+/// read from the shared state it keeps, `asks.state`.
+pub fn asks_waiting() -> bool {
+    let shared = shared_file();
+    shared.reload();
+    has_waiting_ask(&shared.get("asks.state"))
+}
+
+/// A card is waiting until it's answered, dismissed or settled: pending,
+/// being sent, or failed to send.
+fn has_waiting_ask(state: &Value) -> bool {
+    state
+        .get("asks")
+        .and_then(Value::as_array)
+        .is_some_and(|asks| asks.iter().any(|a| matches!(a.get("state").and_then(Value::as_str), Some("pending" | "sending" | "failed"))))
+}
+
 /// What herdr-app and herdr-core last said, refreshed by [`poll`].
 #[derive(Default)]
 struct Snapshot {
@@ -345,6 +362,16 @@ pub fn module() -> HostModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_waiting_only_for_open_cards() {
+        assert!(!has_waiting_ask(&Value::Null));
+        assert!(!has_waiting_ask(&json!({"schema": 1, "asks": []})));
+        assert!(!has_waiting_ask(&json!({"asks": [{"state": "delivered"}, {"state": "dismissed"}]})));
+        for open in ["pending", "sending", "failed"] {
+            assert!(has_waiting_ask(&json!({"asks": [{"state": "delivered"}, {"state": open}]})), "{open}");
+        }
+    }
 
     fn layout() -> Value {
         json!({"spaces": [
