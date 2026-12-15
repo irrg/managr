@@ -9,7 +9,7 @@ import {
   theme,
   props,
   pointer,
-  closeWindow,
+  closeWindow as closeOwn,
   activateApp,
   hideApp,
   quitApp,
@@ -22,8 +22,16 @@ import {
   setSetting,
   route,
   openTile,
+  shared,
+  share,
 } from "managr";
 import { menuItems, menuEffect, outside, menuRect, ROW, PAD } from "./menu.js";
+
+// Closes this window, and the row it lit stops being lit.
+function closeWindow() {
+  if (shared("lit") === props().bundle) share("lit", null);
+  closeOwn();
+}
 
 export default class AppMenu extends View {
   init(_props, cx) {

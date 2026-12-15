@@ -81,9 +81,12 @@ export default class Apps extends View {
     const drop = shared("app-drop");
     const slot = drag && drop && drop.holds === props().holds ? drop.slot : null;
     const lifted = drag?.bundle ?? null;
-    if (slot !== this.drop || lifted !== this.lifted) {
+    // The app whose popover or menu is open.
+    const lit = shared("lit");
+    if (slot !== this.drop || lifted !== this.lifted || lit !== this.lit) {
       this.drop = slot;
       this.lifted = lifted;
+      this.lit = lit;
       cx.notify();
     }
   }
@@ -135,6 +138,7 @@ export default class Apps extends View {
     cx.timer.after(openSurfaceKey("popover") ? 0 : HOVER, () => {
       if (this.pending !== a.bundle) return;
       const { frame: at, fit } = popFrame(anchor, props().side);
+      share("lit", a.bundle);
       openSurface("popover-next", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
     });
   }
@@ -188,7 +192,19 @@ export default class Apps extends View {
       .relative()
       .flex_none()
       .when(!wide, (el) => el.size(size))
-      .when(wide, (el) => el.w_full().h(size).px(10).flex().items_center().gap(10))
+      // Wide, the whole row lights on hover and while its popover is open.
+      .when(wide, (el) =>
+        el
+          .w_full()
+          .h(size)
+          .px(10)
+          .flex()
+          .items_center()
+          .gap(10)
+          .rounded(8)
+          .hover((st) => st.bg(t.tile))
+          .when(this.lit === a.bundle, (el) => el.bg(t.tile)),
+      )
       .on_mouse_down("left", () => this.pressed(a))
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -210,6 +226,7 @@ export default class Apps extends View {
         const anchor = { x: frame.x + e.bounds.x, y: frame.y + e.bounds.y, width: e.bounds.width, height: e.bounds.height };
         // Its windows, then what you can do with the app (app-menu).
         const { frame: at, fit } = menuFrame(anchor, props().side);
+        share("lit", a.bundle);
         openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, at, fit } });
       })
       .child(

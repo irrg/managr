@@ -6,11 +6,18 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, props, pointer, closeWindow, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle } from "managr";
+import { theme, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share } from "managr";
 import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor } from "./pop.js";
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
+
+// Closes this window, and the row it lit stops being lit.
+function closeWindow() {
+  const mine = props().item ?? props().bundle;
+  if (shared("lit") === mine) share("lit", null);
+  closeOwn();
+}
 
 export default class PopoverNext extends View {
   init(_props, cx) {

@@ -10,7 +10,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey } from "managr";
+import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share } from "managr";
 import {
   railFrame,
   resized,
@@ -24,6 +24,8 @@ import {
   sections,
   endItems,
   hiddenFrame,
+  slideFrame,
+  slideStep,
   touchesEdge,
   inside,
   gapsFor,
@@ -36,9 +38,9 @@ import {
 const HOVER = 150;
 
 // Auto-hide: how often it checks the pointer, and how long the pointer is
-// away before the rail slides out.
+// away before the rail slides out, as the Rust Rail's.
 const WATCH = 33;
-const AWAY = 600;
+const AWAY = 500;
 
 export default class RailNext extends View {
   init(_props, cx) {
@@ -46,9 +48,12 @@ export default class RailNext extends View {
     this.drag = null;
     this.placedFor = "";
     this.frame = null;
-    // Shown, unless auto-hidden; when the pointer left it (auto-hide).
+    // Auto-hide: whether it should show, how much of it does (0 hidden, 1
+    // shown; it slides), and since when the pointer has been away.
     this.shown = !settings().autohide;
+    this.reveal = this.shown ? 1 : 0;
     this.awaySince = null;
+    this.visible = true;
     this.place();
     // Each second: the screens (a resolution, the Dock) and the settings.
     cx.timer.every(1000, (cx) => {
@@ -59,18 +64,26 @@ export default class RailNext extends View {
   }
 
   // Auto-hide: back when the pointer touches the rail's edge of the
-  // screen, out again a moment after it leaves the rail.
+  // screen, out again a moment after it leaves the rail; it slides.
   watch(cx) {
     const s = settings();
-    const want = s.autohide ? this.reveal() : true;
-    if (want !== this.shown) {
-      this.shown = want;
+    this.shown = s.autohide ? this.wanted() : true;
+    // The item whose card is open stays lit.
+    const lit = shared("lit");
+    if (lit !== this.lit) {
+      this.lit = lit;
+      cx.notify();
+    }
+    const reveal = slideStep(this.reveal, this.shown ? 1 : 0);
+    if (reveal !== this.reveal) {
+      this.reveal = reveal;
       if (this.place()) cx.notify();
     }
   }
 
-  // Whether the auto-hidden rail shows now.
-  reveal() {
+  // Whether the auto-hidden rail should show now: the pointer at its edge,
+  // or on it, or something of it still open (a popover, a menu, a drag).
+  wanted() {
     const main = screens().find((s) => s.main);
     if (!main || !this.frame || this.drag) return this.shown;
     const p = pointer();
@@ -78,7 +91,7 @@ export default class RailNext extends View {
       this.awaySince = null;
       return touchesEdge(p, this.frame, main.visible, this.side());
     }
-    if (inside(p, this.frame)) {
+    if (inside(p, this.frame) || openSurfaceKey("popover") || openSurfaceKey("app-menu") || shared("app-drag")) {
       this.awaySince = null;
       return true;
     }
@@ -110,8 +123,14 @@ export default class RailNext extends View {
     const s = settings();
     const side = this.side();
     const frame = railFrame(main.visible, { side, icon: this.iconSize(), length: s.length, position: s.position, margin: s.margin, wide: this.wide() });
-    // Switched off, or auto-hidden: out past its edge.
-    const at = s.hidden || !this.shown ? hiddenFrame(frame, main.visible, side) : frame;
+    // Switched off: the window goes (and comes back when switched on).
+    const visible = !s.hidden;
+    if (visible !== this.visible) {
+      this.visible = visible;
+      setVisible(visible);
+    }
+    // Auto-hidden: slid out past its edge, partway while it moves.
+    const at = this.reveal >= 1 ? frame : slideFrame(hiddenFrame(frame, main.visible, side), frame, this.reveal);
     // Rift keeps windows clear of it (not when it's off or hides itself).
     const gaps = gapsFor(frame, side, s.margin, Boolean(s.hidden || s.autohide));
     const gapKey = JSON.stringify(gaps);
@@ -139,6 +158,7 @@ export default class RailNext extends View {
     const open = () => {
       if (this.pendingItem !== name) return;
       const { frame: at, fit } = popFrame(anchor, side);
+      share("lit", name);
       openSurface("popover-next", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
     };
     if (now || openSurfaceKey("popover")) open();
@@ -258,6 +278,10 @@ export default class RailNext extends View {
       div()
         .id(`card-${c.mod}`)
         .flex_none()
+        // The app icon's shape lights on hover and while its card is open.
+        .rounded(Math.round(icon * 0.175))
+        .hover((st) => st.bg(t.tile))
+        .when(this.lit === c.mod, (el) => el.bg(t.tile))
         .on_mouse_move((e, cx) => this.card(c.mod, e.bounds, false, cx))
         .on_hover((h) => {
           if (!h && this.pendingItem === c.mod) this.pendingItem = null;

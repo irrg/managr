@@ -138,13 +138,31 @@ export function hiddenFrame(frame, visible, side = "left") {
   return { ...frame, x: visible.x - frame.width - 1 };
 }
 
+// How close to the screen's edge the pointer brings an auto-hidden rail
+// back, in points.
+export const EDGE = 3;
+
 // Whether pointer `p` touches the screen's edge the rail is on, along the
 // rail (its shown `frame`): what brings an auto-hidden rail back.
 export function touchesEdge(p, frame, visible, side = "left") {
-  if (side === "bottom") return p.y >= visible.y + visible.height - 2 && p.x >= frame.x && p.x <= frame.x + frame.width;
+  if (side === "bottom") return p.y >= visible.y + visible.height - EDGE && p.x >= frame.x && p.x <= frame.x + frame.width;
   const along = p.y >= frame.y && p.y <= frame.y + frame.height;
-  if (side === "right") return along && p.x >= visible.x + visible.width - 2;
-  return along && p.x <= visible.x + 1;
+  if (side === "right") return along && p.x >= visible.x + visible.width - EDGE;
+  return along && p.x <= visible.x + EDGE;
+}
+
+// The rail partway through its slide: `reveal` 0 is hidden, 1 shown.
+export function slideFrame(hidden, shown, reveal) {
+  const r = Math.max(0, Math.min(1, reveal));
+  const mix = (a, b) => Math.round(a + (b - a) * r);
+  return { x: mix(hidden.x, shown.x), y: mix(hidden.y, shown.y), width: shown.width, height: shown.height };
+}
+
+// One step of the slide toward `target` (0 or 1): a quarter of the way
+// each check, as the Rust Rail's, landing exactly.
+export function slideStep(reveal, target) {
+  const next = reveal + (target - reveal) * 0.25;
+  return Math.abs(target - next) < 0.02 ? target : next;
 }
 
 // Whether `p` is inside `r`.
