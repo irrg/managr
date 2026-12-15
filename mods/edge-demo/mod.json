@@ -1,5 +1,8 @@
 {
   "spec": "0.4",
   "title": "Edge demo",
-  "icon": "panel-right"
+  "icon": "panel-right",
+  "settings": {
+    "width": { "type": "number", "default": 62, "min": 40, "max": 320, "unit": "pt", "title": "Width, saved when you finish dragging" }
+  }
 }
