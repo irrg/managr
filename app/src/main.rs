@@ -122,6 +122,10 @@ struct Rail {
     resize_from: Option<(f32, f32)>,
     /// `icon_size` in the rail's settings (wide always uses the standard).
     icon_size: f32,
+    /// The apps area as last laid out, and what the rail's length gives up
+    /// so it ends on a whole icon.
+    apps_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    trim: f32,
     /// The rail is switched off (Managr stays in the menu bar).
     rail_hidden: bool,
     /// Whether the window is shown as `rail_hidden` says (set when drawing).
@@ -219,7 +223,7 @@ impl Rail {
     fn new(wm_started: Result<(), String>, spaces: Vec<spaces::Space>, pinned: bool, cx: &mut Context<Self>) -> Self {
         let wm_status = wm_started.err();
         Self::start_services(wm_status.is_none(), cx);
-        Rail { bus_seen: bus::version(), front_app: pin::frontmost_bundle(), resize_from: None, icon_size: saved_icon_size(), rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), all_spaces: pinned::load_all_spaces(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
+        Rail { bus_seen: bus::version(), front_app: pin::frontmost_bundle(), resize_from: None, icon_size: saved_icon_size(), apps_box: Rc::default(), trim: 0., rail_hidden: saved_hidden(), shown_as: None, spaces_first: 0, prefs_window: None, rail_views: HashMap::new(), rail_mod: HashMap::new(), item_views: HashMap::new(), hovered_at: 0., autohide: saved_autohide(), reveal: if saved_autohide() { 0. } else { 1. }, revealing: false, away_since: None, apps_scroll: gpui::ScrollHandle::new(), pinned_size: saved_size("pinned_size"), spaces_size: saved_size("spaces_size"), section_from: None, right: saved_side() != items::Side::Left, at_bottom: saved_side() == items::Side::Bottom, anchor: saved_anchor(), length: saved_length(), margin: saved_margin(), reposition: true, last_space: last_space::LastSpace::load(), dragging: None, drop_at: None, pinned_box: Rc::default(), space_box: Rc::default(), space_order: order::load(), space_shown: Vec::new(), swipe: swipe::Swipe::default(), mods: mods::Mods::new(cx), widget_views: HashMap::new(), widget_popover: None, pinned_apps: pinned::load(), all_spaces: pinned::load_all_spaces(), workspaces: Vec::new(), spaces, icons: icons::Icons::default(), agents: Vec::new(), tabs: HashMap::new(), wm_status, expanded: pinned, pinned, click_through: None, popover: None, popover_y: 0., popover_row_h: 36., popover_bounds: Rc::default(), pending: None }
     }
 
     /// Saves the spaces (Preferences › Spaces); Rift's config follows.
@@ -366,7 +370,7 @@ impl Rail {
     }
 
     fn placement(&self) -> Placement {
-        Placement { at_bottom: self.at_bottom, right: self.right, labels: self.labels(), margin: self.margin, position: self.anchor, length: self.length }
+        Placement { at_bottom: self.at_bottom, right: self.right, labels: self.labels(), margin: self.margin, position: self.anchor, length: self.length, trim: self.trim }
     }
 
     /// An app's icon in the rail: a dot when it's running, a ring when it's
@@ -1009,6 +1013,16 @@ impl Rail {
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_size();
+        // Overflowing apps end on a whole icon: the rail gives up the part
+        // of one that would show (measured last frame, so it settles next).
+        if let Some(b) = self.apps_box.get() {
+            let room = if self.at_bottom { b.size.width } else { b.size.height }.as_f32() + self.trim;
+            let trim = whole_icons_trim(room, self.space_shown.len(), tile() + gap(), gap());
+            if (trim - self.trim).abs() > 0.5 {
+                self.trim = trim;
+                cx.notify();
+            }
+        }
         // The rail's and popovers' looks are theirs: their mods' surfaces.
         let rail_surface = mods::surface("rail").unwrap_or_default();
         let pop_surface = mods::surface("popover").unwrap_or(mods::Surface { radius: 14., ..Default::default() });
@@ -1318,6 +1332,7 @@ impl Render for Rail {
                         .items_center()
                         .overflow_x_scroll()
                         .track_scroll(&self.apps_scroll)
+                        .child(measure(self.apps_box.clone()))
                         .children(space_group),
                 )
                 .child(spaces_divider)
@@ -1369,6 +1384,7 @@ impl Render for Rail {
                     .flex_col()
                     .overflow_y_scroll()
                     .track_scroll(&self.apps_scroll)
+                    .child(measure(self.apps_box.clone()))
                     .children(space_group),
             )
             // At the end: the spaces, then the rail items. Wide, the spaces

@@ -150,3 +150,9 @@ pub(crate) fn follow_appearance(window: &gpui::Window) {
     use gpui::WindowAppearance::*;
     palette::set_dark(matches!(window.appearance(), Dark | VibrantDark));
 }
+
+/// Records an element's bounds each frame (put it inside, as a child): an
+/// absolute canvas over the whole element, drawing nothing.
+pub(crate) fn measure(slot: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>) -> impl IntoElement {
+    gpui::canvas(move |b, _, _| slot.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}

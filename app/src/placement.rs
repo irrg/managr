@@ -158,6 +158,21 @@ pub(crate) struct Placement {
     pub(crate) position: items::Anchor,
     /// Along its edge; None fills the edge.
     pub(crate) length: Option<f32>,
+    /// Taken off the length so overflowing apps end on a whole icon
+    /// ([`whole_icons_trim`]); never saved.
+    pub(crate) trim: f32,
+}
+
+/// How much to shorten the rail so its apps area, `room` long without any
+/// trim, ends on a whole icon: only when its `rows` don't all fit (they
+/// scroll), else none. Rows are `pitch` apart with `gap` between them.
+pub(crate) fn whole_icons_trim(room: f32, rows: usize, pitch: f32, gap: f32) -> f32 {
+    let content = rows as f32 * pitch - gap;
+    if rows == 0 || content <= room + 0.5 {
+        return 0.;
+    }
+    let over = (room + gap).rem_euclid(pitch);
+    if over < 0.5 || pitch - over < 0.5 { 0. } else { over.round() }
 }
 
 /// The rail's rectangle in a window `ww` × `wh`: x, y, width, height.
@@ -168,6 +183,7 @@ pub(crate) fn rail_rect(p: &Placement, ww: f32, wh: f32, reveal: f32) -> (f32, f
     let thick = if p.at_bottom { rail() } else { rail_width(p.labels) };
     let avail = if p.at_bottom { ww - 2. * m } else { wh - 2. * m };
     let len = p.length.map_or(avail, |l| l.clamp(MIN_LENGTH.min(avail), avail.max(0.)));
+    let len = (len - p.trim).max(MIN_LENGTH.min(len));
     let start = m + match p.position {
         items::Anchor::Start => 0.,
         items::Anchor::Center => (avail - len) / 2.,
@@ -204,7 +220,7 @@ mod tests {
     use super::*;
 
     fn side(right: bool) -> Placement {
-        Placement { at_bottom: false, right, labels: false, margin: 5., position: items::Anchor::Center, length: None }
+        Placement { at_bottom: false, right, labels: false, margin: 5., position: items::Anchor::Center, length: None, trim: 0. }
     }
 
     #[test]
@@ -249,5 +265,16 @@ mod tests {
     fn rift_keeps_room_for_the_rail_and_its_margin() {
         assert_eq!((rail_width(false) + 2. * 5.) as u32, 72);
         assert_eq!((rail_width(true) + 2. * 5.) as u32, (EXPANDED + 10.) as u32);
+    }
+
+    #[test]
+    fn overflowing_apps_end_on_a_whole_icon() {
+        // 42 apart, 2 between: 5 rows take 208.
+        assert_eq!(whole_icons_trim(300., 5, 42., 2.), 0.);
+        // 20 rows in 300: 7 whole rows take 292, so 8 comes off.
+        assert_eq!(whole_icons_trim(300., 20, 42., 2.), 8.);
+        // Already whole: nothing.
+        assert_eq!(whole_icons_trim(292., 20, 42., 2.), 0.);
+        assert_eq!(whole_icons_trim(300., 0, 42., 2.), 0.);
     }
 }
