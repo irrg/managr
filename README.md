@@ -6,15 +6,24 @@ with your apps deeply enough to tell you what's going on in them and what
 wants you: an agent waiting on a question, the next meeting, what's playing,
 and the action that deals with each.
 
-It shows this on a rail, a thin bar at the edge of the screen (right by
-default) with your spaces and apps. Pointing at an app or space opens a
-popover about it. Mods are small JavaScript views that do the integrating:
-they draw the rail's tiles, the popovers and floating tiles, and they talk to
-apps through Managr. Managr has a window manager built in (a fork of
-[Rift](https://github.com/acsandmann/rift)) and runs mods on
-[herdr](https://herdr.dev)'s mod runtime.
+Underneath, Managr is a few pieces, none tied to one way of showing things:
 
-Early and changing quickly.
+- **Integrations** with apps (Apple Events, Accessibility, EventKit, herdr)
+  that read what's going on in them.
+- **A signal bus** that apps, scripts and hooks send to: "this wants you",
+  with the action that resolves it.
+- **A window manager**, built in (a fork of
+  [Rift](https://github.com/acsandmann/rift)).
+- **Mods**: small JavaScript views on [herdr](https://herdr.dev)'s mod
+  runtime that draw everything you see and talk to apps through Managr.
+
+What you see is made of mods. The one that ships today is a rail, a thin
+bar at the edge of the screen with your spaces and apps, where pointing at
+an app opens a popover about it. The rail is an example, not the core:
+other surfaces can be built from the same pieces.
+
+Early and changing quickly. It was called Sidestep until December 2026;
+the first launch under the new name moves its settings over.
 
 ## Requirements
 
@@ -32,8 +41,13 @@ Managr builds against its window manager, checked out next to this repo:
 
 ```
 src/
-  managr/     this repo
-  rift/         https://github.com/irrg/rift, branch managr
+  managr/   https://github.com/irrg/managr
+  rift/     https://github.com/irrg/rift, branch managr
+```
+
+```sh
+git clone https://github.com/irrg/managr.git
+git clone -b managr https://github.com/irrg/rift.git
 ```
 
 herdr's runtime comes from [herdr-app](https://github.com/herdrdev/herdr-app),
@@ -66,7 +80,9 @@ second, and comments you add are kept.
 
 The built-in mods are in [mods/](mods). Your own go in
 `~/Library/Application Support/Managr/mods/`, and one with the same name as
-a built-in replaces it. [mods/README.md](mods/README.md) is the mod spec:
+a built-in replaces it. To change a built-in mod, choose it in Preferences ›
+Mods and click Edit a Copy; Use Built-in puts your copy in the Trash.
+[mods/README.md](mods/README.md) is the mod spec:
 what a mod's folder holds, the settings it can declare, and what it can ask
 Managr for.
 

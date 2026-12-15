@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-description = "Signal management for macOS: a rail that shows what your apps want, not just their windows"
+description = "Signal management for macOS: what your apps want, not just which windows they have"
 
 [dependencies]
 # The same GPUI build herdr-app uses. runtime_shaders: no Xcode Metal compiler needed.
