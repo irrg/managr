@@ -12,6 +12,8 @@
               "value" : "automatic"
             }
           ],
+          "glass" : false,
+          "hidden" : false,
           "image-name" : "dark.svg",
           "name" : "dark",
           "opacity-specializations" : [
@@ -25,6 +27,7 @@
           ]
         },
         {
+          "glass" : false,
           "image-name" : "light.svg",
           "name" : "light"
         }
