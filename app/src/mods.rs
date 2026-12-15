@@ -760,7 +760,16 @@ impl Mods {
     pub fn new(cx: &mut App) -> Self {
         herdr_shell::init(cx);
         apply_theme(cx);
-        let runtime = ShellRuntime::new(cx).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
+        // One runtime per process, shared by the rail, popovers and surfaces:
+        // the first Mods makes it.
+        thread_local! {
+            static RUNTIME: std::cell::RefCell<Option<Rc<ShellRuntime>>> = const { std::cell::RefCell::new(None) };
+        }
+        let runtime = RUNTIME.with_borrow(|r| r.clone()).or_else(|| {
+            let made = ShellRuntime::new(cx).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
+            RUNTIME.set(made.clone());
+            made
+        });
         Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default() }
     }
 
