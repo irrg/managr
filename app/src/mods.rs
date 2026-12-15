@@ -109,6 +109,15 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Which mod the routes (`routes` in the rail's or popover's settings)
    * give an app, by bundle id: a mod name, or null for none. */
   export function route(bundle: string, place: "rail" | "popover"): string | null;
+  /** Which space each app was last used in (bundle id → space index), so a
+   * windowless app can show in that space only. */
+  export function lastSpaces(): Record<string, number>;
+  /** Whether Managr ships a Lucide icon by that name, for
+   * `svg("icons/<name>.svg")`. */
+  export function hasIcon(name: string): boolean;
+  /** How far the window engine keeps windows from the screen's left, right
+   * and bottom edges, in points (room for a rail); applies live. */
+  export function setGaps(left: number, right: number, bottom: number): null;
   export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
@@ -1119,6 +1128,13 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 Some(list) => json_to_host(&serde_json::to_value(list).unwrap_or_default()),
                 None => HostValue::Null,
             })
+        })
+        .function("hasIcon", |a| Ok(HostValue::Bool(crate::assets::has_icon(a.string(0)?))))
+        .function("lastSpaces", |_| Ok(json_to_host(&crate::state::get("last_space").unwrap_or_else(|| serde_json::json!({})))))
+        .function("setGaps", |a| {
+            let n = |i: usize| -> Result<u32, HostError> { Ok(a.number(i)?.max(0.).round() as u32) };
+            crate::spaces::set_rail_gap(n(0)?, n(1)?, n(2)?);
+            Ok(HostValue::Null)
         })
         .function("managed", |_| Ok(HostValue::Bool(crate::wm::managed_now())))
         .function("setManaged", |a| {
