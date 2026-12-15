@@ -30,3 +30,11 @@ export function keepsOpen(p, anchor, pop) {
   const bridge = { x: anchor.x, y: Math.min(anchor.y, pop.y), width: pop.x - anchor.x, height: Math.max(anchor.height, 40) };
   return inside(anchor) || inside(pop) || inside(bridge);
 }
+
+// The most rows a list shows; the rest are counted.
+export const MAX_ROWS = 14;
+
+// The rows to show from a longer list, and how many are left out.
+export function capped(list, max = MAX_ROWS) {
+  return { shown: list.slice(0, max), more: Math.max(0, list.length - max) };
+}

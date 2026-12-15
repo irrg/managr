@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appWindows, contentFor, keepsOpen } from "../mods/popover-next/pop.js";
+import { appWindows, contentFor, keepsOpen, capped } from "../mods/popover-next/pop.js";
 import { popFrame } from "../mods/apps/apps.js";
 
 const win = (title, w, h, id = 1) => ({ title, bundle_id: "com.x", app_name: "X", window_server_id: id, frame: { size: { width: w, height: h } } });
@@ -37,4 +37,9 @@ test("the pointer keeps it open over the icon, the popover, or the gap between",
   assert.ok(keepsOpen({ x: 200, y: 250 }, anchor, pop));
   assert.ok(!keepsOpen({ x: 20, y: 300 }, anchor, pop));
   assert.ok(!keepsOpen({ x: 500, y: 110 }, anchor, pop));
+});
+
+test("long lists are capped, with a count of the rest", () => {
+  assert.deepEqual(capped([1, 2, 3], 2), { shown: [1, 2], more: 1 });
+  assert.deepEqual(capped([1], 2), { shown: [1], more: 0 });
 });
