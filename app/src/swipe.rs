@@ -1,6 +1,6 @@
-//! Two-finger swipes on the space icons switch spaces: left or up for the
-//! next, right or down for the previous (as content moves with natural
-//! scrolling).
+//! Two-finger swipes on the space icons switch spaces: scroll deltas going
+//! right or down for the next, left or up for the previous (as the system's
+//! scroll direction reports them).
 //!
 //! A trackpad sends a swipe as scroll events with phases. One gesture
 //! switches at most one space, once it has gone far enough, mostly in one
@@ -49,9 +49,8 @@ impl Swipe {
             return None;
         }
         self.done = true;
-        // Fingers moving left (or up) move content that way (negative): the
-        // next space comes in from the right (or below).
-        Some(if along < 0. { 1 } else { -1 })
+        // Positive (right or down) is the next space.
+        Some(if along < 0. { -1 } else { 1 })
     }
 }
 
@@ -79,11 +78,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_left_swipe_goes_to_the_next_space_once() {
+    fn a_left_swipe_goes_to_the_previous_space_once() {
         let mut s = Swipe::default();
         assert_eq!(s.feed(-20., 0., Phase::Started), None);
         assert_eq!(s.feed(-30., 2., Phase::Moved), None);
-        assert_eq!(s.feed(-30., 0., Phase::Moved), Some(1));
+        assert_eq!(s.feed(-30., 0., Phase::Moved), Some(-1));
         // The rest of the gesture, momentum included, does nothing more.
         assert_eq!(s.feed(-200., 0., Phase::Moved), None);
         assert_eq!(s.feed(-50., 0., Phase::Ended), None);
@@ -91,20 +90,20 @@ mod tests {
     }
 
     #[test]
-    fn a_right_swipe_goes_back() {
+    fn a_right_swipe_goes_forward() {
         let mut s = Swipe::default();
         s.feed(10., 0., Phase::Started);
-        assert_eq!(s.feed(70., 0., Phase::Moved), Some(-1));
+        assert_eq!(s.feed(70., 0., Phase::Moved), Some(1));
     }
 
     #[test]
-    fn up_is_next_and_down_is_previous() {
+    fn down_is_next_and_up_is_previous() {
         let mut s = Swipe::default();
         s.feed(0., -30., Phase::Started);
-        assert_eq!(s.feed(0., -40., Phase::Moved), Some(1));
+        assert_eq!(s.feed(0., -40., Phase::Moved), Some(-1));
         let mut s = Swipe::default();
         s.feed(0., 30., Phase::Started);
-        assert_eq!(s.feed(0., 40., Phase::Moved), Some(-1));
+        assert_eq!(s.feed(0., 40., Phase::Moved), Some(1));
     }
 
     #[test]
