@@ -8,7 +8,7 @@
 //! work), or from a mod: `openSurface(mod, { frame, props, key })` opens a
 //! pop-up (a menu, a popover) and `closeSurface(id)` closes it. A pop-up
 //! opened with a key another open one has replaces it; one opened with
-//! `fit` sizes its window to what the mod draws.
+//! `fit` sizes its window to what the mod draws (within its screen).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ struct Surface {
     view: Option<Result<AnyView, String>>,
     /// The window follows the mod's size (`fit`), and the size it was last
     /// given.
-    fit: bool,
+    fit: Option<Fit>,
     fitted: std::rc::Rc<std::cell::Cell<Option<(f64, f64)>>>,
 }
 
@@ -54,7 +54,7 @@ impl Render for Surface {
             None => {
                 let loaded = self.mods.load(&self.name, &self.key, props, window, cx);
                 match &loaded {
-                    Ok(_) if !self.fit => self.mods.fill(&self.key, cx),
+                    Ok(_) if self.fit.is_none() => self.mods.fill(&self.key, cx),
                     Ok(_) => {}
                     Err(e) => eprintln!("managr: surface {}: {e}", self.name),
                 }
@@ -69,8 +69,9 @@ impl Render for Surface {
         div().size_full().flex().items_start().child(match &self.view {
             // Fitted: drawn at its own size, measured, and the window made
             // that size (its top left staying put).
-            Some(Ok(view)) if self.fit => {
+            Some(Ok(view)) if self.fit.is_some() => {
                 let fitted = self.fitted.clone();
+                let end = self.fit == Some(Fit::End);
                 div()
                     .flex_none()
                     .relative()
@@ -84,7 +85,7 @@ impl Render for Surface {
                                 if w >= 1. && h >= 1. && off && fitted.get() != Some((w, h)) {
                                     fitted.set(Some((w, h)));
                                     if let Some(native) = pin::native(window) {
-                                        cx.spawn(async move |_| pin::resize_keeping_top(native, w, h)).detach();
+                                        cx.spawn(async move |_| pin::resize_keeping(native, w, h, end)).detach();
                                     }
                                 }
                             },
@@ -112,8 +113,18 @@ pub struct Options {
     pub props: serde_json::Map<String, serde_json::Value>,
     /// A pop-up with the same key replaces this one.
     pub key: Option<String>,
-    /// The window takes the mod's size, its top left staying put.
-    pub fit: bool,
+    /// The window takes the mod's size.
+    pub fit: Option<Fit>,
+}
+
+/// Which end of a fitted surface stays put as it resizes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// Its top: it grows down (`fit: "start"` or `true`).
+    Start,
+    /// Its bottom: it grows up (`fit: "end"`), as a popover above a bottom
+    /// rail does.
+    End,
 }
 
 thread_local! {

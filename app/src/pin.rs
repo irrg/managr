@@ -567,13 +567,29 @@ pub fn set_frame_in(win: NativeWindow, x: f64, y: f64, width: f64, height: f64) 
     }
 }
 
-/// Resizes a window, keeping its top-left corner where it is. From outside
-/// GPUI's update, as [`set_frame_in`].
-pub fn resize_keeping_top(win: NativeWindow, width: f64, height: f64) {
+/// Resizes a window to fit what it draws, keeping its top edge where it is
+/// (or, `end`, its bottom edge: it grows upward), and never past its
+/// screen's usable area from that edge. From outside GPUI's update, as
+/// [`set_frame_in`].
+pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, end: bool) {
     unsafe {
         let old: objc2_foundation::NSRect = msg_send![win.0, frame];
+        let screen: *mut AnyObject = msg_send![win.0, screen];
+        // AppKit's y is the bottom edge, up from the bottom of the main screen.
+        let room = if screen.is_null() {
+            f64::MAX
+        } else {
+            let visible: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
+            if end {
+                visible.origin.y + visible.size.height - old.origin.y
+            } else {
+                old.origin.y + old.size.height - visible.origin.y
+            }
+        };
+        let height = height.min(room.max(1.));
+        let y = if end { old.origin.y } else { old.origin.y + old.size.height - height };
         let frame = objc2_foundation::NSRect::new(
-            objc2_foundation::NSPoint::new(old.origin.x, old.origin.y + old.size.height - height),
+            objc2_foundation::NSPoint::new(old.origin.x, y),
             objc2_foundation::NSSize::new(width.max(1.), height.max(1.)),
         );
         let _: () = msg_send![win.0, setFrame: frame, display: true];

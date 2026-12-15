@@ -50,8 +50,11 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Opens a mod as a pop-up surface (a menu, a popover): over other
    * windows, drawn entirely by that mod, at `frame` until it moves itself.
    * `props` reach its `props()`, with `surface` (its id). Opening one with
-   * the `key` of an open one replaces it. Returns its id. */
-  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean }): number;
+   * the `key` of an open one replaces it. With `fit`, its window takes the
+   * size the mod draws at, no taller than the screen allows: `"start"` (or
+   * true) keeps its top edge, `"end"` its bottom (it grows upward).
+   * Returns its id. */
+  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" }): number;
   /** Closes a surface by id (one that's already closed is fine). */
   export function closeSurface(id: number): null;
   /** Moves and sizes the window this mod is in (a surface), in the same points. */
@@ -1034,7 +1037,11 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                     options.props = p;
                 }
                 options.key = o.get("key").and_then(|k| k.as_str()).map(String::from);
-                options.fit = o.get("fit").and_then(|f| f.as_bool()).unwrap_or(false);
+                options.fit = match o.get("fit") {
+                    Some(f) if f.as_bool() == Some(true) || f.as_str() == Some("start") => Some(crate::surface::Fit::Start),
+                    Some(f) if f.as_str() == Some("end") => Some(crate::surface::Fit::End),
+                    _ => None,
+                };
             }
             let id = crate::surface::next_id();
             // After the current event: a window can't open inside another's
