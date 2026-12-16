@@ -215,7 +215,7 @@ pub fn user_dir() -> PathBuf {
 /// The built-in mods: the repo's `mods/` for a build run from the repo
 /// (so edits reload live), else the copy inside the app.
 pub fn builtin_dir() -> PathBuf {
-    let exe = std::env::current_exe().ok();
+    let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
     let repo = exe.as_ref().and_then(|exe| exe.ancestors().find(|a| a.join("mods").is_dir() && a.join("app").is_dir()).map(|a| a.join("mods")));
     let bundled = exe.as_ref().and_then(|exe| {
         exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.join("Contents/Resources/mods"))

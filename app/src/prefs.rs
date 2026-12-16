@@ -498,10 +498,7 @@ impl Prefs {
 
 /// Starts Managr afresh (permissions it only reads at launch).
 fn relaunch(cx: &mut App) {
-    let app = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()));
-    if let Some(app) = app {
+    if let Some(app) = crate::pin::app_bundle() {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("sleep 1; open '{}'", app.display())).spawn();
     }
     cx.quit();
@@ -554,10 +551,7 @@ pub fn show() {
     {
         return;
     }
-    let Some(app) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()))
-    else {
+    let Some(app) = crate::pin::app_bundle() else {
         eprintln!("managr: cannot find Managr.app to open Preferences");
         return;
     };
@@ -579,9 +573,9 @@ pub fn run() {
             cx.quit();
             return;
         }
-        cx.on_window_closed(|cx, _| {
+        cx.on_window_closed(|_, _| {
             let _ = std::fs::remove_file(pid_file());
-            cx.quit();
+            crate::pin::exit_now();
         })
         .detach();
         cx.activate(true);

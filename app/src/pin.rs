@@ -420,6 +420,25 @@ pub fn set_icon(icon: &str) {
     }
 }
 
+/// Managr.app: the bundle the running executable is really in (a tile's
+/// helper app only links to it).
+pub fn app_bundle() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf())
+}
+
+/// Ends this process at once, skipping the teardown of per-thread storage:
+/// herdr's runtime touches storage already gone while it's dropped there,
+/// and the process aborts ("quit unexpectedly"). For tiles and Preferences,
+/// once their window has closed and nothing is left to save.
+pub fn exit_now() -> ! {
+    unsafe extern "C" {
+        fn _exit(code: i32) -> !;
+    }
+    unsafe { _exit(0) }
+}
+
 /// Brings the app with this pid forward. False when there's none.
 pub fn activate_pid(pid: i32) -> bool {
     unsafe {

@@ -219,15 +219,75 @@ impl Render for Tile {
 pub const SUB_LOG: &str = "/tmp/managr-sub.log";
 
 pub fn open(plugin: &str) {
-    // This app's bundle, found from the running executable.
-    let Some(app) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()))
-    else {
+    let Some(app) = crate::pin::app_bundle() else {
         eprintln!("managr: cannot find Managr.app to open a tile");
         return;
     };
-    let _ = std::process::Command::new("open").args(["-n", "--stdout", SUB_LOG, "--stderr", SUB_LOG]).arg(&app).args(["--args", "--tile", plugin]).spawn();
+    // Through a helper app of its own, so ⌘-Tab and the Dock (which read
+    // only a bundle's name) call it by the mod's title. Else as Managr.
+    let launch = helper(plugin, &app).unwrap_or(app);
+    let _ = std::process::Command::new("open").args(["-n", "--stdout", SUB_LOG, "--stderr", SUB_LOG]).arg(&launch).args(["--args", "--tile", plugin]).spawn();
+}
+
+/// A tile's helper app (`Tiles/<mod>.app` in Application Support): its
+/// own name (the mod's title) and bundle id, and as its program a link to
+/// Managr's own. Made or brought up to date each time the tile opens.
+fn helper(plugin: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> {
+    if plugin.is_empty() || plugin.contains('/') || plugin.starts_with('.') {
+        return None;
+    }
+    let title = mods::title(plugin).unwrap_or_else(|| plugin.to_string());
+    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let id: String = plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    let app = mods::support().join("Tiles").join(format!("{id}.app"));
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).ok()?;
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>dev.irrg.managr.tile.{id}</string>
+  <key>CFBundleName</key><string>{name}</string>
+  <key>CFBundleDisplayName</key><string>{name}</string>
+  <key>CFBundleExecutable</key><string>managr</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>{name} reads and controls apps it shows (Music, browsers).</string>
+</dict></plist>
+"#,
+        name = esc(&title)
+    );
+    // Written (and so signed again) only when it changes.
+    let info = app.join("Contents/Info.plist");
+    let fresh = std::fs::read_to_string(&info).ok().as_deref() != Some(plist.as_str());
+    if fresh {
+        std::fs::write(&info, &plist).ok()?;
+    }
+    // Its own copy of Managr's program, signed for this bundle: a link
+    // (symbolic or hard) leaves the process Managr's, or its signature
+    // Managr's. A clone (APFS shares the space), made again when Managr's
+    // program changes (a new build), then signed ad hoc as a whole bundle.
+    let exe = managr.join("Contents/MacOS/managr");
+    let copy = macos.join("managr");
+    let stamp = app.join("Contents/managr.stamp");
+    let source = std::fs::metadata(&exe).ok()?;
+    let mark = format!("{}:{:?}", source.len(), source.modified().ok());
+    let stale = std::fs::read_to_string(&stamp).ok().as_deref() != Some(mark.as_str()) || !copy.is_file();
+    if stale || fresh {
+        let cloned = !stale || {
+            let _ = std::fs::remove_file(&copy);
+            std::process::Command::new("cp").arg("-c").arg(&exe).arg(&copy).status().ok()?.success()
+        };
+        let signed = cloned && std::process::Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).status().ok()?.success();
+        if !signed {
+            eprintln!("managr: cannot make the helper app for {plugin}");
+            return None;
+        }
+        let _ = std::fs::write(&stamp, mark);
+    }
+    Some(app)
 }
 
 /// Runs the tile app for `plugin` (a folder in `mods/`).
@@ -316,7 +376,7 @@ pub fn run(plugin: String) {
             .detach();
         }
         // One window per tile process: closing it ends the tile.
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.on_window_closed(|_, _| crate::pin::exit_now()).detach();
         cx.activate(true);
     });
 }
