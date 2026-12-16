@@ -177,11 +177,12 @@ export function slideFrame(hidden, shown, reveal) {
   return { x: mix(hidden.x, shown.x), y: mix(hidden.y, shown.y), width: shown.width, height: shown.height };
 }
 
-// One step of the slide toward `target` (0 or 1): a quarter of the way
-// each check, as the Rust Rail's, landing exactly.
+// One step of the slide toward `target` (0 or 1): a quarter of the whole
+// way each check, as the Rust Rail's (four checks, about 130 ms), landing
+// exactly.
+export const SLIDE_STEP = 0.25;
 export function slideStep(reveal, target) {
-  const next = reveal + (target - reveal) * 0.25;
-  return Math.abs(target - next) < 0.02 ? target : next;
+  return target > reveal ? Math.min(target, reveal + SLIDE_STEP) : Math.max(target, reveal - SLIDE_STEP);
 }
 
 // Whether `p` is inside `r`.

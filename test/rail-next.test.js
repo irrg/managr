@@ -84,9 +84,14 @@ test("auto-hide: out past the edge, back when the pointer touches it", () => {
   assert.equal(touchesEdge({ x: 0, y: 500 }, left, v), true);
   assert.equal(touchesEdge({ x: 30, y: 500 }, left, v), false);
   assert.equal(touchesEdge({ x: 3, y: 500 }, left, v), true);
-  // It slides a quarter of the way each check, landing exactly.
+  // It slides a quarter of the whole way each check, landing exactly.
   assert.equal(slideStep(0, 1), 0.25);
   assert.equal(slideStep(0.99, 1), 1);
+  // All the way in four checks, either way.
+  let r = 0;
+  for (let i = 0; i < 4; i++) r = slideStep(r, 1);
+  assert.equal(r, 1);
+  assert.equal(slideStep(slideStep(slideStep(slideStep(1, 0), 0), 0), 0), 0);
   assert.deepEqual(slideFrame({ x: -63, y: 38, width: 62, height: 10 }, { x: 5, y: 38, width: 62, height: 10 }, 0.5), { x: -29, y: 38, width: 62, height: 10 });
   // Only along the rail: a short one isn't touched past its ends.
   const short = railFrame(v, { length: 300 });
