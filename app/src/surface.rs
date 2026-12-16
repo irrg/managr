@@ -244,14 +244,18 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
             let native = handle
                 .update(cx, |_, window, _| {
                     pin::always_on_top(window);
-                    pin::no_stretch(window);
                     pin::native(window)
                 })
                 .ok()
                 .flatten();
             if let (Some(native), Some((x, y, w, h))) = (native, options.frame) {
-                // Outside GPUI's update, or GPUI misses the size.
-                cx.spawn(async move |_| pin::set_frame_in(native, x, y, w, h)).detach();
+                // Outside GPUI's update, or GPUI misses the size. A fitted
+                // one keeps the size it has (its fit may already have run):
+                // only its place is set.
+                match fit {
+                    Some(keep) => cx.spawn(async move |_| pin::place_keeping(native, x, y, h, keep)).detach(),
+                    None => cx.spawn(async move |_| pin::set_frame_in(native, x, y, w, h)).detach(),
+                }
             }
             OPEN.with_borrow_mut(|open| open.insert(id, Opened { key: options.key, handle: handle.into(), name: name.clone(), props: asked }));
         }

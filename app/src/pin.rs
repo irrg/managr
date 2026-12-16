@@ -28,6 +28,11 @@ pub fn always_on_top(window: &gpui::Window) {
         let _: () = msg_send![ns_window, setStyleMask: NONACTIVATING_PANEL];
         // Panels hide when their app stops being frontmost; the rail never should.
         let _: () = msg_send![ns_window, setHidesOnDeactivate: false];
+        // No zoom and fade as it opens or closes (GPUI gives pop-ups the
+        // utility window's): moving fast along the rail, the popover left
+        // behind would shrink away over the next one.
+        const ANIMATION_NONE: isize = 2;
+        let _: () = msg_send![ns_window, setAnimationBehavior: ANIMATION_NONE];
         // The window is wider than the drawn rail: macOS's shadow and its 1px
         // outline would trace the invisible part.
         let _: () = msg_send![ns_window, setHasShadow: false];
@@ -263,6 +268,36 @@ pub fn set_frame_in(win: NativeWindow, x: f64, y: f64, width: f64, height: f64) 
     }
 }
 
+/// Puts a fitted window at `frame` (points from the main screen's top
+/// left), keeping the size it has: its top, bottom or middle (as it fits)
+/// where the frame's is, its left edge at the frame's, and inside its
+/// screen's usable area. Whichever runs first, this or a fit, the window
+/// ends up fitted and in place.
+pub fn place_keeping(win: NativeWindow, x: f64, y: f64, h: f64, keep: crate::surface::Fit) {
+    use crate::surface::Fit;
+    let main = main_height();
+    unsafe {
+        let old: objc2_foundation::NSRect = msg_send![win.0, frame];
+        let height = old.size.height;
+        // AppKit's y is the bottom edge, up from the bottom of the main screen.
+        let (top, bottom) = (main - y, main - (y + h));
+        let mut ay = match keep {
+            Fit::Start => top - height,
+            Fit::End => bottom,
+            Fit::Center => (top + bottom) / 2. - height / 2.,
+        };
+        if keep == Fit::Center {
+            let screen: *mut AnyObject = msg_send![win.0, screen];
+            if !screen.is_null() {
+                let v: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
+                ay = ay.max(v.origin.y).min(v.origin.y + v.size.height - height);
+            }
+        }
+        let frame = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, ay), old.size);
+        let _: () = msg_send![win.0, setFrame: frame, display: true];
+    }
+}
+
 /// Resizes a window to fit what it draws, keeping one part of it where it
 /// is: its top edge (it grows down), its bottom edge (it grows up), or its
 /// middle (it grows both ways, then moves to stay on its screen). Never
@@ -300,25 +335,6 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
             objc2_foundation::NSSize::new(width.max(1.), height.max(1.)),
         );
         let _: () = msg_send![win.0, setFrame: frame, display: true];
-    }
-}
-
-/// While a window resizes, its last frame stays its size, centered,
-/// rather than stretched to the new size until the next one is drawn
-/// (macOS's default for a layer): no stretched text as a pop-up moves and
-/// fits.
-pub fn no_stretch(window: &gpui::Window) {
-    let Some(w) = ns_window(window) else { return };
-    unsafe {
-        let view: *mut AnyObject = msg_send![w, contentView];
-        if view.is_null() {
-            return;
-        }
-        let layer: *mut AnyObject = msg_send![view, layer];
-        if !layer.is_null() {
-            let center = objc2_foundation::NSString::from_str("center");
-            let _: () = msg_send![layer, setContentsGravity: &*center];
-        }
     }
 }
 
