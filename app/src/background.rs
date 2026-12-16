@@ -40,6 +40,8 @@ struct Seen {
 
 /// Starts it all, once, at launch.
 pub fn start(wm_running: bool, cx: &mut App) {
+    // Managr's permissions as they are at its start, for Preferences.
+    std::thread::spawn(|| crate::permissions::publish(true));
     if wm_running {
         // Whether spaces are managed now (⌥Z), and the latest spaces and
         // windows for whoever asks (wm::latest), whatever draws them.
@@ -113,6 +115,11 @@ fn requests(cx: &mut App) {
 }
 
 fn each_second(seen: &mut Seen) {
+    // Managr's permissions, for Preferences (its own app has its own),
+    // while it's open.
+    if prefs::pid_file().exists() {
+        std::thread::spawn(|| crate::permissions::publish(false));
+    }
     // The Dock hidden while the rail shows (`hide_dock`), off the UI
     // thread: it reads and writes the Dock's settings and restarts it.
     let hide = crate::dock_hide::wanted();

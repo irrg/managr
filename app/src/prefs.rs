@@ -162,10 +162,11 @@ impl Prefs {
 
     fn permissions(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.checked.is_none_or(|t| t.elapsed() >= RECHECK) {
-            self.perms = permissions::all();
+            // Managr's, as it left them (this window's own app has its own).
+            self.perms = permissions::published(false);
             self.checked = Some(Instant::now());
             if self.at_launch.is_empty() {
-                self.at_launch = self.perms.iter().map(|p| (p.title.clone(), p.status)).collect();
+                self.at_launch = permissions::published(true).into_iter().map(|p| (p.title, p.status)).collect();
             }
         }
         // Allowed since Managr started: the window engine and screen
@@ -203,7 +204,7 @@ impl Prefs {
                     NotAsked => ("⚠️", warn()),
                     Unknown => ("", p().muted),
                 };
-                let url = perm.settings_url;
+                let url = perm.settings_url.clone();
                 let status = div()
                     .flex()
                     .items_center()
@@ -222,7 +223,7 @@ impl Prefs {
                     .when(perm.status != Allowed, |el| {
                         el.child(
                             Self::button(format!("open-{}", perm.title), "Open Settings")
-                                .on_click(move |_, _, _| permissions::open_settings(url)),
+                                .on_click(move |_, _, _| permissions::open_settings(&url)),
                         )
                     });
                 Self::row(format!("perm-{}", perm.title), perm.title.clone(), perm.why, status)
@@ -538,7 +539,7 @@ impl Render for Prefs {
 
 /// Where a running Preferences process leaves its pid, so Managr brings it
 /// forward rather than opening another.
-fn pid_file() -> std::path::PathBuf {
+pub fn pid_file() -> std::path::PathBuf {
     crate::mods::support().join("preferences.pid")
 }
 
@@ -555,7 +556,9 @@ pub fn show() {
         eprintln!("managr: cannot find Managr.app to open Preferences");
         return;
     };
-    let _ = std::process::Command::new("open").args(["-n", "--stdout", crate::tile::SUB_LOG, "--stderr", crate::tile::SUB_LOG]).arg(&app).args(["--args", "--preferences"]).spawn();
+    // Through a helper app, so ⌘-Tab calls it Managr Preferences.
+    let launch = crate::tile::helper_app("Managr Preferences", "Managr Preferences", "dev.irrg.managr.preferences", &app).unwrap_or(app);
+    let _ = std::process::Command::new("open").args(["-n", "--stdout", crate::tile::SUB_LOG, "--stderr", crate::tile::SUB_LOG]).arg(&launch).args(["--args", "--preferences"]).spawn();
 }
 
 /// Runs the Preferences process: its window, and the process ends when it

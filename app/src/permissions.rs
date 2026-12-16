@@ -1,5 +1,7 @@
 //! What Managr is allowed to do, checked without asking: for the
 //! Preferences window's Permissions section. Nothing here shows a prompt.
+//! Preferences runs as an app of its own, whose permissions aren't
+//! Managr's: Managr checks its own and leaves them in a file it reads.
 
 use objc2::msg_send;
 
@@ -29,9 +31,54 @@ impl Status {
 #[derive(Clone, Debug)]
 pub struct Permission {
     pub title: String,
-    pub why: &'static str,
+    pub why: String,
     pub status: Status,
-    pub settings_url: &'static str,
+    pub settings_url: String,
+}
+
+impl Status {
+    fn key(self) -> &'static str {
+        match self {
+            Status::Allowed => "allowed",
+            Status::Denied => "denied",
+            Status::NotAsked => "not_asked",
+            Status::Unknown => "unknown",
+        }
+    }
+
+    fn from_key(k: &str) -> Status {
+        match k {
+            "allowed" => Status::Allowed,
+            "denied" => Status::Denied,
+            "not_asked" => Status::NotAsked,
+            _ => Status::Unknown,
+        }
+    }
+}
+
+fn file(launch: bool) -> std::path::PathBuf {
+    crate::mods::support().join(if launch { "permissions-at-launch.json" } else { "permissions.json" })
+}
+
+/// Managr's permissions, checked now, left for Preferences (`launch`: as
+/// they were when Managr started, for "relaunch to apply").
+pub fn publish(launch: bool) {
+    let list: Vec<serde_json::Value> = all()
+        .into_iter()
+        .map(|p| serde_json::json!({ "title": p.title, "why": p.why, "status": p.status.key(), "settings_url": p.settings_url }))
+        .collect();
+    let _ = std::fs::create_dir_all(crate::mods::support());
+    let _ = crate::settings::write_atomic(&file(launch), &serde_json::Value::Array(list).to_string());
+}
+
+/// Managr's permissions as it last left them (`launch`: at its start).
+pub fn published(launch: bool) -> Vec<Permission> {
+    let text = std::fs::read_to_string(file(launch)).unwrap_or_default();
+    let list: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    list.iter()
+        .map(|v| Permission { title: s(v, "title"), why: s(v, "why"), status: Status::from_key(&s(v, "status")), settings_url: s(v, "settings_url") })
+        .collect()
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -105,21 +152,21 @@ pub fn all() -> Vec<Permission> {
     let mut out = vec![
         Permission {
             title: "Accessibility".into(),
-            why: "Arrange windows and switch spaces",
+            why: "Arrange windows and switch spaces".into(),
             status: if unsafe { AXIsProcessTrusted() } { Status::Allowed } else { Status::Denied },
-            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility".into(),
         },
         Permission {
             title: "Screen Recording".into(),
-            why: "Window pictures in popovers",
+            why: "Window pictures in popovers".into(),
             status: if crate::capture::allowed() { Status::Allowed } else { Status::NotAsked },
-            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture".into(),
         },
         Permission {
             title: "Calendars".into(),
-            why: "Today's events",
+            why: "Today's events".into(),
             status: calendars(),
-            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars".into(),
         },
     ];
     // Automation, for each scripted app that's installed.
@@ -127,9 +174,9 @@ pub fn all() -> Vec<Permission> {
         let Some(name) = app_name(bundle) else { continue };
         out.push(Permission {
             title: format!("Control {name}"),
-            why,
+            why: why.to_string(),
             status: automation(bundle),
-            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+            settings_url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation".into(),
         });
     }
     out

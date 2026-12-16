@@ -237,16 +237,24 @@ fn helper(plugin: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> 
         return None;
     }
     let title = mods::title(plugin).unwrap_or_else(|| plugin.to_string());
-    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let id: String = plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
-    let app = mods::support().join("Tiles").join(format!("{id}.app"));
+    helper_app(&id, &title, &format!("dev.irrg.managr.tile.{id}"), managr)
+}
+
+/// A helper app in Application Support's `Tiles/` (`<folder>.app`), named
+/// `title` with bundle id `bundle_id`, running a signed copy of Managr's
+/// program: how a tile or Preferences gets its own name in ⌘-Tab.
+pub fn helper_app(folder: &str, title: &str, bundle_id: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> {
+    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let plugin = folder;
+    let app = mods::support().join("Tiles").join(format!("{folder}.app"));
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).ok()?;
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>dev.irrg.managr.tile.{id}</string>
+  <key>CFBundleIdentifier</key><string>{bundle_id}</string>
   <key>CFBundleName</key><string>{name}</string>
   <key>CFBundleDisplayName</key><string>{name}</string>
   <key>CFBundleExecutable</key><string>managr</string>
@@ -257,7 +265,7 @@ fn helper(plugin: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> 
   <key>NSAppleEventsUsageDescription</key><string>{name} reads and controls apps it shows (Music, browsers).</string>
 </dict></plist>
 "#,
-        name = esc(&title)
+        name = esc(title)
     );
     // Written (and so signed again) only when it changes.
     let info = app.join("Contents/Info.plist");
