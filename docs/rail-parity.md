@@ -64,17 +64,20 @@ by Claude: Robb tests the UI.
 - [ ] **Cut off.** A popover was once cut off at the bottom; check with
   full popovers.
 
-## Decisions for Robb
+## Decided
 
-- **Badges.** Rust: a 14 pt pill (red or dark grey, white 9 pt text) with
-  the bus's count only. rail-next: a 16 pt pill in theme colors, falling
-  back to the Dock's badge.
-- **Look.** Rust: glass (tint 0.2), radius 12, a bright edge, a shadow,
-  from the `rail` surface. rail-next: a flat 90% fill, radius 12 when
-  floating, a hairline. Mod surfaces have no glass; should rail-next read
-  `surface` (radius, edge, shadow, tint) without it?
-- **Hover and current colors.** Rust has two (`tile_hovered`,
-  `tile_current`); mods' theme has one (`tile`).
+- **Badges** (Robb: match Rust). The Rust Rail's 14 pt pill on the icon
+  box's corner, red when urgent, else dark grey, white 9 pt digits, with
+  the bus's count only (no Dock fallback). `theme()` gained `quiet` and
+  `onAlert` for it.
+- **Look** (Robb: yes). rail-next reads the `rail` surface (`surface()`,
+  your overrides included) and draws it as the Rust Rail does without
+  glass: a solid fill, its radius, the palette's border for `edge`, a
+  shadow for `shadow` (GPUI's `shadow_lg`, the nearest preset to Rust's).
+  Tint only applies over glass. The window has 24 pt of clear room around
+  the rail for the shadow, as the Rust Rail's does, and clicks pass
+  through it.
+- **Hover and current colors** (Robb: fine for now). One `tile` color.
 
 ## Retiring the Rust Rail
 
@@ -98,3 +101,5 @@ Rail.
   *Fixed: the edge beside it counts as on it.*
 - On a left rail, move the running dot and the icons a little to the right.
   (Robb will test in more detail once the old rail retires.)
+- Switching spaces feels blinky: fade or move the icons that are only in
+  one of the two spaces, so it feels smoother.
