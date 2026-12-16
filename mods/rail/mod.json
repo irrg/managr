@@ -62,6 +62,11 @@
       "default": false,
       "title": "Rail switched off; Managr stays in the menu bar"
     },
+    "hide_dock": {
+      "type": "boolean",
+      "default": false,
+      "title": "Hide the Dock for good while the rail shows, so the rail can sit where it was (your Dock settings come back when the rail is off or Managr quits; \u2325\u2318D still shows it)"
+    },
     "autohide": {
       "type": "boolean",
       "default": false,

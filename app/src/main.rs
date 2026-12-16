@@ -12,6 +12,7 @@ mod calendar;
 mod capture;
 mod core;
 mod dock;
+mod dock_hide;
 mod embed;
 mod herdr_compat;
 mod icons;

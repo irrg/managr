@@ -41,6 +41,7 @@ struct Seen {
     front: Option<String>,
     windows: Option<serde_json::Value>,
     spaces: Option<Vec<spaces::Space>>,
+    dock: Option<bool>,
 }
 
 /// Starts it all, once, at launch.
@@ -96,8 +97,14 @@ fn run(command: menubar::Command, cx: &mut App) {
             wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
         }
         menubar::Command::OpenTile(name) => tile::open(&name),
-        menubar::Command::Quit => cx.quit(),
+        menubar::Command::Quit => quit(cx),
     }
+}
+
+/// Quits, the Dock back as you had it first (if the rail hid it).
+fn quit(cx: &mut App) {
+    crate::dock_hide::apply(false);
+    cx.quit();
 }
 
 /// What mods asked Managr to do.
@@ -106,12 +113,19 @@ fn requests(cx: &mut App) {
         match request {
             mods::Request::Preferences => open_preferences(cx),
             mods::Request::OpenTile(name) => tile::open(&name),
-            mods::Request::Quit => cx.quit(),
+            mods::Request::Quit => quit(cx),
         }
     }
 }
 
 fn each_second(seen: &mut Seen) {
+    // The Dock hidden while the rail shows (`hide_dock`), off the UI
+    // thread: it reads and writes the Dock's settings and restarts it.
+    let hide = crate::dock_hide::wanted();
+    if seen.dock != Some(hide) {
+        seen.dock = Some(hide);
+        std::thread::spawn(move || crate::dock_hide::apply(hide));
+    }
     // An app came to the front: its finished signals are seen.
     let front = pin::frontmost_bundle();
     if front != seen.front {
