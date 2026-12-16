@@ -109,6 +109,39 @@ pub fn stamp() -> Option<SystemTime> {
 /// each comment and stray comma blanked out with spaces (newlines kept), so
 /// an error's line and column still point into the original.
 pub fn strip_jsonc(text: &str) -> String {
+    let mut out: Vec<char> = strip_comments(text).chars().collect();
+    // Trailing commas: a comma followed (past blanks) by } or ].
+    let mut i = 0;
+    let mut in_string = false;
+    while i < out.len() {
+        let c = out[i];
+        if in_string {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ',' {
+            let next = out[i + 1..].iter().find(|c| !c.is_whitespace());
+            // Only after a value: `{,}` or `"a": ,` stay errors.
+            let prev = out[..i].iter().rev().find(|c| !c.is_whitespace());
+            let after_value = !matches!(prev, Some('{') | Some('[') | Some(',') | Some(':') | None);
+            if after_value && matches!(next, Some('}') | Some(']') | None) {
+                out[i] = ' ';
+            }
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// JSON with comments, each comment blanked out with spaces (newlines
+/// kept); commas, trailing or not, stay.
+pub fn strip_comments(text: &str) -> String {
     let b: Vec<char> = text.chars().collect();
     let mut out: Vec<char> = b.clone();
     let mut i = 0;
@@ -149,32 +182,6 @@ pub fn strip_jsonc(text: &str) -> String {
                 continue;
             }
             _ => {}
-        }
-        i += 1;
-    }
-    // Trailing commas: a comma followed (past blanks) by } or ].
-    let mut i = 0;
-    let mut in_string = false;
-    while i < out.len() {
-        let c = out[i];
-        if in_string {
-            if c == '\\' {
-                i += 2;
-                continue;
-            }
-            if c == '"' {
-                in_string = false;
-            }
-        } else if c == '"' {
-            in_string = true;
-        } else if c == ',' {
-            let next = out[i + 1..].iter().find(|c| !c.is_whitespace());
-            // Only after a value: `{,}` or `"a": ,` stay errors.
-            let prev = out[..i].iter().rev().find(|c| !c.is_whitespace());
-            let after_value = !matches!(prev, Some('{') | Some('[') | Some(',') | Some(':') | None);
-            if after_value && matches!(next, Some('}') | Some(']') | None) {
-                out[i] = ' ';
-            }
         }
         i += 1;
     }
@@ -225,6 +232,11 @@ pub fn try_set(name: &str, key: &str, value: Value) -> Result<(), String> {
         if let Some(block) = root.object_value(name)
             && let Some(prop) = block.get(key)
         {
+            // Its description goes with it (Preferences writes it again,
+            // with the setting commented out, while it's unset).
+            for node in description_above(&prop) {
+                node.remove();
+            }
             prop.remove();
             // Its last setting gone, and no comments of yours in it: the
             // block goes too.
@@ -238,6 +250,45 @@ pub fn try_set(name: &str, key: &str, value: Value) -> Result<(), String> {
     })?;
     parse(&text)?;
     save_file(&text)
+}
+
+/// The comment lines right above a setting, back to a blank line or
+/// anything else (`{`, the setting before): its description. With the
+/// newlines that end them.
+fn description_above(prop: &jsonc_parser::cst::CstObjectProp) -> Vec<jsonc_parser::cst::CstNode> {
+    let mut remove = Vec::new();
+    let mut back = prop.previous_siblings();
+    // Past its own indentation to the end of the line above.
+    let mut newline = loop {
+        match back.next() {
+            Some(n) if n.is_whitespace() => continue,
+            Some(n) if n.is_newline() => break n,
+            _ => return remove,
+        }
+    };
+    loop {
+        let mut line = Vec::new();
+        let mut above = None;
+        for n in back.by_ref() {
+            if n.is_newline() {
+                above = Some(n);
+                break;
+            }
+            line.push(n);
+        }
+        // Only a line that's one comment and its indentation.
+        let comments = line.iter().filter(|n| n.is_comment()).count();
+        if comments != 1 || line.iter().any(|n| !n.is_comment() && !n.is_whitespace()) {
+            break;
+        }
+        remove.push(newline);
+        remove.extend(line);
+        match above {
+            Some(n) => newline = n,
+            None => break,
+        }
+    }
+    remove
 }
 
 /// The file through its syntax tree: `edit` changes the top-level object,
@@ -571,6 +622,26 @@ mod tests {
         assert!(!plain.contains("end") && !plain.contains('é'), "{plain}");
         let v: Value = serde_json::from_str(&plain).unwrap();
         assert_eq!(v["b"], "q\\");
+    }
+
+    #[test]
+    fn an_unset_setting_takes_its_description_with_it() {
+        let file = scratch(
+            "unset-described",
+            "{\n  \"rail\": {\n    // Which edge.\n    \"side\": \"right\",\n\n    // Icon size, in 4 pt steps;\n    // drag to change it.\n    \"icon_size\": 44,\n\n    // Yours, about margins.\n\n    // Where it sits.\n    \"position\": \"center\"\n  }\n}\n",
+        );
+        set("rail", "icon_size", Value::Null);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("icon_size") && !text.contains("Icon size") && !text.contains("drag to"), "{text}");
+        // Other comments stay: the one above the setting before, and a
+        // note of yours set apart by a blank line.
+        assert!(text.contains("// Which edge.") && text.contains("// Yours, about margins.") && text.contains("// Where it sits."), "{text}");
+        // The first setting's description, right after the brace, goes too.
+        set("rail", "side", Value::Null);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("Which edge") && text.contains("// Where it sits."), "{text}");
+        assert_eq!(get("rail", "position").unwrap(), "center");
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]

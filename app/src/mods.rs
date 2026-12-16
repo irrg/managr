@@ -836,7 +836,9 @@ pub fn settings_document(name: &str) -> String {
         // Counted in characters throughout: blanking comments keeps each
         // character's place, not each byte's (an "é" in a comment).
         let chars: Vec<char> = text.chars().collect();
-        let blank: Vec<char> = crate::settings::strip_jsonc(&text).chars().collect();
+        // Comments blanked, commas kept: a trailing comma already there
+        // counts (blanked too, a second one went in after it).
+        let blank: Vec<char> = crate::settings::strip_comments(&text).chars().collect();
         let Some(close) = blank.iter().rposition(|c| *c == '}') else { return format!("{text}\n") };
         let last = blank[..close].iter().rposition(|c| !c.is_whitespace());
         // The comma goes right after the last value, before any comment
@@ -1544,6 +1546,20 @@ mod tests {
         assert!(rail.lines().all(|l| l.chars().count() <= 80), "{rail}");
         // What the editor shows saves as is, and reads back as nothing set.
         assert!(crate::settings::parse(&rail).unwrap().is_empty());
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_comma_already_after_the_last_setting_isnt_doubled() {
+        // A block whose last setting already has its comma, comments after
+        // it, and settings missing (they're added below): one comma.
+        let file = crate::settings::scratch(
+            "one-comma",
+            "{\n  \"rail\": {\n    // Where it sits.\n    \"position\": \"center\",\n\n    // A note.\n  }\n}\n",
+        );
+        let rail = settings_document("rail");
+        assert!(rail.contains("\"position\": \"center\",\n") && !rail.contains(",,"), "{rail}");
+        assert!(crate::settings::parse(&rail).is_ok(), "{rail}");
         let _ = std::fs::remove_file(file);
     }
 
