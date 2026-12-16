@@ -27,7 +27,7 @@ Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its
 ## Build, test, run
 - `npm test`: Node tests, then `cargo test`.
 - `app/bundle.sh`: builds `app/target/Managr.app` (bundle id `dev.irrg.managr`), signed so permissions survive rebuilds, and installs it as `/Applications/Managr.app`: on macOS 27 the menu bar only fully handles apps run from Applications. Release builds take minutes because of QuickJS.
-- Relaunch: `pkill -x managr; open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`. Launch through `open`: running the binary directly loses Accessibility.
+- Relaunch: `pkill -x managr; sleep 2; open -g --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`. Launch through `open`: running the binary directly loses Accessibility. Keep `-g`: a plain `open` brings Managr to the front, and killing it later hands the front to another app that the freshly started Rift won't follow to its space.
 - Permissions the app asks for: Accessibility (window engine; checked only at launch, so relaunch after granting), Automation per app (needs `NSAppleEventsUsageDescription`, otherwise macOS denies without asking), and Calendars.
 - Settings you edit live in `~/.config/managr/settings.json`, one block per mod: `rail`, `popover`, `windows` (spaces and pinned apps), and any mod's own. Preferences › Mods edits it, and changes apply within a second. `state.json` holds only what Managr tracks itself (app order, last space per app). `rift.toml` is generated from the settings.
 
