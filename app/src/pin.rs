@@ -303,6 +303,25 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
     }
 }
 
+/// While a window resizes, its last frame stays its size, centered,
+/// rather than stretched to the new size until the next one is drawn
+/// (macOS's default for a layer): no stretched text as a pop-up moves and
+/// fits.
+pub fn no_stretch(window: &gpui::Window) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        let view: *mut AnyObject = msg_send![w, contentView];
+        if view.is_null() {
+            return;
+        }
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if !layer.is_null() {
+            let center = objc2_foundation::NSString::from_str("center");
+            let _: () = msg_send![layer, setContentsGravity: &*center];
+        }
+    }
+}
+
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
 pub fn hide_window_buttons(window: &gpui::Window) {
