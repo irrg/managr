@@ -297,6 +297,9 @@ export default class Rail extends View {
         .flex()
         .items_center()
         .justify_center()
+        // Lit under the pointer, as the rail's edges are.
+        .rounded(3)
+        .hover((st) => st.bg(withAlpha(t.fg, 0.12)))
         .on_mouse_down("left", (_e, cx) => {
           cx.stop_propagation();
           this.press("section", { pinned: key === "line-pinned" });
