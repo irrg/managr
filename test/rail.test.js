@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, EXPANDED } from "../mods/rail/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED } from "../mods/rail/rail.js";
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
@@ -314,4 +314,13 @@ test("overflowing apps end on a whole icon", () => {
   const cut = railFrame(v, { margin: 5, trim: 8 });
   assert.equal(cut.height, full.height - 8);
   assert.equal(cut.y, full.y + 4);
+});
+
+test("spaces and end items stop growing at the standard size, except wide", () => {
+  assert.equal(glyphSize(56), 40);
+  assert.equal(glyphSize(32), 32);
+  assert.equal(glyphSize(56, true), 56);
+  const frame = { x: 0, y: 33, width: 87, height: 1000 };
+  assert.equal(sections(frame, 56, "left").find((c) => c.key === "spaces").props.icon, 40);
+  assert.equal(sections(frame, 56, "left").find((c) => c.key === "space").props.icon, 56);
 });

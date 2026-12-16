@@ -33,6 +33,7 @@ import {
   padded,
   wholeIconsTrim,
   LEFT_NUDGE,
+  glyphSize,
   SIDES,
   STANDARD_ICON,
   popFrame,
@@ -251,6 +252,9 @@ export default class Rail extends View {
       setSetting("length", length);
     } else {
       const key = d.pinned ? "pinned_size" : "spaces_size";
+      // Spaces are drawn at the glyph size, apps at the icon size.
+      const step = d.pinned ? icon : glyphSize(icon, this.wide());
+      const pitch = step + gap(step);
       const natural = pitch * this.rows(d.pinned);
       const start = Math.min(typeof s[key] === "number" ? s[key] : natural, natural);
       d.start ??= start;
@@ -310,7 +314,7 @@ export default class Rail extends View {
         .id(`card-${c.mod}`)
         .flex_none()
         // The app icon's shape lights on hover and while its card is open.
-        .rounded(Math.round(icon * 0.175))
+        .rounded(Math.round(glyphSize(icon, wide) * 0.175))
         .hover((st) => st.bg(t.tile))
         .when(this.lit === c.mod, (el) => el.bg(t.tile))
         .on_mouse_move((e, cx) => this.card(c.mod, e.bounds, false, cx))
@@ -356,7 +360,7 @@ export default class Rail extends View {
       return c.size ? (flat ? box.w(c.size) : box.h(c.size)).flex_none() : box.flex_shrink_0();
     };
     const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size, spaces: s.spaces_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));
-    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, icon, side);
+    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyphSize(icon, wide), side);
     // A little room at the start, more at the
     // end; half the rail's spare thickness at each end on the bottom.
     const pad = Math.round((thick - icon) / 2);

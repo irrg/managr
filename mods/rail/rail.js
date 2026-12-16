@@ -109,6 +109,13 @@ export function withAlpha(hex, alpha) {
 // size, the edge, wide), and scrolls on its own: `size` is its length along
 // the rail (`pinned_size`, `spaces_size`; null fits it), and this space's
 // apps take what's left (`grow`).
+// The size spaces and the items at the end are drawn at: the icon size,
+// but no bigger than the standard (a bigger rail grows its apps, not
+// their glyphs' squares). Wide, the icon size.
+export function glyphSize(icon, wide = false) {
+  return wide ? icon : Math.min(icon, STANDARD_ICON);
+}
+
 export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame) {
   const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
   const size = (v) => (typeof v === "number" && v > 0 ? v : null);
@@ -118,7 +125,7 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
     { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
     { line: true, key: "line-spaces" },
     // The spaces clip and slide themselves, so they get their size.
-    { mod: "spaces", key: "spaces", props: { ...props, size: size(sizes.spaces) }, size: size(sizes.spaces), clips: true },
+    { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide), size: size(sizes.spaces) }, size: size(sizes.spaces), clips: true },
   ];
 }
 
