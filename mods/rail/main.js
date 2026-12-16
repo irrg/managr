@@ -327,10 +327,13 @@ export default class Rail extends View {
     // The inner edge (facing the screen's middle): press, then follow the
     // pointer anywhere on screen: the icons grow a step at a time, and on a
     // side, past the largest size the rail goes wide (and back in, narrow).
+    // The edges stop where the panel's corners curve (the panel clips to
+    // its rectangle, not its rounding), so their light stays inside it.
+    const curve = (surface("rail") ?? { radius: 12 }).radius;
     let handle = div().id("resize").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
     handle = flat
-      ? handle.top(0).left(0).w_full().h(6).cursor_ns_resize()
-      : (side === "right" ? handle.top(0).left(0) : handle.top(0).right(0)).w(6).h_full().cursor_ew_resize();
+      ? handle.top(0).left(curve).right(curve).h(6).cursor_ns_resize()
+      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).bottom(curve).w(6).cursor_ew_resize();
     handle = handle.on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
       this.press("edge");
@@ -342,8 +345,8 @@ export default class Rail extends View {
       // Lit while the pointer is on it, as the inner edge is.
       let el = div().id(atEnd ? "length-end" : "length-start").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
       el = flat
-        ? (atEnd ? el.right(0) : el.left(0)).top(0).h_full().w(6).cursor_ew_resize()
-        : (atEnd ? el.bottom(0) : el.top(0)).left(0).w_full().h(6).cursor_ns_resize();
+        ? (atEnd ? el.right(0) : el.left(0)).top(curve).bottom(curve).w(6).cursor_ew_resize()
+        : (atEnd ? el.bottom(0) : el.top(0)).left(curve).right(curve).h(6).cursor_ns_resize();
       return el.on_mouse_down("left", (_e, cx) => {
         cx.stop_propagation();
         this.press("length", { end: atEnd });
