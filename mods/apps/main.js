@@ -151,7 +151,7 @@ export default class Apps extends View {
         return;
       }
       share("lit", a.bundle);
-      openSurface("popover-next", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
+      openSurface("popover", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
     });
   }
 

@@ -1,4 +1,4 @@
-// Pure logic for rail-next, testable in Node.
+// Pure logic for the rail, testable in Node.
 
 export const SIDES = ["left", "right", "bottom"];
 

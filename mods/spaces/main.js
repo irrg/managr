@@ -2,7 +2,7 @@
 // windows mod's `spaces`: a Lucide name, or any text; else its number), the
 // current one's icon-shaped backdrop filled; click one to switch, rest on
 // one for its name and shortcut, swipe two fingers across them for the next
-// or previous space. Drawn inside a container (rail-next), at
+// or previous space. Drawn inside a container (the rail), at
 // `props().icon` (the icon size): a column on a side, a row on the bottom
 // or when `wide`. Given a `size` along the rail, it shows what fits and
 // slides to keep the current space in view (it never scrolls by hand).

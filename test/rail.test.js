@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, EXPANDED } from "../mods/rail-next/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, EXPANDED } from "../mods/rail/rail.js";
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 

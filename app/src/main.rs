@@ -1558,40 +1558,9 @@ fn main() {
         // What Managr does whatever draws: the menu bar, mods' requests,
         // the window engine's facts, signals settling.
         background::start(wm_started.is_ok(), cx);
-        let height = screen.size.height;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(px(SIDE_WINDOW), height)))),
-            window_background: gpui::WindowBackgroundAppearance::Transparent,
-            titlebar: None,
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            focus: false,
-            ..Default::default()
-        };
-        let handle = cx
-            .open_window(options, |window, cx| {
-                follow_appearance(window);
-                cx.new(|cx| {
-                    // Repaint in the other palette when the system switches.
-                    cx.observe_window_appearance(window, |rail: &mut Rail, window, cx| {
-                        follow_appearance(window);
-                        mods::apply_theme(cx);
-                        // Mods draw from theme() only when they render again.
-                        rail.mods.refresh_all(cx);
-                        cx.refresh_windows();
-                        cx.notify();
-                    })
-                    .detach();
-                    Rail::new(wm_started, spaces, pinned, cx)
-                })
-            })
-            .expect("cannot open the managr rail");
-        let _ = handle.update(cx, |_, window, _| pin::always_on_top(window));
-        // The window is placed on its edge as it first draws (pin::place_rail_in:
-        // up to the menu bar on a side, along the bottom on the bottom).
-        // Hover, click-through, auto-hide and chores, about 30 times a second.
-        pointer::track(handle, cx);
-        // Mods in windows of their own (for now, named in MANAGR_SURFACES).
+        // The rail: a mod in a window of its own, that places itself.
+        surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
+        // Any other mods in windows of their own (named in MANAGR_SURFACES).
         surface::open_from_env(cx);
     });
 }

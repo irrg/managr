@@ -1,4 +1,4 @@
-// Popover (next): an app's popover as a container mod, opened by apps on
+// Popover: an app's popover as a container mod, opened by apps on
 // hover. It shows the mod the popover routes give the app (music,
 // calendar, the window preview…) or, with none, the app's tabs (a browser)
 // or windows to pick from. Its window fits what it draws (openSurface's
@@ -19,7 +19,7 @@ function closeWindow() {
   closeOwn();
 }
 
-export default class PopoverNext extends View {
+export default class Popover extends View {
   init(_props, cx) {
     const p = props();
     // A rail item (Trash, Preferences): its own card, drawn by its mod.

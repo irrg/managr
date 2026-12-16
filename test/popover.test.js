@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appWindows, contentFor, keepsOpen, capped, popRect } from "../mods/popover-next/pop.js";
-import { hintFor } from "../mods/popover-next/pop.js";
+import { appWindows, contentFor, keepsOpen, capped, popRect } from "../mods/popover/pop.js";
+import { hintFor } from "../mods/popover/pop.js";
 import { popFrame, badgeFor, dotPlace } from "../mods/apps/apps.js";
 
 const win = (title, w, h, id = 1) => ({ title, bundle_id: "com.x", app_name: "X", window_server_id: id, frame: { size: { width: w, height: h } } });
@@ -82,7 +82,7 @@ test("the hint: tabs once read, else windows", () => {
   assert.equal(hintFor([{}, {}], 3), "2 tabs");
 });
 
-import { agentHint, agentLook } from "../mods/popover-next/pop.js";
+import { agentHint, agentLook } from "../mods/popover/pop.js";
 import { herdrBadge, initials, appsFor as appsFor2 } from "../mods/apps/apps.js";
 
 test("Herdr: its hint, each agent's look, and its badge", () => {

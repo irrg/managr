@@ -1,4 +1,4 @@
-// Pure logic for popover-next, testable in Node.
+// Pure logic for the popover, testable in Node.
 
 // An app's windows on every space, from spaces().
 export function appWindows(bundle, spaces = []) {

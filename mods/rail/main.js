@@ -1,12 +1,12 @@
-// Rail (next): the Rail as a container mod, to become `rail` when the
-// Rust Rail retires, with the Rust Rail's settings (side, length,
-// position, margin, icon_size, wide, hidden, autohide, items). A surface, all JS. Managr gives the
+// Rail: a container mod at the edge of the screen, with its settings
+// (side, length, position, margin, icon_size, wide, hidden, autohide,
+// items). A surface, all JS: Managr opens it at launch and gives the
 // window (clear, over other windows, on every space) and the facts and
-// verbs; this mod places itself on an edge of the main screen, draws a
-// mostly opaque panel, changes its icon size when its inner edge is
-// dragged, and shows spaces, pinned apps, the other running apps and, at
-// its end, the mods `items` names. It draws nothing of theirs.
-// Open it with: open --env MANAGR_SURFACES=rail-next /Applications/Managr.app
+// verbs; this mod places itself on an edge of the main screen, draws its
+// panel (the `rail` surface: radius, edge, shadow), changes its icon size
+// when its inner edge is dragged, and shows pinned apps, this space's apps,
+// the spaces and, at its end, the mods `items` names. It draws nothing of
+// theirs.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
@@ -45,7 +45,7 @@ const HOVER = 150;
 const WATCH = 33;
 const AWAY = 500;
 
-export default class RailNext extends View {
+export default class Rail extends View {
   init(_props, cx) {
     this.icon = snapIcon(settings().icon_size);
     this.drag = null;
@@ -189,7 +189,7 @@ export default class RailNext extends View {
       if (this.pendingItem !== name) return;
       const { frame: at, fit } = popFrame(anchor, side);
       share("lit", name);
-      openSurface("popover-next", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
+      openSurface("popover", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
     };
     if (now || openSurfaceKey("popover")) open();
     else cx.timer.after(HOVER, open);
@@ -375,7 +375,7 @@ export default class RailNext extends View {
     // shadow (tint is how much color lies over glass: none here).
     const look = surface("rail") ?? { radius: 12, edge: true, shadow: true };
     const panel = (flat ? h_flex() : v_flex())
-      .id("rail-next")
+      .id("rail")
       .relative()
       .size_full()
       .overflow_hidden()
