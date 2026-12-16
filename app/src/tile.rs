@@ -229,10 +229,13 @@ pub fn open(plugin: &str) {
 
 /// Runs the tile app for `plugin` (a folder in `mods/`).
 pub fn run(plugin: String) {
-    // A regular app, though the bundle is an agent (`LSUIElement`): GPUI
-    // makes it one as launch finishes, and the window engine tiles only
-    // regular apps' windows. It shows in the Dock and ⌘-Tab while open.
-    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+    // An accessory app like Managr: no Dock icon, not in ⌘-Tab. The window
+    // engine still tiles its window: it takes on an accessory app once the
+    // window server shows one of its windows.
+    gpui_platform::application()
+        .with_activation_policy(gpui::ActivationPolicy::Accessory)
+        .with_assets(assets::Assets)
+        .run(move |cx: &mut App| {
         let title = mods::title(&plugin).unwrap_or_else(|| plugin.clone());
         let names = mods::stack(&plugin).unwrap_or_else(|| vec![plugin.clone()]);
         let own_chrome = names.iter().any(|n| n == "titlebar");

@@ -124,8 +124,7 @@ fn main() {
     bus::serve();
     dock::probe();
     // An accessory app: no Dock icon, not in ⌘-Tab (GPUI would make it a
-    // regular one as launch finishes). Tiles, their own processes, stay
-    // regular.
+    // regular one as launch finishes). Tiles, their own processes, are too.
     gpui_platform::application()
         .with_activation_policy(gpui::ActivationPolicy::Accessory)
         .with_assets(assets::Assets)
