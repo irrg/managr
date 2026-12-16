@@ -109,3 +109,6 @@ Rail.
   the rail's edge), and a left rail's icons 2 pt right (`LEFT_NUDGE`).*
 - Switching spaces feels blinky: fade or move the icons that are only in
   one of the two spaces, so it feels smoother.
+  *Done: this space's apps grow in and shrink out (160 ms, height and
+  opacity), and the section follows a switch within 33 ms instead of up to
+  a second later. Robb to check the feel.*

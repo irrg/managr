@@ -10,7 +10,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, apps, appIcon, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials } from "./apps.js";
+import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick } from "./apps.js";
 
 // How long the pointer rests on an icon before its popover opens. Once a
 // popover is open, moving to another icon switches at once.
@@ -51,7 +51,19 @@ export default class Apps extends View {
     this.press = null;
     this.drop = null;
     this.lifted = null;
-    cx.timer.every(33, (cx) => this.dragTick(cx));
+    // Apps coming and going in "this space" (see inMotion).
+    this.motion = motionState();
+    cx.timer.every(33, (cx) => {
+      this.dragTick(cx);
+      // A new space shows at once, not on the next second's check.
+      const active = (spaces() ?? []).find((s) => s.is_active)?.index ?? null;
+      if (active !== this.active) {
+        this.active = active;
+        this.where = JSON.stringify((spaces() ?? []).map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
+        cx.notify();
+      }
+      if (motionTick(this.motion, Date.now())) cx.notify();
+    });
   }
 
   // A press on an app: a drag once it moves a few points.
@@ -153,6 +165,23 @@ export default class Apps extends View {
       share("lit", a.bundle);
       openSurface("popover", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
     });
+  }
+
+  // An app's row in a slot that grows in and shrinks out: closed (no
+  // length along the rail, see-through) while entering or leaving.
+  slot(row, a, phase, size, flat) {
+    const open = phase === "open";
+    const slot = div()
+      .id(`slot-${a.bundle}`)
+      .flex_none()
+      .flex()
+      .justify_center()
+      .items_center()
+      .overflow_hidden()
+      .opacity(open ? 1 : 0)
+      .transition(flat ? "width" : "height", MOTION_MS)
+      .transition("opacity", MOTION_MS);
+    return (flat ? slot.h(size).w(open ? size : 0) : slot.w_full().h(open ? size : 0)).child(row);
   }
 
   // An app's name when it isn't running (looked up once).
@@ -331,7 +360,13 @@ export default class Apps extends View {
     const flat = props().side === "bottom";
     // The app being dragged leaves its place, and a gap opens where it would
     // land, as in the Dock.
-    const rows = ordered.filter((a) => a.bundle !== this.lifted).map((a) => this.app(a, t, sigs));
+    const shown = ordered.filter((a) => a.bundle !== this.lifted);
+    // This space's apps grow in and shrink out as spaces switch (not
+    // mid-drag, where the gap does the moving).
+    const rows =
+      props().holds === "space" && !this.lifted && this.drop === null
+        ? inMotion(this.motion, shown, Date.now()).map(({ app, phase }) => this.slot(this.app(app, t, sigs), app, phase, size, flat))
+        : shown.map((a) => this.app(a, t, sigs));
     if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
     // A row on the bottom rail, a column on the sides; never empty, so an
     // app can be dropped into it.
