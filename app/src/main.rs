@@ -123,7 +123,13 @@ fn main() {
     // The signal bus: anything can tell the rail what wants you.
     bus::serve();
     dock::probe();
-    gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
+    // An accessory app: no Dock icon, not in ⌘-Tab (GPUI would make it a
+    // regular one as launch finishes). Tiles, their own processes, stay
+    // regular.
+    gpui_platform::application()
+        .with_activation_policy(gpui::ActivationPolicy::Accessory)
+        .with_assets(assets::Assets)
+        .run(|cx: &mut App| {
         let spaces = spaces::load();
         if let Err(e) = spaces::sync_rift_config(&spaces) {
             eprintln!("managr: cannot update Rift's config: {e}");

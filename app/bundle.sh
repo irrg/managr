@@ -52,6 +52,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>0.0.1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- An agent: no Dock icon and not in ⌘-Tab, even during launch (main.rs
+       keeps it one; tiles become regular apps, so the window engine tiles them). -->
+  <key>LSUIElement</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Managr shows today's events from your calendars.</string>
   <key>NSAppleEventsUsageDescription</key><string>Managr reads your browser tabs so you can jump to one from the rail.</string>
 </dict></plist>
