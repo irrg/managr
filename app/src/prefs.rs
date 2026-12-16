@@ -568,6 +568,8 @@ pub fn show() {
 /// closes.
 pub fn run() {
     gpui_platform::application().with_assets(crate::assets::Assets).run(|cx: &mut App| {
+        // In ⌘-Tab and the Dock as itself.
+        crate::pin::set_identity("Managr Preferences", Some("settings"));
         // herdr's runtime: the editor's keys (copy, paste…) and the theme.
         std::mem::forget(crate::mods::Mods::new(cx));
         let _ = std::fs::create_dir_all(crate::mods::support());

@@ -393,6 +393,50 @@ pub fn front_window_of(pid: i32) -> Option<u32> {
     }
 }
 
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    // Private, long-standing and widely used: how a running app renames
+    // itself where macOS shows its name (⌘-Tab, the Dock, the menu bar).
+    fn _LSGetCurrentApplicationASN() -> *const std::ffi::c_void;
+    fn _LSSetApplicationInformationItem(session: i32, asn: *const std::ffi::c_void, key: *const AnyObject, value: *const AnyObject, out: *mut std::ffi::c_void) -> i32;
+    static _kLSDisplayNameKey: *const AnyObject;
+}
+
+/// Gives this process its own name and icon in ⌘-Tab and the Dock (a tile,
+/// Preferences): the name through LaunchServices, the icon a Lucide glyph
+/// on Managr's dark rounded square. The bundle says "Managr" otherwise.
+pub fn set_identity(name: &str, icon: Option<&str>) {
+    unsafe {
+        let value = objc2_foundation::NSString::from_str(name);
+        let asn = _LSGetCurrentApplicationASN();
+        if !asn.is_null() {
+            const ANY_SESSION: i32 = -2;
+            let err = _LSSetApplicationInformationItem(ANY_SESSION, asn, _kLSDisplayNameKey, &*value as *const _ as *const AnyObject, std::ptr::null_mut());
+            if err != 0 {
+                eprintln!("managr: cannot name this app {name:?} ({err})");
+            }
+        }
+        let Some(svg) = icon.and_then(crate::assets::icon_svg) else { return };
+        // The glyph's own shapes, between its <svg …> and </svg>.
+        let Some(body) = svg.split_once('>').and_then(|(_, rest)| rest.split_once("<svg").map(|(_, r)| r)).and_then(|r| r.split_once('>')).map(|(_, r)| r.rsplit_once("</svg>").map_or(r, |(b, _)| b))
+        else {
+            return;
+        };
+        let picture = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="#2d3135"/><g transform="translate(272 272) scale(20)" fill="none" stroke="#f6f3eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>"##
+        );
+        let data = objc2_foundation::NSData::with_bytes(picture.as_bytes());
+        let image: *mut AnyObject = msg_send![objc2::class!(NSImage), alloc];
+        let image: *mut AnyObject = msg_send![image, initWithData: &*data];
+        if image.is_null() {
+            eprintln!("managr: cannot draw the icon for {name:?}");
+            return;
+        }
+        let app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, setApplicationIconImage: image];
+    }
+}
+
 /// Brings the app with this pid forward. False when there's none.
 pub fn activate_pid(pid: i32) -> bool {
     unsafe {

@@ -53,7 +53,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <!-- An agent: no Dock icon and not in ⌘-Tab, even during launch (main.rs
-       and tile.rs keep it one). -->
+       keeps it one; tiles and Preferences become regular apps of their own). -->
   <key>LSUIElement</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Managr shows today's events from your calendars.</string>
   <key>NSAppleEventsUsageDescription</key><string>Managr reads your browser tabs so you can jump to one from the rail.</string>

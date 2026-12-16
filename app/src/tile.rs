@@ -229,14 +229,14 @@ pub fn open(plugin: &str) {
 
 /// Runs the tile app for `plugin` (a folder in `mods/`).
 pub fn run(plugin: String) {
-    // An accessory app like Managr: no Dock icon, not in ⌘-Tab. The window
-    // engine still tiles its window: it takes on an accessory app once the
-    // window server shows one of its windows.
+    // A regular app (GPUI makes it one as launch finishes), though the
+    // bundle is an agent: in ⌘-Tab and the Dock while open, under the mod's
+    // own title and icon, not Managr's.
     gpui_platform::application()
-        .with_activation_policy(gpui::ActivationPolicy::Accessory)
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
         let title = mods::title(&plugin).unwrap_or_else(|| plugin.clone());
+        crate::pin::set_identity(&title, mods::icon(&plugin).as_deref());
         let names = mods::stack(&plugin).unwrap_or_else(|| vec![plugin.clone()]);
         let own_chrome = names.iter().any(|n| n == "titlebar");
         let uses_herdr = names.iter().any(|n| n.starts_with("herdr:"));

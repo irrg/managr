@@ -43,6 +43,11 @@ pub fn has_icon(name: &str) -> bool {
     Embedded::get(&format!("icons/{name}.svg")).is_some()
 }
 
+/// A Lucide icon's SVG text, by name.
+pub fn icon_svg(name: &str) -> Option<String> {
+    Embedded::get(&format!("icons/{name}.svg")).map(|f| String::from_utf8_lossy(&f.data).into_owned())
+}
+
 /// A Lucide icon by name ("house", "book-open").
 pub fn icon(name: &str) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg")))
