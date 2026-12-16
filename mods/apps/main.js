@@ -147,7 +147,7 @@ export default class Apps extends View {
       // A tile is on screen already: hovering only names it (not when
       // wide, where its name shows).
       if (a.tile) {
-        if (!props().wide) openSurface("tag", { frame: at, key: "popover", props: { title: a.name, anchor, side: props().side, width: at.width } });
+        if (!props().wide) openSurface("tag", { frame: at, key: "popover", fit, props: { title: a.name, anchor, side: props().side, width: at.width } });
         return;
       }
       share("lit", a.bundle);

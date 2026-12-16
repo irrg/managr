@@ -59,7 +59,10 @@ export default class Spaces extends View {
       if (this.pending !== s.index) return;
       const tag = spaceTag(s.index, settings("windows").spaces ?? [], s.name);
       const at = tagFrame(anchor, props().side);
-      openSurface("tag", { frame: at, key: "popover", props: { ...tag, anchor, side: props().side, width: TAG_WIDTH } });
+      // As tall as it draws: centered beside a side rail, growing up
+      // above a bottom one.
+      const fit = props().side === "bottom" ? "end" : "center";
+      openSurface("tag", { frame: at, key: "popover", fit, props: { ...tag, anchor, side: props().side, width: TAG_WIDTH } });
     });
   }
 

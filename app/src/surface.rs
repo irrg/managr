@@ -28,10 +28,10 @@ struct Surface {
     id: u64,
     mods: mods::Mods,
     view: Option<Result<AnyView, String>>,
-    /// The window follows the mod's size (`fit`), and the size it was last
-    /// given.
+    /// The window follows the mod's size (`fit`): the last size asked for,
+    /// and the window's size when it was asked.
     fit: Option<Fit>,
-    fitted: std::rc::Rc<std::cell::Cell<Option<(f64, f64)>>>,
+    fitted: std::rc::Rc<std::cell::Cell<Option<(f64, f64, f64, f64)>>>,
 }
 
 impl Surface {
@@ -68,7 +68,7 @@ impl Render for Surface {
         let p = palette::p();
         div().size_full().flex().items_start().child(match &self.view {
             // Fitted: drawn at its own size, measured, and the window made
-            // that size (its top left staying put).
+            // that size (its top, bottom or middle staying put).
             Some(Ok(view)) if self.fit.is_some() => {
                 let fitted = self.fitted.clone();
                 let keep = self.fit.unwrap_or(Fit::Start);
@@ -81,9 +81,14 @@ impl Render for Surface {
                             move |b, window, cx| {
                                 let (w, h) = (b.size.width.as_f32() as f64, b.size.height.as_f32() as f64);
                                 let vp = window.viewport_size();
-                                let off = (w - vp.width.as_f32() as f64).abs() > 0.5 || (h - vp.height.as_f32() as f64).abs() > 0.5;
-                                if w >= 1. && h >= 1. && off && fitted.get() != Some((w, h)) {
-                                    fitted.set(Some((w, h)));
+                                let (vw, vh) = (vp.width.as_f32() as f64, vp.height.as_f32() as f64);
+                                let off = (w - vw).abs() > 0.5 || (h - vh).abs() > 0.5;
+                                // Asked again if the window changed since: the
+                                // first paint can come before the window is
+                                // put at its opening frame, which then undoes
+                                // the fit while the content stays the same.
+                                if w >= 1. && h >= 1. && off && fitted.get() != Some((w, h, vw, vh)) {
+                                    fitted.set(Some((w, h, vw, vh)));
                                     if let Some(native) = pin::native(window) {
                                         cx.spawn(async move |_| pin::resize_keeping(native, w, h, keep)).detach();
                                     }

@@ -58,8 +58,9 @@ by Claude: Robb tests the UI.
   frames it in the Rust card.
 - [ ] **Item fallback.** An item that fails to load shows its mod's icon
   on the Rust Rail; rail-next shows the error text.
-- [ ] **Cut off.** A popover was once cut off at the bottom; check with
-  full popovers.
+- [ ] **Cut off.** A popover was once cut off at the bottom (Herdr's, at
+  its opening 60 pt). Likely the fit undone by the window's first move;
+  fixed so it asks again. Robb to confirm.
 
 ## Decided
 
