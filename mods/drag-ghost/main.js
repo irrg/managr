@@ -11,7 +11,7 @@ export default class DragGhost extends View {
     cx.timer.every(16, (cx) => {
       const p = pointer();
       if (!p.buttons) return closeWindow();
-      const size = props().size ?? 40;
+      const size = props().iconSize ?? 40;
       setFrame({ x: p.x - size / 2, y: p.y - size / 2, width: Math.max(size, 80), height: size + 24 });
       const out = Boolean(shared("app-drag")?.out);
       if (out !== this.out) {
@@ -24,7 +24,7 @@ export default class DragGhost extends View {
   render() {
     const t = theme();
     const p = props();
-    const size = p.size ?? 40;
+    const size = p.iconSize ?? 40;
     return v_flex()
       .w(Math.max(size, 80))
       .items_start()

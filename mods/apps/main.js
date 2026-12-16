@@ -84,7 +84,7 @@ export default class Apps extends View {
         this.pending = null;
         share("app-drag", { bundle: d.bundle, pinned: d.pinned, from: d.from, out: false });
         const size = props().icon ?? 40;
-        openSurface("drag-ghost", { frame: { x: p.x - size / 2, y: p.y - size / 2, width: 80, height: size + 24 }, key: "drag", props: { icon: d.icon, size } });
+        openSurface("drag-ghost", { frame: { x: p.x - size / 2, y: p.y - size / 2, width: 80, height: size + 24 }, key: "drag", props: { icon: d.icon, iconSize: size } });
       } else if (d.dragging) {
         const drag = shared("app-drag");
         const out = d.pinned && draggedOut(props().rail ?? props().frame, props().side, p);
