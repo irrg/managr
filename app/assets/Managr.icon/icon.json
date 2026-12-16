@@ -6,15 +6,7 @@
     {
       "layers" : [
         {
-          "fill-specializations" : [
-            {
-              "appearance" : "tinted",
-              "value" : "automatic"
-            }
-          ],
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "dark.svg",
+          "image-name" : "dark 2.svg",
           "name" : "dark",
           "opacity-specializations" : [
             {
@@ -27,23 +19,9 @@
           ]
         },
         {
-          "glass" : false,
-          "image-name" : "light.svg",
+          "image-name" : "light 2.svg",
           "name" : "light"
         }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.3
-      }
-    },
-    {
-      "layers" : [
-
       ],
       "shadow" : {
         "kind" : "neutral",
