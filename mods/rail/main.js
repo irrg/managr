@@ -288,7 +288,8 @@ export default class Rail extends View {
     // The lines after the pinned apps and before the spaces drag to size
     // those sections (a wider target than the line itself).
     const divider = (key) => {
-      if (key !== "line-pinned" && key !== "line-spaces") return drawn(key);
+      // Only the pinned apps' line sizes its section (spaces always show whole).
+      if (key !== "line-pinned") return drawn(key);
       const target = flat ? div().h_full().cursor_ew_resize() : div().w_full().cursor_ns_resize();
       return target
         .id(`drag-${key}`)
@@ -330,10 +331,15 @@ export default class Rail extends View {
     // The edges stop where the panel's corners curve (the panel clips to
     // its rectangle, not its rounding), so their light stays inside it.
     const curve = (surface("rail") ?? { radius: 12 }).radius;
+    // Sized outright, not by insets alone: the pointer's resize arrow
+    // didn't show over strips sized by their insets.
+    const across = this.frame ? this.frame.width : thick;
+    const along = this.frame ? this.frame.height : 0;
+    const strip = (len) => Math.max(0, len - 2 * curve);
     let handle = div().id("resize").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
     handle = flat
-      ? handle.top(0).left(curve).right(curve).h(6).cursor_ns_resize()
-      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).bottom(curve).w(6).cursor_ew_resize();
+      ? handle.top(0).left(curve).w(strip(across)).h(6).cursor_ns_resize()
+      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).h(strip(along)).w(6).cursor_ew_resize();
     handle = handle.on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
       this.press("edge");
@@ -345,8 +351,8 @@ export default class Rail extends View {
       // Lit while the pointer is on it, as the inner edge is.
       let el = div().id(atEnd ? "length-end" : "length-start").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
       el = flat
-        ? (atEnd ? el.right(0) : el.left(0)).top(curve).bottom(curve).w(6).cursor_ew_resize()
-        : (atEnd ? el.bottom(0) : el.top(0)).left(curve).right(curve).h(6).cursor_ns_resize();
+        ? (atEnd ? el.right(0) : el.left(0)).top(curve).h(strip(along)).w(6).cursor_ew_resize()
+        : (atEnd ? el.bottom(0) : el.top(0)).left(curve).w(strip(across)).h(6).cursor_ns_resize();
       return el.on_mouse_down("left", (_e, cx) => {
         cx.stop_propagation();
         this.press("length", { end: atEnd });
@@ -363,7 +369,7 @@ export default class Rail extends View {
       if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
       return c.size ? (flat ? box.w(c.size) : box.h(c.size)).flex_none() : box.flex_shrink_0();
     };
-    const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size, spaces: s.spaces_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));
+    const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));
     const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyphSize(icon, wide), side);
     // A little room at the start, more at the
     // end; half the rail's spare thickness at each end on the bottom.

@@ -152,7 +152,8 @@ test("the rail holds spaces and apps, then the items at its end", () => {
   // Section sizes along the rail; unset (or nonsense) fits.
   const sized = sections(frame, 40, "left", false, { pinned: 120, spaces: "x" });
   assert.equal(sized[0].size, 120);
-  assert.equal(sized[4].size, null);
+  // The spaces always show whole: no size.
+  assert.equal(sized[4].size, undefined);
   assert.equal(sized[4].clips, true);
   const ends = endItems(["trash", { nope: 1 }, "", "preferences"], frame, 40);
   assert.deepEqual(ends.map((c) => c.mod), ["trash", "preferences"]);

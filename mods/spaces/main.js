@@ -3,13 +3,12 @@
 // current one's icon-shaped backdrop filled; click one to switch, rest on
 // one for its name and shortcut, swipe two fingers across them for the next
 // or previous space. Drawn inside a container (the rail), at
-// `props().icon` (the icon size): a column on a side, a row on the bottom
-// or when `wide`. Given a `size` along the rail, it shows what fits and
-// slides to keep the current space in view (it never scrolls by hand).
+// `props().icon` (the icon size): a column on a side, a row on the bottom,
+// rows of four when `wide`. Always every space: it never clips or scrolls.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, spaces, switchSpace, managed, setManaged, settings, hasIcon, openSurface } from "managr";
-import { Swipe, target, visibleFrom, spaceTag, tagFrame, TAG_WIDTH } from "./swipe.js";
+import { Swipe, target, spaceTag, tagFrame, TAG_WIDTH } from "./swipe.js";
 
 // How long the pointer rests on a space before its tag shows.
 const HOVER = 150;
@@ -26,7 +25,6 @@ export default class Spaces extends View {
   init(_props, cx) {
     this.turnedOn = false;
     this.swipe = new Swipe();
-    this.first = 0;
     this.pending = null;
     this.spaces = JSON.stringify(spaceList());
     this.manage();
@@ -127,26 +125,16 @@ export default class Spaces extends View {
     const pitch = size + gap;
     const marks = (settings("windows").spaces ?? []).map((s) => s.icon);
     const list = JSON.parse(this.spaces);
-    const across = p.side === "bottom" || Boolean(p.wide);
-    // What fits: a sized section, or the wide rail's row; else all of them.
-    const fit = p.wide ? WIDE_FIT : typeof p.size === "number" ? Math.max(1, Math.floor(p.size / pitch)) : list.length;
-    const active = Math.max(0, list.findIndex((s) => s.active));
-    this.first = visibleFrom(Math.min(this.first, Math.max(0, list.length - fit)), active, fit);
-    const shift = this.first * pitch;
-    const row = (across ? h_flex() : v_flex())
-      .items_center()
-      .gap(gap)
-      .children(list.map((s) => this.space(s, t, size, marks[s.index], cx)));
-    // Clipped to what fits, slid to keep the current space in view.
-    // On the bottom, the rail's height; wide, a row across the rail with
-    // room either side.
-    const box = p.side === "bottom" ? h_flex().h_full() : p.wide ? h_flex().px(Math.round((p.width - 4 * pitch) / 8)) : v_flex().w_full();
-    return box
-      .id("spaces")
-      .items_center()
-      .overflow_hidden()
-      .when(fit < list.length, (el) => (across ? el.w(fit * pitch - gap) : el.h(fit * pitch - gap)))
-      .on_scroll_wheel((e) => this.scrolled(e))
-      .child(across ? row.ml(-shift) : row.mt(-shift));
+    const spaces = list.map((s) => this.space(s, t, size, marks[s.index], cx));
+    // Every space, always: the two-finger swipe switches spaces here, so
+    // a clipped list could never be scrolled. A column on a side, a row on
+    // the bottom; wide, rows of WIDE_FIT across the rail.
+    const box =
+      p.side === "bottom"
+        ? h_flex().h_full().items_center().gap(gap).children(spaces)
+        : p.wide
+          ? h_flex().w_full().justify_center().child(h_flex().flex_wrap().w(WIDE_FIT * pitch - gap).gap(gap).children(spaces))
+          : v_flex().w_full().items_center().gap(gap).children(spaces);
+    return box.id("spaces").on_scroll_wheel((e) => this.scrolled(e));
   }
 }

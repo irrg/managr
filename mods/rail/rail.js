@@ -107,7 +107,7 @@ export function withAlpha(hex, alpha) {
 // space's apps, the spaces, with lines between. Each is a mod with a stable
 // key and the props it gets (where the window is, and the rail in it; its thickness, the icon
 // size, the edge, wide), and scrolls on its own: `size` is its length along
-// the rail (`pinned_size`, `spaces_size`; null fits it), and this space's
+// the rail (`pinned_size`; null fits it), and this space's
 // apps take what's left (`grow`).
 // The size spaces and the items at the end are drawn at: the icon size,
 // but no bigger than the standard (a bigger rail grows its apps, not
@@ -124,8 +124,9 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
     { line: true, key: "line-pinned" },
     { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
     { line: true, key: "line-spaces" },
-    // The spaces clip and slide themselves, so they get their size.
-    { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide), size: size(sizes.spaces) }, size: size(sizes.spaces), clips: true },
+    // The spaces always show whole (their swipe switches spaces, so they
+    // can't scroll): no size, no scroll box.
+    { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide) }, clips: true },
   ];
 }
 

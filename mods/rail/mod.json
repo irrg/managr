@@ -74,13 +74,6 @@
       "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them",
       "example": 160
     },
-    "spaces_size": {
-      "type": "number",
-      "default": null,
-      "unit": "pt",
-      "title": "Size of the spaces' section along the rail. Unset (null), it fits them",
-      "example": 120
-    },
     "items": {
       "type": "list",
       "default": [
