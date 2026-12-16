@@ -218,12 +218,12 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
         }
     }
     let window_options = WindowOptions {
-        // Where it goes, when it's said: drawn first at that size, it
-        // isn't stretched into place. Else small in the corner until the
-        // mod places it.
-        window_bounds: Some(WindowBounds::Windowed(match options.frame {
-            Some((x, y, w, h)) => Bounds::new(point(px(x as f32), px(y as f32)), size(px(w as f32), px(h as f32))),
-            None => Bounds::new(point(px(0.), px(0.)), size(px(200.), px(200.))),
+        // Only one that fits what it draws (unseen until then) opens there;
+        // others (the drag ghost) came out the wrong size that way, so they
+        // open small in the corner and are moved into place.
+        window_bounds: Some(WindowBounds::Windowed(match (options.frame, options.fit) {
+            (Some((x, y, w, h)), Some(_)) => Bounds::new(point(px(x as f32), px(y as f32)), size(px(w as f32), px(h as f32))),
+            _ => Bounds::new(point(px(0.), px(0.)), size(px(200.), px(200.))),
         })),
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         titlebar: None,
