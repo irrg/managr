@@ -167,6 +167,9 @@ test("the menu opens beside the icon, growing away from the rail's end", () => {
   assert.equal(menuFrame(icon, "right").frame.x, -216);
   assert.deepEqual(menuFrame(icon, "bottom"), { frame: { x: 10, y: 54, width: 220, height: 40 }, fit: "end" });
   assert.equal(menuRect({ x: 10, y: 54, width: 220, height: 40 }, { width: 220, height: 200 }, "end").y, -106);
+  // Near the screen's bottom, it slides up to fit.
+  const visible = { x: 0, y: 33, width: 1728, height: 1084 };
+  assert.equal(menuRect({ x: 10, y: 1050, width: 220, height: 40 }, { width: 220, height: 300 }, "start", visible).y, 817);
 });
 
 const MENU_SPACES = [

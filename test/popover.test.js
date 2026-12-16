@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appWindows, contentFor, keepsOpen, capped, popRect } from "../mods/popover/pop.js";
+import { appWindows, contentFor, keepsOpen, capped, popRect, isCurrent } from "../mods/popover/pop.js";
 import { hintFor } from "../mods/popover/pop.js";
 import { popFrame, badgeFor, dotPlace } from "../mods/apps/apps.js";
 
@@ -121,4 +121,11 @@ test("tiles here are listed among this space's apps; Managr itself isn't", () =>
   const got = appsFor2("space", running, [], [], (b) => b, { spaces, tileOf });
   assert.deepEqual(got.map((a) => [a.bundle, a.name, a.tile, a.active]), [["tile:desk", "Desk", true, true]]);
   assert.deepEqual(appsFor2("running", running, [], [], (b) => b), []);
+});
+
+test("the front window: the window server's when known, else the engine's focus", () => {
+  assert.equal(isCurrent({ window_server_id: 7, is_focused: false }, 7), true);
+  assert.equal(isCurrent({ window_server_id: 8, is_focused: true }, 7), false);
+  assert.equal(isCurrent({ window_server_id: 8, is_focused: true }, null), true);
+  assert.equal(isCurrent({ is_focused: false }, 7), false);
 });

@@ -97,8 +97,11 @@ export function outside(r, p) {
 
 // The menu's rect on screen: where it opened (`at`), at the size it fitted
 // (`size`), its top kept ("start") or its bottom ("end").
-export function menuRect(at, size, fit) {
-  const y = fit === "end" ? at.y + at.height - size.height : at.y;
+export function menuRect(at, size, fit, visible = null) {
+  let y = fit === "end" ? at.y + at.height - size.height : at.y;
+  // Then inside the screen's usable area (`visible`), as Managr moves the
+  // window: one near an edge slides back on.
+  if (visible) y = Math.min(Math.max(y, visible.y), visible.y + visible.height - size.height);
   return { x: at.x, y, width: size.width, height: size.height };
 }
 

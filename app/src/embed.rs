@@ -115,7 +115,21 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
             view.into_any_element()
         }
         Some(Err(e)) if e == "loading" => div().into_any_element(),
-        Some(Err(e)) => div().text_xs().text_color(palette::p().fg).child(format!("{}: {e}", args.name)).into_any_element(),
+        // In the rail, a mod that didn't load shows its icon (the error is
+        // in the log): an item's place keeps its shape. Elsewhere, why.
+        Some(Err(e)) => match (props.get("place").and_then(|p| p.as_str()), mods::icon(&args.name)) {
+            (Some("rail"), Some(icon)) if crate::assets::has_icon(&icon) => {
+                let side = props.get("icon").and_then(|v| v.as_f64()).unwrap_or(40.) as f32;
+                div()
+                    .size(gpui::px(side))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::assets::icon(&icon).size(gpui::px((side / 2.).round())).text_color(palette::p().muted))
+                    .into_any_element()
+            }
+            _ => div().text_xs().text_color(palette::p().fg).child(format!("{}: {e}", args.name)).into_any_element(),
+        },
         None => {
             // Marked so it loads once, then loaded after this frame.
             VIEWS.with_borrow_mut(|v| v.insert(id.clone(), Err("loading".into())));

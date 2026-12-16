@@ -6,8 +6,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
-import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook } from "./pop.js";
+import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
+import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
@@ -70,7 +70,10 @@ export default class Popover extends View {
     });
   }
 
-  windowRow(w, t) {
+  // A window: its glyph, its title, its space when it's another; the
+  // front one lit.
+  windowRow(w, t, front) {
+    const current = isCurrent(w, front);
     return div()
       .id(`w-${w.window_server_id ?? w.title}`)
       .h(28)
@@ -80,6 +83,7 @@ export default class Popover extends View {
       .rounded(6)
       .text_size(13)
       .text_color(t.fg)
+      .when(current, (el) => el.bg(t.tile))
       .hover((s) => s.bg(t.tile))
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -87,6 +91,7 @@ export default class Popover extends View {
         closeWindow();
       })
       .gap(8)
+      .child(svg("icons/app-window.svg").size(16).flex_none().text_color(current ? t.fg : t.muted))
       .child(div().flex_1().min_w(0).truncate().child(w.title || "Untitled"))
       .when(w.elsewhere != null, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(w.elsewhere ?? "")));
   }
@@ -210,6 +215,28 @@ export default class Popover extends View {
       .children(rows);
   }
 
+  // A mod in the card, in its own box when its surface asks for one
+  // (radius, edge, shadow; solid, no glass).
+  framed(name, el, t) {
+    const look = surface(name);
+    if (!look) return el;
+    return div()
+      .mx(8)
+      .my(4)
+      .overflow_hidden()
+      .rounded(look.radius)
+      .bg(t.column)
+      .when(look.edge, (b) => b.border_1().border_color(t.border))
+      .when(look.shadow, (b) => b.shadow_sm())
+      .child(el);
+  }
+
+  // The app's front window, from the window server (by its pid).
+  front(list) {
+    const pid = list.find((w) => w.id?.pid != null)?.id.pid;
+    return pid == null ? null : frontWindow(pid);
+  }
+
   // Windows as rows: those on other spaces say which.
   listed(list) {
     const here = (spaces() ?? []).find((s) => s.is_active)?.index;
@@ -257,10 +284,10 @@ export default class Popover extends View {
     const body = this.herdr
       ? this.herdrBody(t)
       : c.mod
-      ? Mod(c.mod, "content", JSON.stringify(c.item ? { place: "popover", size: "card", width: 276, height: 0 } : { place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null }))
+      ? this.framed(c.mod, Mod(c.mod, "content", JSON.stringify(c.item ? { place: "popover", size: "card", width: 276, height: 0 } : { place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null })), t)
       : this.tabs?.length
         ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
-        : this.rows(this.listed(c.list), (x, t) => this.windowRow(x, t), t);
+        : this.rows(this.listed(c.list), (x, t) => this.windowRow(x, t, this.front(c.list)), t);
     // The title (and a window's own, when the preview shows one), and how
     // many windows or tabs; a card drawn by a mod says what matters itself.
     const title = p.item ? modTitle(p.item) : p.name;

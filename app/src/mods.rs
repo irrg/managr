@@ -77,6 +77,10 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Shows or hides the window this mod is in (a surface); hidden, it
    * keeps running. */
   export function setVisible(visible: boolean): null;
+  /** The window server id of an app's (by pid) front window, from the
+   * window server itself (the window engine's focus can lag between two
+   * windows of one app); null when it has none on screen. */
+  export function frontWindow(pid: number): number | null;
   /** How a mod's box looks: its `mod.json` surface with the user's
    * `surface` overrides on top, or null when it declares none. */
   export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
@@ -1088,6 +1092,12 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                     .field("edge", s.edge)
                     .field("shadow", s.shadow)
                     .into(),
+                None => HostValue::Null,
+            })
+        })
+        .function("frontWindow", |a| {
+            Ok(match crate::pin::front_window_of(a.number(0)? as i32) {
+                Some(id) => HostValue::from(id as f64),
                 None => HostValue::Null,
             })
         })

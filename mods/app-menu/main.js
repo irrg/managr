@@ -7,6 +7,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import {
   theme,
+  screens,
   props,
   pointer,
   closeWindow as closeOwn,
@@ -43,7 +44,7 @@ export default class AppMenu extends View {
       const p = pointer();
       const q = props();
       if (!p.buttons) this.armed = true;
-      else if (this.armed && q.at && outside(menuRect(q.at, { width: q.width, height: q.height }, q.fit), p)) closeWindow();
+      else if (this.armed && q.at && outside(menuRect(q.at, { width: q.width, height: q.height }, q.fit, screens().find((x) => x.main)?.visible), p)) closeWindow();
     });
   }
 

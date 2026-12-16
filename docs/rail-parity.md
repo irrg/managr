@@ -45,6 +45,14 @@ by Claude: Robb tests the UI.
   trouble shows in the wide rail.
 - **Popover placement.** Beside a side rail, centered on the row and kept
   on the screen (`fit: "center"`); above a bottom rail, growing up.
+- **Window rows.** The `app-window` glyph, the front window lit (from the
+  window server, `frontWindow()`, else the engine's focus).
+- **Rail item fallback.** One that fails to load shows its mod's icon.
+- **A mod's surface in a card.** Framed by its radius, edge and shadow.
+- **Cut off.** Fitted pop-ups ask again if the window moved under them,
+  and stay unseen until drawn at their size (Robb confirmed).
+- **On screen.** Every fitted pop-up (popovers, menus, tags) slides back
+  onto the screen if it would run off.
 - **Whole icons.** The rail shortens so this space's apps end on a whole
   icon, measured with `on_size_change`, as the Rust Rail's.
 - **Rift.** `setGaps()` (moot while Rift floats); floating keeps open
@@ -52,15 +60,7 @@ by Claude: Robb tests the UI.
 
 ## Left
 
-- [ ] **Window rows.** Rust marks the front window and shows glyphs
-  (`items::windows`).
-- [ ] **Mod's surface in a card.** A mod's own `surface` (radius, inset)
-  frames it in the Rust card.
-- [ ] **Item fallback.** An item that fails to load shows its mod's icon
-  on the Rust Rail; rail-next shows the error text.
-- [ ] **Cut off.** A popover was once cut off at the bottom (Herdr's, at
-  its opening 60 pt). Likely the fit undone by the window's first move;
-  fixed so it asks again. Robb to confirm.
+Nothing: rail-next matches the Rust Rail. Robb's notes below are next.
 
 ## Decided
 

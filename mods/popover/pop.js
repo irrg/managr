@@ -5,6 +5,13 @@ export function appWindows(bundle, spaces = []) {
   return spaces.flatMap((s) => s.windows.map((w) => ({ ...w, space: s.index }))).filter((w) => w.bundle_id === bundle);
 }
 
+// Whether `w` is its app's front window: by the window server's front
+// window (`front`, its id) when known, else the window engine's focus.
+export function isCurrent(w, front) {
+  if (front != null && w.window_server_id != null) return w.window_server_id === front;
+  return Boolean(w.is_focused);
+}
+
 // What the popover shows for an app: the mod
 // its route gives, except the window preview, which needs a window (the
 // biggest) and the preview setting on; otherwise its windows as a list.
@@ -26,13 +33,10 @@ function area(w) {
 // Where the popover is now: opened at `at`, then fitted to `size` with
 // its top kept ("start"), its bottom ("end") or its middle ("center").
 export function popRect(at, size, fit, visible = null) {
-  let y = fit === "end" ? at.y + at.height - size.height : at.y;
-  // Centered: its middle on the row, then inside the screen's usable area
-  // (`visible`), as Managr moves the window.
-  if (fit === "center") {
-    y = at.y + at.height / 2 - size.height / 2;
-    if (visible) y = Math.min(Math.max(y, visible.y), visible.y + visible.height - size.height);
-  }
+  let y = fit === "end" ? at.y + at.height - size.height : fit === "center" ? at.y + at.height / 2 - size.height / 2 : at.y;
+  // Then inside the screen's usable area (`visible`), as Managr moves the
+  // window: one near an edge slides back on.
+  if (visible) y = Math.min(Math.max(y, visible.y), visible.y + visible.height - size.height);
   return { x: at.x, y, width: size.width, height: size.height };
 }
 

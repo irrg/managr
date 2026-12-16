@@ -286,12 +286,10 @@ pub fn place_keeping(win: NativeWindow, x: f64, y: f64, h: f64, keep: crate::sur
             Fit::End => bottom,
             Fit::Center => (top + bottom) / 2. - height / 2.,
         };
-        if keep == Fit::Center {
-            let screen: *mut AnyObject = msg_send![win.0, screen];
-            if !screen.is_null() {
-                let v: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
-                ay = ay.max(v.origin.y).min(v.origin.y + v.size.height - height);
-            }
+        let screen: *mut AnyObject = msg_send![win.0, screen];
+        if !screen.is_null() {
+            let v: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
+            ay = ay.max(v.origin.y).min(v.origin.y + v.size.height - height);
         }
         let frame = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, ay), old.size);
         let _: () = msg_send![win.0, setFrame: frame, display: true];
@@ -300,8 +298,8 @@ pub fn place_keeping(win: NativeWindow, x: f64, y: f64, h: f64, keep: crate::sur
 
 /// Resizes a window to fit what it draws, keeping one part of it where it
 /// is: its top edge (it grows down), its bottom edge (it grows up), or its
-/// middle (it grows both ways, then moves to stay on its screen). Never
-/// taller than its screen's usable area allows. From outside GPUI's
+/// middle (it grows both ways); then moved to stay on its screen, and never
+/// taller than its usable area. From outside GPUI's
 /// update, as [`set_frame_in`].
 pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::surface::Fit) {
     use crate::surface::Fit;
@@ -311,24 +309,18 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
         // AppKit's y is the bottom edge, up from the bottom of the main screen.
         let visible: Option<objc2_foundation::NSRect> = (!screen.is_null()).then(|| msg_send![screen, visibleFrame]);
         let (top, bottom) = (old.origin.y + old.size.height, old.origin.y);
-        let (room, y) = match (keep, visible) {
-            (Fit::Start, Some(v)) => (top - v.origin.y, None),
-            (Fit::End, Some(v)) => (v.origin.y + v.size.height - bottom, None),
-            (Fit::Center, Some(v)) => (v.size.height, Some(v)),
-            (_, None) => (f64::MAX, None),
+        // No taller than the usable area; grown from the part kept (top,
+        // bottom or middle), then slid back onto the screen if it ran off:
+        // a menu near the bottom rises just enough to fit.
+        let height = height.min(visible.map_or(f64::MAX, |v| v.size.height).max(1.));
+        let y = match keep {
+            Fit::Start => top - height,
+            Fit::End => bottom,
+            Fit::Center => (top + bottom) / 2. - height / 2.,
         };
-        let height = height.min(room.max(1.));
-        let y = match (keep, y) {
-            (Fit::Start, _) => top - height,
-            (Fit::End, _) => bottom,
-            // Its middle where it was, then inside the usable area.
-            (Fit::Center, v) => {
-                let y = old.origin.y + old.size.height / 2. - height / 2.;
-                match v {
-                    Some(v) => y.max(v.origin.y).min(v.origin.y + v.size.height - height),
-                    None => y,
-                }
-            }
+        let y = match visible {
+            Some(v) => y.max(v.origin.y).min(v.origin.y + v.size.height - height),
+            None => y,
         };
         let frame = objc2_foundation::NSRect::new(
             objc2_foundation::NSPoint::new(old.origin.x, y),
@@ -343,6 +335,43 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
 pub fn set_opaque(win: NativeWindow, shown: bool) {
     unsafe {
         let _: () = msg_send![win.0, setAlphaValue: if shown { 1.0f64 } else { 0.0f64 }];
+    }
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+}
+
+/// The window server id of `pid`'s frontmost normal window, read straight
+/// from the window server (Rift's own focus can lag between two windows of
+/// one app).
+pub fn front_window_of(pid: i32) -> Option<u32> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 16;
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return None;
+        }
+        let key = |k: &str| objc2_foundation::NSString::from_str(k);
+        let (k_pid, k_layer, k_num) = (key("kCGWindowOwnerPID"), key("kCGWindowLayer"), key("kCGWindowNumber"));
+        let n: usize = msg_send![list, count];
+        let mut found = None;
+        // Front to back.
+        for i in 0..n {
+            let d: *mut AnyObject = msg_send![list, objectAtIndex: i];
+            let num = |k: &objc2_foundation::NSString| -> i64 {
+                let v: *mut AnyObject = msg_send![d, objectForKey: k];
+                if v.is_null() { -1 } else { msg_send![v, longLongValue] }
+            };
+            if num(&k_pid) == pid as i64 && num(&k_layer) == 0 {
+                found = u32::try_from(num(&k_num)).ok();
+                break;
+            }
+        }
+        let _: () = msg_send![list, release];
+        found
     }
 }
 
