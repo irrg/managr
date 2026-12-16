@@ -135,6 +135,10 @@ export function endItems(items, frame, icon, side = "left") {
     }));
 }
 
+// On a left rail, how far right of center its icons (and their dots)
+// sit, in points: Robb's eye, against the screen's edge.
+export const LEFT_NUDGE = 2;
+
 // The wide rail (names beside icons, on a side): this wide, its icons
 // always the standard size.
 export const EXPANDED = 240;

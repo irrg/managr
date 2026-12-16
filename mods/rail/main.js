@@ -32,6 +32,7 @@ import {
   roomFor,
   padded,
   wholeIconsTrim,
+  LEFT_NUDGE,
   SIDES,
   STANDARD_ICON,
   popFrame,
@@ -361,6 +362,9 @@ export default class Rail extends View {
     const pad = Math.round((thick - icon) / 2);
     const body = (flat ? h_flex().px(pad) : v_flex().pt(6).pb(12))
       .size_full()
+      // Centered, then nudged right on the left edge (padding twice the
+      // nudge moves the center by it).
+      .when(side === "left" && !wide, (el) => el.pl(2 * LEFT_NUDGE))
       .items_center()
       .gap(Math.round(icon / 20))
       .children(parts)

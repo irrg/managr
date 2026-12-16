@@ -78,10 +78,12 @@ test("an app's badge: its signals first, urgent if any is high; none without", (
 });
 
 test("the running dot sits on the rail's outer edge", () => {
-  assert.deepEqual(dotPlace("left"), { left: -6, top: 18 });
-  assert.deepEqual(dotPlace("right"), { right: -6, top: 18 });
+  // 6 pt in from a 62 pt rail's edge, the 40 pt icon 11 in: 5 outside it.
+  assert.deepEqual(dotPlace("left"), { left: -5, top: 18 });
+  assert.deepEqual(dotPlace("right"), { right: -5, top: 18 });
   assert.deepEqual(dotPlace("bottom"), { bottom: -5, left: 18 });
-  assert.deepEqual(dotPlace("left", 64), { left: -6, top: 30 });
+  // 32 pt: 5 in from a 50 pt rail, the icon 9 in.
+  assert.deepEqual(dotPlace("left", 32), { left: -4, top: 14 });
 });
 
 test("the hint: tabs once read, else windows", () => {

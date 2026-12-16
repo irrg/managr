@@ -137,6 +137,9 @@ fn main() {
         spaces::ensure_tile_rule();
         // Pinned apps, the first time: from the Dock (or pinned.toml).
         pinned::load();
+        // Resize arrows and the like over the rail, though Managr is never
+        // the active app.
+        pin::allow_background_cursor();
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
             eprintln!("managr: window engine not started: {e}");

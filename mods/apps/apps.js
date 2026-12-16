@@ -117,8 +117,11 @@ export function badgeFor(bundle, signals) {
 // does. As { top | bottom | left | right } offsets in points.
 export function dotPlace(side, icon = 40) {
   const mid = icon / 2 - 2;
-  if (side === "left") return { left: -6, top: mid };
-  if (side === "right") return { right: -6, top: mid };
+  // As the Rust Rail had it: round(icon × 0.15) in from the rail's edge,
+  // the icon centered in a rail round(icon × 1.55) thick.
+  const out = Math.round(icon * 0.15) - (Math.round(icon * 1.55) - icon) / 2;
+  if (side === "left") return { left: out, top: mid };
+  if (side === "right") return { right: out, top: mid };
   return { bottom: -5, left: mid };
 }
 

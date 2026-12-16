@@ -98,10 +98,14 @@ Rail.
   were given the rail's thickness as their width, not the icon's).
   *Fixed in passing: items now get an icon-sized box.*
 - The inner edge lights up on hover but shows no resize cursor.
+  *Likely fixed: macOS ignores a background app's cursor, and Managr is
+  never active; it now may set it (`SetsCursorInBackground`). Robb to check.*
 - With auto-hide on, resting the pointer on the screen's edge made the rail
   come and go over and over (the edge, in its margin, counted as away).
   *Fixed: the edge beside it counts as on it.*
 - On a left rail, move the running dot and the icons a little to the right.
   (Robb will test in more detail once the old rail retires.)
+  *Done: the dot where the Rust Rail had it (round(icon × 0.15) in from
+  the rail's edge), and a left rail's icons 2 pt right (`LEFT_NUDGE`).*
 - Switching spaces feels blinky: fade or move the icons that are only in
   one of the two spaces, so it feels smoother.

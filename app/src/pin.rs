@@ -341,6 +341,24 @@ pub fn set_opaque(win: NativeWindow, shown: bool) {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+    // Private, long-standing and widely used: the window server connection.
+    fn _CGSDefaultConnection() -> i32;
+    fn CGSSetConnectionProperty(cid: i32, target: i32, key: *const AnyObject, value: *const AnyObject) -> i32;
+}
+
+/// Lets Managr set the pointer's look (a resize arrow, a hand) while it
+/// isn't the active app, which it never is (an agent): macOS otherwise
+/// ignores a background app's cursor. Once, at launch.
+pub fn allow_background_cursor() {
+    unsafe {
+        let cid = _CGSDefaultConnection();
+        let key = objc2_foundation::NSString::from_str("SetsCursorInBackground");
+        let yes: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: true];
+        let err = CGSSetConnectionProperty(cid, cid, &*key as *const _ as *const AnyObject, yes);
+        if err != 0 {
+            eprintln!("managr: cannot set the cursor in the background ({err})");
+        }
+    }
 }
 
 /// The window server id of `pid`'s frontmost normal window, read straight
