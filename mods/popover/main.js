@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
+import { theme, screens, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
 import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook } from "./pop.js";
 
 // How long the pointer may be away before it closes.
@@ -64,7 +64,7 @@ export default class Popover extends View {
     }
     cx.timer.every(50, () => {
       const q = props();
-      const here = popRect(q.at, { width: q.width, height: q.height }, q.fit);
+      const here = popRect(q.at, { width: q.width, height: q.height }, q.fit, screens().find((x) => x.main)?.visible);
       if (keepsOpen(pointer(), q.anchor, here)) this.away = 0;
       else if ((this.away += 50) >= GRACE) closeWindow();
     });

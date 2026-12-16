@@ -43,6 +43,8 @@ by Claude: Robb tests the UI.
   where apps were last used, signals settling and Rift's copy of the spaces
   run in `background.rs`, whatever rail is showing. The window engine's
   trouble shows in the wide rail.
+- **Popover placement.** Beside a side rail, centered on the row and kept
+  on the screen (`fit: "center"`); above a bottom rail, growing up.
 - **Whole icons.** The rail shortens so this space's apps end on a whole
   icon, measured with `on_size_change`, as the Rust Rail's.
 - **Rift.** `setGaps()` (moot while Rift floats); floating keeps open
@@ -50,8 +52,6 @@ by Claude: Robb tests the UI.
 
 ## Left
 
-- [ ] **Popover placement.** Rust centers the card on the hovered row and
-  clamps it to the window; rail-next tops it just above the icon.
 - [ ] **Window rows.** Rust marks the front window and shows glyphs
   (`items::windows`).
 - [ ] **Mod's surface in a card.** A mod's own `surface` (radius, inset)

@@ -24,9 +24,15 @@ function area(w) {
 }
 
 // Where the popover is now: opened at `at`, then fitted to `size` with
-// its top kept ("start") or its bottom ("end").
-export function popRect(at, size, fit) {
-  const y = fit === "end" ? at.y + at.height - size.height : at.y;
+// its top kept ("start"), its bottom ("end") or its middle ("center").
+export function popRect(at, size, fit, visible = null) {
+  let y = fit === "end" ? at.y + at.height - size.height : at.y;
+  // Centered: its middle on the row, then inside the screen's usable area
+  // (`visible`), as Managr moves the window.
+  if (fit === "center") {
+    y = at.y + at.height / 2 - size.height / 2;
+    if (visible) y = Math.min(Math.max(y, visible.y), visible.y + visible.height - size.height);
+  }
   return { x: at.x, y, width: size.width, height: size.height };
 }
 

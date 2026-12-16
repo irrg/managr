@@ -215,7 +215,10 @@ export function gapsFor(frame, side = "left", margin = 5, away = false) {
 // screen's middle, and which end stays put as it fits (as the apps mod's).
 export const POP_WIDTH = 300;
 export function popFrame(anchor, side = "left") {
-  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
+  // Beside a side rail, centered on the row; the window keeps that middle
+  // as it fits its content, moving to stay on the screen ("center").
+  const middle = Math.round(anchor.y + anchor.height / 2 - 30);
+  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
   if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
-  return { frame: { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
+  return { frame: { x: anchor.x + anchor.width + 10, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
 }

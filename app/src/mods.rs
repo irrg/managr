@@ -52,9 +52,10 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * `props` reach its `props()`, with `surface` (its id). Opening one with
    * the `key` of an open one replaces it. With `fit`, its window takes the
    * size the mod draws at, no taller than the screen allows: `"start"` (or
-   * true) keeps its top edge, `"end"` its bottom (it grows upward).
-   * Returns its id. */
-  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" }): number;
+   * true) keeps its top edge, `"end"` its bottom (it grows upward),
+   * `"center"` its middle (it grows both ways, then moves to stay on the
+   * screen). Returns its id. */
+  export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" | "center" }): number;
   /** A value every mod can read (null if unset), kept in memory while
    * Managr runs: for mods that work together, like two app groups sharing
    * a drag. */
@@ -1051,6 +1052,7 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 options.fit = match o.get("fit") {
                     Some(f) if f.as_bool() == Some(true) || f.as_str() == Some("start") => Some(crate::surface::Fit::Start),
                     Some(f) if f.as_str() == Some("end") => Some(crate::surface::Fit::End),
+                    Some(f) if f.as_str() == Some("center") => Some(crate::surface::Fit::Center),
                     _ => None,
                 };
             }

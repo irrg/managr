@@ -263,27 +263,38 @@ pub fn set_frame_in(win: NativeWindow, x: f64, y: f64, width: f64, height: f64) 
     }
 }
 
-/// Resizes a window to fit what it draws, keeping its top edge where it is
-/// (or, `end`, its bottom edge: it grows upward), and never past its
-/// screen's usable area from that edge. From outside GPUI's update, as
-/// [`set_frame_in`].
-pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, end: bool) {
+/// Resizes a window to fit what it draws, keeping one part of it where it
+/// is: its top edge (it grows down), its bottom edge (it grows up), or its
+/// middle (it grows both ways, then moves to stay on its screen). Never
+/// taller than its screen's usable area allows. From outside GPUI's
+/// update, as [`set_frame_in`].
+pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::surface::Fit) {
+    use crate::surface::Fit;
     unsafe {
         let old: objc2_foundation::NSRect = msg_send![win.0, frame];
         let screen: *mut AnyObject = msg_send![win.0, screen];
         // AppKit's y is the bottom edge, up from the bottom of the main screen.
-        let room = if screen.is_null() {
-            f64::MAX
-        } else {
-            let visible: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
-            if end {
-                visible.origin.y + visible.size.height - old.origin.y
-            } else {
-                old.origin.y + old.size.height - visible.origin.y
-            }
+        let visible: Option<objc2_foundation::NSRect> = (!screen.is_null()).then(|| msg_send![screen, visibleFrame]);
+        let (top, bottom) = (old.origin.y + old.size.height, old.origin.y);
+        let (room, y) = match (keep, visible) {
+            (Fit::Start, Some(v)) => (top - v.origin.y, None),
+            (Fit::End, Some(v)) => (v.origin.y + v.size.height - bottom, None),
+            (Fit::Center, Some(v)) => (v.size.height, Some(v)),
+            (_, None) => (f64::MAX, None),
         };
         let height = height.min(room.max(1.));
-        let y = if end { old.origin.y } else { old.origin.y + old.size.height - height };
+        let y = match (keep, y) {
+            (Fit::Start, _) => top - height,
+            (Fit::End, _) => bottom,
+            // Its middle where it was, then inside the usable area.
+            (Fit::Center, v) => {
+                let y = old.origin.y + old.size.height / 2. - height / 2.;
+                match v {
+                    Some(v) => y.max(v.origin.y).min(v.origin.y + v.size.height - height),
+                    None => y,
+                }
+            }
+        };
         let frame = objc2_foundation::NSRect::new(
             objc2_foundation::NSPoint::new(old.origin.x, y),
             objc2_foundation::NSSize::new(width.max(1.), height.max(1.)),

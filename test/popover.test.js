@@ -28,8 +28,9 @@ test("the window preview gets the biggest window, or falls back to the list", ()
 
 test("the popover opens beside the icon", () => {
   const icon = { x: 10, y: 100, width: 40, height: 40 };
-  assert.deepEqual(popFrame(icon), { frame: { x: 60, y: 92, width: 300, height: 60 }, fit: "start" });
-  assert.deepEqual(popFrame(icon, "right"), { frame: { x: -300, y: 92, width: 300, height: 60 }, fit: "start" });
+  // Beside a side rail, centered on the icon (its middle, 120).
+  assert.deepEqual(popFrame(icon), { frame: { x: 60, y: 90, width: 300, height: 60 }, fit: "center" });
+  assert.deepEqual(popFrame(icon, "right"), { frame: { x: -300, y: 90, width: 300, height: 60 }, fit: "center" });
   assert.deepEqual(popFrame(icon, "bottom"), { frame: { x: 2, y: 30, width: 300, height: 60 }, fit: "end" });
 });
 
@@ -37,6 +38,13 @@ test("a fitted popover keeps its top, or its bottom when it grows up", () => {
   const at = { x: 0, y: 100, width: 300, height: 60 };
   assert.deepEqual(popRect(at, { width: 300, height: 200 }, "start"), { x: 0, y: 100, width: 300, height: 200 });
   assert.deepEqual(popRect(at, { width: 300, height: 200 }, "end"), { x: 0, y: -40, width: 300, height: 200 });
+  // Centered on the row, then kept on the screen: near the bottom it's
+  // pushed up, and it never starts above the top.
+  assert.deepEqual(popRect(at, { width: 300, height: 200 }, "center"), { x: 0, y: 30, width: 300, height: 200 });
+  const visible = { x: 0, y: 33, width: 1728, height: 1084 };
+  const low = { x: 0, y: 1060, width: 300, height: 60 };
+  assert.deepEqual(popRect(low, { width: 300, height: 400 }, "center", visible), { x: 0, y: 717, width: 300, height: 400 });
+  assert.equal(popRect(at, { width: 300, height: 200 }, "center", visible).y, 33);
 });
 
 test("the pointer keeps it open over the icon, the popover, or the gap between", () => {

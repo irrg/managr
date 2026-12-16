@@ -71,7 +71,7 @@ impl Render for Surface {
             // that size (its top left staying put).
             Some(Ok(view)) if self.fit.is_some() => {
                 let fitted = self.fitted.clone();
-                let end = self.fit == Some(Fit::End);
+                let keep = self.fit.unwrap_or(Fit::Start);
                 div()
                     .flex_none()
                     .relative()
@@ -85,7 +85,7 @@ impl Render for Surface {
                                 if w >= 1. && h >= 1. && off && fitted.get() != Some((w, h)) {
                                     fitted.set(Some((w, h)));
                                     if let Some(native) = pin::native(window) {
-                                        cx.spawn(async move |_| pin::resize_keeping(native, w, h, end)).detach();
+                                        cx.spawn(async move |_| pin::resize_keeping(native, w, h, keep)).detach();
                                     }
                                 }
                             },
@@ -118,13 +118,16 @@ pub struct Options {
 }
 
 /// Which end of a fitted surface stays put as it resizes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fit {
     /// Its top: it grows down (`fit: "start"` or `true`).
     Start,
     /// Its bottom: it grows up (`fit: "end"`), as a popover above a bottom
     /// rail does.
     End,
+    /// Its middle: it grows both ways and stays on its screen (`fit:
+    /// "center"`), as a popover beside its row on a side rail does.
+    Center,
 }
 
 thread_local! {
