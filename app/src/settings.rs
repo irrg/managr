@@ -521,19 +521,6 @@ pub fn values(name: &str, schema: &Value) -> Map<String, Value> {
     out
 }
 
-thread_local! {
-    static SEEN: RefCell<Option<Option<SystemTime>>> = const { RefCell::new(None) };
-}
-
-/// Whether the file changed since this was last asked (false the first time).
-pub fn changed() -> bool {
-    let now = modified();
-    SEEN.with_borrow_mut(|seen| {
-        let was = seen.replace(now);
-        matches!(was, Some(w) if w != now)
-    })
-}
-
 /// The rail's settings lived in state.json before 0.2: moved here once
 /// (a flag in state.json says it's done, so clearing the rail's block later
 /// doesn't bring them back). And `anchor` is now `position`. Spaces and

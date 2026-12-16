@@ -4,7 +4,7 @@ import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, th
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
-test("the frame follows the Rust Rail's settings", () => {
+test("the frame follows the rail's settings", () => {
   const v = { x: 0, y: 33, width: 1728, height: 1084 };
   // Flush, filling the edge.
   assert.deepEqual(railFrame(v, { margin: 0 }), { x: 0, y: 33, width: 62, height: 1084 });
@@ -102,7 +102,7 @@ test("auto-hide: out past the edge, back when the pointer touches it", () => {
   assert.equal(inside({ x: 100, y: 100 }, left), false);
 });
 
-test("a routed mod gets the icon's box and shape, as from the Rust Rail", () => {
+test("a routed mod gets the icon's box and shape", () => {
   assert.deepEqual(routedProps(40, "com.apple.Music", "Music"), {
     place: "rail",
     size: "icon",
@@ -145,7 +145,7 @@ test("unpinned: running apps that aren't pinned", () => {
 test("the rail holds spaces and apps, then the items at its end", () => {
   const frame = { x: 0, y: 33, width: 62, height: 1000 };
   const got = sections(frame, 40, "right");
-  // Pinned apps, this space's, then the spaces, as the Rust Rail orders them.
+  // Pinned apps, this space's, then the spaces.
   assert.deepEqual(got.map((c) => c.key), ["pinned", "line-pinned", "space", "line-spaces", "spaces"]);
   assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", wide: false, holds: "pinned" });
   assert.equal(got[2].grow, true);
@@ -175,7 +175,7 @@ const MENU_SPACES = [
 ];
 const DEFS = [{ name: "Home", icon: "house" }, { name: "Code", icon: "code", apps: ["com.microsoft.VSCode"] }];
 
-test("menu: windows, then what you can do, as the Rust Rail's", () => {
+test("menu: windows, then what you can do", () => {
   const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { spaces: MENU_SPACES, defs: DEFS });
   assert.deepEqual(
     items.map((i) => [i.title, i.detail ?? null]),
@@ -188,7 +188,7 @@ test("menu: windows, then what you can do, as the Rust Rail's", () => {
   assert.equal(menuItems({ bundle: "a", running: true }, { allSpaces: ["a"] }).find((i) => i.id === "all-spaces").checked, true);
 });
 
-test("menu: pin, unpin, all spaces and move, as the Rust Rail does them", () => {
+test("menu: pin, unpin, all spaces and move", () => {
   const state = { spaces: MENU_SPACES, defs: DEFS, pinned: ["p"], allSpaces: ["e"] };
   // Pin: to this space, its windows elsewhere moved here.
   const pin = menuEffect("pin", "com.fastmail", state, 0);
@@ -299,7 +299,7 @@ test("the window has room for the rail's shadow, only the margin toward the edge
   assert.deepEqual(padded({ x: 5, y: 40, width: 62, height: 600 }, roomFor("left", 5)), { x: 0, y: 16, width: 91, height: 648 });
 });
 
-test("overflowing apps end on a whole icon, as the Rust Rail's", () => {
+test("overflowing apps end on a whole icon", () => {
   // 42 apart, 2 between: 7 whole rows take 292 of 300, so 8 comes off,
   // whether or not the space has that many apps.
   assert.equal(wholeIconsTrim(300, 42, 2), 8);

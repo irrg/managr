@@ -1,6 +1,6 @@
 // Pure logic for the spaces mod, testable in Node: two-finger swipes on the
 // spaces switch spaces, and a sized row slides to keep the current one in
-// view, as the Rust Rail's (swipe.rs).
+// view.
 
 // How far, in points, before a swipe counts.
 export const DISTANCE = 60;

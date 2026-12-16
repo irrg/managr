@@ -96,12 +96,6 @@ fn parse(text: &str, path: &std::path::Path) -> Vec<Space> {
     }
 }
 
-/// Saves the spaces (from Preferences) and re-syncs Rift's config at once.
-pub fn save(spaces: &[Space]) -> Result<(), String> {
-    store(spaces)?;
-    sync_rift_config(spaces)
-}
-
 /// The mark on the app rules Managr writes for spaces' apps, so a sync can
 /// replace them without touching rules written by hand.
 const SPACE_RULE: &str = "# managr: space app";

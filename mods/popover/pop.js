@@ -5,7 +5,7 @@ export function appWindows(bundle, spaces = []) {
   return spaces.flatMap((s) => s.windows.map((w) => ({ ...w, space: s.index }))).filter((w) => w.bundle_id === bundle);
 }
 
-// What the popover shows for an app, as the Rust rail decides it: the mod
+// What the popover shows for an app: the mod
 // its route gives, except the window preview, which needs a window (the
 // biggest) and the preview setting on; otherwise its windows as a list.
 export function contentFor(route, windows, previewOn, now) {
@@ -49,7 +49,7 @@ export function capped(list, max = MAX_ROWS) {
   return { shown: list.slice(0, max), more: Math.max(0, list.length - max) };
 }
 
-// The popover's hint, as the Rust Rail's: a browser's tab count once read,
+// The popover's hint: a browser's tab count once read,
 // else how many windows.
 export function hintFor(tabs, windows) {
   if (Array.isArray(tabs)) return `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
@@ -63,7 +63,7 @@ export function agentHint(list = []) {
   return `${n} ${n === 1 ? "agent" : "agents"}`;
 }
 
-// How an agent's state looks: its icon and tone, as the Rust Rail's.
+// How an agent's state looks: its icon and tone.
 export function agentLook(a) {
   if (!a.is_agent) return { icon: "terminal", tone: "plain" };
   return (

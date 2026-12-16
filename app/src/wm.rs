@@ -131,18 +131,6 @@ pub fn watch() -> async_channel::Receiver<Result<Snapshot, String>> {
 }
 
 /// Runs a Rift command off the UI thread.
-/// Runs commands in order on one thread.
-pub fn commands(cmds: Vec<RiftCommand>) {
-    std::thread::spawn(move || {
-        let Ok(client) = RiftMachClient::connect() else { return };
-        for cmd in cmds {
-            if let Err(e) = client.execute(cmd) {
-                eprintln!("managr: rift command failed: {e:?}");
-            }
-        }
-    });
-}
-
 pub fn command(cmd: RiftCommand) {
     std::thread::spawn(move || {
         let result = RiftMachClient::connect().and_then(|c| c.execute(cmd));

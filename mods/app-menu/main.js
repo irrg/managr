@@ -1,5 +1,5 @@
 // App menu: an app's right-click menu as a pop-up surface, drawn and run
-// entirely here, with the Rust Rail's items (see menu.js). The apps mod
+// entirely here (its items: menu.js). The apps mod
 // opens it with openSurface(), passing the app, where the menu sits (`at`)
 // and which end stays put as it fits its rows (`fit`); it acts on the app
 // and closes itself, or closes on a press anywhere outside it.

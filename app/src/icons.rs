@@ -1,28 +1,10 @@
 //! App icons as PNGs for GPUI, looked up by bundle id through NSWorkspace.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use gpui::{Image, ImageFormat};
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSRect, NSString};
-
-/// Pixel size of the rendered icon: 2x the rail's 28pt icons.
-const PIXELS: f64 = 64.0;
-
-#[derive(Default)]
-pub struct Icons(HashMap<String, Option<Arc<Image>>>);
-
-impl Icons {
-    /// The app's icon, rendered once and cached (misses are cached too).
-    pub fn get(&mut self, bundle_id: &str) -> Option<Arc<Image>> {
-        self.0
-            .entry(bundle_id.to_string())
-            .or_insert_with(|| png(bundle_id, PIXELS).map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))))
-            .clone()
-    }
-}
 
 /// Where mods find an app's icon, rendered for drawing `points` wide:
 /// `image(appIcon(bundle, 40)).size(40)`. Drawn at the size it was rendered

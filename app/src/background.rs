@@ -1,9 +1,9 @@
-//! What Managr does whatever surfaces are open (the Rust Rail, rail-next,
-//! or none): the menu bar item and its commands, what mods ask for
-//! (Preferences, a tile, quitting), the window engine's facts (which spaces
-//! are managed, the latest spaces and windows, where apps were last used),
-//! signals settling when their app comes to the front, and the spaces
-//! copied into Rift's config when they change.
+//! What Managr does whatever surfaces are open (the rail, or none): the
+//! menu bar item and its commands, what mods ask for (Preferences, a tile,
+//! quitting), the window engine's facts (which spaces are managed, the
+//! latest spaces and windows, where apps were last used), signals settling
+//! when their app comes to the front, and the spaces copied into Rift's
+//! config when they change.
 
 use std::time::Duration;
 

@@ -162,7 +162,7 @@ export default class Apps extends View {
     return this.names.get(bundle);
   }
 
-  // A click, as the Rust Rail handles it (see clickPlan).
+  // A click (see clickPlan).
   click(a) {
     // A tile: its window comes forward.
     if (a.tile) return focusWindow(a.window);
@@ -285,7 +285,7 @@ export default class Apps extends View {
       .child(
         box.when(Boolean(badge), (el) =>
           el.child(
-            // The Rust Rail's: a 14 pt pill on the box's corner, red when
+            // A 14 pt pill on the box's corner, red when
             // urgent, else a dark grey, white digits a point low.
             div()
               .absolute()

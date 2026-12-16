@@ -1,10 +1,10 @@
 // Window: a picture of an app's only window, for apps without a widget of
-// their own. The popover says which window (props().window, or
-// popoverWindow() in the Rust rail's); the picture is taken
+// their own. The popover says which window (props().window); the picture
+// is taken
 // each time the popover opens, never in the background.
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, popoverWindow, windowImage } from "managr";
+import { theme, props, windowImage } from "managr";
 import { fit } from "./fit.js";
 
 // The popover's inner width, and the tallest a preview may be.
@@ -37,12 +37,12 @@ export default class WindowPreview extends View {
 
   render(cx) {
     const t = theme();
-    // Which window: a popover container's props, else the Rust rail's.
-    const target = props().window ?? popoverWindow();
+    // Which window: the popover's.
+    const target = props().window;
     if (!target) return div();
-    // A new opening (or another window) gets a fresh picture; plain redraws
-    // don't.
-    const key = `${target.opened}:${target.id}`;
+    // Another window gets a fresh picture (each popover is a new copy of
+    // this mod, so each opening does too); plain redraws don't.
+    const key = String(target.id);
     if (!this.taking && this.takenFor !== key) {
       this.takenFor = key;
       this.take(target.id, cx);

@@ -2,7 +2,7 @@
 
 export const SIDES = ["left", "right", "bottom"];
 
-// Sizes, as the Rust Rail has them: the icon size in 4 pt steps, the
+// Sizes: the icon size in 4 pt steps, the
 // rail's thickness from it (the icon and room for the running dot), and the
 // shortest it can be along its edge.
 export const MIN_ICON = 32;
@@ -52,8 +52,8 @@ export function wholeIconsTrim(room, pitch, gap) {
 export const RESIZE_STEP = 40;
 
 // The inner edge (the one facing the screen's middle) dragged `outward`
-// (toward the middle; negative is back) from icon size `start`, as the
-// Rust Rail does it: the size whose rail reaches that far, a step at a
+// (toward the middle; negative is back) from icon size `start`: the
+// size whose rail reaches that far, a step at a
 // time; narrow on a side (`canWiden`), wide once dragged RESIZE_STEP past
 // the largest size; wide, narrow again once dragged RESIZE_STEP back in.
 // { size } | { wide: true | false } | null (nothing changes).
@@ -102,7 +102,7 @@ export function withAlpha(hex, alpha) {
   return hex.slice(0, 7) + a;
 }
 
-// What the rail holds, as the Rust Rail lays it out, top down (left to
+// What the rail holds, top down (left to
 // right on the bottom): pinned apps (and apps shown on all spaces), this
 // space's apps, the spaces, with lines between. Each is a mod with a stable
 // key and the props it gets (where the window is, and the rail in it; its thickness, the icon
@@ -130,7 +130,7 @@ export function endItems(items, frame, icon, side = "left") {
     .map((name) => ({
       mod: name,
       key: `item-${name}`,
-      // An icon's box, as the Rust Rail gives its items.
+      // An icon's box.
       props: { place: "rail", frame, icon, side, width: icon, height: icon },
     }));
 }
@@ -190,7 +190,7 @@ export function slideFrame(hidden, shown, reveal) {
 }
 
 // One step of the slide toward `target` (0 or 1): a quarter of the whole
-// way each check, as the Rust Rail's (four checks, about 130 ms), landing
+// way each check (four checks, about 130 ms), landing
 // exactly.
 export const SLIDE_STEP = 0.25;
 export function slideStep(reveal, target) {

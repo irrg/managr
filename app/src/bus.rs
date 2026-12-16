@@ -205,13 +205,6 @@ fn bus() -> &'static Mutex<Bus> {
     })
 }
 
-static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Moves with every change to the signals.
-pub fn version() -> u64 {
-    VERSION.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Answers a message as the socket would.
 pub fn send(msg: &Value) -> Value {
     let mut bus = bus().lock().unwrap();
@@ -230,9 +223,8 @@ pub fn settle(app: &str) {
     }
 }
 
-/// After a change: saved, counted, and told to whoever watches.
+/// After a change: saved, and told to whoever watches.
 fn publish(bus: &mut Bus, change: &Value) {
-    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let text = bus.store.to_json().to_string();
     if let Err(e) = crate::settings::write_atomic(&file(), &text) {
         eprintln!("managr: cannot save signals: {e}");
@@ -244,11 +236,6 @@ fn publish(bus: &mut Bus, change: &Value) {
 /// The live signals.
 pub fn live() -> Vec<Value> {
     bus().lock().unwrap().store.live()
-}
-
-/// The live signals that belong to `app`, most urgent first.
-pub fn for_app(app: &str) -> Vec<Value> {
-    live().into_iter().filter(|s| s.get("app").and_then(Value::as_str) == Some(app)).collect()
 }
 
 /// Runs a signal's first action: opens its URL, brings its app forward,

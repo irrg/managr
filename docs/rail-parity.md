@@ -1,4 +1,4 @@
-# Rail parity: the Rust Rail vs rail-next
+# Rail parity: the Rust Rail vs rail-next (now retired)
 
 What the Rust Rail (`app/src/main.rs`, `placement.rs`, `popover.rs`,
 `drag.rs`, `pointer.rs`, `services.rs`, `ui.rs`) does, and where rail-next
@@ -58,8 +58,6 @@ by Claude: Robb tests the UI.
   frames it in the Rust card.
 - [ ] **Item fallback.** An item that fails to load shows its mod's icon
   on the Rust Rail; rail-next shows the error text.
-- [ ] **Start-up gap.** At launch the gap is set from the `rail` block;
-  rail-next reads `rail-next` until it's renamed.
 - [ ] **Cut off.** A popover was once cut off at the bottom; check with
   full popovers.
 
@@ -78,13 +76,17 @@ by Claude: Robb tests the UI.
   through it.
 - **Hover and current colors** (Robb: fine for now). One `tile` color.
 
-## Retiring the Rust Rail
+## Retired
 
-Once Robb's happy on screen: rename `rail-next` to `rail` (its settings
-then are the `rail` block, as they're named the same), open it by default
-instead of the Rust Rail, and remove the Rail's drawing code
-(`main.rs`'s Rail, `placement.rs`, `popover.rs`, `drag.rs`,
-`pointer.rs`, `services.rs`), keeping what mods use.
+On 2026-12-15 (Robb: "i think we can retire Rust Rail"). rail-next is now
+`rail` and popover-next is `popover`, with the Rust Rail's settings (its
+`rail` and `popover` blocks; the `rail-next` block is no longer read).
+Managr opens the rail mod at launch. The Rust Rail's code is gone
+(`main.rs`'s Rail, `placement.rs`, `popover.rs`, `drag.rs`, `pointer.rs`,
+`services.rs`, `items.rs`, `swipe.rs`, the glass in `pin.rs` and the
+palette), and with it `popoverWindow()`: the popover gives the window
+mod `props().window`. Pinned apps are still seeded from the Dock the
+first time, at launch. What's under "Left" carries on in the mods.
 
 ## Robb's notes, for after the port
 

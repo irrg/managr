@@ -182,12 +182,11 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (see-through, for glass) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
+| `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `props()` | `{ place, size, width, height, icon?, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
 | `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. |
-| `popoverWindow()` | `{ id, title, app, opened } \| null` | In a popover: the window it's about. `opened` changes each time the popover opens; use it to know when to refresh. |
 | `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs Screen Recording permission. |
 | `openPreferences()` | `null` | Opens Managr's Preferences (the Preferences rail item uses it). |
 | `tiles()` | `[{ name, title }]` | The mods that open as tiles (`launch`), switched on. |
@@ -204,7 +203,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | `place` | `size` | `width` × `height` | Extra fields |
 | --- | --- | --- | --- |
 | `rail` | `"icon"` | The icon's box, 40 × 40 at the standard icon size (the user can make it 32 to 64; the wide rail shows the app's name beside it, not the mod) | `icon` (the app icon's shape, below); `app` (bundle id), `name` (app name), none for rail items |
-| `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app |
+| `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app; `window` (`{ id, title, … }`) when it's about one of its windows |
 | `tile` | `"card"` (or `"titlebar"` for the title bar mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
 
 ### Drawing as an app icon
@@ -217,7 +216,7 @@ In the rail, a mod stands in for an app's icon, so it should look like one. `pro
 | `radius` | 7 | Its corner radius. |
 | `inset` | 4 | From the box's edges to the icon. |
 
-Managr draws nothing behind your mod and clips it only to the box, not the shape. Its look is yours: draw a `size` × `size` element with `.rounded(radius)`, centered in the box, and give it a background that works in light and dark (`theme().tile`, a see-through wash that shows on the rail's glass in both, or your own colors chosen with `theme().dark`). Round images with the same radius. Scale text and glyphs with `size` too (`k = icon.size / 32`).
+Managr draws nothing behind your mod and clips it only to the box, not the shape. Its look is yours: draw a `size` × `size` element with `.rounded(radius)`, centered in the box, and give it a background that works in light and dark (`theme().tile`, a see-through wash that shows on the rail in both, or your own colors chosen with `theme().dark`). Round images with the same radius. Scale text and glyphs with `size` too (`k = icon.size / 32`).
 
 ```js
 rail(p, t) {
@@ -263,7 +262,7 @@ The full API, every method with its documentation, is in `gpui-kit.d.ts`. The ru
 
 Mods should look like part of Managr:
 
-- **Colors only from `theme()`.** The rail and popovers are translucent glass, so a mod has no background of its own unless it needs one (a progress track, a hovered button).
+- **Colors only from `theme()`.** The rail and popovers already have a background, so a mod has none of its own unless it needs one (a progress track, a hovered button).
 - **Text:** 13 for primary text in popovers, 12 for secondary, 11 and 10 in the rail. `font_weight(600)` for titles only. The system font is San Francisco; don't set a font.
 - **The rail is small.** At 40 × 40, show one glyph or one button, centered.
 - **Popovers:** padding `px(12)`, `py(10)`. Never wider than `props().width`. Let height follow your content.
@@ -279,22 +278,20 @@ Every mod owns its box: how it looks, and everything inside it. Nothing outside 
 Declare your box's look in `mod.json`:
 
 ```json
-"surface": { "glass": false, "tint": 0.9, "radius": 10, "edge": true, "shadow": false }
+"surface": { "radius": 10, "edge": true, "shadow": false }
 ```
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `glass` | `true` | Liquid Glass behind the box. Only hosts (the rail, popovers) get real glass; inside another mod it counts as `false`. |
-| `tint` | `0.2` | How much of the palette's surface color covers the box, from 0 (clear) to 1 (solid). |
 | `radius` | `12` | Corner radius in points. |
 | `edge` | `true` | A thin border. |
 | `shadow` | `true` | A soft shadow. |
 
+No glass and no blur: mods' boxes are solid, in `theme()` colors.
+
 Without `surface`, your mod has no box of its own and draws straight onto its host's surface. That's right for most mods.
 
-`theme()` gives you text colors that read on the surface you're drawn on. They already account for how clear the host's glass is, so use them as they come rather than picking your own.
-
-The rail and popovers are mods like this too: `rail` and `popover` in the mods folder, with `"host": true`. They have a surface and no script. To change how the rail and popovers look, override their `surface` in `settings.json`.
+The rail and popovers are mods too: `rail` and `popover` in the mods folder, with `"host": true` (places other mods go; always on). The rail reads its own surface with `surface("rail")` and draws it. To change how the rail looks, override its `surface` in `settings.json`. Drawing other mods' surfaces in a card is coming.
 
 The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
 
@@ -313,7 +310,7 @@ Until then, keep a mod self-contained: everything it shows comes from its own st
 - **`line_height` is a multiplier.** `.line_height(1.1)`, not `.line_height(14)`; 14 means fourteen times the font size.
 - **No browser APIs.** There's no `document`, no `fetch` you can count on, and no DOM events. `localStorage` exists and survives restarts (values are strings: `JSON.stringify` objects). For anything on the Mac, use `appleScript()` or the `managr` calls.
 - **Times from `events()` are in seconds,** while JavaScript `Date` uses milliseconds: `new Date(e.start * 1000)`.
-- **Don't do work in `render`.** No `appleScript`, no `spawn`, no timers there. One exception: kicking off a fetch when something it depends on changed, guarded so it happens once (see how the Window mod takes a new picture only when `popoverWindow().opened` changes).
+- **Don't do work in `render`.** No `appleScript`, no `spawn`, no timers there. One exception: kicking off a fetch when something it depends on changed, guarded so it happens once (see how the Window mod takes a new picture only when `props().window` changes).
 - **AppleScript launches apps** if you `tell` one that isn't running. Check first: `if application "Music" is not running then return "stopped"`.
 - **Clicks without an `.id()` do nothing.**
 - **A thrown error in `render`** shows the error in place of your mod. Wrap anything uncertain and keep the last good state.

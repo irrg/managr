@@ -574,7 +574,7 @@ pub fn open(existing: Option<WindowHandle<Prefs>>, cx: &mut App) -> Option<Windo
                 })
                 .detach();
                 cx.observe_window_appearance(window, |_, window, cx| {
-                    crate::follow_appearance(window);
+                    crate::ui::follow_appearance(window);
                     cx.notify();
                 })
                 .detach();

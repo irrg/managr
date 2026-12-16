@@ -1,6 +1,6 @@
 // Pure logic for the app menu, testable in Node.
 
-// What the menu offers for an app, as the Rust Rail's does: its windows
+// What the menu offers for an app: its windows
 // (click to bring one forward; those on other spaces say which), Open when
 // it isn't running, Pin or Unpin, Show on All Spaces, Show as Tile (when it
 // has a mod of its own), a move to each other space (which pins it there;
@@ -41,7 +41,7 @@ export function menuItems(app, state) {
 }
 
 // What a pin, unpin, all-spaces or move does to the windows mod's
-// settings, as the Rust Rail does it: { pinned, all_spaces, spaces } (the
+// settings: { pinned, all_spaces, spaces } (the
 // ones that change) and the windows to move ({ id, to }, by window server
 // id). `active` is the current space's index.
 export function menuEffect(id, bundle, state, active) {

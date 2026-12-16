@@ -32,10 +32,8 @@ Early and changing quickly.
 
 ## Requirements
 
-- macOS 26 or 27, the last two releases. The Rail and its popovers draw
-  with Liquid Glass, or the older frosted blur where it's missing (or with
-  the Rail's `liquid_glass` setting off). Nothing else depends on it; older
-  releases are untested, so the app still asks for macOS 26.
+- macOS 26 or 27, the last two releases. Older releases are untested, so
+  the app asks for macOS 26.
 - Accessibility permission, for the window manager. macOS reads it only at
   launch, so relaunch Managr after granting it.
 - Automation permission for the apps mods talk to (Music, Finder for the

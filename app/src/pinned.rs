@@ -27,8 +27,9 @@ fn path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/pinned.toml")
 }
 
-/// The pinned apps; the first time, moved over from pinned.toml (renamed
-/// pinned.toml.moved) or seeded from the Dock.
+/// The pinned apps; the first time (Managr calls it at launch), moved
+/// over from pinned.toml (renamed pinned.toml.moved) or seeded from the
+/// Dock. The apps mod keeps them from then on.
 pub fn load() -> Vec<App> {
     if let Some(serde_json::Value::Array(list)) = crate::settings::get("windows", "pinned") {
         return list.iter().filter_map(|b| b.as_str()).map(app).collect();
@@ -52,12 +53,6 @@ pub fn app(bundle: &str) -> App {
     App { name, bundle: bundle.to_string() }
 }
 
-pub fn save(list: &[App]) {
-    if let Err(e) = store(list) {
-        eprintln!("managr: cannot save pinned apps in settings.json: {e}");
-    }
-}
-
 fn store(list: &[App]) -> Result<(), String> {
     let bundles: Vec<serde_json::Value> = list.iter().map(|a| serde_json::Value::from(a.bundle.clone())).collect();
     crate::settings::try_set("windows", "pinned", serde_json::Value::Array(bundles))
@@ -70,28 +65,6 @@ fn parse(text: &str) -> Vec<App> {
     })
 }
 
-
-/// Adds an app at the end, unless it's already there.
-pub fn with(list: &[App], app: App) -> Vec<App> {
-    let mut out = list.to_vec();
-    if !out.iter().any(|a| a.bundle == app.bundle) {
-        out.push(app);
-    }
-    out
-}
-
-
-/// Puts an app at `index` in the list as it reads without that app (what
-/// the rail shows while the app is being dragged).
-pub fn inserted(list: &[App], app: App, index: usize) -> Vec<App> {
-    let mut out = without(list, &app.bundle);
-    out.insert(index.min(out.len()), app);
-    out
-}
-
-pub fn without(list: &[App], bundle: &str) -> Vec<App> {
-    list.iter().filter(|a| a.bundle != bundle).cloned().collect()
-}
 
 /// The Dock's kept apps (its `persistent-apps`), in order.
 fn from_dock() -> Vec<App> {
@@ -152,37 +125,5 @@ mod tests {
         assert!(parse("").is_empty());
         assert!(parse("app = 3").is_empty());
     }
-
-    #[test]
-    fn inserting_counts_without_the_dragged_app() {
-        let list = vec![app("A", "a"), app("B", "b"), app("C", "c")];
-        let order = |l: Vec<App>| l.into_iter().map(|a| a.name).collect::<Vec<_>>().join("");
-        // A dragged: the rail shows B C; the gap between them is 1.
-        assert_eq!(order(inserted(&list, app("A", "a"), 1)), "BAC");
-        assert_eq!(order(inserted(&list, app("A", "a"), 2)), "BCA");
-        assert_eq!(order(inserted(&list, app("C", "c"), 0)), "CAB");
-        assert_eq!(order(inserted(&list, app("D", "d"), 3)), "ABCD");
-    }
-
-    #[test]
-    fn pin_and_unpin() {
-        let list = vec![app("Music", "com.apple.Music")];
-        let more = with(&list, app("Dia", "company.thebrowser.dia"));
-        assert_eq!(more.len(), 2);
-        assert_eq!(with(&more, app("Music again", "com.apple.Music")).len(), 2);
-        assert_eq!(without(&more, "com.apple.Music"), vec![app("Dia", "company.thebrowser.dia")]);
-    }
 }
 
-/// Unpinned apps shown on every space while they run (`windows.all_spaces`).
-pub fn load_all_spaces() -> Vec<String> {
-    match crate::settings::get("windows", "all_spaces") {
-        Some(serde_json::Value::Array(list)) => list.iter().filter_map(|b| b.as_str().map(String::from)).collect(),
-        _ => Vec::new(),
-    }
-}
-
-pub fn save_all_spaces(list: &[String]) {
-    let value = if list.is_empty() { serde_json::Value::Null } else { serde_json::Value::from(list.to_vec()) };
-    crate::settings::set("windows", "all_spaces", value);
-}

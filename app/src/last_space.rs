@@ -75,19 +75,6 @@ impl LastSpace {
         }
         changed
     }
-
-    /// Whether a windowless app belongs in the space `active`. One never seen
-    /// before is placed there now.
-    pub fn here(&mut self, bundle: &str, active: usize) -> bool {
-        match self.spaces.get(bundle) {
-            Some(i) => *i == active,
-            None => {
-                self.spaces.insert(bundle.to_string(), active);
-                self.save();
-                true
-            }
-        }
-    }
 }
 
 #[cfg(test)]

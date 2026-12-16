@@ -37,8 +37,7 @@ use crate::palette;
 
 /// What a mod sees of the `managr` module, for editors.
 const DECLARATIONS: &str = r#"declare module "managr" {
-  /** Managr's colors, as hex strings, for the current appearance; text
-   * colors fit the glass they're drawn on. `alert` is for what needs
+  /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
    * attention (today's date, an event about to start); `quiet` is a badge
    * that isn't urgent, and `onAlert` the text on either. */
   /** The screens, in points from the main screen's top left: the whole
@@ -157,7 +156,6 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** How far the window engine keeps windows from the screen's left, right
    * and bottom edges, in points (room for a rail); applies live. */
   export function setGaps(left: number, right: number, bottom: number): null;
-  export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
@@ -340,31 +338,6 @@ pub fn names() -> Vec<String> {
     out
 }
 
-/// The window a popover is about, for the default window mod.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Target {
-    pub id: u32,
-    pub title: String,
-    pub app: String,
-}
-
-thread_local! {
-    static TARGET: std::cell::RefCell<Option<Target>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Sets the window the popover is about. True when it changed.
-pub fn set_target(target: Option<Target>) -> bool {
-    TARGET.with_borrow_mut(|t| {
-        let changed = *t != target;
-        *t = target;
-        changed
-    })
-}
-
-/// Counts popover openings, so a mod can tell a fresh one from a redraw.
-static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-
 /// Where a mod can go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Place {
@@ -471,20 +444,9 @@ pub fn is_fixed(name: &str) -> bool {
     ["fixed", "host", "service"].iter().any(|k| m.get(*k).and_then(|x| x.as_bool()).unwrap_or(false))
 }
 
-/// The settings a mod declares in its mod.json (its schema).
-pub fn manifest_settings(name: &str) -> serde_json::Value {
-    manifest(name).get("settings").cloned().unwrap_or_default()
-}
-
 /// Whether a mod is installed (yours or built in).
 pub fn exists(name: &str) -> bool {
     dir(name).join("mod.json").is_file()
-}
-
-/// Whether hovering a rail item shows its card; `"card": false` shows just
-/// its title (Preferences).
-pub fn has_card(name: &str) -> bool {
-    manifest(name).get("card").and_then(|x| x.as_bool()) != Some(false)
 }
 
 /// What a mod asked Managr itself to do: open Preferences, open a mod as
@@ -572,9 +534,6 @@ pub fn launchable() -> Vec<(String, String)> {
     out.sort();
     out
 }
-
-/// The mod that pictures an app's biggest window (the usual popover).
-pub const WINDOW: &str = "window";
 
 /// One route: which apps, and the mod for each place it names.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -966,7 +925,6 @@ impl Mods {
 
     /// Draws a mod again, for when what it reads from Managr changed.
     pub fn refresh(&self, name: &str, cx: &mut App) {
-        OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let (Some(runtime), Some(root)) = (&self.runtime, self.roots.get(name)) {
             let _ = runtime.refresh(root, cx);
         }
@@ -1353,17 +1311,6 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             let tab = crate::tabs::Tab { window: n("window")?, index: n("index")?, title: String::new(), url: String::new(), active: false };
             crate::tabs::focus(&bundle, &tab);
             Ok(HostValue::Null)
-        })
-        .function("popoverWindow", |_| {
-            Ok(TARGET.with_borrow(|t| match t {
-                Some(t) => HostObject::new()
-                    .field("id", t.id as f64)
-                    .field("title", t.title.clone())
-                    .field("app", t.app.clone())
-                    .field("opened", OPENED.load(std::sync::atomic::Ordering::Relaxed) as f64)
-                    .into(),
-                None => HostValue::Null,
-            }))
         })
         .async_function("windowImage", |a| {
             let (id, max_width) = (a.number(0)? as u32, a.number(1)?);

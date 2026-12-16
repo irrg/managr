@@ -1,7 +1,6 @@
 // Pure logic for the app container, testable in Node.
 
-// The apps a container shows, by what it holds, as the Rust Rail picks
-// them:
+// The apps a container shows, by what it holds:
 // - "pinned": the pinned bundles, in order, running or not; then apps shown
 //   on every space (`all_spaces`) while they run
 // - "space": this space's apps: those pinned to it (running or not), those
@@ -72,7 +71,7 @@ export function menuFrame(anchor, side = "left") {
   return { frame: { x: anchor.x + anchor.width + 6, y: anchor.y, width, height: 40 }, fit: "start" };
 }
 
-// What clicking an app does, as the Rust Rail does it: its window here
+// What clicking an app does: its window here
 // comes forward; else a pinned app's window from another space is brought
 // here, an unpinned one's space is switched to; with no window, the app
 // opens (or reopens, which opens a window). Steps: { focus: window,
@@ -102,7 +101,7 @@ export function popFrame(anchor, side = "left") {
   return { frame: { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
 }
 
-// An app's badge, as the Rust Rail's: how many signals want you in it
+// An app's badge: how many signals want you in it
 // (urgent if any is high), else none.
 export function badgeFor(bundle, signals) {
   const mine = signals.filter((s) => s.app === bundle);
@@ -121,7 +120,7 @@ export function dotPlace(side, icon = 40) {
 }
 
 // The props a mod gets in an app's place on the rail (the rail's
-// `routes`), as the Rust Rail gives them: its box and the app icon's shape
+// `routes`): its box and the app icon's shape
 // inside it.
 export function routedProps(icon, bundle, name) {
   return {
@@ -135,7 +134,7 @@ export function routedProps(icon, bundle, name) {
   };
 }
 
-// Dragging apps, as the Rust Rail does it (drag.rs, order.rs).
+// Dragging apps (the order is kept by appOrder()).
 
 // How far past the rail's inner edge a dragged app counts as out of it
 // (letting go of a pinned one there removes it).
@@ -182,7 +181,7 @@ export function sortByOrder(list, order) {
 }
 
 // Herdr's badge, from its agents: the most pressing state among them
-// (blocked, an error, working), as the Rust Rail's; else none.
+// (blocked, an error, working); else none.
 export function herdrBadge(agents = []) {
   const live = agents.filter((a) => a.is_agent).map((a) => a.activity);
   if (live.includes("blocked")) return { icon: "circle-alert", urgent: true };

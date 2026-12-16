@@ -41,7 +41,7 @@ import {
 const HOVER = 150;
 
 // Auto-hide: how often it checks the pointer, and how long the pointer is
-// away before the rail slides out, as the Rust Rail's.
+// away before the rail slides out.
 const WATCH = 33;
 const AWAY = 500;
 
@@ -217,7 +217,7 @@ export default class Rail extends View {
   }
 
   // The pointer moved with a drag on: the icon size (or wide), the length,
-  // or a section's size, as the Rust Rail's drags do.
+  // or a section's size.
   dragged(cx) {
     const d = this.drag;
     const s = settings();
@@ -278,7 +278,7 @@ export default class Rail extends View {
     const wide = this.wide();
     const thick = this.frame ? (flat ? this.frame.height : this.frame.width) : thickness(icon);
     const line = withAlpha(t.fg, 0.15);
-    // Lines between the sections, inset as the Rust Rail's are.
+    // Lines between the sections, inset.
     const drawn = (key) => (flat ? div().h(icon - 12).w(1).mx(4) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
     // The lines after the pinned apps and before the spaces drag to size
     // those sections (a wider target than the line itself).
@@ -356,7 +356,7 @@ export default class Rail extends View {
     };
     const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size, spaces: s.spaces_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));
     const ends = endItems(s.items ?? ["trash", "preferences"], this.window, icon, side);
-    // As the Rust Rail spaces them: a little room at the start, more at the
+    // A little room at the start, more at the
     // end; half the rail's spare thickness at each end on the bottom.
     const pad = Math.round((thick - icon) / 2);
     const body = (flat ? h_flex().px(pad) : v_flex().pt(6).pb(12))
@@ -370,7 +370,7 @@ export default class Rail extends View {
       .when(ends.length > 0, (el) =>
         el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(ends.map(item))),
       );
-    // The `rail` surface's look, as the Rust Rail draws it without glass:
+    // The `rail` surface's look, without glass:
     // a solid fill, rounded, the palette's border for its edge, a soft
     // shadow (tint is how much color lies over glass: none here).
     const look = surface("rail") ?? { radius: 12, edge: true, shadow: true };

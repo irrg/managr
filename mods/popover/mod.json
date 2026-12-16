@@ -4,8 +4,6 @@
   "icon": "message-square",
   "host": true,
   "surface": {
-    "glass": true,
-    "tint": 0.2,
     "radius": 14,
     "edge": true,
     "shadow": true
@@ -50,10 +48,8 @@
     "surface": {
       "type": "object",
       "default": null,
-      "title": "Overrides for how popovers look: glass (true for Liquid Glass, false for solid), tint (0 clear to 1 solid), radius (corners, in pt), edge (a thin bright border), shadow (true or false). Any you leave out keep their value",
+      "title": "Overrides for how popovers look: radius (corners, in pt), edge (a thin border), shadow (true or false). Any you leave out keep their value",
       "example": {
-        "glass": true,
-        "tint": 0.2,
         "radius": 14,
         "edge": true,
         "shadow": true
