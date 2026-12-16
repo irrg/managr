@@ -318,14 +318,16 @@ export default class Popover extends View {
           .when(Boolean(shown) && shown !== title, (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().min_w(0).truncate().text_color(t.muted).child(shown ?? ""))),
       )
       .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(hint ?? "")));
+    // The `popover` surface's look (yours over its mod.json): its radius
+    // and edge, solid.
+    const look = surface("popover") ?? { radius: 14, edge: true };
     return v_flex()
       .w(300)
       .p(12)
       .gap(8)
-      .rounded(12)
+      .rounded(look.radius)
       .bg(t.column)
-      .border(1)
-      .border_color(t.border)
+      .when(look.edge, (el) => el.border(1).border_color(t.border))
       .child(header)
       .when(sigs.length > 0, (el) => el.child(v_flex().children(sigs.map((x) => this.signalRow(x, t)))).child(div().h(1).mx(8).bg(t.border)))
       .child(body);

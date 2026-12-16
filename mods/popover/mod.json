@@ -5,8 +5,7 @@
   "host": true,
   "surface": {
     "radius": 14,
-    "edge": true,
-    "shadow": true
+    "edge": true
   },
   "settings": {
     "routes": {
@@ -48,11 +47,10 @@
     "surface": {
       "type": "object",
       "default": null,
-      "title": "Overrides for how popovers look: radius (corners, in pt), edge (a thin border), shadow (true or false). Any you leave out keep their value",
+      "title": "Overrides for how popovers look: radius (corners, in pt) and edge (a thin border). Any you leave out keep their value",
       "example": {
         "radius": 14,
-        "edge": true,
-        "shadow": true
+        "edge": true
       }
     }
   }
