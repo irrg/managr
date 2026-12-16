@@ -13,4 +13,6 @@ test("anything else is stopped", () => {
   assert.deepEqual(parse("stopped"), { state: "stopped" });
   assert.deepEqual(parse(""), { state: "stopped" });
   assert.deepEqual(parse(undefined), { state: "stopped" });
+  // Not running: closed, which the rail shows apart from stopped.
+  assert.deepEqual(parse("closed"), { state: "closed" });
 });

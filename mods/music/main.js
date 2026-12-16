@@ -8,7 +8,7 @@ import { parse } from "./track.js";
 
 // One line back: state, then name, artist, position and duration, split by tabs.
 // Asking whether it runs first, so reading never launches it.
-const READ = `if application "Music" is not running then return "stopped"
+const READ = `if application "Music" is not running then return "closed"
 tell application "Music"
   set s to player state as text
   if s is "stopped" then return s
@@ -61,11 +61,13 @@ export default class Music extends View {
       .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
   }
 
-  // In the rail, in place of Music's icon: a play/pause button.
+  // In the rail, in place of Music's icon: a play/pause button (play
+  // while stopped too: a click starts it), or a note while Music is closed
+  // or unread (a click never launches it).
   rail(p, t) {
     const now = this.now;
     const playing = now?.state === "playing";
-    const stopped = !now || now.state === "stopped";
+    const closed = !now || now.state === "closed";
     // In the app icon's shape the rail gives (props().icon), on our own
     // background: theme().tile, which shows on glass in light and dark.
     const icon = p.icon;
@@ -84,14 +86,14 @@ export default class Music extends View {
         cx.stop_propagation();
         this.send("toggle", cx);
       })
-      .child(svg(`icons/${stopped ? "music" : playing ? "pause" : "play"}.svg`).size(Math.round(15 * k)).text_color(t.fg));
+      .child(svg(`icons/${closed ? "music" : playing ? "pause" : "play"}.svg`).size(Math.round(15 * k)).text_color(t.fg));
     return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
   }
 
   // As a tile among windows: the player, large and centered in its space.
   big(p, t) {
     const now = this.now;
-    const stopped = !now || now.state === "stopped";
+    const stopped = !now || now.state === "stopped" || now.state === "closed";
     const playing = now?.state === "playing";
     const done = !stopped && now.duration > 0 ? Math.min(1, now.position / now.duration) : 0;
     const width = Math.max(160, p.width - 48);
@@ -146,10 +148,10 @@ export default class Music extends View {
       .child(
         v_flex()
           .min_w(0)
-          .child(div().text_size(13).text_color(t.fg).truncate().child(now.state === "stopped" ? "Nothing playing" : now.title))
+          .child(div().text_size(13).text_color(t.fg).truncate().child(now.state === "stopped" || now.state === "closed" ? "Nothing playing" : now.title))
           .when(Boolean(now.artist), (el) => el.child(div().text_size(12).text_color(t.muted).truncate().child(now.artist))),
       )
-      .when(now.state !== "stopped", (el) =>
+      .when(now.state !== "stopped" && now.state !== "closed", (el) =>
         el.child(div().h(2).w_full().rounded(1).bg(t.border).child(div().h(2).rounded(1).bg(t.muted).w(`${(done * 100).toFixed(1)}%`))),
       )
       .child(
