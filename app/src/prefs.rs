@@ -561,15 +561,15 @@ pub fn show() {
         eprintln!("managr: cannot find Managr.app to open Preferences");
         return;
     };
-    let _ = std::process::Command::new("open").arg("-n").arg(&app).args(["--args", "--preferences"]).spawn();
+    let _ = std::process::Command::new("open").args(["-n", "--stdout", crate::tile::SUB_LOG, "--stderr", crate::tile::SUB_LOG]).arg(&app).args(["--args", "--preferences"]).spawn();
 }
 
 /// Runs the Preferences process: its window, and the process ends when it
 /// closes.
 pub fn run() {
     gpui_platform::application().with_assets(crate::assets::Assets).run(|cx: &mut App| {
-        // In ⌘-Tab and the Dock as itself.
-        crate::pin::set_identity("Managr Preferences", Some("settings"));
+        // Its own icon in ⌘-Tab and the Dock.
+        crate::pin::set_icon("settings");
         // herdr's runtime: the editor's keys (copy, paste…) and the theme.
         std::mem::forget(crate::mods::Mods::new(cx));
         let _ = std::fs::create_dir_all(crate::mods::support());

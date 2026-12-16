@@ -215,6 +215,9 @@ impl Render for Tile {
 
 /// Opens `plugin` as a tile: a new Managr process in tile mode. It lands
 /// in the space you're in, where Rift places it.
+/// Where tiles and Preferences, opened by Managr, say what went wrong.
+pub const SUB_LOG: &str = "/tmp/managr-sub.log";
+
 pub fn open(plugin: &str) {
     // This app's bundle, found from the running executable.
     let Some(app) = std::env::current_exe()
@@ -224,19 +227,21 @@ pub fn open(plugin: &str) {
         eprintln!("managr: cannot find Managr.app to open a tile");
         return;
     };
-    let _ = std::process::Command::new("open").arg("-n").arg(&app).args(["--args", "--tile", plugin]).spawn();
+    let _ = std::process::Command::new("open").args(["-n", "--stdout", SUB_LOG, "--stderr", SUB_LOG]).arg(&app).args(["--args", "--tile", plugin]).spawn();
 }
 
 /// Runs the tile app for `plugin` (a folder in `mods/`).
 pub fn run(plugin: String) {
     // A regular app (GPUI makes it one as launch finishes), though the
-    // bundle is an agent: in ⌘-Tab and the Dock while open, under the mod's
-    // own title and icon, not Managr's.
+    // bundle is an agent: in ⌘-Tab and the Dock while open, with the mod's
+    // own icon (its name stays "Managr": ⌘-Tab reads only the bundle's).
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
         let title = mods::title(&plugin).unwrap_or_else(|| plugin.clone());
-        crate::pin::set_identity(&title, mods::icon(&plugin).as_deref());
+        if let Some(icon) = mods::icon(&plugin) {
+            crate::pin::set_icon(&icon);
+        }
         let names = mods::stack(&plugin).unwrap_or_else(|| vec![plugin.clone()]);
         let own_chrome = names.iter().any(|n| n == "titlebar");
         let uses_herdr = names.iter().any(|n| n.starts_with("herdr:"));
