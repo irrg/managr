@@ -172,6 +172,8 @@ export default class Apps extends View {
     return div()
       .id(`slot-${a.bundle}`)
       .flex_none()
+      // Wide, the row spans the rail (else it centers at its own width).
+      .when(Boolean(props().wide) && props().side !== "bottom", (el) => el.w_full())
       .opacity(phase === "open" ? 1 : 0)
       .transition("opacity", MOTION_MS)
       .child(row);
