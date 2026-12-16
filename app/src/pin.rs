@@ -338,6 +338,14 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
     }
 }
 
+/// Shows or hides a window by its opacity (it stays on screen, drawing):
+/// a pop-up is hidden until it has fitted what it draws.
+pub fn set_opaque(win: NativeWindow, shown: bool) {
+    unsafe {
+        let _: () = msg_send![win.0, setAlphaValue: if shown { 1.0f64 } else { 0.0f64 }];
+    }
+}
+
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
 pub fn hide_window_buttons(window: &gpui::Window) {

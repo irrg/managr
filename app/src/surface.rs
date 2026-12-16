@@ -32,6 +32,9 @@ struct Surface {
     /// and the window's size when it was asked.
     fit: Option<Fit>,
     fitted: std::rc::Rc<std::cell::Cell<Option<(f64, f64, f64, f64)>>>,
+    /// A fitted one is see-through until a frame is drawn at its fitted
+    /// size: the first, at its opening height, would show stretched.
+    shown: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Surface {
@@ -71,6 +74,7 @@ impl Render for Surface {
             // that size (its top, bottom or middle staying put).
             Some(Ok(view)) if self.fit.is_some() => {
                 let fitted = self.fitted.clone();
+                let shown = self.shown.clone();
                 let keep = self.fit.unwrap_or(Fit::Start);
                 div()
                     .flex_none()
@@ -91,6 +95,13 @@ impl Render for Surface {
                                     fitted.set(Some((w, h, vw, vh)));
                                     if let Some(native) = pin::native(window) {
                                         cx.spawn(async move |_| pin::resize_keeping(native, w, h, keep)).detach();
+                                    }
+                                }
+                                // This frame is at its fitted size: show it.
+                                if !off && w >= 1. && !shown.get() {
+                                    shown.set(true);
+                                    if let Some(native) = pin::native(window) {
+                                        pin::set_opaque(native, true);
                                     }
                                 }
                             },
@@ -227,6 +238,12 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
     let fit = options.fit;
     let opened = cx.open_window(window_options, |window, cx| {
         ui::follow_appearance(window);
+        // Fitted: unseen until it's drawn at its size (see `shown`).
+        if fit.is_some()
+            && let Some(native) = pin::native(window)
+        {
+            pin::set_opaque(native, false);
+        }
         cx.new(|cx| {
             cx.observe_window_appearance(window, |s: &mut Surface, window, cx| {
                 ui::follow_appearance(window);
@@ -236,7 +253,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 cx.notify();
             })
             .detach();
-            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None, fit, fitted: Default::default() }
+            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None, fit, fitted: Default::default(), shown: Default::default() }
         })
     });
     match opened {
@@ -256,6 +273,18 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                     Some(keep) => cx.spawn(async move |_| pin::place_keeping(native, x, y, h, keep)).detach(),
                     None => cx.spawn(async move |_| pin::set_frame_in(native, x, y, w, h)).detach(),
                 }
+            }
+            // One that can't fit (taller than its screen allows) never
+            // draws at its fitted size: shown anyway, shortly.
+            if let (Some(native), Some(_)) = (native, fit) {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+                    let still = handle.update(cx, |s, _, _| !s.shown.replace(true)).unwrap_or(false);
+                    if still {
+                        pin::set_opaque(native, true);
+                    }
+                })
+                .detach();
             }
             OPEN.with_borrow_mut(|open| open.insert(id, Opened { key: options.key, handle: handle.into(), name: name.clone(), props: asked }));
         }
