@@ -23,16 +23,28 @@ export const thickness = (icon) => Math.round(icon * 1.55);
 // The rail's frame in a screen's visible area, from its settings: on edge
 // `side`, `margin` from the screen's edges, `length` along it (null fills
 // it) at `position` ("start" is the top, or the left on the bottom).
-export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length = null, position = "center", margin = 5, wide = false } = {}) {
+export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length = null, position = "center", margin = 5, wide = false, trim = 0 } = {}) {
   const thick = wide && side !== "bottom" ? EXPANDED : thickness(icon);
   const m = Math.max(0, typeof margin === "number" ? margin : 5);
   const bottom = side === "bottom";
   const avail = Math.max(0, (bottom ? visible.width : visible.height) - 2 * m);
-  const len = typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
+  const set = typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
+  // Shortened so this space's apps end on a whole icon (wholeIconsTrim).
+  const len = Math.max(Math.min(MIN_LENGTH, set), set - (trim > 0 ? trim : 0));
   const along = m + Math.round(position === "start" ? 0 : position === "end" ? avail - len : (avail - len) / 2);
   if (bottom) return { x: visible.x + along, y: visible.y + visible.height - thick - m, width: len, height: thick };
   if (side === "right") return { x: visible.x + visible.width - thick - m, y: visible.y + along, width: thick, height: len };
   return { x: visible.x + m, y: visible.y + along, width: thick, height: len };
+}
+
+// How much to shorten the rail so this space's apps, `room` long without
+// any trim, hold a whole number of icons (`pitch` apart, `gap` between
+// them), however many apps the space has: the rail is the same length on
+// every space, and apps that overflow end on a whole icon. As the Rust
+// Rail's.
+export function wholeIconsTrim(room, pitch, gap) {
+  const over = (((room + gap) % pitch) + pitch) % pitch;
+  return over < 0.5 || pitch - over < 0.5 ? 0 : Math.round(over);
 }
 
 // How far the inner edge is dragged past the largest size (or back in)

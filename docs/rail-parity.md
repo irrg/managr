@@ -43,14 +43,13 @@ by Claude: Robb tests the UI.
   where apps were last used, signals settling and Rift's copy of the spaces
   run in `background.rs`, whatever rail is showing. The window engine's
   trouble shows in the wide rail.
+- **Whole icons.** The rail shortens so this space's apps end on a whole
+  icon, measured with `on_size_change`, as the Rust Rail's.
 - **Rift.** `setGaps()` (moot while Rift floats); floating keeps open
   windows' frames (fixed in the fork).
 
 ## Left
 
-- [ ] **Whole icons.** The Rust Rail trims its length so overflowing apps
-  end on a whole icon. Mods can't measure their layout, so this needs a
-  measuring fact or an approximation.
 - [ ] **Popover placement.** Rust centers the card on the hovered row and
   clamps it to the window; rail-next tops it just above the icon.
 - [ ] **Window rows.** Rust marks the front window and shows glyphs

@@ -31,6 +31,7 @@ import {
   gapsFor,
   roomFor,
   padded,
+  wholeIconsTrim,
   SIDES,
   STANDARD_ICON,
   popFrame,
@@ -50,6 +51,9 @@ export default class RailNext extends View {
     this.drag = null;
     this.placedFor = "";
     this.frame = null;
+    // What comes off the rail's length so this space's apps end on a
+    // whole icon (measured after layout, so it settles a frame later).
+    this.trim = 0;
     // Auto-hide: whether it should show, how much of it does (0 hidden, 1
     // shown; it slides), and since when the pointer has been away.
     this.shown = !settings().autohide;
@@ -133,7 +137,7 @@ export default class RailNext extends View {
     if (!main) return false;
     const s = settings();
     const side = this.side();
-    const frame = railFrame(main.visible, { side, icon: this.iconSize(), length: s.length, position: s.position, margin: s.margin, wide: this.wide() });
+    const frame = railFrame(main.visible, { side, icon: this.iconSize(), length: s.length, position: s.position, margin: s.margin, wide: this.wide(), trim: this.trim });
     // Switched off: the window goes (and comes back when switched on).
     const visible = !s.hidden;
     if (visible !== this.visible) {
@@ -160,6 +164,16 @@ export default class RailNext extends View {
     this.window = padded(frame, room);
     setFrame(padded(at, room));
     return true;
+  }
+
+  // This space's apps' area laid out `len` long: the rail gives up the
+  // part of an icon that would show, the same on every space.
+  measured(len, cx) {
+    const icon = this.iconSize();
+    const trim = wholeIconsTrim(len + this.trim, icon + gap(icon), gap(icon));
+    if (Math.abs(trim - this.trim) <= 0.5) return;
+    this.trim = trim;
+    if (this.place()) cx.notify();
   }
 
   // A rail item's card (its mod, in a popover beside it): after resting
@@ -336,7 +350,8 @@ export default class RailNext extends View {
       const box = (flat ? h_flex().id(`scroll-${c.key}`).overflow_x_scroll().h_full().min_w(0) : v_flex().id(`scroll-${c.key}`).overflow_y_scroll().w_full().min_h(0))
         .items_center()
         .child(mod(c));
-      if (c.grow) return box.flex_1();
+      // This space's apps: measured, so the rail ends them on a whole icon.
+      if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
       return c.size ? (flat ? box.w(c.size) : box.h(c.size)).flex_none() : box.flex_shrink_0();
     };
     const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size, spaces: s.spaces_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));

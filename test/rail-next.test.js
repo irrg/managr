@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, EXPANDED } from "../mods/rail-next/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, EXPANDED } from "../mods/rail-next/rail.js";
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
@@ -297,4 +297,18 @@ test("the window has room for the rail's shadow, only the margin toward the edge
   assert.deepEqual(roomFor("right", 0), { top: 24, right: 0, bottom: 24, left: 24 });
   assert.deepEqual(roomFor("bottom", 40), { top: 24, right: 24, bottom: 24, left: 24 });
   assert.deepEqual(padded({ x: 5, y: 40, width: 62, height: 600 }, roomFor("left", 5)), { x: 0, y: 16, width: 91, height: 648 });
+});
+
+test("overflowing apps end on a whole icon, as the Rust Rail's", () => {
+  // 42 apart, 2 between: 7 whole rows take 292 of 300, so 8 comes off,
+  // whether or not the space has that many apps.
+  assert.equal(wholeIconsTrim(300, 42, 2), 8);
+  // Already whole: nothing.
+  assert.equal(wholeIconsTrim(292, 42, 2), 0);
+  // The rail is that much shorter, still where its position puts it.
+  const v = { x: 0, y: 33, width: 1728, height: 1084 };
+  const full = railFrame(v, { margin: 5 });
+  const cut = railFrame(v, { margin: 5, trim: 8 });
+  assert.equal(cut.height, full.height - 8);
+  assert.equal(cut.y, full.y + 4);
 });
