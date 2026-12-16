@@ -10,7 +10,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share, windowEngineStatus } from "managr";
+import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share, windowEngineStatus, surface, ignoreMouse } from "managr";
 import {
   railFrame,
   resized,
@@ -29,6 +29,8 @@ import {
   touchesEdge,
   inside,
   gapsFor,
+  roomFor,
+  padded,
   SIDES,
   STANDARD_ICON,
   popFrame,
@@ -73,6 +75,13 @@ export default class RailNext extends View {
     if (lit !== this.lit) {
       this.lit = lit;
       cx.notify();
+    }
+    // Clicks pass through the clear room around the rail (its shadow's),
+    // not while dragging (the release has to land here).
+    const over = Boolean(this.drag) || (Boolean(this.at) && inside(pointer(), this.at));
+    if (over !== this.over) {
+      this.over = over;
+      ignoreMouse(!over);
     }
     const reveal = slideStep(this.reveal, this.shown ? 1 : 0);
     if (reveal !== this.reveal) {
@@ -140,22 +149,27 @@ export default class RailNext extends View {
       this.gapsFor = gapKey;
       setGaps(gaps.left, gaps.right, gaps.bottom);
     }
-    const key = JSON.stringify(at);
+    // The window: the rail with room around it for its shadow.
+    const room = roomFor(side, s.margin);
+    const key = JSON.stringify([at, room]);
     if (key === this.placedFor) return false;
     this.placedFor = key;
     this.frame = frame;
-    setFrame(at);
+    this.at = at;
+    this.room = room;
+    this.window = padded(frame, room);
+    setFrame(padded(at, room));
     return true;
   }
 
   // A rail item's card (its mod, in a popover beside it): after resting
   // on it a moment (at once if a popover is open), or at once on a click.
   card(name, bounds, now, cx) {
-    if (!bounds || !this.frame) return;
+    if (!bounds || !this.window) return;
     this.itemAt = { ...this.itemAt, [name]: bounds };
     if (!now && this.pendingItem === name) return;
     this.pendingItem = name;
-    const anchor = { x: this.frame.x + bounds.x, y: this.frame.y + bounds.y, width: bounds.width, height: bounds.height };
+    const anchor = { x: this.window.x + bounds.x, y: this.window.y + bounds.y, width: bounds.width, height: bounds.height };
     const side = this.side();
     const open = () => {
       if (this.pendingItem !== name) return;
@@ -325,8 +339,8 @@ export default class RailNext extends View {
       if (c.grow) return box.flex_1();
       return c.size ? (flat ? box.w(c.size) : box.h(c.size)).flex_none() : box.flex_shrink_0();
     };
-    const parts = sections(this.frame, icon, side, wide, { pinned: s.pinned_size, spaces: s.spaces_size }).map((c) => (c.line ? divider(c.key) : section(c)));
-    const ends = endItems(s.items ?? ["trash", "preferences"], this.frame, icon, side);
+    const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size, spaces: s.spaces_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));
+    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, icon, side);
     // As the Rust Rail spaces them: a little room at the start, more at the
     // end; half the rail's spare thickness at each end on the bottom.
     const pad = Math.round((thick - icon) / 2);
@@ -341,29 +355,39 @@ export default class RailNext extends View {
       .when(ends.length > 0, (el) =>
         el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(ends.map(item))),
       );
-    // Away from the screen's edges (a margin, or shorter than the edge), it
-    // floats: rounded, with a hairline all round. Flush, only on its inner
-    // edge.
-    const floats = (typeof s.margin === "number" ? s.margin : 5) > 0;
-    let panel = (flat ? h_flex() : v_flex())
+    // The `rail` surface's look, as the Rust Rail draws it without glass:
+    // a solid fill, rounded, the palette's border for its edge, a soft
+    // shadow (tint is how much color lies over glass: none here).
+    const look = surface("rail") ?? { radius: 12, edge: true, shadow: true };
+    const panel = (flat ? h_flex() : v_flex())
       .id("rail-next")
       .relative()
       .size_full()
       .overflow_hidden()
-      .bg(withAlpha(t.rail, 0.9))
-      .border_color(line);
-    panel = floats ? panel.rounded(12).border_1() : flat ? panel.border_t(1) : side === "right" ? panel.border_l(1) : panel.border_r(1);
-    return panel
+      .rounded(look.radius)
+      .bg(t.rail)
+      .when(look.edge, (el) => el.border_1().border_color(t.border))
+      .when(look.shadow, (el) => el.shadow_lg());
+    // In its window, with room around it for the shadow.
+    const room = this.room ?? roomFor(side, s.margin);
+    return div()
+      .size_full()
+      .pt(room.top)
+      .pr(room.right)
+      .pb(room.bottom)
+      .pl(room.left)
       .on_window_mouse_move((_e, cx) => {
         if (this.drag) this.dragged(cx);
       })
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.drag) this.released(cx);
       })
-      .child(div().absolute().top(0).left(0).w_full().h(1).bg(withAlpha(t.dark ? t.fg : t.column, t.dark ? 0.18 : 0.6)))
-      .child(body)
-      .when(position !== "start", (el) => el.child(end(false)))
-      .when(position !== "end", (el) => el.child(end(true)))
-      .child(handle);
+      .child(
+        panel
+          .child(body)
+          .when(position !== "start", (el) => el.child(end(false)))
+          .when(position !== "end", (el) => el.child(end(true)))
+          .child(handle),
+      );
   }
 }

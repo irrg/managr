@@ -93,12 +93,12 @@ export function withAlpha(hex, alpha) {
 // What the rail holds, as the Rust Rail lays it out, top down (left to
 // right on the bottom): pinned apps (and apps shown on all spaces), this
 // space's apps, the spaces, with lines between. Each is a mod with a stable
-// key and the props it gets (where the window is, its thickness, the icon
+// key and the props it gets (where the window is, and the rail in it; its thickness, the icon
 // size, the edge, wide), and scrolls on its own: `size` is its length along
 // the rail (`pinned_size`, `spaces_size`; null fits it), and this space's
 // apps take what's left (`grow`).
-export function sections(frame, icon, side = "left", wide = false, sizes = {}) {
-  const props = { frame, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
+export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame) {
+  const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
   const size = (v) => (typeof v === "number" && v > 0 ? v : null);
   return [
     { mod: "apps", key: "pinned", props: { ...props, holds: "pinned" }, size: size(sizes.pinned) },
@@ -133,9 +133,28 @@ export const gap = (icon) => Math.round(icon / 20);
 // Where the rail sits while auto-hidden: slid out past its edge by its
 // thickness and margin, so none of it shows.
 export function hiddenFrame(frame, visible, side = "left") {
-  if (side === "bottom") return { ...frame, y: visible.y + visible.height + 1 };
-  if (side === "right") return { ...frame, x: visible.x + visible.width + 1 };
-  return { ...frame, x: visible.x - frame.width - 1 };
+  // Past the edge by its shadow's room too, so no shadow shows.
+  if (side === "bottom") return { ...frame, y: visible.y + visible.height + 1 + SHADOW_ROOM };
+  if (side === "right") return { ...frame, x: visible.x + visible.width + 1 + SHADOW_ROOM };
+  return { ...frame, x: visible.x - frame.width - 1 - SHADOW_ROOM };
+}
+
+// Clear room around the rail in its window, for its shadow (the Rust
+// Rail's 24 pt); clicks pass through it. Toward the screen's edge there's
+// only the margin, so the window stays off a screen beside it.
+export const SHADOW_ROOM = 24;
+
+export function roomFor(side = "left", margin = 5) {
+  const m = Math.max(0, typeof margin === "number" ? margin : 5);
+  const r = SHADOW_ROOM;
+  const room = { top: r, right: r, bottom: r, left: r };
+  room[side === "bottom" ? "bottom" : side === "right" ? "right" : "left"] = Math.min(r, m);
+  return room;
+}
+
+// The window holding rail `frame` with `room` around it.
+export function padded(frame, room) {
+  return { x: frame.x - room.left, y: frame.y - room.top, width: frame.width + room.left + room.right, height: frame.height + room.top + room.bottom };
 }
 
 // How close to the screen's edge the pointer brings an auto-hidden rail

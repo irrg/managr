@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, EXPANDED } from "../mods/rail-next/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, EXPANDED } from "../mods/rail-next/rail.js";
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
@@ -78,9 +78,9 @@ test("wide is 240 on a side, and ignored on the bottom", () => {
 test("auto-hide: out past the edge, back when the pointer touches it", () => {
   const v = { x: 0, y: 33, width: 1728, height: 1084 };
   const left = railFrame(v);
-  assert.equal(hiddenFrame(left, v).x, -63);
-  assert.equal(hiddenFrame(railFrame(v, { side: "right" }), v, "right").x, 1729);
-  assert.equal(hiddenFrame(railFrame(v, { side: "bottom" }), v, "bottom").y, 1118);
+  assert.equal(hiddenFrame(left, v).x, -87);
+  assert.equal(hiddenFrame(railFrame(v, { side: "right" }), v, "right").x, 1753);
+  assert.equal(hiddenFrame(railFrame(v, { side: "bottom" }), v, "bottom").y, 1142);
   assert.equal(touchesEdge({ x: 0, y: 500 }, left, v), true);
   assert.equal(touchesEdge({ x: 30, y: 500 }, left, v), false);
   assert.equal(touchesEdge({ x: 3, y: 500 }, left, v), true);
@@ -142,7 +142,7 @@ test("the rail holds spaces and apps, then the items at its end", () => {
   const got = sections(frame, 40, "right");
   // Pinned apps, this space's, then the spaces, as the Rust Rail orders them.
   assert.deepEqual(got.map((c) => c.key), ["pinned", "line-pinned", "space", "line-spaces", "spaces"]);
-  assert.deepEqual(got[0].props, { frame, width: 62, icon: 40, side: "right", wide: false, holds: "pinned" });
+  assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", wide: false, holds: "pinned" });
   assert.equal(got[2].grow, true);
   // Section sizes along the rail; unset (or nonsense) fits.
   const sized = sections(frame, 40, "left", false, { pinned: 120, spaces: "x" });
@@ -285,4 +285,11 @@ test("dropping apps: pinned at the gap, this space's order saved", () => {
   assert.deepEqual(reordered(["a", "b", "d"], ["a", "b", "c"], "c", 0), ["c", "a", "b", "d"]);
   const apps = [{ bundle: "new" }, { bundle: "b" }, { bundle: "a" }, { bundle: "other" }];
   assert.deepEqual(sortByOrder(apps, ["a", "b"]).map((a) => a.bundle), ["a", "b", "new", "other"]);
+});
+
+test("the window has room for the rail's shadow, only the margin toward the edge", () => {
+  assert.deepEqual(roomFor("left", 5), { top: 24, right: 24, bottom: 24, left: 5 });
+  assert.deepEqual(roomFor("right", 0), { top: 24, right: 0, bottom: 24, left: 24 });
+  assert.deepEqual(roomFor("bottom", 40), { top: 24, right: 24, bottom: 24, left: 24 });
+  assert.deepEqual(padded({ x: 5, y: 40, width: 62, height: 600 }, roomFor("left", 5)), { x: 0, y: 16, width: 91, height: 648 });
 });
