@@ -339,7 +339,8 @@ export default class Rail extends View {
     // at the start or the end of its edge, both when centered.
     const position = s.position ?? "center";
     const end = (atEnd) => {
-      let el = div().id(atEnd ? "length-end" : "length-start").absolute();
+      // Lit while the pointer is on it, as the inner edge is.
+      let el = div().id(atEnd ? "length-end" : "length-start").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
       el = flat
         ? (atEnd ? el.right(0) : el.left(0)).top(0).h_full().w(6).cursor_ew_resize()
         : (atEnd ? el.bottom(0) : el.top(0)).left(0).w_full().h(6).cursor_ns_resize();
