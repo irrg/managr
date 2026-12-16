@@ -62,12 +62,11 @@ test("long lists are capped, with a count of the rest", () => {
   assert.deepEqual(capped([1], 2), { shown: [1], more: 0 });
 });
 
-test("an app's badge: its signals first, urgent if any is high, else the Dock's", () => {
+test("an app's badge: its signals first, urgent if any is high; none without", () => {
   const sigs = [{ app: "com.x", urgency: "normal" }, { app: "com.x", urgency: "high" }, { app: "com.y" }];
-  assert.deepEqual(badgeFor("com.x", sigs, "5"), { text: "2", urgent: true });
-  assert.deepEqual(badgeFor("com.y", sigs, null), { text: "1", urgent: false });
-  assert.deepEqual(badgeFor("com.z", sigs, "5"), { text: "5", urgent: true });
-  assert.equal(badgeFor("com.z", sigs, null), null);
+  assert.deepEqual(badgeFor("com.x", sigs), { text: "2", urgent: true });
+  assert.deepEqual(badgeFor("com.y", sigs), { text: "1", urgent: false });
+  assert.equal(badgeFor("com.z", sigs), null);
 });
 
 test("the running dot sits on the rail's outer edge", () => {

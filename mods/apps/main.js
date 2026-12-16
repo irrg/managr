@@ -1,6 +1,6 @@
 // Apps: an app container. `props().holds` says what it
 // holds ("pinned", "unpinned" or "running"; see apps.js). Icons with a dot
-// (running; brighter in front) and the Dock's badges; click to switch,
+// (running; brighter in front) and signal badges; click to switch,
 // right-click for a menu. An app the rail's `routes` give a mod (Music,
 // Calendar) shows that mod in its icon's place. Drawn inside a container,
 // which passes its window's `frame` (to place the menu), `width`, `icon`
@@ -8,7 +8,7 @@
 // `wide` (names beside the icons).
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, dockBadges, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
+import { theme, props, apps, appIcon, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
 import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials } from "./apps.js";
 
@@ -26,10 +26,8 @@ function dot(at) {
 export default class Apps extends View {
   init(_props, cx) {
     this.pending = null;
-    this.badges = [];
     this.running = JSON.stringify(apps());
     this.signals = JSON.stringify(signals());
-    this.readBadges(cx);
     cx.timer.every(1000, (cx) => {
       const now = JSON.stringify(apps());
       const sig = JSON.stringify(signals());
@@ -48,7 +46,6 @@ export default class Apps extends View {
         cx.notify();
       }
     });
-    cx.timer.every(3000, (cx) => this.readBadges(cx));
     // Dragging apps (to reorder, pin, unpin, or out to remove), shared
     // with the other app groups through `app-drag` and `app-drop`.
     this.press = null;
@@ -78,7 +75,7 @@ export default class Apps extends View {
         openSurface("drag-ghost", { frame: { x: p.x - size / 2, y: p.y - size / 2, width: 80, height: size + 24 }, key: "drag", props: { icon: d.icon, size } });
       } else if (d.dragging) {
         const drag = shared("app-drag");
-        const out = d.pinned && draggedOut(props().frame, props().side, p);
+        const out = d.pinned && draggedOut(props().rail ?? props().frame, props().side, p);
         if (drag && drag.out !== out) share("app-drag", { ...drag, out });
       }
     }
@@ -158,17 +155,6 @@ export default class Apps extends View {
     });
   }
 
-  readBadges(cx) {
-    cx.spawn(async (cx) => {
-      try {
-        this.badges = await dockBadges();
-      } catch {
-        this.badges = [];
-      }
-      cx.notify();
-    });
-  }
-
   // An app's name when it isn't running (looked up once).
   nameOf(bundle) {
     this.names ??= new Map();
@@ -195,8 +181,8 @@ export default class Apps extends View {
   app(a, t, sigs) {
     const frame = props().frame;
     const size = props().icon ?? 40;
-    // What wants you in it (the bus), else the Dock's badge.
-    const badge = badgeFor(a.bundle, sigs, a.badge);
+    // What wants you in it (the bus).
+    const badge = badgeFor(a.bundle, sigs);
     const wide = Boolean(props().wide) && props().side !== "bottom";
     // A mod in the icon's place, when the rail's routes give the app one.
     const routed = route(a.bundle, "rail");
@@ -299,21 +285,24 @@ export default class Apps extends View {
       .child(
         box.when(Boolean(badge), (el) =>
           el.child(
+            // The Rust Rail's: a 14 pt pill on the box's corner, red when
+            // urgent, else a dark grey, white digits a point low.
             div()
               .absolute()
-              .top(-2)
-              .right(-2)
-              .min_w(16)
-              .h(16)
-              .px(4)
-              .rounded(8)
-              .bg(badge?.urgent ? t.alert : t.muted)
+              .top(0)
+              .right(0)
+              .min_w(14)
+              .h(14)
+              .px(3)
+              .pt(1)
+              .rounded(7)
+              .bg(badge?.urgent ? t.alert : t.quiet)
               .flex()
               .items_center()
               .justify_center()
-              .text_size(10)
-              .font_weight(700)
-              .text_color(t.column)
+              .text_size(9)
+              .font_weight(600)
+              .text_color(t.onAlert)
               .child(badge?.text ?? ""),
           ),
         ),
@@ -329,7 +318,7 @@ export default class Apps extends View {
     const where = { spaces: spaces() ?? [], spaceApps: (w.spaces ?? []).map((s) => s.apps ?? []), allSpaces: w.all_spaces ?? [], lastSpaces: lastSpaces(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;
-    const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, this.badges, (b) => appIcon(b, size), where).map((a) => ({
+    const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, [], (b) => appIcon(b, size), where).map((a) => ({
       ...a,
       name: a.tile || a.running ? a.name : this.nameOf(a.bundle),
       // A tile's icon is its mod's (a Lucide name); an app's, drawn at

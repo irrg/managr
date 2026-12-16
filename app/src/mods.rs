@@ -39,7 +39,8 @@ use crate::palette;
 const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance; text
    * colors fit the glass they're drawn on. `alert` is for what needs
-   * attention (today's date, an event about to start). */
+   * attention (today's date, an event about to start); `quiet` is a badge
+   * that isn't urgent, and `onAlert` the text on either. */
   /** The screens, in points from the main screen's top left: the whole
    * screen and the part the menu bar and Dock leave. The main screen first. */
   export function screens(): { frame: Rect; visible: Rect; main: boolean }[];
@@ -76,6 +77,9 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Shows or hides the window this mod is in (a surface); hidden, it
    * keeps running. */
   export function setVisible(visible: boolean): null;
+  /** How a mod's box looks: its `mod.json` surface with the user's
+   * `surface` overrides on top, or null when it declares none. */
+  export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
   /** While true, clicks pass through this mod's window to what's under it. */
   export function ignoreMouse(through: boolean): null;
   export type Rect = { x: number; y: number; width: number; height: number };
@@ -129,7 +133,7 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function revealApp(bundle: string): null;
   export function hideApp(bundle: string): null;
   export function quitApp(bundle: string): null;
-  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string };
+  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string; quiet: string; onAlert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Managr may control it. */
   export function appleScript(source: string): Promise<string>;
@@ -1113,6 +1117,18 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             });
             Ok(HostValue::Null)
         })
+        .function("surface", |a| {
+            Ok(match surface(a.string(0)?) {
+                Some(s) => HostObject::new()
+                    .field("glass", s.glass)
+                    .field("tint", s.tint as f64)
+                    .field("radius", s.radius as f64)
+                    .field("edge", s.edge)
+                    .field("shadow", s.shadow)
+                    .into(),
+                None => HostValue::Null,
+            })
+        })
         .function("setVisible", |a| {
             let on = a.boolean(0)?;
             herdr_shell::with_current(|window, _| crate::pin::set_visible(window, on));
@@ -1282,6 +1298,8 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 .field("border", hex(p.border))
                 .field("tile", hex(crate::ui::tile_current()))
                 .field("alert", format!("#{:06x}", crate::ui::ALERT))
+                .field("quiet", format!("#{:06x}", crate::ui::QUIET_BADGE))
+                .field("onAlert", "#ffffff")
                 .into())
         })
         .async_function("appleScript", |a| {

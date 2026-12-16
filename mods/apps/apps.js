@@ -102,12 +102,11 @@ export function popFrame(anchor, side = "left") {
   return { frame: { x: anchor.x + anchor.width + 10, y: anchor.y - 8, width: POP_WIDTH, height: 60 }, fit: "start" };
 }
 
-// An app's badge: how many signals want you in it (urgent if any is
-// high), else the Dock's badge, else none.
-export function badgeFor(bundle, signals, dockBadge) {
+// An app's badge, as the Rust Rail's: how many signals want you in it
+// (urgent if any is high), else none.
+export function badgeFor(bundle, signals) {
   const mine = signals.filter((s) => s.app === bundle);
   if (mine.length) return { text: String(mine.length), urgent: mine.some((s) => s.urgency === "high") };
-  if (dockBadge) return { text: dockBadge, urgent: true };
   return null;
 }
 
