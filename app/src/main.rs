@@ -82,6 +82,12 @@ fn main() {
         tile::run(plugin.clone());
         return;
     }
+    // `Managr --preferences`: Preferences in a process of its own (a
+    // regular app, in ⌘-Tab while open).
+    if std::env::args().nth(1).as_deref() == Some("--preferences") {
+        prefs::run();
+        return;
+    }
     // `managr signal …`: sends to the running Managr's bus, then exits.
     if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
         && verb == "signal"

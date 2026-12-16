@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, WindowHandle};
+use gpui::App;
 
 use crate::{last_space, menubar, mods, pin, prefs, settings, spaces, tile, wm};
 
@@ -24,15 +24,9 @@ pub fn wm_status() -> Option<String> {
     STATUS.lock().unwrap().clone()
 }
 
-thread_local! {
-    /// The Preferences window, when open.
-    static PREFS: std::cell::Cell<Option<WindowHandle<prefs::Prefs>>> = const { std::cell::Cell::new(None) };
-}
-
-/// Opens Preferences, or brings it forward if it's open.
-pub fn open_preferences(cx: &mut App) {
-    let handle = prefs::open(PREFS.get(), cx);
-    PREFS.set(handle);
+/// Opens Preferences (its own process), or brings it forward.
+pub fn open_preferences(_cx: &mut App) {
+    prefs::show();
 }
 
 /// What the chores last saw, to act only on changes.

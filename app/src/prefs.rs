@@ -539,6 +539,53 @@ impl Render for Prefs {
     }
 }
 
+/// Where a running Preferences process leaves its pid, so Managr brings it
+/// forward rather than opening another.
+fn pid_file() -> std::path::PathBuf {
+    crate::mods::support().join("preferences.pid")
+}
+
+/// Opens Preferences in a process of its own (`Managr --preferences`), or
+/// brings the open one forward. Its own process is a regular app: in
+/// ⌘-Tab and with a menu bar while open, as Managr itself isn't.
+pub fn show() {
+    if let Some(pid) = std::fs::read_to_string(pid_file()).ok().and_then(|t| t.trim().parse::<i32>().ok())
+        && crate::pin::activate_pid(pid)
+    {
+        return;
+    }
+    let Some(app) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf()))
+    else {
+        eprintln!("managr: cannot find Managr.app to open Preferences");
+        return;
+    };
+    let _ = std::process::Command::new("open").arg("-n").arg(&app).args(["--args", "--preferences"]).spawn();
+}
+
+/// Runs the Preferences process: its window, and the process ends when it
+/// closes.
+pub fn run() {
+    gpui_platform::application().with_assets(crate::assets::Assets).run(|cx: &mut App| {
+        // herdr's runtime: the editor's keys (copy, paste…) and the theme.
+        std::mem::forget(crate::mods::Mods::new(cx));
+        let _ = std::fs::create_dir_all(crate::mods::support());
+        let _ = std::fs::write(pid_file(), std::process::id().to_string());
+        if open(None, cx).is_none() {
+            let _ = std::fs::remove_file(pid_file());
+            cx.quit();
+            return;
+        }
+        cx.on_window_closed(|cx, _| {
+            let _ = std::fs::remove_file(pid_file());
+            cx.quit();
+        })
+        .detach();
+        cx.activate(true);
+    });
+}
+
 /// Opens Preferences, or brings it forward if it's open.
 pub fn open(existing: Option<WindowHandle<Prefs>>, cx: &mut App) -> Option<WindowHandle<Prefs>> {
     cx.activate(true);
