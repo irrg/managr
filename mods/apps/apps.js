@@ -203,51 +203,29 @@ export function initials(name = "") {
   return words.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 }
 
-// How long apps take to come and go in "this space" (switching spaces,
-// launching, quitting), in ms.
-export const MOTION_MS = 160;
+// How long apps new to "this space" take to fade in (switching spaces,
+// launching), in ms.
+export const MOTION_MS = 120;
 
 // A fresh record of what was drawn, for inMotion().
-export const motionState = () => ({ shown: null, apps: new Map(), leaving: [], entering: new Set() });
+export const motionState = () => ({ shown: null, entering: new Set() });
 
 // The rows to draw as the apps in `list` change, with `state` kept between
-// frames: { app, phase } for each, phase "open", "enter" (drawn closed this
-// frame, opening the next, so it grows in) or "leave" (closing, kept where
-// it was until `until`). Nothing moves the first time.
-export function inMotion(state, list, now, ms = MOTION_MS) {
+// frames: { app, phase } for each, phase "open" or "enter" (drawn clear
+// this frame, fading in from the next). Apps that went are just gone, and
+// nothing slides: the rest move once, at the switch. Nothing fades the
+// first time.
+export function inMotion(state, list) {
   const keys = list.map((a) => a.bundle);
-  if (state.shown === null) {
-    state.shown = keys;
-    for (const a of list) state.apps.set(a.bundle, a);
-    return list.map((app) => ({ app, phase: "open" }));
-  }
-  // Gone since the last frame: leaving from where they were.
-  state.shown.forEach((b, index) => {
-    if (!keys.includes(b) && !state.leaving.some((l) => l.app.bundle === b) && state.apps.has(b)) {
-      state.leaving.push({ app: state.apps.get(b), index, until: now + ms });
-    }
-  });
-  // Back before it finished leaving (it opens again from where it is), or
-  // done leaving: no longer leaving.
-  const returning = new Set(state.leaving.filter((l) => keys.includes(l.app.bundle)).map((l) => l.app.bundle));
-  state.leaving = state.leaving.filter((l) => !keys.includes(l.app.bundle) && l.until > now);
-  // New since: drawn closed once.
-  for (const b of keys) if (!state.shown.includes(b) && !returning.has(b)) state.entering.add(b);
-  const rows = list.map((app) => ({ app, phase: state.entering.has(app.bundle) ? "enter" : "open" }));
-  for (const l of [...state.leaving].sort((a, b) => a.index - b.index)) rows.splice(Math.min(l.index, rows.length), 0, { app: l.app, phase: "leave" });
+  if (state.shown !== null) for (const b of keys) if (!state.shown.includes(b)) state.entering.add(b);
   state.shown = keys;
-  for (const a of list) state.apps.set(a.bundle, a);
-  return rows;
+  return list.map((app) => ({ app, phase: state.entering.has(app.bundle) ? "enter" : "open" }));
 }
 
-// Whether `state` needs another frame: entering rows to open, or leaving
-// ones to drop. Opens the entering ones (they draw open next frame).
-export function motionTick(state, now) {
-  let again = false;
-  if (state.entering.size) {
-    state.entering.clear();
-    again = true;
-  }
-  if (state.leaving.some((l) => l.until <= now)) again = true;
-  return again;
+// Whether `state` needs another frame (entering rows to fade in), opening
+// them for it.
+export function motionTick(state) {
+  if (!state.entering.size) return false;
+  state.entering.clear();
+  return true;
 }

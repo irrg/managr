@@ -62,7 +62,7 @@ export default class Apps extends View {
         this.where = JSON.stringify((spaces() ?? []).map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
         cx.notify();
       }
-      if (motionTick(this.motion, Date.now())) cx.notify();
+      if (motionTick(this.motion)) cx.notify();
     });
   }
 
@@ -167,21 +167,14 @@ export default class Apps extends View {
     });
   }
 
-  // An app's row in a slot that grows in and shrinks out: closed (no
-  // length along the rail, see-through) while entering or leaving.
-  slot(row, a, phase, size, flat) {
-    const open = phase === "open";
-    const slot = div()
+  // An app's row, clear while it's new and fading in from the next frame.
+  slot(row, a, phase) {
+    return div()
       .id(`slot-${a.bundle}`)
       .flex_none()
-      .flex()
-      .justify_center()
-      .items_center()
-      .overflow_hidden()
-      .opacity(open ? 1 : 0)
-      .transition(flat ? "width" : "height", MOTION_MS)
-      .transition("opacity", MOTION_MS);
-    return (flat ? slot.h(size).w(open ? size : 0) : slot.w_full().h(open ? size : 0)).child(row);
+      .opacity(phase === "open" ? 1 : 0)
+      .transition("opacity", MOTION_MS)
+      .child(row);
   }
 
   // An app's name when it isn't running (looked up once).
@@ -361,11 +354,11 @@ export default class Apps extends View {
     // The app being dragged leaves its place, and a gap opens where it would
     // land, as in the Dock.
     const shown = ordered.filter((a) => a.bundle !== this.lifted);
-    // This space's apps grow in and shrink out as spaces switch (not
-    // mid-drag, where the gap does the moving).
+    // Apps new to this space fade in as spaces switch (not mid-drag, where
+    // the gap does the moving).
     const rows =
       props().holds === "space" && !this.lifted && this.drop === null
-        ? inMotion(this.motion, shown, Date.now()).map(({ app, phase }) => this.slot(this.app(app, t, sigs), app, phase, size, flat))
+        ? inMotion(this.motion, shown).map(({ app, phase }) => this.slot(this.app(app, t, sigs), app, phase))
         : shown.map((a) => this.app(a, t, sigs));
     if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
     // A row on the bottom rail, a column on the sides; never empty, so an

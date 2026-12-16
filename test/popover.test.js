@@ -134,21 +134,16 @@ test("the front window: the window server's when known, else the engine's focus"
 
 import { motionState, inMotion, motionTick } from "../mods/apps/apps.js";
 
-test("apps grow in and shrink out as this space's change", () => {
+test("apps new to this space fade in; gone ones just go", () => {
   const app = (b) => ({ bundle: b });
   const st = motionState();
   const phases = (rows) => rows.map((r) => `${r.app.bundle}:${r.phase}`).join(" ");
-  // The first time, nothing moves.
-  assert.equal(phases(inMotion(st, [app("a"), app("b")], 0)), "a:open b:open");
-  // Another space: b leaves from where it was, c enters closed.
-  assert.equal(phases(inMotion(st, [app("a"), app("c")], 100)), "a:open b:leave c:enter");
-  // The next frame opens c; b stays until it's done leaving.
-  assert.equal(motionTick(st, 130), true);
-  assert.equal(phases(inMotion(st, [app("a"), app("c")], 130)), "a:open b:leave c:open");
-  assert.equal(motionTick(st, 300), true);
-  assert.equal(phases(inMotion(st, [app("a"), app("c")], 300)), "a:open c:open");
-  assert.equal(motionTick(st, 330), false);
-  // Back before it finished leaving: just open again.
-  inMotion(st, [app("a")], 400);
-  assert.equal(phases(inMotion(st, [app("a"), app("c")], 420)), "a:open c:open");
+  // The first time, nothing fades.
+  assert.equal(phases(inMotion(st, [app("a"), app("b")])), "a:open b:open");
+  assert.equal(motionTick(st), false);
+  // Another space: b is gone, c is drawn clear, then fades in.
+  assert.equal(phases(inMotion(st, [app("a"), app("c")])), "a:open c:enter");
+  assert.equal(motionTick(st), true);
+  assert.equal(phases(inMotion(st, [app("a"), app("c")])), "a:open c:open");
+  assert.equal(motionTick(st), false);
 });

@@ -98,8 +98,8 @@ Rail.
   were given the rail's thickness as their width, not the icon's).
   *Fixed in passing: items now get an icon-sized box.*
 - The inner edge lights up on hover but shows no resize cursor.
-  *Likely fixed: macOS ignores a background app's cursor, and Managr is
-  never active; it now may set it (`SetsCursorInBackground`). Robb to check.*
+  *Fixed: macOS ignores a background app's cursor, and Managr is never
+  active; it now may set it (`SetsCursorInBackground`). Robb confirmed.*
 - With auto-hide on, resting the pointer on the screen's edge made the rail
   come and go over and over (the edge, in its margin, counted as away).
   *Fixed: the edge beside it counts as on it.*
@@ -109,6 +109,7 @@ Rail.
   the rail's edge), and a left rail's icons 2 pt right (`LEFT_NUDGE`).*
 - Switching spaces feels blinky: fade or move the icons that are only in
   one of the two spaces, so it feels smoother.
-  *Done: this space's apps grow in and shrink out (160 ms, height and
-  opacity), and the section follows a switch within 33 ms instead of up to
-  a second later. Robb to check the feel.*
+  *Done: apps new to the space fade in (120 ms) and gone ones just go, so
+  the rest move once (growing and shrinking felt like icons flying off),
+  and the section follows a switch within 33 ms instead of up to a second
+  later.*
