@@ -3,7 +3,7 @@
 // rail. Reading checks Music runs first, so it never launches it.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, appleScript, props } from "managr";
+import { theme, appleScript, props, activateApp } from "managr";
 import { parse } from "./track.js";
 
 // One line back: state, then name, artist, position and duration, split by tabs.
@@ -63,7 +63,7 @@ export default class Music extends View {
 
   // In the rail, in place of Music's icon: a play/pause button (play
   // while stopped too: a click starts it), or a note while Music is closed
-  // or unread (a click never launches it).
+  // or unread (a click opens Music).
   rail(p, t) {
     const now = this.now;
     const playing = now?.state === "playing";
@@ -84,7 +84,10 @@ export default class Music extends View {
       .hover((s) => s.opacity(0.8))
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        this.send("toggle", cx);
+        if (closed) {
+          activateApp("com.apple.Music");
+          this.read(cx);
+        } else this.send("toggle", cx);
       })
       .child(svg(`icons/${closed ? "music" : playing ? "pause" : "play"}.svg`).size(Math.round(15 * k)).text_color(t.fg));
     return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
