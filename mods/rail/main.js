@@ -290,7 +290,7 @@ export default class Rail extends View {
     const divider = (key) => {
       // Only the pinned apps' line sizes its section (spaces always show whole).
       if (key !== "line-pinned") return drawn(key);
-      const target = flat ? div().h_full().cursor_ew_resize() : div().w_full().cursor_ns_resize();
+      const target = flat ? div().h_full().self_stretch().cursor_ew_resize() : div().w_full().cursor_ns_resize();
       return target
         .id(`drag-${key}`)
         .flex_none()
@@ -308,7 +308,9 @@ export default class Rail extends View {
     };
     const mod = (c) => {
       const el = Mod(c.mod, c.key, JSON.stringify(c.props)).flex_none();
-      return flat ? el.h_full() : el.w_full();
+      // Across the bottom, a mod is only as tall as it draws: centered in
+      // the rail's height, not at its top.
+      return flat ? div().h_full().flex_none().flex().items_center().child(el) : el.w_full();
     };
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
     // An item at the rail's end: hovering (or clicking) opens its card.
