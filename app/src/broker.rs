@@ -153,21 +153,13 @@ pub fn run(id: &str, parent: i32) {
         loop {
             std::thread::sleep(Duration::from_secs(2));
             if unsafe { kill(parent, 0) } != 0 {
-                let _ = std::fs::remove_file(socket_path_for_exit());
                 std::process::exit(0);
             }
         }
     });
-    SOCKET.set(path).ok();
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || serve(stream));
     }
-}
-
-static SOCKET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-fn socket_path_for_exit() -> PathBuf {
-    SOCKET.get().cloned().unwrap_or_default()
 }
 
 fn serve(stream: UnixStream) {
@@ -192,7 +184,6 @@ fn serve(stream: UnixStream) {
             return;
         }
         if refused {
-            let _ = std::fs::remove_file(socket_path_for_exit());
             std::process::exit(0);
         }
     }

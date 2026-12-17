@@ -50,8 +50,13 @@ export default class Preferences extends View {
       // Saving anyway is for the Save right after a refusal, not after
       // more typing.
       this.force = false;
-      // The text set from the file (a load, after a save): its note stays.
-      if (this.editor.value() === this.loaded) return;
+      // Back to the file's text (a load, after a save, or edits undone):
+      // a "Saved" note stays, an error goes.
+      if (this.editor.value() === this.loaded) {
+        if (this.note?.error) this.note = null;
+        cx.notify();
+        return;
+      }
       const problem = checkSettings(this.editor.value());
       this.note = problem ? { error: problem } : null;
       cx.notify();
@@ -96,8 +101,13 @@ export default class Preferences extends View {
   // Managr's and the mods' helpers' permissions (asked off the UI
   // thread), drawn again when they changed.
   refreshPermissions(cx) {
+    // One at a time: a slow helper mustn't pile up checks, or let an older
+    // answer land after a newer one.
+    if (this.asking) return;
+    this.asking = true;
     cx.spawn(async (cx) => {
       const perms = await permissions().catch(() => this.perms);
+      this.asking = false;
       if (JSON.stringify(perms) === JSON.stringify(this.perms)) return;
       this.perms = perms;
       cx.notify();
