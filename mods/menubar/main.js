@@ -1,6 +1,6 @@
 // Menu Bar: the menu bar's items (macOS 27). In the rail it draws a band:
 // the items you keep (`keep`), each a small icon, then a "more" icon with
-// a count of the rest. A kept icon shows its menu in a card (or is pressed
+// the rest. A kept icon shows its menu in a card (or is pressed
 // when it has none); "more" opens the card listing the rest. Its card
 // lists items; an item with a menu shows its entries, and an entry runs
 // without the real menu showing. An item without a menu is pressed.
@@ -302,7 +302,7 @@ export default class MenuBar extends View {
       .child(face);
   }
 
-  // The band in the rail: kept items, then More with a count of the rest.
+  // The band in the rail: kept items, then More for the rest.
   // Sized outright (bandSize), so the rail lays it out like its other sets.
   renderBand(t, p) {
     const glyph = p.width;
@@ -322,16 +322,8 @@ export default class MenuBar extends View {
         const tip = { title: sym ? sym.name : label(item), hint: sym?.state || null };
         cells.push(this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t));
       }
-      const count = div()
-        .absolute()
-        .bottom(Math.round(6 * k))
-        .right(Math.round(5 * k))
-        .text_size(Math.max(9, Math.round(9 * k)))
-        .font_weight(600)
-        .text_color(t.muted)
-        .child(String(rest.length));
-      const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted)).when(rest.length > 0, (el) => el.child(count));
-      cells.push(this.cell("more", more, { title: "More menu bar items", hint: String(rest.length) }, () => this.card("more", {}), null, glyph, t));
+      const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted));
+      cells.push(this.cell("more", more, { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, glyph, t));
     }
     const size = bandSize(cells.length, glyph, g, wrap);
     const lines = [];
