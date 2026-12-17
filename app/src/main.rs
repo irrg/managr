@@ -15,7 +15,6 @@ mod capture;
 mod core;
 mod dock;
 mod dock_hide;
-mod menubar_hide;
 mod embed;
 mod helper_app;
 mod herdr_compat;

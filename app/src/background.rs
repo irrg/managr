@@ -36,7 +36,6 @@ struct Seen {
     windows: Option<serde_json::Value>,
     spaces: Option<Vec<spaces::Space>>,
     dock: Option<bool>,
-    menu_bar: Option<bool>,
 }
 
 /// Starts it all, once, at launch.
@@ -98,10 +97,9 @@ fn run(command: menubar::Command, cx: &mut App) {
     }
 }
 
-/// Quits, the Dock and menu bar back as you had them first (if hidden).
+/// Quits, the Dock back as you had it first (if the rail hid it).
 fn quit(cx: &mut App) {
     crate::dock_hide::restore_for_quit();
-    crate::menubar_hide::restore_for_quit();
     cx.quit();
 }
 
@@ -128,12 +126,6 @@ fn each_second(seen: &mut Seen) {
     if seen.dock != Some(hide) {
         seen.dock = Some(hide);
         std::thread::spawn(move || crate::dock_hide::apply(hide));
-    }
-    // The menu bar hidden while the band is in the rail (`hide_menu_bar`).
-    let hide = crate::menubar_hide::wanted();
-    if seen.menu_bar != Some(hide) {
-        seen.menu_bar = Some(hide);
-        std::thread::spawn(move || crate::menubar_hide::apply(hide));
     }
     // An app came to the front: its finished signals are seen.
     let front = pin::frontmost_bundle();

@@ -11,11 +11,6 @@
         "com.apple.menuextra.clock"
       ],
       "title": "Menu bar items shown in the rail, in order; the rest are under More. Each is an item's bundle id (Apple's are com.apple.menuextra.<name>), or bundle|identifier as the card writes it, with |n added for a second of the same. Right-click a row in the card, or use its pin, to keep or move one"
-    },
-    "hide_menu_bar": {
-      "type": "boolean",
-      "default": false,
-      "title": "Hide macOS's menu bar while this band is in the rail (app menus come back when the pointer reaches the top; your menu bar setting comes back when the band leaves the rail, the rail is off, or Managr quits)"
     }
   }
 }
