@@ -52,13 +52,21 @@ pub fn apply(hide: bool) {
         write("autohide-delay", Some(NEVER), "-float");
     } else {
         let saved = crate::state::get(SAVED).unwrap_or(Value::Null);
-        let text = |k: &str| saved.get(k).and_then(|v| v.as_str()).map(String::from);
-        let autohide = text("autohide").map(|v| if v == "1" { "true".to_string() } else { "false".to_string() });
-        write("autohide", autohide.as_deref(), "-bool");
-        write("autohide-delay", text("delay").as_deref(), "-float");
+        for (key, value, kind) in restore_plan(&saved) {
+            write(key, value.as_deref(), kind);
+        }
         crate::state::set(SAVED, Value::Null);
     }
     restart_dock();
+}
+
+/// What putting your Dock settings back writes, from what was saved: (key,
+/// value or None to delete it, `defaults` type). A key that was unset is
+/// deleted, not written.
+fn restore_plan(saved: &Value) -> [(&'static str, Option<String>, &'static str); 2] {
+    let text = |k: &str| saved.get(k).and_then(|v| v.as_str()).map(String::from);
+    let autohide = text("autohide").map(|v| if v == "1" { "true".to_string() } else { "false".to_string() });
+    [("autohide", autohide, "-bool"), ("autohide-delay", text("delay"), "-float")]
 }
 
 /// A Dock preference as `defaults` prints it, None when unset.
@@ -80,4 +88,21 @@ fn write(key: &str, value: Option<&str>, kind: &str) {
 
 fn restart_dock() {
     let _ = Command::new("killall").arg("Dock").status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restoring_writes_what_was_set_and_deletes_what_was_not() {
+        let plan = restore_plan(&json!({ "autohide": "1", "delay": "0.5" }));
+        assert_eq!(plan, [("autohide", Some("true".into()), "-bool"), ("autohide-delay", Some("0.5".into()), "-float")]);
+        let plan = restore_plan(&json!({ "autohide": "0", "delay": null }));
+        assert_eq!(plan, [("autohide", Some("false".into()), "-bool"), ("autohide-delay", None, "-float")]);
+        // Both missing (saved as null, or not saved at all): both deleted.
+        for saved in [json!({ "autohide": null, "delay": null }), json!({}), Value::Null] {
+            assert_eq!(restore_plan(&saved), [("autohide", None, "-bool"), ("autohide-delay", None, "-float")]);
+        }
+    }
 }

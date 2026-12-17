@@ -4,6 +4,7 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { theme, props, pointer, setFrame, closeWindow, shared } from "managr";
+import { ghostFrame } from "./ghost.js";
 
 export default class DragGhost extends View {
   init(_props, cx) {
@@ -16,7 +17,7 @@ export default class DragGhost extends View {
       if (p.x !== this.x || p.y !== this.y) {
         this.x = p.x;
         this.y = p.y;
-        setFrame({ x: p.x - size / 2, y: p.y - size / 2, width: Math.max(size, 80), height: size + 24 });
+        setFrame(ghostFrame(p, size));
       }
       const out = Boolean(shared("app-drag")?.out);
       if (out !== this.out) {

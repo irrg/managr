@@ -37,21 +37,12 @@ fn signing_identity(managr: &std::path::Path) -> String {
     .clone()
 }
 
-/// A helper app in Application Support's `dir` (`<folder>.app`), named
-/// `title` with bundle id `bundle_id`, running a signed copy of Managr's
-/// program: how a tile gets its own name in ⌘-Tab (`Tiles/`), and a mod
-/// its own permissions (`brokers/`, `background`: no window or Dock icon).
-pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, background: bool, managr: &std::path::Path) -> Option<std::path::PathBuf> {
+/// The helper's Info.plist: named `title` (escaped), with `bundle_id`, in
+/// the background (no window or Dock icon) or as an agent app.
+fn info_plist(title: &str, bundle_id: &str, background: bool) -> String {
     let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let plugin = folder;
-    let app = mods::support().join(dir).join(format!("{folder}.app"));
     let kind = if background { "LSBackgroundOnly" } else { "LSUIElement" };
-    // One build at a time per helper, whichever process asks (Managr, a
-    // tile, two calls at once): two at once copied over each other.
-    let _building = crate::pin::lock_file(&mods::support().join(dir).join(format!("{folder}.lock")), true);
-    let macos = app.join("Contents/MacOS");
-    std::fs::create_dir_all(&macos).ok()?;
-    let plist = format!(
+    format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -68,7 +59,28 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
 </dict></plist>
 "#,
         name = esc(title)
-    );
+    )
+}
+
+/// Whether the helper's copy of Managr's program must be made again: its
+/// stamp (None: none) isn't `mark` (Managr's program now), or the copy's gone.
+fn is_stale(stamp: Option<&str>, mark: &str, copy_exists: bool) -> bool {
+    stamp != Some(mark) || !copy_exists
+}
+
+/// A helper app in Application Support's `dir` (`<folder>.app`), named
+/// `title` with bundle id `bundle_id`, running a signed copy of Managr's
+/// program: how a tile gets its own name in ⌘-Tab (`Tiles/`), and a mod
+/// its own permissions (`brokers/`, `background`: no window or Dock icon).
+pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, background: bool, managr: &std::path::Path) -> Option<std::path::PathBuf> {
+    let plugin = folder;
+    let app = mods::support().join(dir).join(format!("{folder}.app"));
+    // One build at a time per helper, whichever process asks (Managr, a
+    // tile, two calls at once): two at once copied over each other.
+    let _building = crate::pin::lock_file(&mods::support().join(dir).join(format!("{folder}.lock")), true);
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).ok()?;
+    let plist = info_plist(title, bundle_id, background);
     // Written (and so signed again) only when it changes.
     let info = app.join("Contents/Info.plist");
     let fresh = std::fs::read_to_string(&info).ok().as_deref() != Some(plist.as_str());
@@ -86,7 +98,7 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
     let stamp = app.with_extension("stamp");
     let source = std::fs::metadata(&exe).ok()?;
     let mark = format!("{}:{:?}", source.len(), source.modified().ok());
-    let stale = std::fs::read_to_string(&stamp).ok().as_deref() != Some(mark.as_str()) || !copy.is_file();
+    let stale = is_stale(std::fs::read_to_string(&stamp).ok().as_deref(), &mark, copy.is_file());
     if stale || fresh {
         let cloned = !stale || {
             let _ = std::fs::remove_file(&copy);
@@ -104,4 +116,28 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
         let _ = std::fs::write(&stamp, mark);
     }
     Some(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plists_escape_the_title_and_say_how_it_runs() {
+        let p = info_plist("Managr A&B <x>", "dev.irrg.managr.mod.ab", true);
+        assert!(p.contains("<string>Managr A&amp;B &lt;x&gt;</string>"), "{p}");
+        assert!(!p.contains("A&B") && !p.contains("<x>"), "{p}");
+        assert!(p.contains("<key>CFBundleIdentifier</key><string>dev.irrg.managr.mod.ab</string>"));
+        assert!(p.contains("<key>LSBackgroundOnly</key>") && !p.contains("LSUIElement"));
+        let p = info_plist("Tile", "dev.irrg.managr.tile.x", false);
+        assert!(p.contains("<key>LSUIElement</key>") && !p.contains("LSBackgroundOnly"));
+    }
+
+    #[test]
+    fn stale_when_the_stamp_differs_or_the_copy_is_gone() {
+        assert!(!is_stale(Some("10:t"), "10:t", true));
+        assert!(is_stale(Some("9:t"), "10:t", true));
+        assert!(is_stale(None, "10:t", true));
+        assert!(is_stale(Some("10:t"), "10:t", false));
+    }
 }

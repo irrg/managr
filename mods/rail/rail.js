@@ -43,7 +43,9 @@ export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length
 // every space, and apps that overflow end on a whole icon. As the Rust
 // Rail's.
 export function wholeIconsTrim(room, pitch, gap) {
-  const over = (((room + gap) % pitch) + pitch) % pitch;
+  // Whole points first: a measured length ending in .5 left exactly half a
+  // point over, trimmed a whole icon, and never settled.
+  const over = (((Math.round(room) + gap) % pitch) + pitch) % pitch;
   return over < 0.5 || pitch - over < 0.5 ? 0 : Math.round(over);
 }
 

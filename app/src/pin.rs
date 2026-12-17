@@ -274,26 +274,42 @@ pub fn set_frame_in(win: NativeWindow, x: f64, y: f64, width: f64, height: f64) 
 /// screen's usable area. Whichever runs first, this or a fit, the window
 /// ends up fitted and in place.
 pub fn place_keeping(win: NativeWindow, x: f64, y: f64, h: f64, keep: crate::surface::Fit) {
-    use crate::surface::Fit;
     let main = main_height();
     unsafe {
         let old: objc2_foundation::NSRect = msg_send![win.0, frame];
         let height = old.size.height;
         // AppKit's y is the bottom edge, up from the bottom of the main screen.
         let (top, bottom) = (main - y, main - (y + h));
-        let mut ay = match keep {
-            Fit::Start => top - height,
-            Fit::End => bottom,
-            Fit::Center => (top + bottom) / 2. - height / 2.,
-        };
         let screen: *mut AnyObject = msg_send![win.0, screen];
-        if !screen.is_null() {
-            let v: objc2_foundation::NSRect = msg_send![screen, visibleFrame];
-            ay = ay.max(v.origin.y).min(v.origin.y + v.size.height - height);
-        }
+        let visible: Option<objc2_foundation::NSRect> = (!screen.is_null()).then(|| msg_send![screen, visibleFrame]);
+        let ay = kept_y(top, bottom, height, keep, visible.map(|v| (v.origin.y, v.size.height)));
         let frame = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, ay), old.size);
         let _: () = msg_send![win.0, setFrame: frame, display: true];
     }
+}
+
+/// The bottom edge (AppKit's y, bottom-up) of a window `height` tall placed
+/// in the span `top`..`bottom` keeping `keep` (its top, bottom or middle),
+/// then slid onto `visible` (its screen's usable area: bottom y, height) if
+/// it ran off.
+fn kept_y(top: f64, bottom: f64, height: f64, keep: crate::surface::Fit, visible: Option<(f64, f64)>) -> f64 {
+    use crate::surface::Fit;
+    let y = match keep {
+        Fit::Start => top - height,
+        Fit::End => bottom,
+        Fit::Center => (top + bottom) / 2. - height / 2.,
+    };
+    match visible {
+        Some((vy, vh)) => y.max(vy).min(vy + vh - height),
+        None => y,
+    }
+}
+
+/// A window resized to `height` from the span `top`..`bottom`: no taller
+/// than `visible`'s height, placed by [`kept_y`]. (bottom y, height)
+fn fitted(top: f64, bottom: f64, height: f64, keep: crate::surface::Fit, visible: Option<(f64, f64)>) -> (f64, f64) {
+    let height = height.min(visible.map_or(f64::MAX, |v| v.1).max(1.));
+    (kept_y(top, bottom, height, keep, visible), height)
 }
 
 /// Resizes a window to fit what it draws, keeping one part of it where it
@@ -302,7 +318,6 @@ pub fn place_keeping(win: NativeWindow, x: f64, y: f64, h: f64, keep: crate::sur
 /// taller than its usable area. From outside GPUI's
 /// update, as [`set_frame_in`].
 pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::surface::Fit) {
-    use crate::surface::Fit;
     unsafe {
         let old: objc2_foundation::NSRect = msg_send![win.0, frame];
         let screen: *mut AnyObject = msg_send![win.0, screen];
@@ -312,16 +327,7 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
         // No taller than the usable area; grown from the part kept (top,
         // bottom or middle), then slid back onto the screen if it ran off:
         // a menu near the bottom rises just enough to fit.
-        let height = height.min(visible.map_or(f64::MAX, |v| v.size.height).max(1.));
-        let y = match keep {
-            Fit::Start => top - height,
-            Fit::End => bottom,
-            Fit::Center => (top + bottom) / 2. - height / 2.,
-        };
-        let y = match visible {
-            Some(v) => y.max(v.origin.y).min(v.origin.y + v.size.height - height),
-            None => y,
-        };
+        let (y, height) = fitted(top, bottom, height, keep, visible.map(|v| (v.origin.y, v.size.height)));
         let frame = objc2_foundation::NSRect::new(
             objc2_foundation::NSPoint::new(old.origin.x, y),
             objc2_foundation::NSSize::new(width.max(1.), height.max(1.)),
@@ -527,3 +533,38 @@ pub fn set_visible(window: &gpui::Window, visible: bool) {
     }
 }
 
+
+#[cfg(test)]
+mod keeping {
+    use super::*;
+    use crate::surface::Fit;
+
+    // A screen whose usable area runs from y 0 up to 1000.
+    const V: Option<(f64, f64)> = Some((0., 1000.));
+
+    #[test]
+    fn grows_from_the_part_kept() {
+        // A 100-tall window at 500..600 grows to 200.
+        assert_eq!(fitted(600., 500., 200., Fit::Start, V), (400., 200.));
+        assert_eq!(fitted(600., 500., 200., Fit::End, V), (500., 200.));
+        assert_eq!(fitted(600., 500., 200., Fit::Center, V), (450., 200.));
+        assert_eq!(fitted(600., 500., 200., Fit::Start, None), (400., 200.));
+    }
+
+    #[test]
+    fn slides_back_on_screen() {
+        // Near the bottom, growing down: rises just enough.
+        assert_eq!(fitted(150., 50., 300., Fit::Start, V), (0., 300.));
+        // Near the top, growing up: comes down just enough.
+        assert_eq!(fitted(990., 890., 300., Fit::End, V), (700., 300.));
+        assert_eq!(kept_y(990., 890., 300., Fit::Center, V), 700.);
+        assert_eq!(kept_y(60., 10., 300., Fit::Center, V), 0.);
+    }
+
+    #[test]
+    fn never_taller_than_the_usable_area() {
+        for keep in [Fit::Start, Fit::End, Fit::Center] {
+            assert_eq!(fitted(600., 500., 5000., keep, Some((40., 900.))), (40., 900.));
+        }
+    }
+}

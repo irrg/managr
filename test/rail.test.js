@@ -337,3 +337,20 @@ test("spaces and end items stop growing at the standard size, except wide", () =
   assert.equal(sections(frame, 56, "left").find((c) => c.key === "spaces").props.icon, 40);
   assert.equal(sections(frame, 56, "left").find((c) => c.key === "space").props.icon, 56);
 });
+
+test("whole-icon trim: edge cases and settling", () => {
+  // An exact multiple of the pitch (less the last gap): nothing.
+  assert.equal(wholeIconsTrim(42 * 5 - 2, 42, 2), 0);
+  // Room for less than one icon: all of it (and the gap) comes off.
+  assert.equal(wholeIconsTrim(30, 42, 2), 32);
+  // Fed back what it measures, it settles within two steps, fractional
+  // lengths too (one ending in .5 once never settled).
+  for (let len = 50; len <= 1200; len += 0.25) {
+    let room = len;
+    let steps = 0;
+    while (wholeIconsTrim(room, 42, 2) !== 0) {
+      room -= wholeIconsTrim(room, 42, 2);
+      assert.ok(++steps <= 2, `${len} doesn't settle`);
+    }
+  }
+});

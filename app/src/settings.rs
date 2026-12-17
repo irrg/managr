@@ -823,4 +823,22 @@ mod cst {
         let _ = std::fs::remove_file(&file);
         TEST_PATH.with_borrow_mut(|p| *p = None);
     }
+
+    #[test]
+    fn setting_and_unsetting_again_leaves_a_clean_file() {
+        let file = scratch("round-trip", "{\n  \"rail\": {\n    // Which edge.\n    \"side\": \"left\",\n\n    // Icon size.\n    \"icon_size\": 44\n  }\n}\n");
+        let once = |text: &str, line: &str| text.lines().filter(|l| l.trim() == line.trim()).count() <= 1;
+        for value in [Value::from(48), Value::Null, Value::from(44), Value::Null, Value::from(40), Value::Null] {
+            set("rail", "icon_size", value.clone());
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(parse(&text).is_ok(), "{text}");
+            assert!(!text.replace([' ', '\n'], "").contains(",,"), "{text}");
+            for line in text.lines().filter(|l| l.trim_start().starts_with("//")) {
+                assert!(once(&text, line), "repeated {line:?}: {text}");
+            }
+            assert_eq!(get("rail", "icon_size"), (!value.is_null()).then_some(value));
+            assert_eq!(get("rail", "side"), Some(Value::from("left")));
+        }
+        let _ = std::fs::remove_file(file);
+    }
 }

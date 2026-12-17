@@ -162,27 +162,32 @@ pub fn run(id: &str, parent: i32) {
 fn serve(stream: UnixStream) {
     let Ok(mut writer) = stream.try_clone() else { return };
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
-        let mut refused = false;
-        let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => match handle(&request) {
-                Ok(v) => json!({ "ok": v }),
-                Err(e) => {
-                    // A window picture refused for want of Screen Recording
-                    // (not a window that's minimized or gone): macOS applies
-                    // it only when an app starts, so this one leaves and the
-                    // next request starts one that has it.
-                    refused = request.get("op").and_then(|o| o.as_str()) == Some("windowImage") && !crate::capture::allowed();
-                    json!({ "error": e })
-                }
-            },
-            Err(e) => json!({ "error": e.to_string() }),
-        };
+        let (answer, refused) = answer(&line, handle, crate::capture::allowed);
         if writeln!(writer, "{answer}").is_err() {
             return;
         }
         if refused {
             std::process::exit(0);
         }
+    }
+}
+
+/// The answer to one request line, and whether the helper should leave
+/// after sending it.
+fn answer(line: &str, handle: impl Fn(&Value) -> Result<Value, String>, allowed: impl Fn() -> bool) -> (Value, bool) {
+    match serde_json::from_str::<Value>(line) {
+        Ok(request) => match handle(&request) {
+            Ok(v) => (json!({ "ok": v }), false),
+            Err(e) => {
+                // A window picture refused for want of Screen Recording
+                // (not a window that's minimized or gone): macOS applies
+                // it only when an app starts, so this one leaves and the
+                // next request starts one that has it.
+                let refused = request.get("op").and_then(|o| o.as_str()) == Some("windowImage") && !allowed();
+                (json!({ "error": e }), refused)
+            }
+        },
+        Err(e) => (json!({ "error": e.to_string() }), false),
     }
 }
 
@@ -220,5 +225,38 @@ fn handle(r: &Value) -> Result<Value, String> {
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mod_names_fit_for_files() {
+        for bad in ["", "../x", "a/b", ".x"] {
+            assert_eq!(safe(bad), None, "{bad:?}");
+        }
+        assert_eq!(safe("music").as_deref(), Some("music"));
+        assert_eq!(safe("my_mod").as_deref(), Some("my-mod"));
+    }
+
+    #[test]
+    fn requests_that_stay_off_macos() {
+        assert!(handle(&json!({ "op": "nope" })).unwrap_err().contains("no such request"));
+        assert_eq!(handle(&json!({ "op": "tabs", "bundle": "com.example.notabrowser" })), Ok(Value::Null));
+    }
+
+    #[test]
+    fn answers_to_lines() {
+        let fail = |_: &Value| -> Result<Value, String> { Err("no".into()) };
+        let ok = |_: &Value| -> Result<Value, String> { Ok(json!(1)) };
+        let (a, exit) = answer("not json", ok, || true);
+        assert!(a["error"].is_string() && !exit);
+        assert_eq!(answer("{}", ok, || true), (json!({ "ok": 1 }), false));
+        assert_eq!(answer(r#"{"op":"tabs"}"#, fail, || false), (json!({ "error": "no" }), false));
+        // A refused window picture without Screen Recording: the helper leaves.
+        assert_eq!(answer(r#"{"op":"windowImage"}"#, fail, || false), (json!({ "error": "no" }), true));
+        assert!(!answer(r#"{"op":"windowImage"}"#, fail, || true).1);
     }
 }
