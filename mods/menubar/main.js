@@ -100,8 +100,9 @@ export default class MenuBar extends View {
         const list = remember(this.items, await menuBarItems(), Date.now());
         // The battery's level counts too: its item's title never changes.
         const now = fingerprint(list) + JSON.stringify(this.battery);
+        // Kept every time, so each item's last-seen time stays fresh.
+        this.items = list;
         if (now !== this.seen || this.error) {
-          this.items = list;
           this.seen = now;
           this.error = null;
           cx.notify();
