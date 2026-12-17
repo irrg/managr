@@ -35,6 +35,43 @@ use herdr_shell::{Capabilities, HostError, HostModule, HostObject, HostValue, Sh
 
 use crate::palette;
 
+/// What only managr-preferences sees of the `managr` module (its own
+/// functions; declared for others, herdr refuses the module).
+const PREFERENCES_DECLARATIONS: &str = r#"
+  /** Every installed mod, Managr's own (always on) first: for Preferences.
+   * `notes` say what it is ("Built in", "A place mods go"…). */
+  export function modList(): { name: string; title: string; icon: string; fixed: boolean; enabled: boolean; builtIn: boolean; yours: boolean; notes: string[] }[];
+  /** Switches a mod on or off (not Managr's own). */
+  export function setModEnabled(name: string, on: boolean): null;
+  /** A mod's block of settings.json as Preferences edits it: yours, with
+   * every setting it accepts described (unset ones commented out). */
+  export function modSettings(name: string): string;
+  /** Saves a mod's block from that text (comments kept): null, or what's
+   * wrong. Given `loaded` (the text the editor started from), it refuses
+   * when the block has changed since, rather than overwrite that change. */
+  export function saveModSettings(name: string, text: string, loaded?: string): string | null;
+  /** What's wrong with settings text, or null when it reads. */
+  export function checkSettings(text: string): string | null;
+  /** When settings.json last changed (ms), to notice edits made elsewhere. */
+  export function settingsChanged(): number;
+  /** Why settings.json can't be read, if it can't. */
+  export function settingsProblem(): string | null;
+  /** Makes your copy of a built-in mod and shows it in Finder: null, or why not. */
+  export function copyMod(name: string): string | null;
+  /** Removes your copy, so the built-in one is used again: null, or why not. */
+  export function dropModCopy(name: string): string | null;
+  /** Shows your copy of a mod, or the mods folder, in Finder. */
+  export function revealMod(name?: string): null;
+  /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
+   * a change waits on a fresh start), then each mod's helper app's (what
+   * macOS has decided for it; `running` false: not asked right now). */
+  export function permissions(): { app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[];
+  /** Opens a System Settings page (a permission's `settingsUrl`). */
+  export function openSystemSettings(url: string): null;
+  /** Starts Managr afresh (permissions it reads only at launch). */
+  export function relaunchManagr(): null;
+"#;
+
 /// What a mod sees of the `managr` module, for editors.
 const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
@@ -77,38 +114,6 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Shows or hides the window this mod is in (a surface); hidden, it
    * keeps running. */
   export function setVisible(visible: boolean): null;
-  /** Every installed mod, Managr's own (always on) first: for Preferences.
-   * `notes` say what it is ("Built in", "A place mods go"…). */
-  export function modList(): { name: string; title: string; icon: string; fixed: boolean; enabled: boolean; builtIn: boolean; yours: boolean; notes: string[] }[];
-  /** Switches a mod on or off (not Managr's own). */
-  export function setModEnabled(name: string, on: boolean): null;
-  /** A mod's block of settings.json as Preferences edits it: yours, with
-   * every setting it accepts described (unset ones commented out). */
-  export function modSettings(name: string): string;
-  /** Saves a mod's block from that text (comments kept): null, or what's
-   * wrong. Given `loaded` (the text the editor started from), it refuses
-   * when the block has changed since, rather than overwrite that change. */
-  export function saveModSettings(name: string, text: string, loaded?: string): string | null;
-  /** What's wrong with settings text, or null when it reads. */
-  export function checkSettings(text: string): string | null;
-  /** When settings.json last changed (ms), to notice edits made elsewhere. */
-  export function settingsChanged(): number;
-  /** Why settings.json can't be read, if it can't. */
-  export function settingsProblem(): string | null;
-  /** Makes your copy of a built-in mod and shows it in Finder: null, or why not. */
-  export function copyMod(name: string): string | null;
-  /** Removes your copy, so the built-in one is used again: null, or why not. */
-  export function dropModCopy(name: string): string | null;
-  /** Shows your copy of a mod, or the mods folder, in Finder. */
-  export function revealMod(name?: string): null;
-  /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
-   * a change waits on a fresh start), then each mod's helper app's (what
-   * macOS has decided for it; `running` false: not asked right now). */
-  export function permissions(): { app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[];
-  /** Opens a System Settings page (a permission's `settingsUrl`). */
-  export function openSystemSettings(url: string): null;
-  /** Starts Managr afresh (permissions it reads only at launch). */
-  export function relaunchManagr(): null;
   /** The window server id of an app's (by pid) front window, from the
    * window server itself (the window engine's focus can lag between two
    * windows of one app); null when it has none on screen. */
@@ -1438,7 +1443,14 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             })
         }});
     let m = if preferences { preferences_functions(m) } else { m };
-    m.declarations(DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1))
+    let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
+    if preferences {
+        // Inside the module's braces: before its last closing one.
+        if let Some(end) = declarations.rfind('}') {
+            declarations.insert_str(end, PREFERENCES_DECLARATIONS);
+        }
+    }
+    m.declarations(declarations)
 }
 
 /// What only the managr-preferences mod may call: the mods and their
