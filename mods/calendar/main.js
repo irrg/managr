@@ -3,7 +3,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, events, props } from "managr";
-import { today, rows, next, until, weekday, shortClock, soon } from "./day.js";
+import { today, rows, next, until, weekday, shortClock, soon, mainSize } from "./day.js";
 
 export default class Today extends View {
   init(_props, cx) {
@@ -63,7 +63,9 @@ export default class Today extends View {
       .items_center()
       .justify_center()
       .child(div().text_size(9 * k).line_height(1.1).font_weight(700).text_color(topColor).child(top))
-      .child(div().text_size(15 * k).line_height(1.1).font_weight(600).text_color(t.fg).child(main));
+      // A date ("16") is big; a time ("9:30", "10:30") smaller, so it fits
+      // across the icon on one line.
+      .child(div().text_size(mainSize(main) * k).line_height(1.1).font_weight(600).whitespace_nowrap().text_color(t.fg).child(main));
   }
 
   // Today's date, as Apple's Calendar icon shows it.

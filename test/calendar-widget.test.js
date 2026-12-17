@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { today, clock, rows, next, until } from "../mods/calendar/day.js";
+import { mainSize } from "../mods/calendar/day.js";
 
 const at = (h, m = 0) => new Date(2026, 11, 10, h, m).getTime() / 1000;
 
@@ -73,4 +74,10 @@ test("how soon agrees across the hour and the day", () => {
   assert.equal(soon(59.6 * 60, 0), "1h");
   assert.equal(until(25 * 3600, 0), null);
   assert.equal(soon(25 * 3600, 0), null);
+});
+
+test("the rail icon's main line shrinks for a time, so it fits", () => {
+  assert.equal(mainSize("16"), 15);
+  assert.equal(mainSize("9:30"), 12);
+  assert.equal(mainSize("10:30"), 10.5);
 });

@@ -66,3 +66,10 @@ export function soon(seconds, nowSeconds) {
   const h = Math.round(min / 60);
   return h < 24 ? `${h}h` : null;
 }
+
+// The rail icon's main line size (at a 32 pt icon): a date's two digits
+// big, a time's four or five smaller, so it stays on one line.
+export function mainSize(text) {
+  const n = String(text).length;
+  return n <= 2 ? 15 : n <= 4 ? 12 : 10.5;
+}
