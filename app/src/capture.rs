@@ -45,10 +45,14 @@ pub fn asset(path: &str) -> Option<Vec<u8>> {
     path.starts_with("windows/").then(|| store().lock().unwrap().get(path).cloned()).flatten()
 }
 
-/// Captures a window (by its window-server id), at most `max_width` pixels
-/// wide. Blocks; call it off the main thread.
-pub fn window(id: u32, max_width: f64) -> Result<Shot, String> {
-    let png = capture(id, max_width)?;
+/// A window's picture as PNG bytes (where it's taken: a mod's helper app).
+pub fn png(id: u32, max_width: f64) -> Result<Vec<u8>, String> {
+    capture(id, max_width).map(|p| p.0)
+}
+
+/// Keeps a window's picture for mods to draw, the window's newest only.
+pub fn keep(id: u32, png: Vec<u8>) -> Result<Shot, String> {
+    let png = Png(png);
     let (width, height) = png_size(&png.0).ok_or("the capture isn't a PNG")?;
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

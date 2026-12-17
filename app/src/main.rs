@@ -7,6 +7,7 @@
 mod agents;
 mod assets;
 mod background;
+mod broker;
 mod bus;
 mod calendar;
 mod capture;
@@ -79,6 +80,14 @@ fn main() {
         && flag == "--tile"
     {
         tile::run(plugin.clone());
+        return;
+    }
+    // `managr --broker <mod> <pid>`: a mod's helper app, doing what macOS
+    // asks permission for on the mod's behalf (broker.rs).
+    if let [_, flag, id, parent, ..] = std::env::args().collect::<Vec<_>>().as_slice()
+        && flag == "--broker"
+    {
+        broker::run(id, parent.parse().unwrap_or(0));
         return;
     }
     // `managr signal …`: sends to the running Managr's bus, then exits.

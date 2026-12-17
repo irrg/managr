@@ -238,16 +238,38 @@ fn helper(plugin: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> 
     }
     let title = mods::title(plugin).unwrap_or_else(|| plugin.to_string());
     let id: String = plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
-    helper_app(&id, &title, &format!("dev.irrg.managr.tile.{id}"), managr)
+    helper_app("Tiles", &id, &title, &format!("dev.irrg.managr.tile.{id}"), false, managr)
 }
 
-/// A helper app in Application Support's `Tiles/` (`<folder>.app`), named
+/// The certificate Managr.app is signed with ("Authority" in codesign's
+/// description), or "-" (ad hoc) when it has none.
+fn signing_identity(managr: &std::path::Path) -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        std::process::Command::new("codesign")
+            .args(["-dvv"])
+            .arg(managr)
+            .output()
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stderr)
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Authority=").map(String::from))
+            })
+            .unwrap_or_else(|| "-".into())
+    })
+    .clone()
+}
+
+/// A helper app in Application Support's `dir` (`<folder>.app`), named
 /// `title` with bundle id `bundle_id`, running a signed copy of Managr's
-/// program: how a tile or Preferences gets its own name in ⌘-Tab.
-pub fn helper_app(folder: &str, title: &str, bundle_id: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> {
+/// program: how a tile gets its own name in ⌘-Tab (`Tiles/`), and a mod
+/// its own permissions (`brokers/`, `background`: no window or Dock icon).
+pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, background: bool, managr: &std::path::Path) -> Option<std::path::PathBuf> {
     let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let plugin = folder;
-    let app = mods::support().join("Tiles").join(format!("{folder}.app"));
+    let app = mods::support().join(dir).join(format!("{folder}.app"));
+    let kind = if background { "LSBackgroundOnly" } else { "LSUIElement" };
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).ok()?;
     let plist = format!(
@@ -260,9 +282,10 @@ pub fn helper_app(folder: &str, title: &str, bundle_id: &str, managr: &std::path
   <key>CFBundleExecutable</key><string>managr</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
-  <key>LSUIElement</key><true/>
+  <key>{kind}</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>{name} reads and controls apps it shows (Music, browsers).</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>{name} shows today's events from your calendars.</string>
 </dict></plist>
 "#,
         name = esc(title)
@@ -279,7 +302,9 @@ pub fn helper_app(folder: &str, title: &str, bundle_id: &str, managr: &std::path
     // program changes (a new build), then signed ad hoc as a whole bundle.
     let exe = managr.join("Contents/MacOS/managr");
     let copy = macos.join("managr");
-    let stamp = app.join("Contents/managr.stamp");
+    // Beside the bundle, not in it: a signature covers what's inside.
+    let _ = std::fs::remove_file(app.join("Contents/managr.stamp"));
+    let stamp = app.with_extension("stamp");
     let source = std::fs::metadata(&exe).ok()?;
     let mark = format!("{}:{:?}", source.len(), source.modified().ok());
     let stale = std::fs::read_to_string(&stamp).ok().as_deref() != Some(mark.as_str()) || !copy.is_file();
@@ -288,7 +313,11 @@ pub fn helper_app(folder: &str, title: &str, bundle_id: &str, managr: &std::path
             let _ = std::fs::remove_file(&copy);
             std::process::Command::new("cp").arg("-c").arg(&exe).arg(&copy).status().ok()?.success()
         };
-        let signed = cloned && std::process::Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).status().ok()?.success();
+        // With Managr's own certificate when it has one: macOS ties what
+        // you've allowed to it, so a rebuild (a new copy, signed again)
+        // keeps your permissions. Ad hoc otherwise.
+        let identity = signing_identity(managr);
+        let signed = cloned && std::process::Command::new("codesign").args(["--force", "--sign", &identity]).arg(&app).status().ok()?.success();
         if !signed {
             eprintln!("managr: cannot make the helper app for {plugin}");
             return None;
