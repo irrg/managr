@@ -222,6 +222,14 @@ fn handle(r: &Value) -> Result<Value, String> {
             std::fs::write(&file, &png).map_err(|e| e.to_string())?;
             Ok(Value::from(file.to_string_lossy().into_owned()))
         }
+        // Menu bar items (macOS 27), through Accessibility.
+        "menuBarItems" => crate::menubar_items::items(),
+        "pressItem" => crate::menubar_items::press_item(&s("id")),
+        "itemMenu" => crate::menubar_items::item_menu(&s("id")),
+        "runMenuEntry" => {
+            let path: Vec<usize> = r.get("path").and_then(|p| p.as_array()).into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
+            crate::menubar_items::run_entry(&s("id"), &path)
+        }
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),

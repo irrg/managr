@@ -33,6 +33,7 @@ mod state;
 mod settings;
 mod tabs;
 mod menubar;
+mod menubar_items;
 mod mods;
 mod wm;
 mod ui;

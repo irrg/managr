@@ -233,6 +233,10 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `dockBadges()` | `Promise<[{ name, badge }]>` | The badges the Dock shows, by the Dock item's title. |
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
+| `menuBarItems()` | `Promise<[{ id, app, bundle, title, frame }]>` | The items in the main screen's menu bar, left to right; macOS 27 and later (`[]` before). `id` stays the same while the item does. Needs your mod's helper to have Accessibility (System & App Protection Override on macOS 27.3); until then it fails saying so. |
+| `pressItem(id)` | `Promise<boolean>` | Opens an item as a click would. |
+| `itemMenu(id)` | `Promise<[{ title, enabled, checked, index, children? }] \| null>` | An item's menu, read without it showing; `null` when it opens a popover or window. A separator has an empty title. |
+| `runMenuEntry(id, path)` | `Promise<boolean>` | Runs an entry by its `index`es, down through submenus (`[2, 0]`), without the menu showing. |
 | `spaces()` | `[{ index, name, is_active, window_count, windows }] \| null` | The window engine's spaces and their windows, in order. `null` while it isn't answering. |
 | `windowEngineStatus()` | `string \| null` | Why the window engine isn't answering, while it isn't. |
 | `managed()` | `boolean` | Whether the window engine is managing windows now (⌥Z toggles it). |

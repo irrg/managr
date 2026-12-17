@@ -95,4 +95,38 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
                 Ok(json_to_host(&list))
             })
         }})
+        // The menu bar's items (macOS 27), in the mod's helper, which needs
+        // Accessibility. Before macOS 27 the list is empty and no helper starts.
+        .async_function("menuBarItems", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarItems" }))))
+        .async_function("pressItem", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "pressItem", "id": a.string(0)? }))))
+        .async_function("itemMenu", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "itemMenu", "id": a.string(0)? }))))
+        .async_function("runMenuEntry", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "runMenuEntry", "id": a.string(0)?, "path": host_to_json(a.value(1)?) }))))
+}
+
+/// A menu bar call: the request built from the arguments, sent to the mod's
+/// helper off the main thread. Before macOS 27, `[]` for the list and an
+/// error for the rest, without starting a helper.
+fn menu_bar_call(
+    name: String,
+    build: impl Fn(&herdr_shell::host_modules::HostArguments) -> Result<serde_json::Value, HostError> + 'static,
+) -> impl Fn(&herdr_shell::host_modules::HostArguments) -> Result<std::pin::Pin<Box<dyn std::future::Future<Output = herdr_shell::host_modules::HostResult> + Send>>, HostError> + 'static {
+    move |a| {
+        let request = build(a)?;
+        let (tx, rx) = async_channel::bounded(1);
+        let who = name.clone();
+        std::thread::spawn(move || {
+            let got = if crate::menubar_items::supported() {
+                crate::broker::call(&who, request)
+            } else if request["op"] == "menuBarItems" {
+                Ok(serde_json::json!([]))
+            } else {
+                Err("menu bar items can be used on macOS 27 and later".to_string())
+            };
+            let _ = tx.send_blocking(got);
+        });
+        Ok(Box::pin(async move {
+            let got = rx.recv().await.map_err(|_| HostError::new("the menu bar call was lost"))?.map_err(HostError::new)?;
+            Ok(json_to_host(&got))
+        }))
+    }
 }

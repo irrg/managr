@@ -1,0 +1,401 @@
+//! The items in the menu bar (macOS 27 and later), read and used through
+//! Accessibility. Runs in a mod's helper app (broker.rs).
+//!
+//! On macOS 27 the menu bar is drawn by MenuBarAgent: it has one window per
+//! menu bar (and per space), and each child of a window is a slot with the
+//! item's frame. An app's slot holds the app's AXApplication element, and
+//! under it an AXMenuBarItem with the subrole AXMenuExtra, which takes
+//! AXPress and holds the item's menu. MenuBarAgent's own items (Wi-Fi, the
+//! clock…) hold that menu extra in a view instead, with an identifier like
+//! `com.apple.menuextra.wifi`, used here in place of a bundle id.
+//! Adapted from Chest's MenuBarItems (MIT, see NOTICE).
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use objc2::msg_send;
+use objc2::runtime::AnyObject;
+use objc2_core_foundation::{CFRetained, CFString};
+use rift_wm::sys::axuielement::AXUIElement;
+use serde_json::{Value, json};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Rect {
+    origin: Point,
+    size: Point,
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    fn AXUIElementSetMessagingTimeout(element: *const c_void, seconds: f32) -> i32;
+    fn AXUIElementPerformAction(element: *const c_void, action: *const c_void) -> i32;
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayBounds(display: u32) -> Rect;
+    fn CGEventSourceCreate(state: i32) -> *mut c_void;
+    fn CGEventCreateMouseEvent(source: *mut c_void, kind: u32, at: Point, button: u32) -> *mut c_void;
+    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    fn CGEventPost(tap: u32, event: *mut c_void);
+    fn CFRelease(object: *const c_void);
+}
+
+/// Whether this macOS draws the menu bar in MenuBarAgent (27 and later).
+pub fn supported() -> bool {
+    major_version() >= 27
+}
+
+fn major_version() -> u32 {
+    let mut buf = [0u8; 32];
+    let mut len = buf.len();
+    let name = c"kern.osproductversion";
+    let ok = unsafe { libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
+    if !ok {
+        return 0;
+    }
+    let text = String::from_utf8_lossy(&buf[..len.saturating_sub(1)]).into_owned();
+    text.split('.').next().and_then(|m| m.trim_matches('\0').parse().ok()).unwrap_or(0)
+}
+
+static PROMPTED: AtomicBool = AtomicBool::new(false);
+
+/// Ok when this process has Accessibility. Otherwise macOS is asked once to
+/// list it (its prompt), and the error names the app to allow.
+fn check_access() -> Result<(), String> {
+    if !supported() {
+        return Err("menu bar items can be read on macOS 27 and later".into());
+    }
+    if unsafe { AXIsProcessTrusted() } {
+        return Ok(());
+    }
+    if !PROMPTED.swap(true, Ordering::SeqCst) {
+        unsafe {
+            let key = objc2_foundation::NSString::from_str("AXTrustedCheckOptionPrompt");
+            let yes: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: true];
+            let options: *mut AnyObject = msg_send![objc2::class!(NSDictionary), dictionaryWithObject: yes, forKey: &*key];
+            AXIsProcessTrustedWithOptions(options as *const c_void);
+        }
+    }
+    // macOS 27.3 renamed the Accessibility list.
+    Err(format!("Allow {} in Privacy & Security › System & App Protection Override (Accessibility on earlier macOS)", own_name()))
+}
+
+/// This app's name (the helper's, "Managr Menu Bar").
+fn own_name() -> String {
+    unsafe {
+        let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
+        let key = objc2_foundation::NSString::from_str("CFBundleName");
+        let name: *mut AnyObject = msg_send![bundle, objectForInfoDictionaryKey: &*key];
+        ns_string(name).unwrap_or_else(|| "Managr".into())
+    }
+}
+
+unsafe fn ns_string(s: *mut AnyObject) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    let s = unsafe { &*(s as *const objc2_foundation::NSString) };
+    Some(s.to_string())
+}
+
+/// (bundle id, name) of a running process.
+fn app_of(pid: i32) -> Option<(String, String)> {
+    unsafe {
+        let app: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+        if app.is_null() {
+            return None;
+        }
+        let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
+        let name: *mut AnyObject = msg_send![app, localizedName];
+        let bundle = ns_string(bundle)?;
+        Some((bundle.clone(), ns_string(name).unwrap_or(bundle)))
+    }
+}
+
+fn agent_pid() -> Option<i32> {
+    unsafe {
+        let id = objc2_foundation::NSString::from_str("com.apple.MenuBarAgent");
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        if n == 0 {
+            return None;
+        }
+        let app: *mut AnyObject = msg_send![apps, objectAtIndex: 0usize];
+        let pid: i32 = msg_send![app, processIdentifier];
+        Some(pid)
+    }
+}
+
+fn timeout(e: &AXUIElement, seconds: f32) {
+    unsafe { AXUIElementSetMessagingTimeout(e.raw_ptr().as_ptr() as *const c_void, seconds) };
+}
+
+fn press(e: &AXUIElement) -> bool {
+    // Opening a menu keeps the call waiting until it closes: a short
+    // timeout, and a timeout counts as done.
+    timeout(e, 0.25);
+    let action = CFString::from_str("AXPress");
+    let status = unsafe { AXUIElementPerformAction(e.raw_ptr().as_ptr() as *const c_void, CFRetained::as_ptr(&action).as_ptr() as *const c_void) };
+    // 0 success, -25204 cannot complete (the wait above ran out).
+    status == 0 || status == -25204
+}
+
+fn string(e: &AXUIElement, name: &'static str) -> Option<String> {
+    let v = e.attribute(name).ok().flatten()?;
+    let s = v.downcast::<CFString>().ok()?.to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+fn children(e: &AXUIElement) -> Vec<AXUIElement> {
+    e.children().unwrap_or_default()
+}
+
+/// One item as read: what a mod sees, plus the element to press.
+struct Found {
+    bundle: String,
+    app: String,
+    ident: String,
+    title: String,
+    frame: Rect,
+    extra: Option<AXUIElement>,
+}
+
+/// The menu extra under an app's element: AXMenuExtra in its extras bar.
+fn extra_of(owner: &AXUIElement) -> Option<AXUIElement> {
+    for bar in children(owner) {
+        for item in children(&bar) {
+            if item.subrole().ok().as_deref() == Some("AXMenuExtra") {
+                return Some(item);
+            }
+        }
+    }
+    None
+}
+
+/// The items in the main screen's menu bar, left to right.
+fn read() -> Result<Vec<Found>, String> {
+    check_access()?;
+    let agent = agent_pid().ok_or("MenuBarAgent isn't running")?;
+    let app = AXUIElement::application(agent);
+    timeout(&app, 1.0);
+    let main = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+    let mut out: Vec<Found> = Vec::new();
+    for window in app.windows().map_err(|e| format!("MenuBarAgent: {e}"))? {
+        let Ok(w) = window.frame() else { continue };
+        // The main screen's bar only (a dragged item's window rises above it).
+        if w.origin.y.abs() > 2.0 || w.origin.x < main.origin.x - 1.0 || w.origin.x + w.size.width > main.origin.x + main.size.x + 1.0 {
+            continue;
+        }
+        for slot in children(&window) {
+            let Ok(f) = slot.frame() else { continue };
+            if f.size.width <= 0.0 {
+                continue;
+            }
+            let frame = Rect { origin: Point { x: f.origin.x, y: f.origin.y }, size: Point { x: f.size.width, y: f.size.height } };
+            let Some(owner) = children(&slot).into_iter().next() else { continue };
+            timeout(&owner, 1.0);
+            let Ok(pid) = owner.process_id() else { continue };
+            let found = if pid == agent {
+                // MenuBarAgent's own item: the extra is under a hosting view.
+                let extra = children(&owner).into_iter().find(|c| string(c, "AXIdentifier").is_some());
+                let Some(extra) = extra else { continue };
+                let ident = string(&extra, "AXIdentifier").unwrap_or_default();
+                let title = string(&extra, "AXDescription").or_else(|| string(&extra, "AXTitle")).unwrap_or_else(|| system_name(&ident));
+                let pressable = extra_of(&owner).or(Some(extra));
+                Found { bundle: ident.clone(), app: system_name(&ident), ident: String::new(), title, frame, extra: pressable }
+            } else {
+                let Some((bundle, name)) = app_of(pid) else { continue };
+                let extra = extra_of(&owner);
+                let ident = extra.as_ref().and_then(|e| string(e, "AXIdentifier")).unwrap_or_default();
+                let title = extra
+                    .as_ref()
+                    .and_then(|e| string(e, "AXTitle").or_else(|| string(e, "AXDescription")))
+                    .unwrap_or_else(|| name.clone());
+                Found { bundle, app: name, ident, title, frame, extra }
+            };
+            // The same item shows in every space's window, and sometimes
+            // twice in one (stand-ins): keep one.
+            let same = |o: &Found| o.bundle == found.bundle && o.ident == found.ident && (o.frame.origin.x - found.frame.origin.x).abs() < 2.0;
+            if !out.iter().any(same) {
+                out.push(found);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.frame.origin.x.total_cmp(&b.frame.origin.x));
+    Ok(out)
+}
+
+/// A readable name for MenuBarAgent's own items: `com.apple.menuextra.wifi` → "wifi".
+fn system_name(ident: &str) -> String {
+    ident.strip_prefix("com.apple.menuextra.").unwrap_or(ident).to_string()
+}
+
+/// Ids for items in order: bundle, identifier, and which of that pair it is
+/// left to right, so ids stay put while titles change (a clock).
+fn ids(keys: &[(String, String)]) -> Vec<String> {
+    let mut seen: Vec<&(String, String)> = Vec::new();
+    keys.iter()
+        .map(|k| {
+            let n = seen.iter().filter(|s| **s == k).count();
+            seen.push(k);
+            format!("{}|{}|{}", k.0, k.1, n)
+        })
+        .collect()
+}
+
+fn with_ids() -> Result<Vec<(String, Found)>, String> {
+    let list = read()?;
+    let keys: Vec<(String, String)> = list.iter().map(|f| (f.bundle.clone(), f.ident.clone())).collect();
+    Ok(ids(&keys).into_iter().zip(list).collect())
+}
+
+fn find(id: &str) -> Result<Found, String> {
+    with_ids()?.into_iter().find(|(i, _)| i == id).map(|(_, f)| f).ok_or_else(|| "that menu bar item is gone".to_string())
+}
+
+/// The items, as `menuBarItems()` gives them. Empty before macOS 27.
+pub fn items() -> Result<Value, String> {
+    if !supported() {
+        return Ok(json!([]));
+    }
+    Ok(Value::Array(
+        with_ids()?
+            .into_iter()
+            .map(|(id, f)| {
+                json!({
+                    "id": id, "app": f.app, "bundle": f.bundle, "title": f.title,
+                    "frame": { "x": f.frame.origin.x, "y": f.frame.origin.y, "width": f.frame.size.x, "height": f.frame.size.y },
+                })
+            })
+            .collect(),
+    ))
+}
+
+/// Whether AXPress is the way to open an item: only for an app's item
+/// with a menu read over AX. Apple's items take AXPress and do nothing,
+/// and SwiftUI MenuBarExtra items can stay highlighted after one.
+fn press_works(f: &Found) -> bool {
+    let apple = f.bundle.starts_with("com.apple.") || f.bundle.starts_with(':');
+    !apple && f.extra.as_ref().and_then(menu_of).is_some()
+}
+
+/// Presses an item: AXPress where that works, else a click in the middle
+/// of its frame.
+pub fn press_item(id: &str) -> Result<Value, String> {
+    let f = find(id)?;
+    if press_works(&f) && f.extra.as_ref().is_some_and(press) {
+        return Ok(json!(true));
+    }
+    let at = Point { x: f.frame.origin.x + f.frame.size.x / 2.0, y: f.frame.origin.y + f.frame.size.y / 2.0 };
+    Ok(json!(click(at)))
+}
+
+/// A left click at a point, from the HID state (MenuBarAgent ignores
+/// clicks from other sources).
+fn click(at: Point) -> bool {
+    unsafe {
+        let source = CGEventSourceCreate(1);
+        let mut done = true;
+        for kind in [1u32, 2] {
+            let e = CGEventCreateMouseEvent(source, kind, at, 0);
+            if e.is_null() {
+                done = false;
+                continue;
+            }
+            // kCGMouseEventClickState
+            CGEventSetIntegerValueField(e, 1, 1);
+            CGEventPost(0, e);
+            CFRelease(e);
+        }
+        if !source.is_null() {
+            CFRelease(source);
+        }
+        done
+    }
+}
+
+/// The menu under an item's extra, if it has one.
+fn menu_of(extra: &AXUIElement) -> Option<AXUIElement> {
+    timeout(extra, 1.0);
+    children(extra).into_iter().find(|c| c.role().ok().as_deref() == Some("AXMenu"))
+}
+
+/// The menu items of a menu (separators included, so indexes match).
+fn entries_of(menu: &AXUIElement) -> Vec<AXUIElement> {
+    children(menu).into_iter().filter(|c| c.role().ok().as_deref() == Some("AXMenuItem")).collect()
+}
+
+fn describe(menu: &AXUIElement, depth: usize) -> Value {
+    Value::Array(
+        entries_of(menu)
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let title = string(item, "AXTitle").unwrap_or_default();
+                let enabled = item.bool_attribute("AXEnabled").unwrap_or(true);
+                let checked = string(item, "AXMenuItemMarkChar").is_some();
+                let mut v = json!({ "title": title, "enabled": enabled, "checked": checked, "index": index });
+                if depth < 4
+                    && let Some(sub) = children(item).into_iter().find(|c| c.role().ok().as_deref() == Some("AXMenu"))
+                {
+                    v["children"] = describe(&sub, depth + 1);
+                }
+                v
+            })
+            .collect(),
+    )
+}
+
+/// An item's menu entries; null when it has no menu (a popover, a window).
+/// Reading it makes the app update the menu, as opening it would.
+pub fn item_menu(id: &str) -> Result<Value, String> {
+    let f = find(id)?;
+    Ok(f.extra.as_ref().and_then(menu_of).map(|m| describe(&m, 0)).unwrap_or(Value::Null))
+}
+
+/// Runs the entry at `path` (indexes down through submenus) without the
+/// menu showing.
+pub fn run_entry(id: &str, path: &[usize]) -> Result<Value, String> {
+    let f = find(id)?;
+    let Some(mut menu) = f.extra.as_ref().and_then(menu_of) else { return Ok(json!(false)) };
+    for (depth, &i) in path.iter().enumerate() {
+        let Some(item) = entries_of(&menu).into_iter().nth(i) else { return Ok(json!(false)) };
+        if depth + 1 == path.len() {
+            return Ok(json!(press(&item)));
+        }
+        let Some(sub) = children(&item).into_iter().find(|c| c.role().ok().as_deref() == Some("AXMenu")) else { return Ok(json!(false)) };
+        menu = sub;
+    }
+    Ok(json!(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_count_repeats() {
+        let k = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let got = ids(&[k("a", ""), k("b", "x"), k("a", ""), k("b", "y")]);
+        assert_eq!(got, ["a||0", "b|x|0", "a||1", "b|y|0"]);
+    }
+
+    #[test]
+    fn system_names() {
+        assert_eq!(system_name("com.apple.menuextra.wifi"), "wifi");
+        assert_eq!(system_name(":com.apple.clock:x"), ":com.apple.clock:x");
+    }
+
+    #[test]
+    fn reads_the_version() {
+        assert!(major_version() >= 11);
+    }
+}

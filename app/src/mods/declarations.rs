@@ -194,6 +194,19 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function openSignal(source: string, id: string): null;
   /** Hides a signal until its sender sends it again with a newer `updated`. */
   export function dismissSignal(source: string, id: string): null;
+  /** The items in the main screen's menu bar, left to right (macOS 27
+   * and later; [] before). `id` stays the same while the item does;
+   * `frame` is in points from the main screen's top left. Needs this mod's
+   * helper to have Accessibility. */
+  export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect }[]>;
+  /** Opens a menu bar item as a click would; true if done. */
+  export function pressItem(id: string): Promise<boolean>;
+  /** A menu bar item's menu, read without it showing; null when it has
+   * none (it opens a popover or window). `index` is what runMenuEntry takes. */
+  export function itemMenu(id: string): Promise<MenuEntry[] | null>;
+  export type MenuEntry = { title: string; enabled: boolean; checked: boolean; index: number; children?: MenuEntry[] };
+  /** Runs an entry of an item's menu by its indexes (submenus down); true if done. */
+  export function runMenuEntry(id: string, path: number[]): Promise<boolean>;
   /** Calendar events overlapping [from, to), in seconds since 1970, all-day
    * ones first. macOS asks once before Managr may read calendars. */
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
