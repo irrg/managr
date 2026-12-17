@@ -409,6 +409,8 @@ Some mods don't belong to an app: Trash, Preferences. They go at the rail's end,
 
 That's the default. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. Items never scroll.
 
+An item can draw a **band**, several small icons in a row along the rail, as Menu Bar does with the menu bar items you keep. It calls `share("band:<its name>", true)`, draws its icons at `props().width` each (one icon's size), sized outright, and handles their hover and clicks itself (opening its own card with `openSurface("popover", …)`). The rail then doesn't light it or open its card. `props().small` is the rail's small-icon layout (`"row"`, `"wrap"` or `"storeys"`): in `"wrap"`, a band folds itself into two lines across the rail.
+
 Tiles don't need a route: a mod with `"launch": true` is opened from Managr's menu bar item (Open Desk).
 
 ## 9. Testing

@@ -173,7 +173,7 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
 // Items get what the spec promises rail mods (size "icon" and the app
 // icon's shape, as the apps mod's routedProps gives), plus the rail's
 // frame and side.
-export function endItems(items, frame, icon, side = "left") {
+export function endItems(items, frame, icon, side = "left", small = "row") {
   return (Array.isArray(items) ? items : [])
     .filter((name) => typeof name === "string" && name)
     .map((name) => ({
@@ -188,6 +188,8 @@ export function endItems(items, frame, icon, side = "left") {
         icon: { size: icon * 0.8, radius: icon * 0.175, inset: icon * 0.1 },
         frame,
         side,
+        // The small icons' layout, for an item drawing a band of them.
+        small,
       },
     }));
 }

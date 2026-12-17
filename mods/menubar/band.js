@@ -1,0 +1,100 @@
+// Pure logic for the Menu Bar mod's band in the rail: tested in Node
+// (test/menubar-widget.test.js).
+
+// An item's id is "bundle|identifier|n", n counting items with the same
+// pair left to right. Its key in `keep` drops n for the first of them, so
+// it stays put; a duplicate keeps its full id.
+export function keyOf(item) {
+  const id = String(item?.id ?? "");
+  const m = /^(.*)\|(\d+)$/.exec(id);
+  if (!m) return id;
+  return m[2] === "0" ? m[1] : id;
+}
+
+// Whether `entry` (from `keep`) names `item`: its key, its full id, or a
+// bare bundle id for the first item of that bundle.
+export function names(entry, item) {
+  if (typeof entry !== "string" || !entry) return false;
+  if (entry === keyOf(item) || entry === item?.id) return true;
+  return !entry.includes("|") && entry === item?.bundle && /\|0$/.test(String(item?.id ?? ""));
+}
+
+// The items kept in the band (in `keep`'s order) and the rest (in the menu
+// bar's order).
+export function split(items, keep) {
+  const list = Array.isArray(items) ? items : [];
+  const wanted = Array.isArray(keep) ? keep : [];
+  const kept = [];
+  for (const entry of wanted) {
+    const found = list.find((i) => names(entry, i) && !kept.includes(i));
+    if (found) kept.push(found);
+  }
+  return { kept, rest: list.filter((i) => !kept.includes(i)) };
+}
+
+// `keep` with `item` kept (at the end) or moved to More.
+export function setKept(keep, item, on) {
+  const list = (Array.isArray(keep) ? keep : []).filter((e) => !names(e, item));
+  return on ? [...list, keyOf(item)] : list;
+}
+
+// How long an item that stopped showing is still listed: macOS 27.2 drops
+// folded items while the menu bar is collapsed.
+export const HOLD = 60_000;
+
+// The list to show: what was just read, plus items from `prev` (each with
+// `seen`, when last read) missing from it for less than `hold`, each after
+// the item it followed. Returns items with `seen`.
+export function remember(prev, list, now, hold = HOLD) {
+  const out = (list ?? []).map((i) => ({ ...i, seen: now }));
+  const ids = new Set(out.map((i) => i.id));
+  let after = -1;
+  for (const old of prev ?? []) {
+    const at = out.findIndex((i) => i.id === old.id);
+    if (at >= 0) {
+      after = at;
+      continue;
+    }
+    if (ids.has(old.id) || now - (old.seen ?? 0) >= hold) continue;
+    out.splice(after + 1, 0, old);
+    ids.add(old.id);
+    after += 1;
+  }
+  return out;
+}
+
+// Polling: not while a read is running, nor sooner than `every` after the
+// last one started.
+export const EVERY = 2000;
+export function due(last, now, busy, every = EVERY) {
+  return !busy && now - (last ?? 0) >= every;
+}
+
+// The band's length along the rail and its size across it: `n` icons
+// `glyph` square, `gap` apart, in two lines across when wrapped.
+export function bandSize(n, glyph, gap, wrap = false) {
+  const along = wrap ? Math.ceil(n / 2) : n;
+  return {
+    length: Math.max(0, along * glyph + Math.max(0, along - 1) * gap),
+    across: wrap && n > 1 ? 2 * glyph + gap : glyph,
+  };
+}
+
+// The rail's popFrame and the spaces mod's tagFrame, copied (mods can't
+// import each other); test/pop-frame.test.js checks they match.
+export const POP_WIDTH = 300;
+export function popFrame(anchor, side = "left") {
+  const middle = Math.round(anchor.y + anchor.height / 2 - 30);
+  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
+  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 10, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
+}
+
+export const TAG_WIDTH = 240;
+export function tagFrame(anchor, side = "left") {
+  const h = 28;
+  const y = anchor.y + Math.round((anchor.height - h) / 2);
+  if (side === "right") return { x: anchor.x - 10 - TAG_WIDTH, y, width: TAG_WIDTH, height: h };
+  if (side === "bottom") return { x: anchor.x - 8, y: anchor.y - 10 - h, width: TAG_WIDTH, height: h };
+  return { x: anchor.x + anchor.width + 10, y, width: TAG_WIDTH, height: h };
+}

@@ -63,6 +63,58 @@ test("other Apple items, unknown ones and apps", () => {
 
 test("every symbol's icon ships", async () => {
   const { existsSync } = await import("node:fs");
-  const names = ["wifi", "wifi-high", "wifi-low", "wifi-zero", "wifi-off", "battery", "battery-full", "battery-medium", "battery-low", "battery-charging", "volume-1", "volume-2", "volume-x", "bluetooth", "bluetooth-off", "moon", "sliders-horizontal", "clock", "sparkles", "search", "music", "cast", "keyboard", "settings"];
+  const names = ["wifi", "wifi-high", "wifi-low", "wifi-zero", "wifi-off", "battery", "battery-full", "battery-medium", "battery-low", "battery-charging", "volume-1", "volume-2", "volume-x", "bluetooth", "bluetooth-off", "moon", "sliders-horizontal", "clock", "sparkles", "search", "music", "cast", "keyboard", "settings", "pin", "pin-off", "ellipsis", "triangle-alert"];
   for (const n of names) assert.ok(existsSync(new URL(`../app/assets/icons/${n}.svg`, import.meta.url)), n);
+});
+
+import { keyOf, names, split, setKept, remember, due, bandSize } from "../mods/menubar/band.js";
+
+const wifi = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi" };
+const bat = { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" };
+const appA = { id: "com.example.a|x|0", bundle: "com.example.a" };
+const appA2 = { id: "com.example.a|x|1", bundle: "com.example.a" };
+
+test("keys drop the first item's ordinal, keep a duplicate's", () => {
+  assert.equal(keyOf(wifi), "com.apple.menuextra.wifi|");
+  assert.equal(keyOf(appA), "com.example.a|x");
+  assert.equal(keyOf(appA2), "com.example.a|x|1");
+  assert.ok(names("com.apple.menuextra.wifi", wifi));
+  assert.ok(names("com.example.a|x", appA));
+  assert.ok(!names("com.example.a", appA2));
+  assert.ok(names("com.example.a|x|1", appA2));
+});
+
+test("split keeps keep's order and lists the rest in order", () => {
+  const { kept, rest } = split([appA, wifi, bat, appA2], ["com.apple.menuextra.battery", "com.apple.menuextra.wifi", "gone"]);
+  assert.deepEqual(kept, [bat, wifi]);
+  assert.deepEqual(rest, [appA, appA2]);
+  assert.deepEqual(split(null, null), { kept: [], rest: [] });
+});
+
+test("setKept adds at the end and removes any way it was named", () => {
+  assert.deepEqual(setKept(["com.apple.menuextra.wifi"], appA, true), ["com.apple.menuextra.wifi", "com.example.a|x"]);
+  assert.deepEqual(setKept(["com.apple.menuextra.wifi", "x"], wifi, false), ["x"]);
+  assert.deepEqual(setKept(["com.example.a|x"], appA, true), ["com.example.a|x"]);
+});
+
+test("remember keeps a vanished item for a while, in its place", () => {
+  const first = remember([], [appA, wifi, bat], 1000);
+  const folded = remember(first, [appA, bat], 2000);
+  assert.deepEqual(folded.map((i) => i.id), [appA.id, wifi.id, bat.id]);
+  assert.equal(folded[1].seen, 1000);
+  const later = remember(folded, [appA, bat], 1000 + 60_000);
+  assert.deepEqual(later.map((i) => i.id), [appA.id, bat.id]);
+});
+
+test("polling waits for a running read and two seconds", () => {
+  assert.equal(due(0, 5000, false), true);
+  assert.equal(due(4000, 5000, false), false);
+  assert.equal(due(0, 5000, true), false);
+});
+
+test("band size along and across the rail", () => {
+  assert.deepEqual(bandSize(4, 40, 2), { length: 166, across: 40 });
+  assert.deepEqual(bandSize(3, 40, 2, true), { length: 82, across: 82 });
+  assert.deepEqual(bandSize(1, 40, 2, true), { length: 40, across: 40 });
+  assert.deepEqual(bandSize(0, 40, 2), { length: 0, across: 40 });
 });

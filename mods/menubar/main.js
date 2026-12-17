@@ -1,13 +1,20 @@
-// Menu Bar: the menu bar's items (macOS 27), as a rail item. Its card
-// lists them; an item with a menu shows its entries, and an entry runs
+// Menu Bar: the menu bar's items (macOS 27). In the rail it draws a band:
+// the items you keep (`keep`), each a small icon, then a "more" icon with
+// a count of the rest. A kept icon shows its menu in a card (or is pressed
+// when it has none); "more" opens the card listing the rest. Its card
+// lists items; an item with a menu shows its entries, and an entry runs
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex } from "gpui-base";
-import { theme, props, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, battery, openAccessibilitySettings } from "managr";
+import { v_flex, h_flex } from "gpui-base";
+import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol } from "./entries.js";
+import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY } from "./band.js";
 
 // The helper's error when it lacks Accessibility (broker: "Allow … in Privacy & Security").
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
+
+// How long the pointer rests on a band icon before its name shows.
+const HOVER = 150;
 
 export default class MenuBar extends View {
   init(_props, cx) {
@@ -17,14 +24,71 @@ export default class MenuBar extends View {
     this.chosen = null; // { item, menu }
     this.open = new Set();
     this.busy = false; // a refresh is running
+    this.last = 0; // when the last refresh started
     this.failed = null; // a note when an entry didn't run
-    if (props().place === "rail") return;
-    this.refresh(cx);
-    cx.timer.every(2000, (cx) => this.refresh(cx));
+    this.band = props().place === "rail";
+    if (this.band) {
+      // Tells the rail this item draws a band: it sizes and handles its own icons.
+      share("band:menubar", true);
+      cx.timer.every(250, (cx) => this.tickBand(cx));
+      this.tickBand(cx);
+      return;
+    }
+    // A card: what the band asked for (an item, or the rest).
+    this.pick = shared("menubar-pick");
+    if (this.pick && Date.now() - this.pick.at > 5000) this.pick = null;
+    this.fromBand(cx) || this.refresh(cx);
+    this.picked(cx);
+    cx.timer.every(250, (cx) => {
+      const pick = shared("menubar-pick");
+      if (pick?.at !== this.pick?.at) {
+        this.pick = pick;
+        this.picked(cx);
+      }
+      if (!this.fromBand(cx) && due(this.last, Date.now(), this.busy)) this.refresh(cx);
+    });
+  }
+
+  // The band: reads while the rail shows; redraws when what it lights changes.
+  tickBand(cx) {
+    const lit = shared("lit") === "menubar" ? shared("menubar-pick")?.key ?? null : null;
+    if (lit !== this.lit) {
+      this.lit = lit;
+      cx.notify();
+    }
+    if (settings("rail").hidden) return;
+    if (due(this.last, Date.now(), this.busy)) this.refresh(cx);
+  }
+
+  // A card takes the band's last read while it's fresh, instead of its own.
+  fromBand(cx) {
+    const s = shared("menubar-items");
+    if (!s || Date.now() - s.at > 2 * EVERY) return false;
+    if (s.at !== this.bandAt) {
+      this.bandAt = s.at;
+      this.items = s.items;
+      this.error = s.error;
+      this.battery = s.battery;
+      cx.notify();
+    }
+    return true;
+  }
+
+  // The card opened for one item: its menu (or, from a right-click, just
+  // the item, to keep or move).
+  picked(cx) {
+    const pick = this.pick;
+    if (!pick || Date.now() - pick.at > 5000) return;
+    if (pick.item) this.choose(pick.item, cx, !pick.manage);
+    else {
+      this.chosen = null;
+      cx.notify();
+    }
   }
 
   refresh(cx) {
     if (this.busy) return;
+    this.last = Date.now();
     // Waiting on Accessibility: each try starts a new helper, so try less often.
     if (needsAccess(this.error) && (this.waits = (this.waits ?? 0) + 1) % 5 !== 0) return;
     this.busy = true;
@@ -32,7 +96,8 @@ export default class MenuBar extends View {
       try {
         // The battery, read once per refresh (not while drawing).
         this.battery = battery();
-        const list = await menuBarItems();
+        // Items folded away a moment ago still count (macOS 27.2).
+        const list = remember(this.items, await menuBarItems(), Date.now());
         // The battery's level counts too: its item's title never changes.
         const now = fingerprint(list) + JSON.stringify(this.battery);
         if (now !== this.seen || this.error) {
@@ -46,7 +111,65 @@ export default class MenuBar extends View {
         cx.notify();
       } finally {
         this.busy = false;
+        if (this.band) share("menubar-items", { items: this.items, error: this.error, battery: this.battery, at: Date.now() });
       }
+    });
+  }
+
+  // Keeps an item in the band, or moves it to More.
+  keep(item, on, cx) {
+    try {
+      setSetting("keep", setKept(settings().keep, item, on));
+    } catch (e) {
+      this.failed = String(e?.message ?? e);
+    }
+    cx.notify();
+  }
+
+  // Where a band icon is on screen, from its bounds in the rail's window.
+  anchor(bounds) {
+    const frame = props().frame;
+    if (!bounds || !frame) return null;
+    return { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
+  }
+
+  // The card, beside a band icon, for `pick` (an item, or the rest).
+  card(key, pick) {
+    const anchor = this.anchor(this.at?.[key]);
+    if (!anchor) return;
+    this.pending = null;
+    const side = props().side;
+    const { frame: at, fit } = popFrame(anchor, side);
+    share("menubar-pick", { ...pick, key, at: Date.now() });
+    share("lit", "menubar");
+    openSurface("popover", { frame: at, key: "popover", fit, props: { item: "menubar", anchor, at, fit, side } });
+  }
+
+  // A kept icon clicked: its menu in the card, or pressed if it has none.
+  pressKept(item, key, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        if (await itemMenu(item.id)) this.card(key, { item });
+        else await pressItem(item.id);
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        cx.notify();
+      }
+    });
+  }
+
+  // Resting on a band icon: its name (and state) in a tag, unless a card is open.
+  hover(key, title, bounds, cx) {
+    if (!bounds) return;
+    this.at = { ...this.at, [key]: bounds };
+    if (this.pending === key) return;
+    this.pending = key;
+    cx.timer.after(HOVER, () => {
+      if (this.pending !== key || openSurfaceKey("popover") === "popover") return;
+      const anchor = this.anchor(bounds);
+      if (!anchor) return;
+      const side = props().side;
+      openSurface("tag", { frame: tagFrame(anchor, side), key: "popover", fit: side === "bottom" ? "end" : "center", props: { ...title, anchor, side, width: TAG_WIDTH } });
     });
   }
 
@@ -55,12 +178,12 @@ export default class MenuBar extends View {
     closeWindow();
   }
 
-  choose(item, cx) {
+  choose(item, cx, press = true) {
     cx.spawn(async (cx) => {
       try {
         const menu = await itemMenu(item.id);
-        if (menu) {
-          this.chosen = { item, menu };
+        if (menu || !press) {
+          this.chosen = { item, menu: menu ?? [] };
           this.open = new Set();
           this.failed = null;
           cx.notify();
@@ -94,19 +217,126 @@ export default class MenuBar extends View {
     return div().id(id).h(28).px(12).mx(4).rounded(6).flex().items_center().gap(8).text_size(13).text_color(t.fg);
   }
 
-  icon(item, t) {
+  // An item's icon: Apple's as a symbol showing its state, others their app's.
+  icon(item, t, size = 14) {
     const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
-    if (sym) return svg(`icons/${sym.icon}.svg`).size(14).text_color(t.fg);
-    const path = item.bundle ? appIcon(item.bundle, 16) : null;
-    return path ? image(path).size(16) : svg("icons/panel-top.svg").size(14).text_color(t.muted);
+    if (sym) return svg(`icons/${sym.icon}.svg`).size(size).text_color(t.fg);
+    const big = Math.round((size * 8) / 7);
+    const path = item.bundle ? appIcon(item.bundle, big) : null;
+    return path ? image(path).size(big) : svg("icons/panel-top.svg").size(size).text_color(t.muted);
+  }
+
+  // Whether an item is kept in the band.
+  kept(item) {
+    return split(this.items, settings().keep).kept.includes(item);
+  }
+
+  // A row's pin: keeps the item in the rail, or moves it back to More.
+  pin(item, t) {
+    const on = this.kept(item);
+    return div()
+      .id(`pin-${item.id}`)
+      .flex_none()
+      .size(20)
+      .rounded(4)
+      .flex()
+      .items_center()
+      .justify_center()
+      .hover((s) => s.bg(t.tile))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.keep(item, !on, cx);
+      })
+      .child(svg(`icons/${on ? "pin-off" : "pin"}.svg`).size(12).text_color(t.muted));
   }
 
   itemRow(item, t) {
     return this.row(`item-${item.id}`, t)
       .hover((s) => s.bg(t.border))
       .on_click((_e, cx) => this.choose(item, cx))
+      // Right-click keeps it in the rail (or moves it to More).
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.keep(item, !this.kept(item), cx);
+      })
       .child(this.icon(item, t))
-      .child(this.name(item, t));
+      .child(this.name(item, t))
+      .child(this.pin(item, t));
+  }
+
+  // One small icon in the band: lit on hover and while its card is open.
+  cell(key, face, tip, onClick, onRight, size, t) {
+    return div()
+      .id(`band-${key}`)
+      .relative()
+      .size(size)
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .child(
+        div()
+          .absolute()
+          .top(size * 0.1)
+          .left(size * 0.1)
+          .size(size * 0.8)
+          .rounded(size * 0.175)
+          .when(this.lit === key, (el) => el.bg(t.tile))
+          .hover((st) => st.bg(t.tile)),
+      )
+      .on_mouse_move((e, cx) => this.hover(key, tip, e.bounds, cx))
+      .on_hover((h) => {
+        if (!h && this.pending === key) this.pending = null;
+      })
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        onClick(cx);
+      })
+      .when(Boolean(onRight), (el) =>
+        el.on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          onRight(cx);
+        }),
+      )
+      .child(face);
+  }
+
+  // The band in the rail: kept items, then More with a count of the rest.
+  // Sized outright (bandSize), so the rail lays it out like its other sets.
+  renderBand(t, p) {
+    const glyph = p.width;
+    const g = Math.round(glyph / 20);
+    const flat = p.side === "bottom";
+    const wrap = p.small === "wrap";
+    const k = glyph / 40;
+    const sz = Math.round(16 * k);
+    const cells = [];
+    if (needsAccess(this.error)) {
+      cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.alert), { title: "Menu Bar needs access" }, () => this.card("access", {}), null, glyph, t));
+    } else {
+      const { kept, rest } = split(this.items, settings().keep);
+      for (const item of kept) {
+        const key = keyOf(item);
+        const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
+        const tip = { title: sym ? sym.name : label(item), hint: sym?.state || null };
+        cells.push(this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t));
+      }
+      const count = div()
+        .absolute()
+        .bottom(Math.round(6 * k))
+        .right(Math.round(5 * k))
+        .text_size(Math.max(9, Math.round(9 * k)))
+        .font_weight(600)
+        .text_color(t.muted)
+        .child(String(rest.length));
+      const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted)).when(rest.length > 0, (el) => el.child(count));
+      cells.push(this.cell("more", more, { title: "More menu bar items", hint: String(rest.length) }, () => this.card("more", {}), null, glyph, t));
+    }
+    const size = bandSize(cells.length, glyph, g, wrap);
+    const lines = [];
+    if (wrap) for (let i = 0; i < cells.length; i += 2) lines.push((flat ? v_flex() : h_flex()).gap(g).children(cells.slice(i, i + 2)));
+    const body = (flat ? h_flex() : v_flex()).id("menubar").flex_none().gap(g).items_start().children(wrap ? lines : cells);
+    return flat ? body.w(size.length).h(size.across) : body.h(size.length).w(size.across);
   }
 
   // The item's name, with Apple's items' state ("82%") muted after it.
@@ -145,17 +375,7 @@ export default class MenuBar extends View {
   render() {
     const t = theme();
     const p = props();
-    if (p.place === "rail") {
-      const k = p.height / 40;
-      return div()
-        .id("menubar")
-        .w(p.width)
-        .h(p.height)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(svg("icons/panel-top.svg").size(Math.round(16 * k)).text_color(t.muted));
-    }
+    if (p.place === "rail") return this.renderBand(t, p);
     const note = (text) => div().px(16).py(6).text_size(12).text_color(t.dim).child(text);
     if (this.chosen) {
       const { item, menu } = this.chosen;
@@ -172,6 +392,13 @@ export default class MenuBar extends View {
             .child(div().text_color(t.muted).child("‹"))
             .child(this.icon(item, t))
             .child(this.name(item, t, t.muted)),
+        )
+        .child(
+          this.row("keep", t)
+            .hover((s) => s.bg(t.border))
+            .on_click((_e, cx) => this.keep(item, !this.kept(item), cx))
+            .child(svg(`icons/${this.kept(item) ? "pin-off" : "pin"}.svg`).size(14).text_color(t.muted))
+            .child(div().flex_1().text_color(t.muted).child(this.kept(item) ? "Move to More" : "Keep in the Rail")),
         )
         .child(div().h(1).mx(12).my(4).bg(t.border))
         .when(Boolean(this.failed), (el) => el.child(note(this.failed)))
@@ -191,6 +418,7 @@ export default class MenuBar extends View {
         ),
       )
       .when(!this.error && this.items.length === 0, (el) => el.child(note("No menu bar items (they need macOS 27).")))
-      .children(this.items.map((i) => this.itemRow(i, t)));
+      // From the band's More: only the items it doesn't show.
+      .children((this.pick?.key === "more" ? split(this.items, settings().keep).rest : this.items).map((i) => this.itemRow(i, t)));
   }
 }

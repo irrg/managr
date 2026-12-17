@@ -1,5 +1,16 @@
 {
   "spec": "0.4",
   "title": "Menu Bar",
-  "icon": "panel-top"
+  "icon": "panel-top",
+  "settings": {
+    "keep": {
+      "type": "list",
+      "default": [
+        "com.apple.menuextra.battery",
+        "com.apple.menuextra.wifi",
+        "com.apple.menuextra.clock"
+      ],
+      "title": "Menu bar items shown in the rail, in order; the rest are under More. Each is an item's bundle id (Apple's are com.apple.menuextra.<name>), or bundle|identifier as the card writes it, with |n added for a second of the same. Right-click a row in the card, or use its pin, to keep or move one"
+    }
+  }
 }

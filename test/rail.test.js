@@ -166,7 +166,9 @@ test("the rail holds spaces and apps, then the items at its end", () => {
     icon: { size: 32, radius: 7, inset: 4 },
     frame,
     side: "left",
+    small: "row",
   });
+  assert.equal(endItems(["menubar"], frame, 40, "bottom", "wrap")[0].props.small, "wrap");
   // The same box and shape a routed mod gets.
   const routed = routedProps(40, "x", "x");
   assert.deepEqual(ends[0].props.icon, routed.icon);

@@ -64,6 +64,7 @@ export default class Rail extends View {
     this.reveal = this.shown ? 1 : 0;
     this.awaySince = null;
     this.visible = true;
+    this.bands = new Set();
     this.place();
     // Each second: the screens (a resolution, the Dock) and the settings.
     cx.timer.every(1000, (cx) => {
@@ -78,6 +79,12 @@ export default class Rail extends View {
   watch(cx) {
     const s = settings();
     this.shown = s.autohide ? this.wanted() : true;
+    // Items that draw a band (they say so through shared()).
+    const bands = (settings().items ?? ["trash", "preferences"]).filter((n) => typeof n === "string" && shared(`band:${n}`));
+    if (bands.join() !== [...(this.bands ?? [])].join()) {
+      this.bands = new Set(bands);
+      cx.notify();
+    }
     // The item whose card is open stays lit.
     const lit = shared("lit");
     if (lit !== this.lit) {
@@ -317,8 +324,9 @@ export default class Rail extends View {
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
     // The small icons' layout (row, wrap or storeys), and their size.
     const glyph = glyphSize(icon, wide);
-    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyph, side);
-    const small = smallLayout(s.small_icons, icon, wide, side, ends.length);
+    const names = (s.items ?? ["trash", "preferences"]).filter((n) => typeof n === "string" && n);
+    const small = smallLayout(s.small_icons, icon, wide, side, names.length);
+    const ends = endItems(names, this.window, glyph, side, small);
     // A small icon's mod in a compact layout: sized outright, as its lines
     // across the rail have no size of their own.
     const bare = (c) =>
@@ -328,8 +336,12 @@ export default class Rail extends View {
         .when(!flat, (el) => el.w(glyph));
     // An item at the rail's end: hovering (or clicking) opens its card.
     // Items that act on a click themselves (Trash opens the Trash) stop it.
+    // A band (an item drawing several icons, as the menu bar's) handles
+    // its own icons' hover and clicks, and is as long as it draws.
     const item = (c) =>
-      div()
+      this.bands.has(c.mod)
+        ? (small === "row" ? mod(c) : Mod(c.mod, c.key, JSON.stringify(c.props)).flex_none())
+        : div()
         .id(`card-${c.mod}`)
         .flex_none()
         // The app icon's shape lights on hover and while its card is open.
@@ -346,12 +358,28 @@ export default class Rail extends View {
     const gapOf = gap(glyph);
     // The items as drawn: in a row, or in twos across the rail (columns on
     // the bottom, rows on a side).
+    // A band wraps itself, so it sits between the pairs of the others.
     const items = () => {
       const all = ends.map(item);
       if (small !== "wrap") return all;
-      return flat
-        ? [h_flex().flex_none().items_start().gap(gapOf).children(inPairs(all).map((two) => v_flex().gap(gapOf).children(two)))]
-        : [v_flex().flex_none().w(2 * glyph + gapOf).gap(gapOf).children(inPairs(all).map((two) => h_flex().gap(gapOf).children(two)))];
+      const out = [];
+      let run = [];
+      const flush = () => {
+        if (!run.length) return;
+        out.push(
+          flat
+            ? h_flex().flex_none().items_start().gap(gapOf).children(inPairs(run).map((two) => v_flex().gap(gapOf).children(two)))
+            : v_flex().flex_none().w(2 * glyph + gapOf).gap(gapOf).children(inPairs(run).map((two) => h_flex().gap(gapOf).children(two))),
+        );
+        run = [];
+      };
+      ends.forEach((c, i) => {
+        if (!this.bands.has(c.mod)) return run.push(all[i]);
+        flush();
+        out.push(all[i]);
+      });
+      flush();
+      return out;
     };
     // Storeys: the spaces and the items side by side across the rail (the
     // spaces on top on the bottom, on the left on a side), a thin line

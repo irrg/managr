@@ -18,3 +18,15 @@ test("the rail's and apps' popFrame match", () => {
     }
   }
 });
+
+test("the menu bar band's popFrame and tagFrame match the rail's and the spaces'", async () => {
+  const band = await import("../mods/menubar/band.js");
+  const spaces = await import("../mods/spaces/swipe.js");
+  assert.equal(band.POP_WIDTH, rail.POP_WIDTH);
+  assert.equal(band.TAG_WIDTH, spaces.TAG_WIDTH);
+  const anchor = { x: 900, y: 1100, width: 32, height: 32 };
+  for (const side of [undefined, "left", "right", "bottom"]) {
+    assert.deepEqual(band.popFrame(anchor, side), rail.popFrame(anchor, side));
+    assert.deepEqual(band.tagFrame(anchor, side), spaces.tagFrame(anchor, side));
+  }
+});
