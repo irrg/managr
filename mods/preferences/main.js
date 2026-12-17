@@ -8,7 +8,7 @@
 // signals at the top of the card. Nothing on the rail moves for them.
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal } from "managr";
+import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal, closeWindow, share } from "managr";
 import { orphans, fingerprint } from "./orphans.js";
 
 export default class Preferences extends View {
@@ -39,7 +39,12 @@ export default class Preferences extends View {
       .text_size(13)
       .text_color(t.fg)
       .hover((s) => s.bg(t.border))
-      .on_click(() => action())
+      // Done with the card: it closes (and its item stops being lit).
+      .on_click(() => {
+        action();
+        share("lit", null);
+        closeWindow();
+      })
       .child(label);
   }
 
