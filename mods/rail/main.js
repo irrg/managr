@@ -41,6 +41,15 @@ import {
   popFrame,
 } from "./rail.js";
 
+// On the way to the menu bar's open card: other icons let the pointer pass.
+function passing() {
+  const aim = shared("aim");
+  if (!aim || openSurfaceKey("popover") !== aim.mod) return false;
+  const p = pointer();
+  const r = aim.path;
+  return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+}
+
 // How long the pointer rests on an item before its card opens.
 const HOVER = 150;
 
@@ -192,6 +201,7 @@ export default class Rail extends View {
   card(name, bounds, now, cx) {
     if (!bounds || !this.window) return;
     this.itemAt = { ...this.itemAt, [name]: bounds };
+    if (!now && passing()) return;
     if (!now && this.pendingItem === name) return;
     this.pendingItem = name;
     const anchor = { x: this.window.x + bounds.x, y: this.window.y + bounds.y, width: bounds.width, height: bounds.height };
@@ -200,6 +210,7 @@ export default class Rail extends View {
       if (this.pendingItem !== name) return;
       const { frame: at, fit } = popFrame(anchor, side);
       share("lit", name);
+      share("aim", null); // another card: no path to the menu bar's
       openSurface("popover", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
     };
     if (now || openSurfaceKey("popover")) open();
@@ -381,20 +392,28 @@ export default class Rail extends View {
       flush();
       return out;
     };
-    // Storeys: the spaces and the items side by side across the rail (the
-    // spaces on top on the bottom, on the left on a side), a thin line
-    // between; as long as the longer set.
+    // Storeys: on top (on the left on a side), the spaces, a short line,
+    // then the items; below, a band (the menu bar's), with a thin line
+    // between storeys. As long as the longer storey.
     const storeys = (spacesSection) => {
-      const storey = (flat ? h_flex().h(glyph) : v_flex().w(glyph)).flex_none().gap(gapOf);
+      const storey = () => (flat ? h_flex().h(glyph).items_center() : v_flex().w(glyph).items_center()).flex_none().gap(gapOf);
+      const plain = ends.filter((c) => !this.bands.has(c.mod));
+      const banded = ends.filter((c) => this.bands.has(c.mod));
+      // Between the spaces and the items: across the storey, inset a little.
+      const short = (flat ? div().w(1).h(glyph - 8) : div().h(1).w(glyph - 8)).flex_none().bg(line);
+      const top = storey()
+        .child(bare(spacesSection))
+        .when(plain.length > 0, (el) => el.child(short).children(plain.map(item)));
+      if (!banded.length) return top;
       const between = (flat ? div().h(1).w_full() : div().w(1).self_stretch()).flex_none().bg(line);
       return (flat ? v_flex() : h_flex())
         .id("storeys")
         .flex_none()
         .items_start()
         .gap(1)
-        .child(storey.child(bare(spacesSection)))
+        .child(top)
         .child(between)
-        .child((flat ? h_flex().h(glyph) : v_flex().w(glyph)).flex_none().gap(gapOf).children(ends.map(item)));
+        .child(storey().children(banded.map(item)));
     };
     // The inner edge (facing the screen's middle): press, then follow the
     // pointer anywhere on screen: the icons grow a step at a time, and on a

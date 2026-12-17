@@ -8,7 +8,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol } from "./entries.js";
-import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY } from "./band.js";
+import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept } from "./band.js";
 
 // The helper's error when it lacks Accessibility (broker: "Allow … in Privacy & Security").
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
@@ -143,6 +143,16 @@ export default class MenuBar extends View {
     const { frame: at, fit } = popFrame(anchor, side);
     share("menubar-pick", { ...pick, key, at: Date.now() });
     share("lit", "menubar");
+    // The way from the icon to its card (straight off the rail), where the
+    // rail's other icons let the pointer pass without taking over.
+    const far = 100000;
+    const path =
+      side === "bottom"
+        ? { x: anchor.x, y: anchor.y + anchor.height - far, width: anchor.width, height: far }
+        : side === "left"
+          ? { x: anchor.x, y: anchor.y, width: far, height: anchor.height }
+          : { x: anchor.x + anchor.width - far, y: anchor.y, width: far, height: anchor.height };
+    share("aim", { mod: "popover", path });
     openSurface("popover", { frame: at, key: "popover", fit, props: { item: "menubar", anchor, at, fit, side } });
   }
 
@@ -166,7 +176,9 @@ export default class MenuBar extends View {
     if (this.pending === key) return;
     this.pending = key;
     cx.timer.after(HOVER, () => {
-      if (this.pending !== key || openSurfaceKey("popover") === "popover") return;
+      // Any card open under "popover" (the menu bar's own card is a mod there,
+      // not "popover") keeps the tag away, or the tag would replace it.
+      if (this.pending !== key || openSurfaceKey("popover")) return;
       const anchor = this.anchor(bounds);
       if (!anchor) return;
       const side = props().side;
@@ -229,7 +241,7 @@ export default class MenuBar extends View {
 
   // Whether an item is kept in the band.
   kept(item) {
-    return split(this.items, settings().keep).kept.includes(item);
+    return isKept(this.items, settings().keep, item);
   }
 
   // A row's pin: keeps the item in the rail, or moves it back to More.

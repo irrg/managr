@@ -98,3 +98,9 @@ export function tagFrame(anchor, side = "left") {
   if (side === "bottom") return { x: anchor.x - 8, y: anchor.y - 10 - h, width: TAG_WIDTH, height: h };
   return { x: anchor.x + anchor.width + 10, y, width: TAG_WIDTH, height: h };
 }
+
+// Whether `item` is kept, by id: the list is read afresh each refresh, so
+// the same item comes back as a new object.
+export function isKept(items, keep, item) {
+  return split(items, keep).kept.some((i) => i.id === item?.id);
+}

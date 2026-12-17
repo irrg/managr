@@ -67,7 +67,7 @@ test("every symbol's icon ships", async () => {
   for (const n of names) assert.ok(existsSync(new URL(`../app/assets/icons/${n}.svg`, import.meta.url)), n);
 });
 
-import { keyOf, names, split, setKept, remember, due, bandSize } from "../mods/menubar/band.js";
+import { keyOf, names, split, setKept, remember, due, bandSize, isKept } from "../mods/menubar/band.js";
 
 const wifi = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi" };
 const bat = { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" };
@@ -117,4 +117,19 @@ test("band size along and across the rail", () => {
   assert.deepEqual(bandSize(3, 40, 2, true), { length: 82, across: 82 });
   assert.deepEqual(bandSize(1, 40, 2, true), { length: 40, across: 40 });
   assert.deepEqual(bandSize(0, 40, 2), { length: 0, across: 40 });
+});
+
+test("an item stays kept when the list is read again (new objects, same ids)", () => {
+  const read = () => [
+    { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" },
+    { id: "com.basecamp.basecamp3||0", bundle: "com.basecamp.basecamp3" },
+  ];
+  const keep = ["com.apple.menuextra.battery", "com.basecamp.basecamp3|"];
+  const first = read();
+  const again = read();
+  assert.equal(isKept(again, keep, first[1]), true);
+  // Moving it to More, from the object the card held on to, takes it out.
+  const after = setKept(keep, first[1], !isKept(again, keep, first[1]));
+  assert.deepEqual(after, ["com.apple.menuextra.battery"]);
+  assert.equal(isKept(read(), after, first[1]), false);
 });
