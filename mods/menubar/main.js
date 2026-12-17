@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, openSurface, openSurfaceKey } from "managr";
-import { rows, label, fingerprint, symbol } from "./entries.js";
+import { rows, label, fingerprint, symbol, titleParts } from "./entries.js";
 import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile } from "./band.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
@@ -356,7 +356,7 @@ export default class MenuBar extends View {
       for (const item of kept) {
         const key = keyOf(item);
         const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
-        const tip = { title: sym ? sym.name : label(item), hint: sym?.state || null };
+        const tip = { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
         cells.push(this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t));
       }
       const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted));
@@ -381,7 +381,7 @@ export default class MenuBar extends View {
       .flex()
       .gap(6)
       .child(div().min_w(0).truncate().text_color(color).child(sym ? sym.name : label(item)))
-      .when(Boolean(sym?.state), (el) => el.child(div().flex_none().text_color(t.muted).child(sym.state)));
+      .when(Boolean(sym ? sym.state : titleParts(item).state), (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(sym ? sym.state : titleParts(item).state)));
   }
 
   entryRow(r, t) {

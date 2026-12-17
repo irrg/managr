@@ -22,7 +22,15 @@ export function rows(entries, open = new Set(), depth = 0, prefix = []) {
 
 // What the list shows for an item: its title, or its app's name.
 export function label(item) {
-  return item.title || item.app || item.bundle || "Item";
+  return titleParts(item).name;
+}
+
+// A title on several lines (OneDrive's "OneDrive\nBacked up and synced"):
+// the first line is the name, the rest its state.
+export function titleParts(item) {
+  const lines = String(item?.title || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const name = lines[0] || item?.app || item?.bundle || "Item";
+  return { name, state: lines.slice(1).join(" · ") || null };
 }
 
 // A fingerprint of the item list, to redraw only when it changes.

@@ -149,3 +149,11 @@ test("an item stays kept when the list is read again (new objects, same ids)", (
   assert.deepEqual(after, ["com.apple.menuextra.battery"]);
   assert.equal(isKept(read(), after, first[1]), false);
 });
+
+test("a title on two lines is a name and a state", async () => {
+  const { titleParts, label } = await import("../mods/menubar/entries.js");
+  const item = { title: "OneDrive\nBacked up and synced", app: "OneDrive" };
+  assert.deepEqual(titleParts(item), { name: "OneDrive", state: "Backed up and synced" });
+  assert.equal(label(item), "OneDrive");
+  assert.deepEqual(titleParts({ app: "Itsyhome" }), { name: "Itsyhome", state: null });
+});
