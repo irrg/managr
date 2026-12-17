@@ -100,6 +100,8 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
         .async_function("menuBarItems", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarItems" }))))
         .async_function("pressItem", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "pressItem", "id": a.string(0)? }))))
         .async_function("itemMenu", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "itemMenu", "id": a.string(0)? }))))
+        // What Managr hides in the menu bar for the band, and why not.
+        .function("menuBarHiding", |_| Ok(json_to_host(&crate::menubar_hide::status())))
         .async_function("runMenuEntry", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "runMenuEntry", "id": a.string(0)?, "path": host_to_json(a.value(1)?) }))))
 }
 

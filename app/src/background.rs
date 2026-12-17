@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui::App;
 
-use crate::{last_space, menubar, mods, pin, prefs, settings, spaces, tile, wm};
+use crate::{last_space, menubar, menubar_hide, mods, pin, prefs, settings, spaces, tile, wm};
 
 /// How often the quick chores run (mods' requests), and how many of those
 /// make a second (the rest).
@@ -36,6 +36,8 @@ struct Seen {
     windows: Option<serde_json::Value>,
     spaces: Option<Vec<spaces::Space>>,
     dock: Option<bool>,
+    menubar: Option<(menubar_hide::Mode, Vec<String>)>,
+    menubar_at: Option<std::time::Instant>,
 }
 
 /// Starts it all, once, at launch.
@@ -100,6 +102,7 @@ fn run(command: menubar::Command, cx: &mut App) {
 /// Quits, the Dock back as you had it first (if the rail hid it).
 fn quit(cx: &mut App) {
     crate::dock_hide::restore_for_quit();
+    crate::menubar_hide::restore_for_quit();
     cx.quit();
 }
 
@@ -126,6 +129,16 @@ fn each_second(seen: &mut Seen) {
     if seen.dock != Some(hide) {
         seen.dock = Some(hide);
         std::thread::spawn(move || crate::dock_hide::apply(hide));
+    }
+    // Menu bar items hidden while the band is in the rail
+    // (`hide_in_menu_bar`): on a change, and every 30 s while on, for
+    // apps that appeared since.
+    let want = menubar_hide::wanted_now();
+    let stale = want.0 != menubar_hide::Mode::Off && seen.menubar_at.is_none_or(|t| t.elapsed().as_secs() >= 30);
+    if seen.menubar.as_ref() != Some(&want) || stale {
+        seen.menubar = Some(want.clone());
+        seen.menubar_at = Some(std::time::Instant::now());
+        std::thread::spawn(move || menubar_hide::apply(want.0, &want.1));
     }
     // An app came to the front: its finished signals are seen.
     let front = pin::frontmost_bundle();

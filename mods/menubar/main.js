@@ -6,12 +6,21 @@
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openSurface, openSurfaceKey } from "managr";
+import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openFullDiskAccessSettings, menuBarHiding, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol } from "./entries.js";
-import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept } from "./band.js";
+import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsDisk } from "./band.js";
 
 // The helper's error when it lacks Accessibility (broker: "Allow … in Privacy & Security").
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
+
+// What Managr hides in the menu bar for the band; never fails.
+const hiding = () => {
+  try {
+    return menuBarHiding() ?? {};
+  } catch {
+    return {};
+  }
+};
 
 // How long the pointer rests on a band icon before its name shows.
 const HOVER = 150;
@@ -28,6 +37,10 @@ export default class MenuBar extends View {
     this.failed = null; // a note when an entry didn't run
     this.band = props().place === "rail";
     if (this.band) {
+      // Apple's items Managr hid, as last seen (they're gone from Accessibility).
+      try {
+        this.items = JSON.parse(localStorage.getItem("ghosts") ?? "[]");
+      } catch {}
       // Tells the rail this item draws a band: it sizes and handles its own icons.
       share("band:menubar", true);
       cx.timer.every(250, (cx) => this.tickBand(cx));
@@ -69,6 +82,7 @@ export default class MenuBar extends View {
       this.items = s.items;
       this.error = s.error;
       this.battery = s.battery;
+      this.hiding = s.hiding;
       cx.notify();
     }
     return true;
@@ -96,13 +110,22 @@ export default class MenuBar extends View {
       try {
         // The battery, read once per refresh (not while drawing).
         this.battery = battery();
+        // What Managr hides in the menu bar (hide_in_menu_bar) stays listed.
+        this.hiding = hiding();
+        const hidden = new Set(this.hiding.hidden ?? []);
         // Items folded away a moment ago still count (macOS 27.2).
-        const list = remember(this.items, await menuBarItems(), Date.now());
+        const list = remember(this.items, await menuBarItems(), Date.now(), undefined, (i) => hidden.has(i.bundle));
+        if (this.band) {
+          try {
+            localStorage.setItem("ghosts", JSON.stringify(ghosts(list)));
+          } catch {}
+        }
         // The battery's level counts too: its item's title never changes.
         const now = fingerprint(list) + JSON.stringify(this.battery);
         // Kept every time, so each item's last-seen time stays fresh.
         this.items = list;
-        if (now !== this.seen || this.error) {
+        if (now !== this.seen || this.error || this.hiding.error !== this.hidingError) {
+          this.hidingError = this.hiding.error;
           this.seen = now;
           this.error = null;
           cx.notify();
@@ -112,7 +135,7 @@ export default class MenuBar extends View {
         cx.notify();
       } finally {
         this.busy = false;
-        if (this.band) share("menubar-items", { items: this.items, error: this.error, battery: this.battery, at: Date.now() });
+        if (this.band) share("menubar-items", { items: this.items, error: this.error, battery: this.battery, hiding: this.hiding, at: Date.now() });
       }
     });
   }
@@ -324,7 +347,7 @@ export default class MenuBar extends View {
     const k = glyph / 40;
     const sz = Math.round(16 * k);
     const cells = [];
-    if (needsAccess(this.error)) {
+    if (needsAccess(this.error) || needsDisk(this.hiding?.error)) {
       cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.alert), { title: "Menu Bar needs access" }, () => this.card("access", {}), null, glyph, t));
     } else {
       const { kept, rest } = split(this.items, settings().keep);
@@ -418,6 +441,15 @@ export default class MenuBar extends View {
           this.row("open-settings", t)
             .hover((s) => s.bg(t.border))
             .on_click(() => openAccessibilitySettings())
+            .child(svg("icons/settings.svg").size(14).text_color(t.fg))
+            .child(div().flex_1().child("Open Settings")),
+        ),
+      )
+      .when(!needsAccess(this.error) && needsDisk(this.hiding?.error), (el) =>
+        el.child(note("To hide menu bar items here instead, allow Managr Menu Bar in Settings › Privacy & Security › Full Disk Access, or set Hide in Menu Bar to off.")).child(
+          this.row("open-disk-settings", t)
+            .hover((s) => s.bg(t.border))
+            .on_click(() => openFullDiskAccessSettings())
             .child(svg("icons/settings.svg").size(14).text_color(t.fg))
             .child(div().flex_1().child("Open Settings")),
         ),

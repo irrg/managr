@@ -43,9 +43,10 @@ export function setKept(keep, item, on) {
 export const HOLD = 60_000;
 
 // The list to show: what was just read, plus items from `prev` (each with
-// `seen`, when last read) missing from it for less than `hold`, each after
-// the item it followed. Returns items with `seen`.
-export function remember(prev, list, now, hold = HOLD) {
+// `seen`, when last read) missing from it for less than `hold`, or for good
+// while `stay(item)` (Managr hid it in the menu bar), each after the item
+// it followed. Returns items with `seen`.
+export function remember(prev, list, now, hold = HOLD, stay = () => false) {
   const out = (list ?? []).map((i) => ({ ...i, seen: now }));
   const ids = new Set(out.map((i) => i.id));
   let after = -1;
@@ -55,7 +56,7 @@ export function remember(prev, list, now, hold = HOLD) {
       after = at;
       continue;
     }
-    if (ids.has(old.id) || now - (old.seen ?? 0) >= hold) continue;
+    if (ids.has(old.id) || (now - (old.seen ?? 0) >= hold && !stay(old))) continue;
     out.splice(after + 1, 0, old);
     ids.add(old.id);
     after += 1;
@@ -104,3 +105,14 @@ export function tagFrame(anchor, side = "left") {
 export function isKept(items, keep, item) {
   return split(items, keep).kept.some((i) => i.id === item?.id);
 }
+
+// Apple's items as last seen, to keep showing while Managr hides them in
+// the menu bar (they're gone from Accessibility then). Only what's needed.
+export function ghosts(items) {
+  return (items ?? [])
+    .filter((i) => String(i?.bundle ?? "").startsWith("com.apple.menuextra."))
+    .map(({ id, app, bundle, title }) => ({ id, app, bundle, title, frame: { x: 0, y: 0, width: 0, height: 0 }, seen: 0 }));
+}
+
+// The note for a hiding error that wants Full Disk Access.
+export const needsDisk = (error) => Boolean(error) && /Full Disk Access/.test(error);

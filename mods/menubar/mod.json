@@ -11,6 +11,16 @@
         "com.apple.menuextra.clock"
       ],
       "title": "Menu bar items shown in the rail, in order; the rest are under More. Each is an item's bundle id (Apple's are com.apple.menuextra.<name>), or bundle|identifier as the card writes it, with |n added for a second of the same. Right-click a row in the card, or use its pin, to keep or move one"
+    },
+    "hide_in_menu_bar": {
+      "type": "choice",
+      "options": [
+        "off",
+        "kept",
+        "all"
+      ],
+      "default": "all",
+      "title": "While this band is in the rail's items, hide menu bar items from macOS's menu bar: off; kept, the ones the band keeps; all, every one that can be (never the clock or Control Center). It flips System Settings › Menu Bar's own switches, so Managr Menu Bar needs Full Disk Access; nothing changes until it has it. Your switches are put back when this is off, the band leaves the rail, or Managr quits"
     }
   }
 }

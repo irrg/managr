@@ -222,6 +222,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
 | `battery()` | `{ percent, charging, plugged } \| null` | The battery's charge (0 to 100), whether it's charging and whether the Mac is plugged in. `null` on a Mac without a battery. |
 | `openAccessibilitySettings()` | `null` | Opens System Settings at Privacy & Security › Accessibility, for a mod whose helper needs it. |
+| `openFullDiskAccessSettings()` | `null` | Opens System Settings at Privacy & Security › Full Disk Access. |
 | `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
 | `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
 | `appIcon(bundle, size?)` | `string \| null` | An app's icon, running or not, as a path for `image()`, rendered for `size` points (40 unless given). |
@@ -236,6 +237,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
 | `menuBarItems()` | `Promise<[{ id, app, bundle, title, frame }]>` | The items in the main screen's menu bar, left to right; macOS 27 and later (`[]` before). `id` stays the same while the item does. Needs your mod's helper to have Accessibility (System & App Protection Override on macOS 27.3); until then it fails saying so. |
+| `menuBarHiding()` | `{ hidden, error }` | What Managr hides in the menu bar for the Menu Bar band (`hide_in_menu_bar`): `hidden` holds the bundle ids and Apple's item ids it switched off; `error` says why it can't (Full Disk Access). Items hidden this way come from `menuBarItems()` with `hidden: true` and no frame while their app still offers them. |
 | `pressItem(id)` | `Promise<boolean>` | Opens an item as a click would. |
 | `itemMenu(id)` | `Promise<[{ title, enabled, checked, index, children? }] \| null>` | An item's menu, read without it showing; `null` when it opens a popover or window. A separator has an empty title. |
 | `runMenuEntry(id, path)` | `Promise<boolean>` | Runs an entry by its `index`es, down through submenus (`[2, 0]`), without the menu showing. |

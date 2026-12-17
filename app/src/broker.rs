@@ -178,6 +178,7 @@ fn has_permission(op: &str) -> bool {
     match op {
         "windowImage" => crate::capture::allowed(),
         "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => crate::menubar_items::trusted(),
+        "menuBarSwitches" | "menuBarSwitch" => crate::menubar_hide::access(),
         _ => true,
     }
 }
@@ -240,6 +241,9 @@ fn handle(r: &Value) -> Result<Value, String> {
             let path: Vec<usize> = r.get("path").and_then(|p| p.as_array()).into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
             crate::menubar_items::run_entry(&s("id"), &path)
         }
+        // Hiding items in the menu bar (menubar_hide.rs): Full Disk Access.
+        "menuBarSwitches" => crate::menubar_hide::switches(),
+        "menuBarSwitch" => crate::menubar_hide::switch(r.get("writes").unwrap_or(&Value::Null)),
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),

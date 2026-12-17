@@ -190,6 +190,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function battery(): { percent: number; charging: boolean; plugged: boolean } | null;
   /** Opens System Settings at Privacy & Security › Accessibility. */
   export function openAccessibilitySettings(): null;
+  /** Opens System Settings at Privacy & Security › Full Disk Access. */
+  export function openFullDiskAccessSettings(): null;
   /** Quits Managr. */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most
@@ -203,7 +205,11 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * and later; [] before). `id` stays the same while the item does;
    * `frame` is in points from the main screen's top left. Needs this mod's
    * helper to have Accessibility. */
-  export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect }[]>;
+  export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect; hidden: boolean }[]>;
+  /** What Managr hides in the menu bar while the Menu Bar band is in the
+   * rail (`hide_in_menu_bar`): ids of apps and Apple's items it switched
+   * off, and why it can't (no Full Disk Access), if it can't. */
+  export function menuBarHiding(): { hidden: string[]; error?: string | null };
   /** Opens a menu bar item as a click would; true if done. */
   export function pressItem(id: string): Promise<boolean>;
   /** A menu bar item's menu, read without it showing; null when it has

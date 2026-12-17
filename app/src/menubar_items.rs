@@ -188,6 +188,30 @@ struct Found {
     title: String,
     frame: Rect,
     extra: Option<AXUIElement>,
+    /// Switched off in the menu bar (menubar_hide.rs), so not drawn.
+    hidden: bool,
+}
+
+/// Items with no title of their own: SystemUIServer (the host of older
+/// items) never shows as a name, and a second untitled item of an app
+/// gets a number ("Itsyhome 2").
+fn name_untitled(out: &mut [Found]) {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for f in out.iter_mut() {
+        if f.app == "SystemUIServer" {
+            f.app = if f.ident.is_empty() { "Menu extra".into() } else { system_name(&f.ident) };
+            if f.title == "SystemUIServer" {
+                f.title = f.app.clone();
+            }
+        }
+        if f.title == f.app {
+            let n = seen.entry(f.bundle.clone()).or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                f.title = format!("{} {}", f.app, n);
+            }
+        }
+    }
 }
 
 /// The menu extra under an app's element: AXMenuExtra in its extras bar.
@@ -232,7 +256,7 @@ fn read() -> Result<Vec<Found>, String> {
                 let ident = string(&extra, "AXIdentifier").unwrap_or_default();
                 let title = string(&extra, "AXDescription").or_else(|| string(&extra, "AXTitle")).unwrap_or_else(|| system_name(&ident));
                 let pressable = extra_of(&owner).or(Some(extra));
-                Found { bundle: ident.clone(), app: system_name(&ident), ident: String::new(), title, frame, extra: pressable }
+                Found { bundle: ident.clone(), app: system_name(&ident), ident: String::new(), title, frame, extra: pressable, hidden: false }
             } else {
                 let Some((bundle, name)) = app_of(pid) else { continue };
                 let extra = extra_of(&owner);
@@ -241,7 +265,7 @@ fn read() -> Result<Vec<Found>, String> {
                     .as_ref()
                     .and_then(|e| string(e, "AXTitle").or_else(|| string(e, "AXDescription")))
                     .unwrap_or_else(|| name.clone());
-                Found { bundle, app: name, ident, title, frame, extra }
+                Found { bundle, app: name, ident, title, frame, extra, hidden: false }
             };
             // The same item shows in every space's window, and sometimes
             // twice in one (stand-ins): keep one.
@@ -252,7 +276,55 @@ fn read() -> Result<Vec<Found>, String> {
         }
     }
     out.sort_by(|a, b| a.frame.origin.x.total_cmp(&b.frame.origin.x));
+    name_untitled(&mut out);
+    // Apps switched off in the menu bar: their items aren't drawn, but the
+    // app's extras menu bar still holds them (measured by Chest), after
+    // the drawn ones.
+    for bundle in crate::menubar_hide::hidden_bundles() {
+        if out.iter().any(|f| f.bundle == bundle) {
+            continue;
+        }
+        for (pid, name) in pids_of(&bundle) {
+            let app = AXUIElement::application(pid);
+            timeout(&app, READ);
+            let Some(extra) = extra_of(&app) else { continue };
+            let ident = string(&extra, "AXIdentifier").unwrap_or_default();
+            let title = string(&extra, "AXTitle").or_else(|| string(&extra, "AXDescription")).unwrap_or_else(|| name.clone());
+            out.push(Found { bundle: bundle.clone(), app: name, ident, title, frame: Rect::default(), extra: Some(extra), hidden: true });
+        }
+    }
     Ok(out)
+}
+
+/// Running processes with a bundle id: (pid, name).
+fn pids_of(bundle: &str) -> Vec<(i32, String)> {
+    autoreleasepool(|_| unsafe {
+        let id = objc2_foundation::NSString::from_str(bundle);
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        (0..n)
+            .map(|i| {
+                let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+                let pid: i32 = msg_send![app, processIdentifier];
+                let name: *mut AnyObject = msg_send![app, localizedName];
+                (pid, ns_string(name).unwrap_or_else(|| bundle.to_string()))
+            })
+            .collect()
+    })
+}
+
+/// Clicks the first drawn item of a bundle (or menu extra id); false
+/// while it isn't drawn.
+pub fn click_bundle(bundle: &str) -> bool {
+    let Ok(list) = read() else { return false };
+    let Some(f) = list.into_iter().find(|f| f.bundle == bundle && !f.hidden) else { return false };
+    let r = f.frame;
+    r.size.x > 0.0 && click(Point { x: r.origin.x + r.size.x / 2.0, y: r.origin.y + r.size.y / 2.0 })
+}
+
+/// The bundle part of an item id ("bundle|identifier|n").
+fn bundle_of_id(id: &str) -> &str {
+    id.split('|').next().unwrap_or_default()
 }
 
 /// A readable name for MenuBarAgent's own items: `com.apple.menuextra.wifi` → "wifi".
@@ -295,6 +367,7 @@ pub fn items() -> Result<Value, String> {
                 json!({
                     "id": id, "app": f.app, "bundle": f.bundle, "title": f.title,
                     "frame": { "x": f.frame.origin.x, "y": f.frame.origin.y, "width": f.frame.size.x, "height": f.frame.size.y },
+                    "hidden": f.hidden,
                 })
             })
             .collect(),
@@ -312,7 +385,16 @@ fn press_works(f: &Found) -> bool {
 /// Presses an item: AXPress where that works, else a click in the middle
 /// of its frame.
 pub fn press_item(id: &str) -> Result<Value, String> {
-    let f = find(id)?;
+    let f = match find(id) {
+        Ok(f) => f,
+        // One of Apple's items, switched off: shown for a moment.
+        Err(_) if crate::menubar_hide::system_hidden(bundle_of_id(id)) => return Ok(json!(crate::menubar_hide::peek(bundle_of_id(id)))),
+        Err(e) => return Err(e),
+    };
+    // Switched off: pressed where it was last drawn (it has no frame now).
+    if f.hidden {
+        return Ok(json!(f.extra.as_ref().is_some_and(press)));
+    }
     if press_works(&f) && f.extra.as_ref().is_some_and(press) {
         return Ok(json!(true));
     }
@@ -404,7 +486,12 @@ fn describe(menu: &AXUIElement, depth: usize) -> Value {
 /// An item's menu entries; null when it has no menu (a popover, a window).
 /// Reading it makes the app update the menu, as opening it would.
 pub fn item_menu(id: &str) -> Result<Value, String> {
-    let f = find(id)?;
+    let f = match find(id) {
+        Ok(f) => f,
+        // Apple's switched-off items: no menu to read; pressing peeks.
+        Err(_) if crate::menubar_hide::system_hidden(bundle_of_id(id)) => return Ok(Value::Null),
+        Err(e) => return Err(e),
+    };
     Ok(f.extra.as_ref().and_then(menu_of).map(|m| describe(&m, 0)).unwrap_or(Value::Null))
 }
 

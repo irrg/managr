@@ -35,6 +35,7 @@ mod settings;
 mod tabs;
 mod menubar;
 mod menubar_items;
+mod menubar_hide;
 mod mods;
 mod wm;
 mod ui;

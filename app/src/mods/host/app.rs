@@ -42,6 +42,10 @@ pub(super) fn register(m: HostModule) -> HostModule {
             crate::permissions::open_settings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
             Ok(HostValue::Null)
         })
+        .function("openFullDiskAccessSettings", |_| {
+            crate::permissions::open_settings("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+            Ok(HostValue::Null)
+        })
         .function("quit", |_| {
             request(Request::Quit);
             Ok(HostValue::Null)

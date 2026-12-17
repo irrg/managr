@@ -67,7 +67,7 @@ test("every symbol's icon ships", async () => {
   for (const n of names) assert.ok(existsSync(new URL(`../app/assets/icons/${n}.svg`, import.meta.url)), n);
 });
 
-import { keyOf, names, split, setKept, remember, due, bandSize, isKept } from "../mods/menubar/band.js";
+import { keyOf, names, split, setKept, remember, due, bandSize, isKept, ghosts, needsDisk } from "../mods/menubar/band.js";
 
 const wifi = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi" };
 const bat = { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" };
@@ -104,6 +104,21 @@ test("remember keeps a vanished item for a while, in its place", () => {
   assert.equal(folded[1].seen, 1000);
   const later = remember(folded, [appA, bat], 1000 + 60_000);
   assert.deepEqual(later.map((i) => i.id), [appA.id, bat.id]);
+});
+
+test("remember keeps what Managr hid in the menu bar for good", () => {
+  const first = remember([], [appA, wifi, bat], 1000);
+  const hidden = (i) => i.bundle === wifi.bundle;
+  const later = remember(first, [appA, bat], 1000 + 600_000, undefined, hidden);
+  assert.deepEqual(later.map((i) => i.id), [appA.id, wifi.id, bat.id]);
+});
+
+test("ghosts keep Apple's items only, with no frame", () => {
+  const g = ghosts([appA, wifi]);
+  assert.deepEqual(g.map((i) => i.id), [wifi.id]);
+  assert.equal(g[0].frame.width, 0);
+  assert.equal(needsDisk("Allow Managr Menu Bar in Privacy & Security › Full Disk Access, to hide"), true);
+  assert.equal(needsDisk(null), false);
 });
 
 test("polling waits for a running read and two seconds", () => {

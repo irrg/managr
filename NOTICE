@@ -18,7 +18,9 @@ It includes software developed by others:
 
 - Chest (https://github.com/boringbar/chest): how menu bar items are read
   and used through Accessibility on macOS 27 (app/src/menubar_items.rs is
-  adapted from its MenuBarItems). Licensed under the MIT License:
+  adapted from its MenuBarItems), and how they're hidden through System
+  Settings' own switches (app/src/menubar_hide.rs, from its AllowList,
+  SystemItems and MenuBarSwitches). Licensed under the MIT License:
 
   MIT License
 

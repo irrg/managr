@@ -1,0 +1,738 @@
+//! Hiding menu bar items while the Menu Bar band is in the rail
+//! (`hide_in_menu_bar` in the menubar mod's settings: off, kept or all), so
+//! they show in the rail instead. It flips macOS's own switches: System
+//! Settings › Menu Bar › Allow in the Menu Bar for apps (Control Center's
+//! `trackedApplications` list, in a protected group container: the Menu Bar
+//! mod's helper needs Full Disk Access), and the Menu Bar Controls
+//! checkboxes for Apple's items (keys in `com.apple.controlcenter`, current
+//! host: 8 hides). Each switch's old value is saved in state.json first and
+//! put back when the setting goes off, the band leaves the rail, or Managr
+//! quits; killed or crashed, the next launch puts it back.
+//!
+//! The writes run in the Menu Bar mod's helper (broker.rs), so the
+//! permission is "Managr Menu Bar"'s. The format and keys are adapted from
+//! Chest (MIT, see NOTICE).
+
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use objc2::msg_send;
+use objc2::rc::autoreleasepool;
+use objc2::runtime::AnyObject;
+use objc2_foundation::NSString;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const SAVED: &str = "menubar_saved";
+/// The mod whose helper does the writes.
+const MOD: &str = "menubar";
+/// A Menu Bar Controls checkbox's value that hides its item.
+pub const HIDDEN: i64 = 8;
+/// What a peek writes to show an item for a moment.
+const SHOWN: i64 = 2;
+
+/// Apple's items with a checkbox: (menu extra id, key in com.apple.controlcenter).
+/// Measured by Chest on macOS 27.0.1. The clock and Control Center have none.
+const SYSTEM: &[(&str, &str)] = &[
+    ("com.apple.menuextra.wifi", "WiFi"),
+    ("com.apple.menuextra.bluetooth", "Bluetooth"),
+    ("com.apple.menuextra.airdrop", "AirDrop"),
+    ("com.apple.menuextra.focusmode", "FocusModes"),
+    ("com.apple.menuextra.screen-mirroring", "ScreenMirroring"),
+    ("com.apple.menuextra.display", "Display"),
+    ("com.apple.menuextra.sound", "Sound"),
+    ("com.apple.menuextra.now-playing", "NowPlaying"),
+    ("com.apple.menuextra.user", "UserSwitcher"),
+    ("com.apple.menuextra.timer", "Timer"),
+    ("com.apple.menuextra.TimeMachine", "TimeMachine"),
+    ("com.apple.menuextra.vpn", "VPN"),
+];
+
+/// The checkbox key of one of Apple's items, by its menu extra id.
+pub fn system_key(id: &str) -> Option<&'static str> {
+    SYSTEM.iter().find(|(i, _)| *i == id).map(|(_, k)| *k)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Off,
+    Kept,
+    All,
+}
+
+// ---- What to switch (pure, tested) ----
+
+/// An app's entry in the allow list: the app System Settings shows, and
+/// the other bundles whose items it switches (helpers inside it).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppSwitch {
+    pub bundle: String,
+    pub allowed: bool,
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
+/// One of Apple's checkboxes: its key and value (None: unset, the default).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SystemSwitch {
+    pub id: String,
+    pub key: String,
+    pub value: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Switches {
+    pub apps: Vec<AppSwitch>,
+    pub system: Vec<SystemSwitch>,
+}
+
+/// What Managr changed, as it was before: per app, whether it was allowed;
+/// per checkbox key, its value (None: it was unset).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Saved {
+    #[serde(default)]
+    pub apps: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub system: BTreeMap<String, Option<i64>>,
+}
+
+impl Saved {
+    pub fn is_empty(&self) -> bool {
+        self.apps.is_empty() && self.system.is_empty()
+    }
+}
+
+/// Writes for the helper: apps to allow (true) or not, keys to set (None
+/// removes the key).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Writes {
+    pub apps: BTreeMap<String, bool>,
+    pub system: BTreeMap<String, Option<i64>>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Plan {
+    pub writes: Writes,
+    /// Saved before writing: the old saves plus what's about to change.
+    pub saving: Saved,
+    /// Saved once the writes are done: without what was put back.
+    pub after: Saved,
+}
+
+/// Never hidden: Managr's own item (its menu has Quit).
+fn ours(bundle: &str) -> bool {
+    bundle.starts_with("dev.irrg.managr")
+}
+
+/// The app entries that switch `bundle`'s items: its own, else those
+/// listing it as one of their items (a helper inside an app).
+fn entries_for<'a>(bundle: &str, apps: &'a [AppSwitch]) -> Vec<&'a AppSwitch> {
+    let own: Vec<_> = apps.iter().filter(|a| a.bundle == bundle).collect();
+    if own.is_empty() { apps.iter().filter(|a| a.items.iter().any(|i| i == bundle)).collect() } else { own }
+}
+
+/// What should be hidden: (app bundles, checkbox keys). `keep` holds the
+/// band's entries ("bundle" or "bundle|identifier|n").
+pub fn wanted(mode: Mode, keep: &[String], sw: &Switches) -> (Vec<String>, Vec<String>) {
+    let mut apps: Vec<String> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    match mode {
+        Mode::Off => {}
+        Mode::All => {
+            apps = sw.apps.iter().filter(|a| !ours(&a.bundle) && !a.items.iter().any(|i| ours(i))).map(|a| a.bundle.clone()).collect();
+            keys = sw.system.iter().map(|s| s.key.clone()).collect();
+        }
+        Mode::Kept => {
+            for entry in keep {
+                let bundle = entry.split('|').next().unwrap_or_default();
+                if bundle.is_empty() || ours(bundle) {
+                    continue;
+                }
+                if let Some(s) = sw.system.iter().find(|s| s.id == bundle) {
+                    keys.push(s.key.clone());
+                    continue;
+                }
+                for a in entries_for(bundle, &sw.apps) {
+                    if !a.items.iter().any(|i| ours(i)) {
+                        apps.push(a.bundle.clone());
+                    }
+                }
+            }
+        }
+    }
+    apps.sort();
+    apps.dedup();
+    keys.sort();
+    keys.dedup();
+    (apps, keys)
+}
+
+/// How to get from the switches as they are to `mode`: hide what's wanted
+/// and shown (saving what it was, unless saved already), and put back what
+/// Managr hid that's no longer wanted. A switch you had off yourself is
+/// left alone and never saved, so it stays off.
+pub fn plan(mode: Mode, keep: &[String], sw: &Switches, saved: &Saved) -> Plan {
+    let (apps, keys) = wanted(mode, keep, sw);
+    let mut writes = Writes::default();
+    let mut saving = saved.clone();
+    for a in sw.apps.iter().filter(|a| apps.contains(&a.bundle)) {
+        if a.allowed {
+            saving.apps.entry(a.bundle.clone()).or_insert(true);
+            writes.apps.insert(a.bundle.clone(), false);
+        }
+    }
+    for s in sw.system.iter().filter(|s| keys.contains(&s.key)) {
+        if s.value != Some(HIDDEN) {
+            saving.system.entry(s.key.clone()).or_insert(s.value);
+            writes.system.insert(s.key.clone(), Some(HIDDEN));
+        }
+    }
+    let mut after = saving.clone();
+    for (bundle, was) in &saved.apps {
+        if !apps.contains(bundle) {
+            writes.apps.insert(bundle.clone(), *was);
+            after.apps.remove(bundle);
+        }
+    }
+    for (key, was) in &saved.system {
+        if !keys.contains(key) {
+            writes.system.insert(key.clone(), *was);
+            after.system.remove(key);
+        }
+    }
+    Plan { writes, saving, after }
+}
+
+// ---- In Managr: when to hide ----
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
+static STATUS: Mutex<Option<Value>> = Mutex::new(None);
+
+/// The setting, and the band's kept items, when hiding is wanted now: the
+/// band is in the rail's items, the rail shows, and the setting isn't off.
+pub fn wanted_now() -> (Mode, Vec<String>) {
+    if !crate::menubar_items::supported() {
+        return (Mode::Off, Vec::new());
+    }
+    let rail = |k: &str| crate::settings::get("rail", k);
+    let in_rail = rail("items").and_then(|v| v.as_array().cloned()).is_some_and(|l| l.iter().any(|i| i.as_str() == Some(MOD)));
+    let hidden = rail("hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mode = match crate::settings::get(MOD, "hide_in_menu_bar").as_ref().and_then(|v| v.as_str()).unwrap_or("all") {
+        "off" => Mode::Off,
+        "kept" => Mode::Kept,
+        _ => Mode::All,
+    };
+    let keep: Vec<String> = crate::settings::get(MOD, "keep")
+        .and_then(|v| v.as_array().cloned())
+        .map(|l| l.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+        .unwrap_or_else(|| ["com.apple.menuextra.battery", "com.apple.menuextra.wifi", "com.apple.menuextra.clock"].map(String::from).to_vec());
+    if !in_rail || hidden { (Mode::Off, keep) } else { (mode, keep) }
+}
+
+/// For the band: what's hidden and why not, as `menuBarHiding()` gives it.
+pub fn status() -> Value {
+    let saved = load();
+    let mut v = STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| json!({}));
+    let mut hidden: Vec<String> = saved.apps.keys().cloned().collect();
+    hidden.extend(SYSTEM.iter().filter(|(_, k)| saved.system.contains_key(*k)).map(|(i, _)| i.to_string()));
+    v["hidden"] = json!(hidden);
+    v
+}
+
+fn set_status(error: Option<String>) {
+    *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({ "error": error }));
+}
+
+fn load() -> Saved {
+    crate::state::get(SAVED).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+fn store(saved: &Saved) {
+    crate::state::set(SAVED, if saved.is_empty() { Value::Null } else { serde_json::to_value(saved).unwrap_or(Value::Null) });
+}
+
+/// Managr is quitting: everything back, and nothing hidden again.
+pub fn restore_for_quit() {
+    QUITTING.store(true, Ordering::SeqCst);
+    apply(Mode::Off, &[]);
+}
+
+/// Brings the switches to `mode`. One at a time (each runs on a thread of
+/// its own); once quitting, only a restore. Nothing starts the helper
+/// while nothing is hidden or wanted hidden.
+pub fn apply(mode: Mode, keep: &[String]) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mode = if QUITTING.load(Ordering::SeqCst) { Mode::Off } else { mode };
+    let saved = load();
+    if mode == Mode::Off && saved.is_empty() {
+        set_status(None);
+        return;
+    }
+    let sw = match crate::broker::call(MOD, json!({ "op": "menuBarSwitches" })).and_then(|v| serde_json::from_value::<Switches>(v).map_err(|e| e.to_string())) {
+        Ok(sw) => sw,
+        Err(e) => {
+            set_status(Some(e));
+            return;
+        }
+    };
+    let p = plan(mode, keep, &sw, &saved);
+    if p.writes == Writes::default() {
+        store(&p.after);
+        set_status(None);
+        return;
+    }
+    // Saved before anything changes, so a crash can't lose it.
+    store(&p.saving);
+    match crate::broker::call(MOD, json!({ "op": "menuBarSwitch", "writes": p.writes })) {
+        Ok(_) => {
+            store(&p.after);
+            set_status(None);
+        }
+        Err(e) => set_status(Some(e)),
+    }
+}
+
+// ---- In the helper: the switches themselves ----
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFPreferencesCurrentUser: *const c_void;
+    static kCFPreferencesAnyHost: *const c_void;
+    static kCFPreferencesCurrentHost: *const c_void;
+    fn CFPreferencesCopyValue(key: *const c_void, app: *const c_void, user: *const c_void, host: *const c_void) -> *const c_void;
+    fn CFPreferencesSetValue(key: *const c_void, value: *const c_void, app: *const c_void, user: *const c_void, host: *const c_void);
+    fn CFPreferencesSynchronize(app: *const c_void, user: *const c_void, host: *const c_void) -> bool;
+    fn CFRelease(object: *const c_void);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+}
+
+const LIST_KEY: &str = "trackedApplications";
+const CONTROL_CENTER: &str = "com.apple.controlcenter";
+
+fn allow_list_file() -> String {
+    format!("{}/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist", std::env::var("HOME").unwrap_or_default())
+}
+
+/// An absolute path as the domain makes CFPreferences use that file; the
+/// write still goes through cfprefsd, which tells MenuBarAgent.
+fn allow_list_domain() -> String {
+    allow_list_file().trim_end_matches(".plist").to_string()
+}
+
+/// Whether this process can open the allow list (Full Disk Access).
+pub fn access() -> bool {
+    let Ok(path) = std::ffi::CString::new(allow_list_file()) else { return false };
+    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
+    if fd >= 0 {
+        unsafe { libc::close(fd) };
+    }
+    fd >= 0
+}
+
+fn need_access() -> Result<(), String> {
+    if access() {
+        return Ok(());
+    }
+    Err("Allow Managr Menu Bar in Privacy & Security › Full Disk Access, to hide menu bar items".into())
+}
+
+fn ns(s: &str) -> objc2::rc::Retained<NSString> {
+    NSString::from_str(s)
+}
+
+fn ptr(s: &NSString) -> *const c_void {
+    s as *const NSString as *const c_void
+}
+
+unsafe fn text(o: *mut AnyObject) -> Option<String> {
+    if o.is_null() {
+        return None;
+    }
+    let is: bool = unsafe { msg_send![o, isKindOfClass: objc2::class!(NSString)] };
+    is.then(|| unsafe { &*(o as *const NSString) }.to_string())
+}
+
+unsafe fn get(dict: *mut AnyObject, key: &str) -> *mut AnyObject {
+    if dict.is_null() {
+        return std::ptr::null_mut();
+    }
+    let is: bool = unsafe { msg_send![dict, isKindOfClass: objc2::class!(NSDictionary)] };
+    if !is {
+        return std::ptr::null_mut();
+    }
+    let k = ns(key);
+    unsafe { msg_send![dict, objectForKey: &*k] }
+}
+
+/// A key's bundle id: {bundle: {_0: "…"}}.
+unsafe fn bundle_of(key: *mut AnyObject) -> Option<String> {
+    unsafe { text(get(get(key, "bundle"), "_0")) }
+}
+
+/// The allow list, as mutable containers (autoreleased; call inside a pool).
+unsafe fn load_list() -> Option<*mut AnyObject> {
+    let domain = ns(&allow_list_domain());
+    let key = ns(LIST_KEY);
+    unsafe {
+        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        let data = CFPreferencesCopyValue(ptr(&key), ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        if data.is_null() {
+            return None;
+        }
+        let data = data as *mut AnyObject;
+        let is: bool = msg_send![data, isKindOfClass: objc2::class!(NSData)];
+        let list: *mut AnyObject = if is {
+            // NSPropertyListMutableContainers
+            msg_send![objc2::class!(NSPropertyListSerialization), propertyListWithData: data, options: 1usize, format: std::ptr::null_mut::<usize>(), error: std::ptr::null_mut::<*mut AnyObject>()]
+        } else {
+            std::ptr::null_mut()
+        };
+        CFRelease(data as *const c_void);
+        let ok = !list.is_null() && msg_send![list, isKindOfClass: objc2::class!(NSMutableArray)];
+        ok.then_some(list)
+    }
+}
+
+unsafe fn store_list(list: *mut AnyObject) -> Result<(), String> {
+    let domain = ns(&allow_list_domain());
+    let key = ns(LIST_KEY);
+    unsafe {
+        // NSPropertyListBinaryFormat_v1_0
+        let data: *mut AnyObject = msg_send![objc2::class!(NSPropertyListSerialization), dataWithPropertyList: list, format: 200usize, options: 0usize, error: std::ptr::null_mut::<*mut AnyObject>()];
+        if data.is_null() {
+            return Err("cannot write the menu bar's allow list".into());
+        }
+        CFPreferencesSetValue(ptr(&key), data as *const c_void, ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }
+    Ok(())
+}
+
+/// The list alternates keys and entries; calls `f(bundle, entry)` per pair.
+unsafe fn each_entry(list: *mut AnyObject, mut f: impl FnMut(String, *mut AnyObject)) {
+    let n: usize = unsafe { msg_send![list, count] };
+    let mut i = 0;
+    while i + 1 < n {
+        unsafe {
+            let key: *mut AnyObject = msg_send![list, objectAtIndex: i];
+            let entry: *mut AnyObject = msg_send![list, objectAtIndex: i + 1];
+            if let Some(bundle) = bundle_of(key) {
+                f(bundle, entry);
+            }
+        }
+        i += 2;
+    }
+}
+
+fn app_switches() -> Vec<AppSwitch> {
+    autoreleasepool(|_| unsafe {
+        let Some(list) = load_list() else { return Vec::new() };
+        let mut out = Vec::new();
+        each_entry(list, |bundle, entry| {
+            let allowed = get(entry, "isAllowed");
+            let allowed = allowed.is_null() || { let b: bool = msg_send![allowed, boolValue]; b };
+            let mut items = Vec::new();
+            let locations = get(entry, "menuItemLocations");
+            if !locations.is_null() {
+                let n: usize = msg_send![locations, count];
+                for i in 0..n {
+                    let l: *mut AnyObject = msg_send![locations, objectAtIndex: i];
+                    if let Some(b) = bundle_of(l) {
+                        items.push(b);
+                    }
+                }
+            }
+            out.push(AppSwitch { bundle, allowed, items });
+        });
+        out
+    })
+}
+
+fn system_value(key: &str) -> Option<i64> {
+    autoreleasepool(|_| unsafe {
+        let domain = ns(CONTROL_CENTER);
+        let k = ns(key);
+        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+        let v = CFPreferencesCopyValue(ptr(&k), ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+        if v.is_null() {
+            return None;
+        }
+        let o = v as *mut AnyObject;
+        let is: bool = msg_send![o, isKindOfClass: objc2::class!(NSNumber)];
+        let n = if is { let n: i64 = msg_send![o, longLongValue]; Some(n) } else { None };
+        CFRelease(v);
+        n
+    })
+}
+
+pub fn set_system(key: &str, value: Option<i64>) {
+    autoreleasepool(|_| unsafe {
+        let domain = ns(CONTROL_CENTER);
+        let k = ns(key);
+        let v: *mut AnyObject = match value {
+            Some(n) => msg_send![objc2::class!(NSNumber), numberWithLongLong: n],
+            None => std::ptr::null_mut(),
+        };
+        CFPreferencesSetValue(ptr(&k), v as *const c_void, ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+    })
+}
+
+/// The helper's `menuBarSwitches`: every switch as it is. Fails (and the
+/// helper leaves, to pick up a new grant) without Full Disk Access.
+pub fn switches() -> Result<Value, String> {
+    need_access()?;
+    let system = SYSTEM.iter().map(|(id, key)| SystemSwitch { id: id.to_string(), key: key.to_string(), value: system_value(key) }).collect();
+    serde_json::to_value(Switches { apps: app_switches(), system }).map_err(|e| e.to_string())
+}
+
+/// The helper's `menuBarSwitch`: does the writes. Only `isAllowed` of
+/// entries MenuBarAgent made is changed; it ignores entries made by others.
+pub fn switch(writes: &Value) -> Result<Value, String> {
+    need_access()?;
+    let w: Writes = serde_json::from_value(writes.clone()).map_err(|e| e.to_string())?;
+    if !w.apps.is_empty() {
+        autoreleasepool(|_| unsafe {
+            let list = load_list().ok_or("cannot read the menu bar's allow list")?;
+            let mut changed = false;
+            each_entry(list, |bundle, entry| {
+                let Some(&allow) = w.apps.get(&bundle) else { return };
+                let is: bool = msg_send![entry, isKindOfClass: objc2::class!(NSMutableDictionary)];
+                if !is {
+                    return;
+                }
+                let v: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: allow];
+                let k = ns("isAllowed");
+                let _: () = msg_send![entry, setObject: v, forKey: &*k];
+                changed = true;
+            });
+            if changed { store_list(list) } else { Ok(()) }
+        })?;
+    }
+    for (key, value) in &w.system {
+        set_system(key, *value);
+    }
+    Ok(Value::Null)
+}
+
+/// Not-allowed apps' bundles, and those of their items: their items are
+/// still in Accessibility, under each app's extras menu bar.
+pub fn hidden_bundles() -> Vec<String> {
+    if !access() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for a in app_switches().into_iter().filter(|a| !a.allowed) {
+        out.push(a.bundle);
+        out.extend(a.items);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether one of Apple's items is hidden by its checkbox now.
+pub fn system_hidden(id: &str) -> bool {
+    system_key(id).is_some_and(|k| system_value(k) == Some(HIDDEN))
+}
+
+/// Whether Managr hid that checkbox (the helper reads Managr's state.json).
+fn hid_by_managr(key: &str) -> bool {
+    load().system.contains_key(key)
+}
+
+/// Whether a menu or popover hangs from the menu bar now: a window at a
+/// menu-ish level whose top edge is just under the bar.
+fn menu_open() -> bool {
+    autoreleasepool(|_| unsafe {
+        // kCGWindowListOptionOnScreenOnly
+        let list = CGWindowListCopyWindowInfo(1, 0);
+        if list.is_null() {
+            return false;
+        }
+        let arr = list;
+        let n: usize = msg_send![arr, count];
+        let own = std::process::id() as i64;
+        let mut found = false;
+        for i in 0..n {
+            let w: *mut AnyObject = msg_send![arr, objectAtIndex: i];
+            let num = |o: *mut AnyObject| -> f64 { if o.is_null() { 0.0 } else { msg_send![o, doubleValue] } };
+            let layer = num(get(w, "kCGWindowLayer"));
+            let pid = num(get(w, "kCGWindowOwnerPID")) as i64;
+            let bounds = get(w, "kCGWindowBounds");
+            let (y, h) = (num(get(bounds, "Y")), num(get(bounds, "Height")));
+            // NSStatusWindowLevel (25) to NSPopUpMenuWindowLevel (101).
+            if pid != own && (20.0..=101.0).contains(&layer) && (18.0..=50.0).contains(&y) && h > 4.0 {
+                found = true;
+                break;
+            }
+        }
+        CFRelease(list as *const c_void);
+        found
+    })
+}
+
+/// Opens one of Apple's hidden items for a moment: its checkbox on, a
+/// click on it once it's drawn, and off again once its menu closes.
+/// Runs on a thread of its own; true if it started.
+pub fn peek(id: &str) -> bool {
+    let Some(key) = system_key(id) else { return false };
+    if system_value(key) != Some(HIDDEN) {
+        return false;
+    }
+    let id = id.to_string();
+    std::thread::spawn(move || {
+        set_system(key, Some(SHOWN));
+        let wait = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+        let mut clicked = false;
+        for _ in 0..30 {
+            wait(100);
+            if crate::menubar_items::click_bundle(&id) {
+                clicked = true;
+                break;
+            }
+        }
+        if clicked {
+            // Up to 2 s for its menu to show, then until it closes (2 min at most).
+            let mut shown = false;
+            for _ in 0..20 {
+                wait(100);
+                if menu_open() {
+                    shown = true;
+                    break;
+                }
+            }
+            if shown {
+                for _ in 0..600 {
+                    wait(200);
+                    if !menu_open() {
+                        break;
+                    }
+                }
+            }
+        }
+        // Hidden again, unless Managr put it back meanwhile.
+        if hid_by_managr(key) {
+            set_system(key, Some(HIDDEN));
+        }
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sw() -> Switches {
+        let app = |b: &str, allowed: bool, items: &[&str]| AppSwitch { bundle: b.into(), allowed, items: items.iter().map(|s| s.to_string()).collect() };
+        let sys = |id: &str, key: &str, value: Option<i64>| SystemSwitch { id: id.into(), key: key.into(), value };
+        Switches {
+            apps: vec![
+                app("com.a", true, &["com.a"]),
+                app("com.b", true, &["com.b.helper"]),
+                app("com.off", false, &[]),
+                app("dev.irrg.managr", true, &["dev.irrg.managr"]),
+            ],
+            system: vec![sys("com.apple.menuextra.wifi", "WiFi", None), sys("com.apple.menuextra.sound", "Sound", Some(18)), sys("com.apple.menuextra.vpn", "VPN", Some(8))],
+        }
+    }
+
+    fn keep(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn all_hides_every_app_and_checkbox_but_managr() {
+        let (apps, keys) = wanted(Mode::All, &[], &sw());
+        assert_eq!(apps, ["com.a", "com.b", "com.off"]);
+        assert_eq!(keys, ["Sound", "VPN", "WiFi"]);
+    }
+
+    #[test]
+    fn kept_hides_what_the_band_keeps() {
+        let k = keep(&["com.apple.menuextra.wifi", "com.b.helper|x|0", "com.apple.menuextra.clock", "dev.irrg.managr", "com.none"]);
+        let (apps, keys) = wanted(Mode::Kept, &k, &sw());
+        // A helper goes by the app listing it; the clock has no switch.
+        assert_eq!(apps, ["com.b"]);
+        assert_eq!(keys, ["WiFi"]);
+        assert_eq!(wanted(Mode::Off, &k, &sw()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn hiding_saves_what_it_changes_and_leaves_your_own_alone() {
+        let p = plan(Mode::All, &[], &sw(), &Saved::default());
+        assert_eq!(p.writes.apps, BTreeMap::from([("com.a".into(), false), ("com.b".into(), false)]));
+        assert_eq!(p.writes.system, BTreeMap::from([("Sound".into(), Some(8)), ("WiFi".into(), Some(8))]));
+        // com.off and VPN were off already: not saved, so they stay off.
+        assert_eq!(p.saving.apps, BTreeMap::from([("com.a".into(), true), ("com.b".into(), true)]));
+        assert_eq!(p.saving.system, BTreeMap::from([("Sound".into(), Some(18)), ("WiFi".into(), None)]));
+        assert_eq!(p.after, p.saving);
+    }
+
+    #[test]
+    fn restoring_puts_back_exactly_what_was_saved() {
+        let mut now = sw();
+        for a in &mut now.apps {
+            if a.bundle != "dev.irrg.managr" {
+                a.allowed = false;
+            }
+        }
+        for s in &mut now.system {
+            s.value = Some(8);
+        }
+        let saved = Saved {
+            apps: BTreeMap::from([("com.a".into(), true), ("com.b".into(), true)]),
+            system: BTreeMap::from([("Sound".into(), Some(18)), ("WiFi".into(), None)]),
+        };
+        let p = plan(Mode::Off, &[], &now, &saved);
+        assert_eq!(p.writes.apps, saved.apps);
+        // WiFi was unset: the key is removed, not written.
+        assert_eq!(p.writes.system, saved.system);
+        assert_eq!(p.saving, saved);
+        assert!(p.after.is_empty());
+    }
+
+    #[test]
+    fn a_saved_value_survives_rehiding() {
+        // WiFi shown for a moment (a peek) while saved as unset: hidden
+        // again, and the save still says unset.
+        let saved = Saved { system: BTreeMap::from([("WiFi".into(), None)]), ..Default::default() };
+        let mut now = sw();
+        now.system[0].value = Some(2);
+        let p = plan(Mode::Kept, &keep(&["com.apple.menuextra.wifi"]), &now, &saved);
+        assert_eq!(p.writes.system, BTreeMap::from([("WiFi".into(), Some(8))]));
+        assert_eq!(p.after.system, BTreeMap::from([("WiFi".into(), None)]));
+    }
+
+    #[test]
+    fn narrowing_puts_back_only_what_left() {
+        let saved = Saved {
+            apps: BTreeMap::from([("com.a".into(), true)]),
+            system: BTreeMap::from([("WiFi".into(), None)]),
+        };
+        let mut now = sw();
+        now.apps[0].allowed = false;
+        now.system[0].value = Some(8);
+        let p = plan(Mode::Kept, &keep(&["com.apple.menuextra.wifi"]), &now, &saved);
+        assert_eq!(p.writes.apps, BTreeMap::from([("com.a".into(), true)]));
+        assert!(p.writes.system.is_empty());
+        assert!(p.after.apps.is_empty());
+        assert_eq!(p.after.system, saved.system);
+    }
+
+    #[test]
+    fn saved_reads_back() {
+        let s = Saved { apps: BTreeMap::from([("a".into(), true)]), system: BTreeMap::from([("WiFi".into(), None), ("Sound".into(), Some(18))]) };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(serde_json::from_value::<Saved>(v).unwrap(), s);
+        assert_eq!(system_key("com.apple.menuextra.wifi"), Some("WiFi"));
+        assert_eq!(system_key("com.apple.menuextra.clock"), None);
+    }
+}
