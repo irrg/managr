@@ -334,6 +334,12 @@ fn set_status(error: Option<String>) {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({ "error": error }));
 }
 
+/// A saved block that's there but won't read: hands off entirely, so
+/// already hidden values are never saved as your originals.
+fn unreadable() -> bool {
+    crate::state::get(SAVED).is_some_and(|v| !v.is_null() && serde_json::from_value::<Saved>(v).is_err())
+}
+
 fn load() -> Saved {
     crate::state::get(SAVED).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
@@ -392,6 +398,11 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
     };
     // Quitting, or state.json read from its last good copy (a save
     // wouldn't land): only restores.
+    if unreadable() {
+        set_status(Some("Managr's saved menu bar values can't be read, so it changes nothing".into()));
+        eprintln!("menubar_hide: saved values unreadable; leaving the menu bar alone");
+        return Err("saved values unreadable".into());
+    }
     let mode = if QUITTING.load(Ordering::SeqCst) || !crate::state::healthy() { Mode::Off } else { mode };
     let saved = load();
     PENDING.store(!saved.is_empty(), Ordering::SeqCst);
@@ -706,7 +717,7 @@ pub fn hidden_bundles() -> Vec<String> {
 
 /// Whether one of Apple's items is hidden by its checkbox now.
 pub fn system_hidden(id: &str) -> bool {
-    system_key(id).is_some_and(|k| system_value(k) == Some(HIDDEN))
+    system_key(id).is_some_and(|k| system_value(k).is_some_and(|v| v & HIDDEN != 0))
 }
 
 /// Whether a menu or popover hangs from the menu bar now: a window at a
