@@ -14,6 +14,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::msg_send;
+use objc2::rc::autoreleasepool;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFRetained, CFString};
 use rift_wm::sys::axuielement::AXUIElement;
@@ -45,6 +46,9 @@ unsafe extern "C" {
     fn CGEventCreateMouseEvent(source: *mut c_void, kind: u32, at: Point, button: u32) -> *mut c_void;
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *mut c_void);
+    fn CGEventCreate(source: *mut c_void) -> *mut c_void;
+    fn CGEventGetLocation(event: *mut c_void) -> Point;
+    fn CGWarpMouseCursorPosition(at: Point) -> i32;
     fn CFRelease(object: *const c_void);
 }
 
@@ -77,12 +81,12 @@ fn check_access() -> Result<(), String> {
         return Ok(());
     }
     if !PROMPTED.swap(true, Ordering::SeqCst) {
-        unsafe {
+        autoreleasepool(|_| unsafe {
             let key = objc2_foundation::NSString::from_str("AXTrustedCheckOptionPrompt");
             let yes: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: true];
             let options: *mut AnyObject = msg_send![objc2::class!(NSDictionary), dictionaryWithObject: yes, forKey: &*key];
             AXIsProcessTrustedWithOptions(options as *const c_void);
-        }
+        });
     }
     // macOS 27.3 renamed the Accessibility list.
     Err(format!("Allow {} in Privacy & Security › System & App Protection Override (Accessibility on earlier macOS)", own_name()))
@@ -90,12 +94,12 @@ fn check_access() -> Result<(), String> {
 
 /// This app's name (the helper's, "Managr Menu Bar").
 fn own_name() -> String {
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
         let key = objc2_foundation::NSString::from_str("CFBundleName");
         let name: *mut AnyObject = msg_send![bundle, objectForInfoDictionaryKey: &*key];
         ns_string(name).unwrap_or_else(|| "Managr".into())
-    }
+    })
 }
 
 unsafe fn ns_string(s: *mut AnyObject) -> Option<String> {
@@ -108,7 +112,7 @@ unsafe fn ns_string(s: *mut AnyObject) -> Option<String> {
 
 /// (bundle id, name) of a running process.
 fn app_of(pid: i32) -> Option<(String, String)> {
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let app: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
         if app.is_null() {
             return None;
@@ -117,11 +121,11 @@ fn app_of(pid: i32) -> Option<(String, String)> {
         let name: *mut AnyObject = msg_send![app, localizedName];
         let bundle = ns_string(bundle)?;
         Some((bundle.clone(), ns_string(name).unwrap_or(bundle)))
-    }
+    })
 }
 
 fn agent_pid() -> Option<i32> {
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let id = objc2_foundation::NSString::from_str("com.apple.MenuBarAgent");
         let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
         let n: usize = msg_send![apps, count];
@@ -131,7 +135,7 @@ fn agent_pid() -> Option<i32> {
         let app: *mut AnyObject = msg_send![apps, objectAtIndex: 0usize];
         let pid: i32 = msg_send![app, processIdentifier];
         Some(pid)
-    }
+    })
 }
 
 fn timeout(e: &AXUIElement, seconds: f32) {
@@ -154,9 +158,17 @@ fn string(e: &AXUIElement, name: &'static str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// An element's children, each with the read timeout set (a timeout
+/// holds only for the element it's set on).
 fn children(e: &AXUIElement) -> Vec<AXUIElement> {
-    e.children().unwrap_or_default()
+    let list = e.children().unwrap_or_default();
+    for c in &list {
+        timeout(c, READ);
+    }
+    list
 }
+
+const READ: f32 = 1.0;
 
 /// One item as read: what a mod sees, plus the element to press.
 struct Found {
@@ -185,10 +197,11 @@ fn read() -> Result<Vec<Found>, String> {
     check_access()?;
     let agent = agent_pid().ok_or("MenuBarAgent isn't running")?;
     let app = AXUIElement::application(agent);
-    timeout(&app, 1.0);
+    timeout(&app, READ);
     let main = unsafe { CGDisplayBounds(CGMainDisplayID()) };
     let mut out: Vec<Found> = Vec::new();
     for window in app.windows().map_err(|e| format!("MenuBarAgent: {e}"))? {
+        timeout(&window, READ);
         let Ok(w) = window.frame() else { continue };
         // The main screen's bar only (a dragged item's window rises above it).
         if w.origin.y.abs() > 2.0 || w.origin.x < main.origin.x - 1.0 || w.origin.x + w.size.width > main.origin.x + main.size.x + 1.0 {
@@ -201,7 +214,6 @@ fn read() -> Result<Vec<Found>, String> {
             }
             let frame = Rect { origin: Point { x: f.origin.x, y: f.origin.y }, size: Point { x: f.size.width, y: f.size.height } };
             let Some(owner) = children(&slot).into_iter().next() else { continue };
-            timeout(&owner, 1.0);
             let Ok(pid) = owner.process_id() else { continue };
             let found = if pid == agent {
                 // MenuBarAgent's own item: the extra is under a hosting view.
@@ -294,26 +306,51 @@ pub fn press_item(id: &str) -> Result<Value, String> {
     if press_works(&f) && f.extra.as_ref().is_some_and(press) {
         return Ok(json!(true));
     }
-    let at = Point { x: f.frame.origin.x + f.frame.size.x / 2.0, y: f.frame.origin.y + f.frame.size.y / 2.0 };
+    // Click only an item shown whole on the main screen, else whatever
+    // sits there would get the click.
+    let main = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+    let r = f.frame;
+    let inside = r.size.x > 0.0
+        && r.size.y > 0.0
+        && r.origin.x >= main.origin.x
+        && r.origin.y >= main.origin.y
+        && r.origin.x + r.size.x <= main.origin.x + main.size.x
+        && r.origin.y + r.size.y <= main.origin.y + main.size.y;
+    if !inside {
+        eprintln!("menubar: not clicking {id}: its frame {r:?} isn't on the main screen");
+        return Ok(json!(false));
+    }
+    let at = Point { x: r.origin.x + r.size.x / 2.0, y: r.origin.y + r.size.y / 2.0 };
     Ok(json!(click(at)))
 }
 
 /// A left click at a point, from the HID state (MenuBarAgent ignores
-/// clicks from other sources).
+/// clicks from other sources). The pointer goes back where it was.
 fn click(at: Point) -> bool {
     unsafe {
+        let here = CGEventCreate(std::ptr::null_mut());
+        let back = (!here.is_null()).then(|| CGEventGetLocation(here));
+        if !here.is_null() {
+            CFRelease(here);
+        }
         let source = CGEventSourceCreate(1);
         let mut done = true;
-        for kind in [1u32, 2] {
+        // Moved, down, up.
+        for kind in [5u32, 1, 2] {
             let e = CGEventCreateMouseEvent(source, kind, at, 0);
             if e.is_null() {
                 done = false;
                 continue;
             }
             // kCGMouseEventClickState
-            CGEventSetIntegerValueField(e, 1, 1);
+            if kind != 5 {
+                CGEventSetIntegerValueField(e, 1, 1);
+            }
             CGEventPost(0, e);
             CFRelease(e);
+        }
+        if let Some(back) = back {
+            CGWarpMouseCursorPosition(back);
         }
         if !source.is_null() {
             CFRelease(source);
@@ -324,7 +361,7 @@ fn click(at: Point) -> bool {
 
 /// The menu under an item's extra, if it has one.
 fn menu_of(extra: &AXUIElement) -> Option<AXUIElement> {
-    timeout(extra, 1.0);
+    timeout(extra, READ);
     children(extra).into_iter().find(|c| c.role().ok().as_deref() == Some("AXMenu"))
 }
 

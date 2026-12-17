@@ -13,12 +13,16 @@ export default class MenuBar extends View {
     this.error = null;
     this.chosen = null; // { item, menu }
     this.open = new Set();
+    this.busy = false; // a refresh is running
+    this.failed = null; // a note when an entry didn't run
     if (props().place === "rail") return;
     this.refresh(cx);
     cx.timer.every(2000, (cx) => this.refresh(cx));
   }
 
   refresh(cx) {
+    if (this.busy) return;
+    this.busy = true;
     cx.spawn(async (cx) => {
       try {
         const list = await menuBarItems();
@@ -32,6 +36,8 @@ export default class MenuBar extends View {
       } catch (e) {
         this.error = String(e?.message ?? e);
         cx.notify();
+      } finally {
+        this.busy = false;
       }
     });
   }
@@ -48,10 +54,13 @@ export default class MenuBar extends View {
         if (menu) {
           this.chosen = { item, menu };
           this.open = new Set();
+          this.failed = null;
           cx.notify();
-        } else {
-          await pressItem(item.id);
+        } else if (await pressItem(item.id)) {
           this.done();
+        } else {
+          this.error = "Couldn't open that. Try clicking it in the menu bar.";
+          cx.notify();
         }
       } catch (e) {
         this.error = String(e?.message ?? e);
@@ -62,12 +71,14 @@ export default class MenuBar extends View {
 
   run(path, cx) {
     const id = this.chosen.item.id;
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
+      let ok = false;
       try {
-        await runMenuEntry(id, path);
-      } finally {
-        this.done();
-      }
+        ok = await runMenuEntry(id, path);
+      } catch {}
+      if (ok) return this.done();
+      this.failed = "Couldn't run that. Try clicking it in the menu bar.";
+      cx.notify();
     });
   }
 
@@ -133,6 +144,7 @@ export default class MenuBar extends View {
             .hover((s) => s.bg(t.border))
             .on_click((_e, cx) => {
               this.chosen = null;
+              this.failed = null;
               cx.notify();
             })
             .child(div().text_color(t.muted).child("‹"))
@@ -140,6 +152,7 @@ export default class MenuBar extends View {
             .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(label(item))),
         )
         .child(div().h(1).mx(12).my(4).bg(t.border))
+        .when(Boolean(this.failed), (el) => el.child(note(this.failed)))
         .children(rows(menu, this.open).map((r) => this.entryRow(r, t)))
         .when(menu.length === 0, (el) => el.child(note("The menu is empty.")));
     }
