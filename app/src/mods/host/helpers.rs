@@ -1,12 +1,12 @@
-//! What runs in the mod's own helper app (broker.rs), so the
-//! permission is the mod's, not Managr's.
+//! Calls macOS asks permission for: in Managr for a built-in mod, in the
+//! mod's own helper app for yours (privileged.rs), once the mod has
+//! declared the capability.
 
 use super::*;
 
-pub(super) fn register(m: HostModule, name: String) -> HostModule {
+pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> HostModule {
+    let name = caller;
     m
-        // What macOS asks permission for runs in the mod's own helper app
-        // (broker.rs), so the permission is the mod's, not Managr's.
         .async_function("appleScript", {
             let name = name.clone();
             move |a| {
@@ -14,7 +14,7 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let (tx, rx) = async_channel::bounded(1);
             let who = name.clone();
             std::thread::spawn(move || {
-                let got = crate::broker::call(&who, serde_json::json!({ "op": "appleScript", "source": source }))
+                let got = crate::privileged::call(&who, serde_json::json!({ "op": "appleScript", "source": source }), None)
                     .map(|v| v.as_str().unwrap_or_default().to_string());
                 let _ = tx.send_blocking(got);
             });
@@ -33,7 +33,7 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let who = name.clone();
             std::thread::spawn(move || {
                 // Not a browser Managr knows: no need to start a helper.
-                let got = if crate::tabs::is_browser(&bundle) { crate::broker::call(&who, serde_json::json!({ "op": "tabs", "bundle": bundle })) } else { Ok(serde_json::Value::Null) };
+                let got = if crate::tabs::is_browser(&bundle) { crate::privileged::call(&who, serde_json::json!({ "op": "tabs", "bundle": bundle }), None) } else { Ok(serde_json::Value::Null) };
                 let _ = tx.send_blocking(got);
             });
             Ok(async move {
@@ -50,8 +50,8 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let request = serde_json::json!({ "op": "focusTab", "bundle": bundle, "window": n("window")?, "index": n("index")? });
             let who = name.clone();
             std::thread::spawn(move || {
-                if let Err(e) = crate::broker::call(&who, request) {
-                    eprintln!("managr: {who} cannot show the tab: {e}");
+                if let Err(e) = crate::privileged::call(&who, request, None) {
+                    eprintln!("managr: {} cannot show the tab: {e}", who.name);
                 }
             });
             Ok(HostValue::Null)
@@ -64,7 +64,7 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let who = name.clone();
             std::thread::spawn(move || {
                 // Taken by the mod's helper, kept here for the mod to draw.
-                let got = crate::broker::call(&who, serde_json::json!({ "op": "windowImage", "id": id, "maxWidth": max_width })).and_then(|v| {
+                let got = crate::privileged::call(&who, serde_json::json!({ "op": "windowImage", "id": id, "maxWidth": max_width }), None).and_then(|v| {
                     let file = std::path::PathBuf::from(v.as_str().unwrap_or_default());
                     let png = std::fs::read(&file).map_err(|e| e.to_string());
                     let _ = std::fs::remove_file(&file);
@@ -88,7 +88,7 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let (tx, rx) = async_channel::bounded(1);
             let who = name.clone();
             std::thread::spawn(move || {
-                let _ = tx.send_blocking(crate::broker::call(&who, serde_json::json!({ "op": "events", "from": from, "to": to })));
+                let _ = tx.send_blocking(crate::privileged::call(&who, serde_json::json!({ "op": "events", "from": from, "to": to }), None));
             });
             Ok(async move {
                 let list = rx.recv().await.map_err(|_| HostError::new("the calendar read was lost"))?.map_err(HostError::new)?;
@@ -106,10 +106,10 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
 }
 
 /// A menu bar call: the request built from the arguments, sent to the mod's
-/// helper off the main thread. Before macOS 27, `[]` for the list and an
+/// helper (or Managr) off the main thread. Before macOS 27, `[]` for the list and an
 /// error for the rest, without starting a helper.
 fn menu_bar_call(
-    name: String,
+    name: crate::privileged::Caller,
     build: impl Fn(&herdr_shell::host_modules::HostArguments) -> Result<serde_json::Value, HostError> + 'static,
 ) -> impl Fn(&herdr_shell::host_modules::HostArguments) -> Result<std::pin::Pin<Box<dyn std::future::Future<Output = herdr_shell::host_modules::HostResult> + Send>>, HostError> + 'static {
     move |a| {
@@ -118,7 +118,7 @@ fn menu_bar_call(
         let who = name.clone();
         std::thread::spawn(move || {
             let got = if crate::menubar_items::supported() {
-                crate::broker::call(&who, request)
+                crate::privileged::call(&who, request, None)
             } else if request["op"] == "menuBarItems" {
                 Ok(serde_json::json!([]))
             } else {

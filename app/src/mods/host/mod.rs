@@ -30,7 +30,8 @@ pub fn take_requests() -> Vec<Request> {
     std::mem::take(&mut *REQUESTS.lock().unwrap())
 }
 
-pub(super) fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
+pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
+    let name = caller.name.clone();
     // Preferences' functions (other mods' settings, switches, copies,
     // relaunching) are only Preferences': any other mod could misuse them.
     let preferences = name == PREFERENCES;
@@ -71,7 +72,7 @@ pub(super) fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCe
     let m = signals::register(m);
     let m = surfaces::register(m);
     let m = windows::register(m);
-    let m = helpers::register(m, name);
+    let m = helpers::register(m, caller);
     let m = if preferences { preferences::register(m) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
     if preferences {

@@ -289,7 +289,7 @@ pub fn is_host(name: &str) -> bool {
 
 /// The mod spec this Managr implements (mods/README.md). 0.x may break
 /// between versions; from 1.0, every 1.x only adds.
-pub const SPEC: (u32, u32) = (0, 4);
+pub const SPEC: (u32, u32) = (0, 5);
 
 /// A spec version, "0.1" → (0, 1).
 pub(super) fn parse_spec(v: &str) -> Option<(u32, u32)> {
@@ -349,6 +349,57 @@ pub fn launchable() -> Vec<(String, String)> {
 }
 /// Whether a mod declared it writes another mod's settings (`"writes"` in
 /// its mod.json), as the apps mod writes the windows mod's pinned apps.
+/// Whether a mod is trusted: built in and not overridden by a copy of
+/// yours (Preferences always is). Trusted mods use Managr's own
+/// permissions; yours go through a helper app of their own (broker.rs).
+/// Decided once, when the mod loads.
+pub fn is_trusted(name: &str) -> bool {
+    trusted_by(name, is_yours(name), builtin_dir().join(name).join("mod.json").is_file())
+}
+
+/// The rule: built in, and no copy of yours by that name (Preferences
+/// ignores yours, so it stays trusted).
+pub(super) fn trusted_by(name: &str, yours: bool, builtin: bool) -> bool {
+    builtin && (name == PREFERENCES || !yours)
+}
+
+/// What a mod declares it uses (`capabilities` in its mod.json).
+pub fn capabilities(name: &str) -> Vec<String> {
+    capabilities_of(&manifest(name))
+}
+
+
+pub(super) fn capabilities_of(m: &serde_json::Value) -> Vec<String> {
+    capabilities_with_why(m).into_iter().map(|(n, _)| n).collect()
+}
+
+/// Each capability with its reason: `"calendar"` or `{ "name": "calendar",
+/// "why": "…" }` (a bare string has none).
+pub fn capabilities_with_why(m: &serde_json::Value) -> Vec<(String, Option<String>)> {
+    let list = m.get("capabilities").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|c| match c {
+            serde_json::Value::String(n) => Some((n.clone(), None)),
+            o => {
+                let name = o.get("name")?.as_str()?.to_string();
+                let why = o.get("why").and_then(|w| w.as_str()).map(str::trim).filter(|w| !w.is_empty()).map(String::from);
+                Some((name, why))
+            }
+        })
+        .collect()
+}
+
+/// A mod's capabilities with reasons, from its mod.json now.
+pub fn capability_reasons(name: &str) -> Vec<(String, Option<String>)> {
+    capabilities_with_why(&manifest(name))
+}
+
+/// `capabilities_with_why` from the mod.json in `dir`, read now.
+pub fn capabilities_with_why_in(dir: &std::path::Path) -> Vec<(String, Option<String>)> {
+    let m = std::fs::read_to_string(dir.join("mod.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    capabilities_with_why(&m)
+}
+
 pub(super) fn may_write(name: &str, block: &str) -> bool {
     manifest(name).get("writes").and_then(|w| w.as_array()).is_some_and(|w| w.iter().any(|b| b.as_str() == Some(block)))
 }
@@ -361,8 +412,8 @@ mod tests {
     fn spec_versions_compare() {
         assert_eq!(parse_spec("0.1"), Some((0, 1)));
         assert_eq!(parse_spec("1"), Some((1, 0)));
-        assert!(parse_spec("0.5").unwrap() > SPEC);
-        assert!(parse_spec("0.4").unwrap() <= SPEC);
+        assert!(parse_spec("0.6").unwrap() > SPEC);
+        assert!(parse_spec("0.5").unwrap() <= SPEC);
         assert_eq!(parse_spec("x"), None);
     }
 
@@ -374,6 +425,27 @@ mod tests {
         }
         assert!(plain_name("rail").is_ok());
         assert!(drop_copy("").is_err());
+    }
+
+    #[test]
+    fn only_untouched_built_ins_are_trusted() {
+        assert!(trusted_by("music", false, true));
+        // Your copy of a built-in, by the same name: yours.
+        assert!(!trusted_by("music", true, true));
+        // A mod only you have.
+        assert!(!trusted_by("mine", true, false));
+        assert!(!trusted_by("nothing", false, false));
+        // Preferences never loads your copy.
+        assert!(trusted_by(PREFERENCES, true, true));
+    }
+
+    #[test]
+    fn capabilities_read_from_mod_json() {
+        let m = serde_json::json!({ "capabilities": ["calendar", 3, "automation:com.apple.Music"] });
+        assert_eq!(capabilities_of(&m), vec!["calendar".to_string(), "automation:com.apple.Music".into()]);
+        assert!(capabilities_of(&serde_json::json!({})).is_empty());
+        let m = serde_json::json!({ "capabilities": ["calendar", { "name": "menuBar", "why": "Shows items" }, { "name": "x", "why": " " }, { "why": "no name" }] });
+        assert_eq!(capabilities_with_why(&m), vec![("calendar".into(), None), ("menuBar".into(), Some("Shows items".into())), ("x".into(), None)]);
     }
 
     #[test]

@@ -2,16 +2,16 @@
 //! (`hide_in_menu_bar` in the menubar mod's settings: off, kept or all), so
 //! they show in the rail instead. It flips macOS's own switches: System
 //! Settings › Menu Bar › Allow in the Menu Bar for apps (Control Center's
-//! `trackedApplications` list, in a protected group container: the Menu Bar
-//! mod's helper needs Full Disk Access), and the Menu Bar Controls
+//! `trackedApplications` list, in a protected group container: you choose
+//! that file once in an Open panel, menubar_access.rs), and the Menu Bar Controls
 //! checkboxes for Apple's items (keys in `com.apple.controlcenter`, current
 //! host: 8 hides). Each switch's old value is saved in state.json first and
 //! put back when the setting goes off, the band leaves the rail, or Managr
 //! quits; killed or crashed, the next launch puts it back.
 //!
-//! The writes run in the Menu Bar mod's helper (broker.rs), so the
-//! permission is "Managr Menu Bar"'s. The format and keys are adapted from
-//! Chest (MIT, see NOTICE).
+//! The writes run in Managr, for the menubar mod (which must declare
+//! `menuBarHiding`). The format and keys are adapted from Chest (MIT, see
+//! NOTICE).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const SAVED: &str = "menubar_saved";
-/// The mod whose helper does the writes.
+/// The mod hiding is for.
 const MOD: &str = "menubar";
 /// A Menu Bar Controls checkbox's value that hides its item.
 pub const HIDDEN: i64 = 8;
@@ -262,13 +262,13 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<Option<Value>> = Mutex::new(None);
 /// Something is saved to put back (so the refresh keeps running).
 static PENDING: AtomicBool = AtomicBool::new(false);
-/// The helper lacked Full Disk Access last time: refresh less often.
+/// Managr couldn't open the file last time: refresh less often.
 static NO_ACCESS: AtomicBool = AtomicBool::new(false);
 /// A refresh is running (on a thread of its own).
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Seconds between refreshes: every 30 s while something is hidden or
-/// wanted hidden, every 5 min while the helper lacks Full Disk Access.
+/// wanted hidden, every 5 min while Managr can't open the file.
 pub fn refresh_every(no_access: bool) -> u64 {
     if no_access { 300 } else { 30 }
 }
@@ -280,7 +280,7 @@ pub fn due(mode: Mode, since: Option<std::time::Instant>) -> bool {
     active && since.is_none_or(|t| t.elapsed().as_secs() >= refresh_every(NO_ACCESS.load(Ordering::SeqCst)))
 }
 
-/// The Full Disk Access settings were opened: check again at the next
+/// The file was chosen in the Open panel: check again at the next
 /// refresh rather than in 5 min.
 pub fn access_asked() {
     NO_ACCESS.store(false, Ordering::SeqCst);
@@ -317,7 +317,9 @@ pub fn wanted_now() -> (Mode, Vec<String>) {
         .and_then(|v| v.as_array().cloned())
         .map(|l| l.iter().filter_map(|s| s.as_str().map(String::from)).collect())
         .unwrap_or_else(|| ["com.apple.menuextra.battery", "com.apple.menuextra.wifi", "com.apple.menuextra.clock"].map(String::from).to_vec());
-    if !in_rail || hidden { (Mode::Off, keep) } else { (mode, keep) }
+    // Only for a menubar mod that declares it.
+    let declared = crate::mods::capabilities(MOD).iter().any(|c| c == "menuBarHiding");
+    if !in_rail || hidden || !declared { (Mode::Off, keep) } else { (mode, keep) }
 }
 
 /// For the band: what's hidden and why not, as `menuBarHiding()` gives it.
@@ -414,13 +416,12 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
         set_status(None);
         return Ok(());
     }
-    let call = |request: Value| crate::broker::call_within(MOD, request, timeout);
     let failed = |e: String| {
-        NO_ACCESS.store(e.contains("Full Disk Access"), Ordering::SeqCst);
+        NO_ACCESS.store(e == NEEDS_FILE, Ordering::SeqCst);
         set_status(Some(e.clone()));
         Err(e)
     };
-    let sw = match call(json!({ "op": "menuBarSwitches" })).and_then(|v| serde_json::from_value::<Switches>(v).map_err(|e| e.to_string())) {
+    let sw = match switches().and_then(|v| serde_json::from_value::<Switches>(v).map_err(|e| e.to_string())) {
         Ok(sw) => sw,
         Err(e) => return failed(e),
     };
@@ -445,7 +446,7 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
             return failed(format!("cannot save to state.json: {e}"));
         }
     }
-    match call(json!({ "op": "menuBarSwitch", "writes": writes })) {
+    match switch(&serde_json::to_value(&writes).unwrap_or_default()) {
         Ok(_) => {
             let _ = store(&p.after);
             set_status(None);
@@ -455,7 +456,7 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
     }
 }
 
-// ---- In the helper: the switches themselves ----
+// ---- The switches themselves ----
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -476,7 +477,7 @@ unsafe extern "C" {
 const LIST_KEY: &str = "trackedApplications";
 const CONTROL_CENTER: &str = "com.apple.controlcenter";
 
-fn allow_list_file() -> String {
+pub fn allow_list_file() -> String {
     format!("{}/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist", std::env::var("HOME").unwrap_or_default())
 }
 
@@ -486,7 +487,7 @@ fn allow_list_domain() -> String {
     allow_list_file().trim_end_matches(".plist").to_string()
 }
 
-/// Whether this process can open the allow list (Full Disk Access).
+/// Whether this process can open the allow list (chosen in the Open panel).
 pub fn access() -> bool {
     let Ok(path) = std::ffi::CString::new(allow_list_file()) else { return false };
     let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
@@ -496,11 +497,14 @@ pub fn access() -> bool {
     fd >= 0
 }
 
+/// Why hiding can't work yet; the band shows it.
+pub const NEEDS_FILE: &str = "Allow the menu bar's settings file in Managr Preferences › Permissions, to hide menu bar items";
+
 fn need_access() -> Result<(), String> {
     if access() {
         return Ok(());
     }
-    Err("Allow Managr Menu Bar in Privacy & Security › Full Disk Access, to hide menu bar items".into())
+    Err(NEEDS_FILE.into())
 }
 
 fn ns(s: &str) -> objc2::rc::Retained<NSString> {
@@ -560,7 +564,7 @@ unsafe fn load_list() -> Option<*mut AnyObject> {
     }
 }
 
-/// A peek is running in this helper.
+/// A peek is running in this process.
 static PEEKING: AtomicBool = AtomicBool::new(false);
 
 unsafe fn store_list(list: *mut AnyObject) -> Result<(), String> {
@@ -649,15 +653,14 @@ pub fn set_system(key: &str, value: Option<i64>) {
     })
 }
 
-/// The helper's `menuBarSwitches`: every switch as it is. Fails (and the
-/// helper leaves, to pick up a new grant) without Full Disk Access.
+/// Every switch as it is. Fails until the file is chosen.
 pub fn switches() -> Result<Value, String> {
     need_access()?;
     let system = SYSTEM.iter().map(|(id, key)| SystemSwitch { id: id.to_string(), key: key.to_string(), value: system_value(key) }).collect();
     serde_json::to_value(Switches { apps: app_switches(), system, peeking: PEEKING.load(Ordering::SeqCst) }).map_err(|e| e.to_string())
 }
 
-/// The helper's `menuBarSwitch`: does the writes. The list is read again
+/// Does the writes. The list is read again
 /// just before writing and only the named entries' `isAllowed` changes,
 /// so changes made since Managr last read it are kept. Only entries
 /// MenuBarAgent made are changed; it ignores entries made by others.

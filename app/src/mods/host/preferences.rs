@@ -110,34 +110,22 @@ pub(super) fn register(m: HostModule) -> HostModule {
         .async_function("permissions", |_| {
             let (tx, rx) = async_channel::bounded(1);
             std::thread::spawn(move || {
-            // Managr's own (as it publishes them: this may be a tile's app),
-            // then each mod helper's, asked if it's running.
-            let now = crate::permissions::published(false);
-            let launch = crate::permissions::published(true);
-            let own: Vec<serde_json::Value> = now
-                .iter()
-                .map(|p| {
-                    // Allowed since Managr started: the window engine only
-                    // picks that up on a fresh start.
-                    let needs = p.status == crate::permissions::Status::Allowed
-                        && launch.iter().any(|l| l.title == p.title && l.status != p.status);
-                    serde_json::json!({
-                        "title": p.title, "why": p.why, "status": p.status.key(), "label": p.status.label(),
-                        "settingsUrl": p.settings_url, "needsRelaunch": needs,
-                    })
-                })
-                .collect();
-            let mut groups = vec![serde_json::json!({ "app": "Managr", "running": true, "permissions": own })];
-            for (id, app) in crate::broker::helpers() {
-                let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
-                groups.push(serde_json::json!({ "app": app, "mod": id, "running": asked.is_some(), "permissions": asked.unwrap_or(serde_json::json!([])) }));
-            }
-                let _ = tx.send_blocking(serde_json::Value::Array(groups));
+                let _ = tx.send_blocking(permissions_now());
             });
             Ok(async move {
-                let groups = rx.recv().await.map_err(|_| HostError::new("the permissions check was lost"))?;
-                Ok(json_to_host(&groups))
+                let all = rx.recv().await.map_err(|_| HostError::new("the permissions check was lost"))?;
+                Ok(json_to_host(&all))
             })
+        })
+        // Shows Managr's Open panel for the menu bar's settings file (in
+        // Managr, which keeps the access).
+        .function("allowMenuBarFile", |_| {
+            std::thread::spawn(|| {
+                if let Err(e) = crate::broker::call_managr(serde_json::json!({ "op": "allowMenuBarFile" }), Some(std::time::Duration::from_secs(5))) {
+                    eprintln!("managr: cannot ask Managr for the Open panel: {e}");
+                }
+            });
+            Ok(HostValue::Null)
         })
         .function("openSystemSettings", |a| {
             let url = a.string(0)?;
@@ -150,4 +138,54 @@ pub(super) fn register(m: HostModule) -> HostModule {
             crate::pin::relaunch_managr();
             Ok(HostValue::Null)
         })
+}
+
+/// Managr's permissions (as it publishes them: this may be a tile's app),
+/// each with the built-in mods that use it; then the helpers of mods you
+/// added, asked if running; then helpers no mod of yours uses any more.
+fn permissions_now() -> serde_json::Value {
+    let now = crate::permissions::published(false);
+    let launch = crate::permissions::published(true);
+    let built_in: Vec<(String, Vec<(String, Option<String>)>)> = names()
+        .into_iter()
+        .filter(|n| is_trusted(n))
+        .map(|n| (title(&n).unwrap_or_else(|| n.clone()), capability_reasons(&n)))
+        .collect();
+    let managr: Vec<serde_json::Value> = now
+        .iter()
+        .map(|p| {
+            // Allowed since Managr started: it only picks that up on a
+            // fresh start.
+            let needs = p.status == crate::permissions::Status::Allowed
+                && p.key != crate::permissions::MENU_BAR_FILE
+                && launch.iter().any(|l| l.key == p.key && l.status != p.status);
+            // Each mod using it, with what it does with it.
+            let users: Vec<serde_json::Value> = built_in
+                .iter()
+                .filter_map(|(t, caps)| {
+                    let (_, why) = caps.iter().find(|(c, _)| crate::permissions::uses(c, &p.key))?;
+                    Some(serde_json::json!({ "title": t, "why": why }))
+                })
+                .collect();
+            serde_json::json!({
+                "key": p.key, "title": p.title, "why": p.why, "ifNot": p.if_not, "status": p.status.key(), "label": p.status.label(),
+                "settingsUrl": p.settings_url, "action": p.action, "needsRelaunch": needs, "mods": users,
+            })
+        })
+        .collect();
+    let (mut helpers, mut unused) = (Vec::new(), Vec::new());
+    for (id, app) in crate::broker::helpers() {
+        let mine = names().into_iter().find(|n| n.replace('_', "-") == id && !is_trusted(n));
+        match mine {
+            Some(name) => {
+                let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
+                helpers.push(serde_json::json!({
+                    "app": app, "mod": name, "title": title(&name).unwrap_or_else(|| name.clone()), "capabilities": capability_reasons(&name).into_iter().map(|(c, why)| serde_json::json!({ "name": c, "why": why })).collect::<Vec<_>>(),
+                    "running": asked.is_some(), "permissions": asked.unwrap_or(serde_json::json!([])),
+                }));
+            }
+            None => unused.push(app),
+        }
+    }
+    serde_json::json!({ "managr": managr, "helpers": helpers, "unused": unused })
 }

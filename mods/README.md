@@ -1,6 +1,6 @@
 # Writing a Managr mod
 
-**Mod spec 0.4**
+**Mod spec 0.5**
 
 This is everything needed to write a Managr mod from scratch, without reading Managr's code. It is written to be handed to a person or a language model as the whole brief.
 
@@ -47,7 +47,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 ```json
 {
-  "spec": "0.4",
+  "spec": "0.5",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -57,7 +57,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `spec` | yes | The spec version the mod was written for, as a string: `"0.4"`. |
+| `spec` | yes | The spec version the mod was written for, as a string: `"0.5"`. |
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
@@ -65,6 +65,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `tile` | no | `{ "width", "height" }` in points: the size its tile opens at. Without it, a new tile fits what the mod draws (468 wide). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
+| `capabilities` | for some calls | What the mod uses that macOS asks permission for. See section 2b. |
 | `writes` | no | Other mods' settings blocks this mod may change with `setSetting(key, value, block)`, such as `["windows"]`. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 
@@ -102,6 +103,31 @@ The user's values live in `~/.config/managr/settings.json`, one block per mod by
 Read them with `settings()` from the `managr` module. It returns every key in your schema, defaults filled in. Call it in `render` (it's cheap), so a change shows the next time the mod draws; Managr redraws mods within a second of the file changing. Treat the values as untrusted: the file is hand-edited, so check types and fall back to your default.
 
 A `surface` block in a mod's settings overrides its `mod.json` surface, key by key. That's how users restyle the rail and popovers.
+
+## 2b. Capabilities
+
+A mod declares what it uses that macOS asks permission for. A call that needs a capability the mod hasn't declared is refused with an error saying what to add.
+
+```json
+"capabilities": [
+  { "name": "automation:com.apple.Music", "why": "Shows what's playing and lets you play and pause from the rail." }
+]
+```
+
+| Name | Lets the mod call | macOS permission |
+| --- | --- | --- |
+| `automation:<bundle id>` | `tabs()`, `focusTab()` for that app; `appleScript()` | Automation for that app |
+| `automation:*` | the same, for any app | Automation, per app |
+| `calendar` | `events()` | Calendars |
+| `screenRecording` | `windowImage()` | Screen Recording |
+| `menuBar` | `menuBarItems()`, `pressItem()`, `itemMenu()`, `runMenuEntry()` | Accessibility |
+| `menuBarHiding` | Managr hiding menu bar items for the Menu Bar band (the `menubar` mod only) | The menu bar's settings file, allowed in Preferences |
+
+`appleScript()` needs any `automation:` entry: Managr can't tell which app a script talks to, and macOS still asks once per app.
+
+`why` says, in a sentence for someone who isn't technical, what the mod does with it; Preferences › Permissions shows it. A bare string (`"calendar"`) is accepted for built-in mods, but a mod you add needs a `why` for each capability, or it's treated as undeclared.
+
+Built-in mods use Managr's own permissions. A mod you add (or your copy of a built-in) makes these calls through a helper app of its own, named "Managr <title>" in System Settings, so you can allow it apart from Managr.
 
 ## 3. `main.js`
 
@@ -187,9 +213,9 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `props()` | `{ place, size, width, height, icon?, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
-| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. |
-| `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. |
-| `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs Screen Recording permission. |
+| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. Needs an `automation:` capability. |
+| `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. Needs the `calendar` capability. |
+| `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs the `screenRecording` capability. |
 | `openPreferences()` | `null` | Opens Managr's Preferences (the Preferences rail item uses it). |
 | `tiles()` | `[{ name, title }]` | The mods that open as tiles (`launch`), switched on. |
 | `openTile(name)` | `null` | Opens a mod (by folder name) as a tile in the current space. |
@@ -222,7 +248,6 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
 | `battery()` | `{ percent, charging, plugged } \| null` | The battery's charge (0 to 100), whether it's charging and whether the Mac is plugged in. `null` on a Mac without a battery. |
 | `openAccessibilitySettings()` | `null` | Opens System Settings at Privacy & Security › Accessibility, for a mod whose helper needs it. |
-| `openFullDiskAccessSettings()` | `null` | Opens System Settings at Privacy & Security › Full Disk Access. |
 | `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
 | `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
 | `appIcon(bundle, size?)` | `string \| null` | An app's icon, running or not, as a path for `image()`, rendered for `size` points (40 unless given). |
@@ -236,8 +261,8 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `dockBadges()` | `Promise<[{ name, badge }]>` | The badges the Dock shows, by the Dock item's title. |
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
-| `menuBarItems()` | `Promise<[{ id, app, bundle, title, frame }]>` | The items in the main screen's menu bar, left to right; macOS 27 and later (`[]` before). `id` stays the same while the item does. Needs your mod's helper to have Accessibility (System & App Protection Override on macOS 27.3); until then it fails saying so. |
-| `menuBarHiding()` | `{ hidden, error }` | What Managr hides in the menu bar for the Menu Bar band (`hide_in_menu_bar`): `hidden` holds the bundle ids and Apple's item ids it switched off; `error` says why it can't (Full Disk Access). Items hidden this way come from `menuBarItems()` with `hidden: true` and no frame while their app still offers them. |
+| `menuBarItems()` | `Promise<[{ id, app, bundle, title, frame }]>` | The items in the main screen's menu bar, left to right; macOS 27 and later (`[]` before). `id` stays the same while the item does. Needs the `menuBar` capability, and Accessibility (Managr's for a built-in mod, your mod's helper's for yours; System & App Protection Override on macOS 27.3); until then it fails saying so. |
+| `menuBarHiding()` | `{ hidden, error }` | What Managr hides in the menu bar for the Menu Bar band (`hide_in_menu_bar`): `hidden` holds the bundle ids and Apple's item ids it switched off; `error` says why it can't (the menu bar's settings file isn't allowed yet in Preferences › Permissions). Items hidden this way come from `menuBarItems()` with `hidden: true` and no frame while their app still offers them. |
 | `pressItem(id)` | `Promise<boolean>` | Opens an item as a click would. |
 | `itemMenu(id)` | `Promise<[{ title, enabled, checked, index, children? }] \| null>` | An item's menu, read without it showing; `null` when it opens a popover or window. A separator has an empty title. |
 | `runMenuEntry(id, path)` | `Promise<boolean>` | Runs an entry by its `index`es, down through submenus (`[2, 0]`), without the menu showing. |
@@ -441,7 +466,7 @@ A countdown mod. In the rail, a ring shows the time left; in a popover, Start, P
 
 ```json
 {
-  "spec": "0.4",
+  "spec": "0.5",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -548,7 +573,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 ## 11. Checklist before you're done
 
-- `mod.json` has `spec` (`"0.4"`), `title` and `icon`; the folder name is lowercase with dashes.
+- `mod.json` has `spec` (`"0.5"`), `title` and `icon`; the folder name is lowercase with dashes.
 - `main.js` default-exports a class extending `View`, with state set in `init`.
 - Every color comes from `theme()`; every size fits `props()`.
 - Anything a user might want different is a setting with a default, read through `settings()`.
@@ -562,6 +587,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
+| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()`, `windowImage()` or the menu bar calls without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |

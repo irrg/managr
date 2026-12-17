@@ -9,9 +9,11 @@ from macOS's menu bar (`hide_in_menu_bar`: off, kept or all; all by
 default), so they live in the rail. It flips macOS's own switches: System
 Settings › Menu Bar › Allow in the Menu Bar for apps (Control Center's
 `trackedApplications` list) and the Menu Bar Controls checkboxes for
-Apple's items (`com.apple.controlcenter`, 8 hides). The Menu Bar mod's
-helper does the writes, so "Managr Menu Bar" needs Full Disk Access
-(0016); without it nothing changes and the band says how to allow it.
+Apple's items (`com.apple.controlcenter`, 8 hides). Managr does the writes
+(0021). The list's file is protected: you choose it once in an Open panel
+from Preferences › Permissions (Chest's way), and Managr keeps a
+security-scoped bookmark (`menubar-allow-list.bookmark`) and opens it
+again at each launch. Until then nothing changes and the band says how.
 
 Each switch's old value is saved in state.json first and put back when
 the setting is off, the band leaves the rail or the rail hides, or Managr
@@ -28,8 +30,8 @@ and undoable, so it waits for the band and the permission.
 - **Exam mode's allow list** (MenuBarAgent's assessment assertion). No
   permission, but it hides Focus and the camera and microphone indicator,
   and every app outside /Applications.
-- **Picking the one file in an Open panel** (Chest's way, no Full Disk
-  Access). Needs a panel in the helper; later, maybe.
+- **Full Disk Access** for the Menu Bar mod's helper (the first version).
+  Far more access than one file needs.
 
 ## Costs
 

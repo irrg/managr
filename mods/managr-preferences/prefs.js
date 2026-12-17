@@ -14,3 +14,20 @@ export function statusLook(status) {
   if (status === "not_asked") return { icon: "circle-alert", tone: "quiet" };
   return { icon: null, tone: "quiet" };
 }
+
+// The empty answer before Managr's first: nothing to list.
+export const NO_PERMISSIONS = { managr: [], helpers: [], unused: [] };
+
+// What a permission's button does, or null when it's allowed: Managr's
+// Open panel ("allow") or its System Settings page ("settings").
+export function permissionAction(p) {
+  if (p.status === "allowed") return null;
+  return p.action === "allow" ? { kind: "allow", label: "Allow…" } : { kind: "settings", label: "Open Settings" };
+}
+
+// Who uses a permission and for what, one line each: the mod's own
+// reason, else "Music uses it". None: "No mod uses this now".
+export function usedBy(mods) {
+  if (!mods?.length) return ["No mod uses this now."];
+  return mods.map((m) => m.why || `${m.title} uses it.`);
+}

@@ -114,5 +114,6 @@ export function ghosts(items) {
     .map(({ id, app, bundle, title }) => ({ id, app, bundle, title, frame: { x: 0, y: 0, width: 0, height: 0 }, seen: 0 }));
 }
 
-// The note for a hiding error that wants Full Disk Access.
-export const needsDisk = (error) => Boolean(error) && /Full Disk Access/.test(error);
+// The note for a hiding error that wants the menu bar's file allowed in
+// Preferences › Permissions.
+export const needsFile = (error) => Boolean(error) && /Preferences › Permissions/.test(error);

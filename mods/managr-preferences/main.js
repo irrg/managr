@@ -2,7 +2,8 @@
 // ⌘-Tab). Mods lists every installed mod with its switch and, beside it,
 // the selected mod's block of settings.json in a JSON editor (the settings
 // it accepts described, unset ones commented out). Permissions shows
-// Managr's (not this app's) and the System Settings page for each.
+// Managr's (not this app's), by permission with the built-in mods using
+// each, then the helper apps of mods you added.
 // Managr always loads the built-in copy of this mod, so a broken mod of
 // yours can't lock you out of the place you'd fix it.
 import { View, div, svg } from "gpui-kit";
@@ -23,8 +24,9 @@ import {
   permissions,
   openSystemSettings,
   relaunchManagr,
+  allowMenuBarFile,
 } from "managr";
-import { pickSelected, statusLook } from "./prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, NO_PERMISSIONS } from "./prefs.js";
 
 const SECTIONS = [
   { id: "mods", title: "Mods", icon: "blocks" },
@@ -40,7 +42,7 @@ export default class Preferences extends View {
     this.section = "mods";
     this.mods = modList();
     this.selected = pickSelected(this.mods, "rail");
-    this.perms = [];
+    this.perms = NO_PERMISSIONS;
     this.refreshPermissions(cx);
     // The editor, and which mod's block it holds: the text it was loaded
     // with (edits show as unsaved), settings.json's change time then, and
@@ -366,12 +368,14 @@ export default class Preferences extends View {
       );
   }
 
-  // One permission: what it's for, its status, and its System Settings page.
-  permissionRow(p, t) {
+  // One permission: what it's for, who uses it, its status, and a button
+  // to allow it (Managr's Open panel or System Settings).
+  permissionRow(p, t, id) {
     const look = statusLook(p.status);
     const color = look.tone === "bad" ? t.alert : look.tone === "good" ? t.fg : t.muted;
+    const action = permissionAction(p);
     return h_flex()
-      .id(`perm-${p.app}-${p.title}`)
+      .id(`perm-${id}`)
       .gap(12)
       .items_center()
       .py(8)
@@ -382,7 +386,9 @@ export default class Preferences extends View {
           .flex_1()
           .min_w(0)
           .child(div().text_size(13).text_color(t.fg).child(p.title))
-          .child(div().text_size(11).text_color(t.muted).child(p.why)),
+          .child(div().text_size(11).text_color(t.muted).child(p.why))
+          .when(Boolean(p.ifNot), (el) => el.child(div().text_size(11).text_color(t.muted).child(p.ifNot)))
+          .when(Boolean(p.mods), (el) => el.children(usedBy(p.mods).map((line) => div().text_size(11).text_color(t.dim).pt(2).child(line)))),
       )
       .child(
         h_flex()
@@ -391,21 +397,28 @@ export default class Preferences extends View {
           .when(Boolean(look.icon), (el) => el.child(svg(`icons/${look.icon}.svg`).size(14).text_color(color)))
           .child(div().text_size(12).font_weight(500).text_color(color).child(p.label)),
       )
-      .when(p.status !== "allowed", (el) => el.child(this.button(`open-${p.app}-${p.title}`, "Open Settings", t, () => openSystemSettings(p.settingsUrl))));
+      .when(Boolean(action), (el) =>
+        el.child(this.button(`open-${id}`, action.label, t, () => (action.kind === "allow" ? allowMenuBarFile() : openSystemSettings(p.settingsUrl)))),
+      );
   }
 
-  // By app: Managr's own, then each mod's helper app (what macOS asks
-  // about for a mod is the mod's, in System Settings under its name).
+  heading(text, t) {
+    return div().text_size(13).font_weight(600).text_color(t.fg).pt(12).pb(2).child(text);
+  }
+
+  // Managr's permissions, each with the built-in mods using it; then the
+  // helper apps of mods you added (what macOS asks about for one is that
+  // mod's, under its own name).
   permissionsPage(t) {
-    const groups = this.perms;
-    const relaunch = groups.some((g) => g.permissions.some((p) => p.needsRelaunch));
+    const { managr = [], helpers = [], unused = [] } = this.perms ?? NO_PERMISSIONS;
+    const relaunch = managr.some((p) => p.needsRelaunch);
     return v_flex()
       .id("permissions")
       .size_full()
       .gap(4)
       .overflow_y_scroll()
       .child(div().text_size(17).font_weight(600).text_color(t.fg).pb(4).child("Permissions"))
-      .child(div().text_size(11).text_color(t.muted).pb(8).child("Mods ask for what they use under their own names, so you can allow one and not another."))
+      .child(div().text_size(11).text_color(t.muted).pb(8).child("Built-in mods use Managr's permissions. Mods you add ask under their own names, so you can allow one and not another."))
       .when(relaunch, (el) =>
         el.child(
           h_flex()
@@ -419,14 +432,27 @@ export default class Preferences extends View {
             .child(this.button("relaunch", "Relaunch Managr", t, () => relaunchManagr())),
         ),
       )
+      .child(this.heading("Managr", t))
+      .children(managr.map((p) => this.permissionRow(p, t, `managr-${p.key}`)))
+      .when(helpers.length > 0, (el) => el.child(this.heading("Mods you added", t)))
       .children(
-        groups.map((g) =>
+        helpers.map((g) =>
           v_flex()
-            .pt(12)
-            .child(div().text_size(13).font_weight(600).text_color(t.fg).pb(2).child(g.app))
+            .pt(8)
+            .child(div().text_size(12).font_weight(600).text_color(t.fg).child(`${g.title} (${g.app})`))
+            .child(div().text_size(11).text_color(t.dim).child(g.capabilities.length ? "It says it uses:" : "It declares no capabilities."))
+            .children(g.capabilities.map((c) => div().text_size(11).text_color(t.dim).child(`${c.name}: ${c.why ?? "no reason given, so Managr refuses it"}`)))
             .when(!g.running, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Not running now: what it's allowed shows once its mod next asks.")))
             .when(g.running && g.permissions.length === 0, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Hasn't asked for anything yet.")))
-            .children(g.permissions.map((p) => this.permissionRow({ ...p, app: g.app }, t))),
+            .children(g.permissions.map((p) => this.permissionRow(p, t, `${g.mod}-${p.title}`))),
+        ),
+      )
+      .when(unused.length > 0, (el) =>
+        el.child(this.heading("No longer used", t)).child(
+          div()
+            .text_size(11)
+            .text_color(t.muted)
+            .child(`${unused.join(", ")}: no mod uses these helper apps now. You can remove them in System Settings › Privacy & Security.`),
         ),
       );
   }

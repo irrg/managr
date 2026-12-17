@@ -108,6 +108,11 @@ fn quit(cx: &mut App) {
 
 /// What mods asked Managr to do.
 fn requests(cx: &mut App) {
+    // Preferences asked for the menu bar file's Open panel (modal, here
+    // on the main thread).
+    if crate::menubar_access::take_ask() {
+        crate::menubar_access::show_panel();
+    }
     for request in mods::take_requests() {
         match request {
             mods::Request::Preferences => open_preferences(),

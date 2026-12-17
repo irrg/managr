@@ -36,6 +36,8 @@ mod tabs;
 mod menubar;
 mod menubar_items;
 mod menubar_hide;
+mod menubar_access;
+mod privileged;
 mod mods;
 mod wm;
 mod ui;
@@ -135,6 +137,10 @@ fn main() {
     }
     // The signal bus: anything can tell the rail what wants you.
     bus::serve();
+    // Built-in mods' calls from tiles, made with Managr's permissions.
+    broker::serve_managr();
+    // The menu bar's settings file, through the bookmark saved when you chose it.
+    menubar_access::restore();
     dock::probe();
     // An accessory app: no Dock icon, not in ⌘-Tab (GPUI would make it a
     // regular one as launch finishes). Tiles and Preferences, their own

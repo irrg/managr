@@ -1,6 +1,6 @@
 # 0016. Per-mod permissions, through a helper app per mod
 
-2026-12-16. Accepted.
+2026-12-16. Accepted. Since 0021, only for mods you add: built-in mods use Managr's permissions.
 
 ## Decision
 

@@ -1,5 +1,8 @@
 {
-  "spec": "0.4",
+  "spec": "0.5",
+  "capabilities": [
+    {"name": "automation:com.apple.Music", "why": "Music mod: shows what's playing and lets you play, pause and skip from the rail."}
+  ],
   "title": "Music",
   "icon": "music"
 }

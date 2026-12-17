@@ -1,5 +1,8 @@
 {
-  "spec": "0.4",
+  "spec": "0.5",
+  "capabilities": [
+    {"name": "screenRecording", "why": "Window preview mod: shows a picture of each window in popovers."}
+  ],
   "title": "Window preview",
   "icon": "app-window",
   "fixed": true,

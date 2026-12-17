@@ -169,5 +169,6 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
         .with_application(format!("managr.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true))
         .with_shared_storage_path(store)
-        .with_host_module(module("managr", name.to_string(), props))
+        // Trusted or yours, decided now, for as long as it stays loaded.
+        .with_host_module(module("managr", crate::privileged::Caller { name: name.to_string(), trusted: is_trusted(name), dir: dir(name) }, props))
 }

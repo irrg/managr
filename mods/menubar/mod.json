@@ -1,5 +1,9 @@
 {
-  "spec": "0.4",
+  "spec": "0.5",
+  "capabilities": [
+    {"name": "menuBar", "why": "Menu Bar mod: shows menu bar items in the rail and opens them when you click."},
+    {"name": "menuBarHiding", "why": "Menu Bar mod: hides the menu bar icons it shows in the rail (Hide in Menu Bar)."}
+  ],
   "title": "Menu Bar",
   "icon": "panel-top",
   "settings": {
@@ -20,7 +24,7 @@
         "all"
       ],
       "default": "all",
-      "title": "While this band is in the rail's items, hide menu bar items from macOS's menu bar: off; kept, the ones the band keeps; all, every one that can be (never the clock or Control Center). It flips System Settings › Menu Bar's own switches, so Managr Menu Bar needs Full Disk Access; nothing changes until it has it. Your switches are put back when this is off, the band leaves the rail, or Managr quits"
+      "title": "While this band is in the rail's items, hide menu bar items from macOS's menu bar: off; kept, the ones the band keeps; all, every one that can be (never the clock or Control Center). It flips System Settings › Menu Bar's own switches, so you allow its settings file once in Preferences › Permissions; nothing changes until then. Your switches are put back when this is off, the band leaves the rail, or Managr quits"
     }
   }
 }

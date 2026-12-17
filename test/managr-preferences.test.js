@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickSelected, statusLook } from "../mods/managr-preferences/prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy } from "../mods/managr-preferences/prefs.js";
 
 test("Preferences opens on the rail, else the first mod", () => {
   const mods = [{ name: "apps" }, { name: "rail" }];
@@ -13,4 +13,15 @@ test("a permission's look follows its status", () => {
   assert.deepEqual(statusLook("allowed"), { icon: "circle-check", tone: "good" });
   assert.deepEqual(statusLook("denied"), { icon: "circle-x", tone: "bad" });
   assert.equal(statusLook("unknown").icon, null);
+});
+
+test("a permission's button: Managr's Open panel or System Settings, none once allowed", () => {
+  assert.equal(permissionAction({ status: "allowed", action: "allow" }), null);
+  assert.deepEqual(permissionAction({ status: "not_asked", action: "allow" }), { kind: "allow", label: "Allow…" });
+  assert.deepEqual(permissionAction({ status: "denied", action: "settings" }), { kind: "settings", label: "Open Settings" });
+});
+
+test("who uses a permission, in words", () => {
+  assert.deepEqual(usedBy([{ title: "Music", why: "Music mod: shows what's playing." }, { title: "Trash", why: null }]), ["Music mod: shows what's playing.", "Trash uses it."]);
+  assert.deepEqual(usedBy([]), ["No mod uses this now."]);
 });

@@ -1,4 +1,5 @@
-//! Per-mod permissions: what a mod does that macOS asks permission for
+//! Per-mod permissions for mods you add (built-in ones use Managr's, see
+//! privileged.rs): what such a mod does that macOS asks permission for
 //! (AppleScript, browser tabs, calendar events, window pictures) runs in a
 //! background helper app of that mod's own (`brokers/Managr <Title>.app` in
 //! Application Support, `dev.irrg.managr.mod.<mod>`), so macOS asks for,
@@ -10,10 +11,15 @@
 //! line, and quits when the process that started it does. It's started
 //! with `open` (LaunchServices), so macOS charges what it does to it, not
 //! to whoever started it.
+//!
+//! Managr answers the same requests on a socket of its own
+//! (`brokers/.managr.sock`), for built-in mods running in tiles, whose
+//! process isn't Managr's.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -32,13 +38,9 @@ fn safe(name: &str) -> Option<String> {
     ok.then(|| name.replace('_', "-"))
 }
 
-/// Asks the mod's helper to do `request`, starting it if it isn't running.
+/// Asks the mod's helper to do `request`, starting it if it isn't
+/// running, waiting at most `timeout` for the answer (default 60 s).
 /// Blocks; call it off the main thread.
-pub fn call(name: &str, request: Value) -> Result<Value, String> {
-    call_within(name, request, None)
-}
-
-/// `call`, waiting at most `timeout` for the answer (default 60 s).
 pub fn call_within(name: &str, request: Value, timeout: Option<Duration>) -> Result<Value, String> {
     let id = safe(name).ok_or_else(|| format!("no permissions for a mod named {name:?}"))?;
     let stream = match UnixStream::connect(socket(&id)) {
@@ -59,16 +61,83 @@ pub fn call_within(name: &str, request: Value, timeout: Option<Duration>) -> Res
             }
         }
     };
+    exchange(stream, &request, timeout).map_err(|e| if e.is_empty() { format!("{name}'s helper gave no answer") } else { e })
+}
+
+/// Sends one request and reads its answer ("" when there was none).
+fn exchange(stream: UnixStream, request: &Value, timeout: Option<Duration>) -> Result<Value, String> {
     let _ = stream.set_read_timeout(Some(timeout.unwrap_or(Duration::from_secs(60))));
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     writeln!(writer, "{request}").map_err(|e| e.to_string())?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).map_err(|e| e.to_string())?;
-    let answer: Value = serde_json::from_str(&line).map_err(|_| format!("{name}'s helper gave no answer"))?;
+    let answer: Value = serde_json::from_str(&line).map_err(|_| String::new())?;
     match answer.get("error").and_then(|e| e.as_str()) {
         Some(e) => Err(e.to_string()),
         None => Ok(answer.get("ok").cloned().unwrap_or(Value::Null)),
     }
+}
+
+/// This process is Managr itself (not a tile or a helper).
+static IN_MANAGR: AtomicBool = AtomicBool::new(false);
+
+fn managr_socket() -> PathBuf {
+    // A dot first: no mod's helper can have this name (`safe`).
+    dir().join(".managr.sock")
+}
+
+/// Does `request` with Managr's own permissions: here when this is
+/// Managr, else over Managr's socket (a built-in mod in a tile).
+pub fn call_managr(request: Value, timeout: Option<Duration>) -> Result<Value, String> {
+    if IN_MANAGR.load(Ordering::SeqCst) {
+        return handle_in_managr(&request);
+    }
+    let stream = UnixStream::connect(managr_socket()).map_err(|_| "Managr isn't running".to_string())?;
+    exchange(stream, &request, timeout).map_err(|e| if e.is_empty() { "Managr gave no answer".into() } else { e })
+}
+
+/// What Managr does beyond a helper: show the Open panel for the menu
+/// bar's settings file (menubar_access.rs).
+fn handle_in_managr(r: &Value) -> Result<Value, String> {
+    match r.get("op").and_then(|o| o.as_str()) {
+        Some("allowMenuBarFile") => {
+            crate::menubar_access::ask();
+            Ok(Value::Null)
+        }
+        _ => handle(r),
+    }
+}
+
+/// In Managr: answers built-in mods' tiles on Managr's socket.
+pub fn serve_managr() {
+    IN_MANAGR.store(true, Ordering::SeqCst);
+    let path = managr_socket();
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::remove_file(&path);
+    let listener = match UnixListener::bind(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("managr: cannot answer tiles' calls: {e}");
+            return;
+        }
+    };
+    // Yours only.
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let Ok(mut writer) = stream.try_clone() else { return };
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    // Managr never leaves over a refusal.
+                    let (answer, _) = answer(&line, handle_in_managr, |_| true);
+                    if writeln!(writer, "{answer}").is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Every mod helper app made so far: (its mod's id, its name).
@@ -183,7 +252,6 @@ fn has_permission(op: &str) -> bool {
     match op {
         "windowImage" => crate::capture::allowed(),
         "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => crate::menubar_items::trusted(),
-        "menuBarSwitches" | "menuBarSwitch" => crate::menubar_hide::access(),
         _ => true,
     }
 }
@@ -207,7 +275,7 @@ fn answer(line: &str, handle: impl Fn(&Value) -> Result<Value, String>, allowed:
     }
 }
 
-/// One request, done here (in the helper, with its permissions).
+/// One request, done here (in the helper or Managr, with its permissions).
 fn handle(r: &Value) -> Result<Value, String> {
     let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let n = |k: &str| r.get(k).and_then(|v| v.as_f64()).unwrap_or_default();
@@ -246,9 +314,6 @@ fn handle(r: &Value) -> Result<Value, String> {
             let path: Vec<usize> = r.get("path").and_then(|p| p.as_array()).into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
             crate::menubar_items::run_entry(&s("id"), &path)
         }
-        // Hiding items in the menu bar (menubar_hide.rs): Full Disk Access.
-        "menuBarSwitches" => crate::menubar_hide::switches(),
-        "menuBarSwitch" => crate::menubar_hide::switch(r.get("writes").unwrap_or(&Value::Null)),
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),

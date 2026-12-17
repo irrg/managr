@@ -30,6 +30,19 @@ fn kind(bundle: &str) -> Option<Kind> {
     }
 }
 
+/// Every browser Managr reads tabs from (all of `kind`'s).
+#[cfg(test)]
+pub const BROWSERS: &[&str] = &[
+    "com.apple.Safari",
+    "com.apple.SafariTechnologyPreview",
+    "company.thebrowser.dia",
+    "com.google.Chrome",
+    "company.thebrowser.Browser",
+    "com.brave.Browser",
+    "com.microsoft.edgemac",
+    "com.vivaldi.Vivaldi",
+];
+
 pub fn is_browser(bundle: &str) -> bool {
     kind(bundle).is_some()
 }
@@ -259,6 +272,7 @@ mod tests {
         assert!(is_browser("company.thebrowser.dia"));
         assert!(is_browser("com.google.Chrome"));
         assert!(!is_browser("com.apple.finder"));
+        assert!(BROWSERS.iter().all(|b| is_browser(b)));
     }
 
     #[test]

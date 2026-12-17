@@ -67,7 +67,7 @@ test("every symbol's icon ships", async () => {
   for (const n of names) assert.ok(existsSync(new URL(`../app/assets/icons/${n}.svg`, import.meta.url)), n);
 });
 
-import { keyOf, names, split, setKept, remember, due, bandSize, isKept, ghosts, needsDisk } from "../mods/menubar/band.js";
+import { keyOf, names, split, setKept, remember, due, bandSize, isKept, ghosts, needsFile } from "../mods/menubar/band.js";
 
 const wifi = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi" };
 const bat = { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" };
@@ -117,8 +117,9 @@ test("ghosts keep Apple's items only, with no frame", () => {
   const g = ghosts([appA, wifi]);
   assert.deepEqual(g.map((i) => i.id), [wifi.id]);
   assert.equal(g[0].frame.width, 0);
-  assert.equal(needsDisk("Allow Managr Menu Bar in Privacy & Security › Full Disk Access, to hide"), true);
-  assert.equal(needsDisk(null), false);
+  assert.equal(needsFile("Allow the menu bar's settings file in Managr Preferences › Permissions, to hide menu bar items"), true);
+  assert.equal(needsFile("Allow Managr in Privacy & Security › System & App Protection Override"), false);
+  assert.equal(needsFile(null), false);
 });
 
 test("polling waits for a running read and two seconds", () => {

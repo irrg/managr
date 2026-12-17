@@ -217,8 +217,8 @@ test("without Accessibility the card points to Settings", async () => {
   card.unmount();
 });
 
-test("hiding without Full Disk Access: the band warns, the card says how", async () => {
-  const error = "Allow Managr Menu Bar in Privacy & Security › Full Disk Access, to hide menu bar items";
+test("hiding without the menu bar's file: the band warns, the card says how", async () => {
+  const error = "Allow the menu bar's settings file in Managr Preferences › Permissions, to hide menu bar items";
   const m = await band({ fakes: { menuBarHiding: () => ({ hidden: [], error }) } });
   assert.ok(m.render().ids().includes("band-access"));
   const card = await mount("menubar", {
@@ -228,8 +228,8 @@ test("hiding without Full Disk Access: the band warns, the card says how", async
     now: m.clock.now,
     fakes: { menuBarItems: fresh(A, B), menuBarHiding: () => ({ hidden: [], error }) },
   });
-  await card.fire("open-disk-settings", "click");
-  assert.equal(card.called("openFullDiskAccessSettings").length, 1);
+  await card.fire("open-permissions", "click");
+  assert.equal(card.called("openPreferences").length, 1);
   card.unmount();
   m.unmount();
 });

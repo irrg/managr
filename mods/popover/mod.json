@@ -1,5 +1,15 @@
 {
-  "spec": "0.4",
+  "spec": "0.5",
+  "capabilities": [
+    {"name": "automation:com.apple.Safari", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:com.apple.SafariTechnologyPreview", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:company.thebrowser.dia", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:com.google.Chrome", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:company.thebrowser.Browser", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:com.brave.Browser", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:com.microsoft.edgemac", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "automation:com.vivaldi.Vivaldi", "why": "Popover mod: lists a browser's tabs and switches to the one you click."}
+  ],
   "title": "Popover",
   "icon": "message-square",
   "host": true,

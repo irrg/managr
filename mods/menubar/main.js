@@ -6,11 +6,11 @@
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openFullDiskAccessSettings, menuBarHiding, openSurface, openSurfaceKey } from "managr";
+import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol } from "./entries.js";
-import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsDisk } from "./band.js";
+import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile } from "./band.js";
 
-// The helper's error when it lacks Accessibility (broker: "Allow … in Privacy & Security").
+// The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
 
 // What Managr hides in the menu bar for the band; never fails.
@@ -347,7 +347,9 @@ export default class MenuBar extends View {
     const k = glyph / 40;
     const sz = Math.round(16 * k);
     const cells = [];
-    if (needsAccess(this.error) || needsDisk(this.hiding?.error)) {
+    // Without Accessibility there's nothing to show: only the warning.
+    // Hiding not allowed yet is only a note after the items.
+    if (needsAccess(this.error)) {
       cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.alert), { title: "Menu Bar needs access" }, () => this.card("access", {}), null, glyph, t));
     } else {
       const { kept, rest } = split(this.items, settings().keep);
@@ -359,6 +361,9 @@ export default class MenuBar extends View {
       }
       const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted));
       cells.push(this.cell("more", more, { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, glyph, t));
+      if (needsFile(this.hiding?.error)) {
+        cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.muted), { title: "Hiding menu bar icons needs one more step", hint: "Preferences › Permissions" }, () => this.card("access", {}), null, glyph, t));
+      }
     }
     const size = bandSize(cells.length, glyph, g, wrap);
     const lines = [];
@@ -437,7 +442,7 @@ export default class MenuBar extends View {
       .py(2)
       .when(Boolean(this.error) && !needsAccess(this.error), (el) => el.child(note(this.error)))
       .when(needsAccess(this.error), (el) =>
-        el.child(note("Allow Managr Menu Bar in Settings › Privacy & Security › System & App Protection Override (it's under recently requested).")).child(
+        el.child(note(`${this.error} It's under recently requested.`)).child(
           this.row("open-settings", t)
             .hover((s) => s.bg(t.border))
             .on_click(() => openAccessibilitySettings())
@@ -445,13 +450,13 @@ export default class MenuBar extends View {
             .child(div().flex_1().child("Open Settings")),
         ),
       )
-      .when(!needsAccess(this.error) && needsDisk(this.hiding?.error), (el) =>
-        el.child(note("To hide menu bar items here instead, allow Managr Menu Bar in Settings › Privacy & Security › Full Disk Access, or set Hide in Menu Bar to off.")).child(
-          this.row("open-disk-settings", t)
+      .when(!needsAccess(this.error) && needsFile(this.hiding?.error), (el) =>
+        el.child(note("To hide menu bar items here instead, allow the menu bar's settings file in Managr Preferences › Permissions, or set Hide in Menu Bar to off.")).child(
+          this.row("open-permissions", t)
             .hover((s) => s.bg(t.border))
-            .on_click(() => openFullDiskAccessSettings())
+            .on_click(() => openPreferences())
             .child(svg("icons/settings.svg").size(14).text_color(t.fg))
-            .child(div().flex_1().child("Open Settings")),
+            .child(div().flex_1().child("Open Preferences")),
         ),
       )
       .when(!this.error && this.items.length === 0, (el) => el.child(note("No menu bar items (they need macOS 27).")))

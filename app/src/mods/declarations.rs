@@ -28,10 +28,20 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function dropModCopy(name: string): string | null;
   /** Shows your copy of a mod, or the mods folder, in Finder. */
   export function revealMod(name?: string): null;
-  /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
-   * a change waits on a fresh start), then each mod's helper app's (what
-   * macOS has decided for it; `running` false: not asked right now). */
-  export function permissions(): Promise<{ app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[]>;
+  /** Managr's permissions, each with the built-in mods using it (from
+   * their `capabilities`; `action` "allow" is Managr's Open panel,
+   * "settings" System Settings; `needsRelaunch` when a change waits on a
+   * fresh start); the helpers of mods you added (what macOS has decided
+   * for each; `running` false: not asked right now); and helper apps no
+   * mod of yours uses any more. */
+  export function permissions(): Promise<{
+    managr: { key: string; title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; action: "allow" | "settings"; needsRelaunch: boolean; ifNot: string; mods: { title: string; why: string | null }[] }[];
+    helpers: { app: string; mod: string; title: string; capabilities: { name: string; why: string | null }[]; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string }[] }[];
+    unused: string[];
+  }>;
+  /** Shows Managr's Open panel for the menu bar's settings file, so it can
+   * hide menu bar items. */
+  export function allowMenuBarFile(): null;
   /** Opens a System Settings page (a permission's `settingsUrl`). */
   export function openSystemSettings(url: string): null;
   /** Starts Managr afresh (permissions it reads only at launch). */
@@ -139,7 +149,7 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function quitApp(bundle: string): null;
   export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string; quiet: string; onAlert: string };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
-   * before Managr may control it. */
+   * before Managr may control it. Needs an `automation:` capability. */
   export function appleScript(source: string): Promise<string>;
   /** A browser's tabs (Safari, Chrome and its kin, Arc, Dia, Firefox…),
    * through Apple Events: macOS asks for Automation the first time. Null
@@ -190,8 +200,6 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function battery(): { percent: number; charging: boolean; plugged: boolean } | null;
   /** Opens System Settings at Privacy & Security › Accessibility. */
   export function openAccessibilitySettings(): null;
-  /** Opens System Settings at Privacy & Security › Full Disk Access. */
-  export function openFullDiskAccessSettings(): null;
   /** Quits Managr. */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most
@@ -203,12 +211,13 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function dismissSignal(source: string, id: string): null;
   /** The items in the main screen's menu bar, left to right (macOS 27
    * and later; [] before). `id` stays the same while the item does;
-   * `frame` is in points from the main screen's top left. Needs this mod's
-   * helper to have Accessibility. */
+   * `frame` is in points from the main screen's top left. Needs the
+   * `menuBar` capability, and Accessibility (Managr's for a built-in mod,
+   * its helper's for yours). */
   export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect; hidden: boolean }[]>;
   /** What Managr hides in the menu bar while the Menu Bar band is in the
    * rail (`hide_in_menu_bar`): ids of apps and Apple's items it switched
-   * off, and why it can't (no Full Disk Access), if it can't. */
+   * off, and why it can't (the menu bar's file not allowed yet), if it can't. */
   export function menuBarHiding(): { hidden: string[]; error?: string | null };
   /** Opens a menu bar item as a click would; true if done. */
   export function pressItem(id: string): Promise<boolean>;
