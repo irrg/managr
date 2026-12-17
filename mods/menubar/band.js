@@ -46,6 +46,9 @@ export const HOLD = 60_000;
 // `seen`, when last read) missing from it for less than `hold`, or for good
 // while `stay(item)` (Managr hid it in the menu bar), each after the item
 // it followed. Returns items with `seen`.
+// Managr's own menu bar item: it's Managr, so the band never shows it.
+export const notManagr = (items) => (items ?? []).filter((i) => !String(i?.bundle ?? "").startsWith("dev.irrg.managr"));
+
 export function remember(prev, list, now, hold = HOLD, stay = () => false) {
   const out = (list ?? []).map((i) => ({ ...i, seen: now }));
   const ids = new Set(out.map((i) => i.id));

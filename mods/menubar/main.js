@@ -114,7 +114,7 @@ export default class MenuBar extends View {
         this.hiding = hiding();
         const hidden = new Set(this.hiding.hidden ?? []);
         // Items folded away a moment ago still count (macOS 27.2).
-        const list = remember(this.items, await menuBarItems(), Date.now(), undefined, (i) => hidden.has(i.bundle));
+        const list = remember(notManagr(this.items), notManagr(await menuBarItems()), Date.now(), undefined, (i) => hidden.has(i.bundle));
         if (this.band) {
           try {
             localStorage.setItem("ghosts", JSON.stringify(ghosts(list)));

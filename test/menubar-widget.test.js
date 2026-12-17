@@ -157,3 +157,8 @@ test("a title on two lines is a name and a state", async () => {
   assert.equal(label(item), "OneDrive");
   assert.deepEqual(titleParts({ app: "Itsyhome" }), { name: "Itsyhome", state: null });
 });
+
+test("Managr's own menu bar item never shows in the band", async () => {
+  const { notManagr } = await import("../mods/menubar/band.js");
+  assert.deepEqual(notManagr([{ bundle: "dev.irrg.managr" }, { bundle: "com.apple.menuextra.wifi" }]), [{ bundle: "com.apple.menuextra.wifi" }]);
+});
