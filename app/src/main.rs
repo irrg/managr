@@ -1,7 +1,7 @@
 //! Managr: signal management for macOS. At launch it starts the window
 //! engine (Rift), the signal bus and the background chores, and opens the
 //! rail, a mod (mods/rail) in a window of its own that places itself on an
-//! edge of the screen. Everything visible is a mod (mods.rs); Rust gives
+//! edge of the screen. Everything visible is a mod (mods/); Rust gives
 //! them facts and verbs.
 
 mod agents;

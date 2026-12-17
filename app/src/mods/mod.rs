@@ -1,0 +1,173 @@
+//! Mods: views written the way herdr mods are, as a folder with a
+//! `main.js` that exports a `View`, run by herdr's own mod runtime
+//! (herdr-shell). Managr's host module, `managr`, plays the part herdr's
+//! `herdr` module does: what a mod can read and do.
+//!
+//! Which mod goes where is decided by routes in the rail's and popovers'
+//! settings (`routes`, defaults in their mod.json), read top to bottom like a
+//! router's routes: the first that matches the app wins, `*` last:
+//!
+//! ```json
+//! { "popover": { "routes": [
+//!   { "match": ["com.apple.Music"], "mod": "music" },
+//!   { "match": ["*"], "mod": "window" }
+//! ] } }
+//! ```
+//!
+//! `match`: bundle ids, `*` for any run of characters (`"com.microsoft.*"`).
+//! With no route for an app, the rail shows the app's icon and the popover
+//! its windows; `"none"` means the same.
+//! A mod asks `props()` where it is and how big (`place`, `size`: icon,
+//! tile or card, `width`, `height`, the app `icon`'s shape in the rail,
+//! and the `app` it's drawn for).
+//!
+//! Mods live in `~/Library/Application Support/Managr/mods/` (yours) and
+//! built into the app (the repo's `mods/` folder); one folder each, yours
+//! overriding a built-in of the same name. Their storage is in
+//! `~/Library/Application Support/Managr/storage/`.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{AnyView, App, Hsla, Rgba, Window};
+use herdr_shell::policy::Policy;
+use herdr_shell::{Capabilities, HostError, HostModule, HostObject, HostValue, ShellRuntime};
+
+use crate::palette;
+
+mod convert;
+mod declarations;
+mod document;
+mod host;
+mod manifest;
+mod routes;
+mod theme;
+
+use convert::*;
+use declarations::*;
+pub use document::*;
+pub use host::*;
+pub use manifest::*;
+pub use routes::*;
+pub use theme::*;
+
+/// The runtime, made once; mods share it.
+pub struct Mods {
+    runtime: Option<Rc<ShellRuntime>>,
+    /// One per loaded mod: reloads it when its files change.
+    watchers: std::collections::HashMap<String, herdr_shell::Watcher>,
+    roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
+    props: std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<serde_json::Value>>>,
+}
+
+impl Mods {
+    pub fn new(cx: &mut App) -> Self {
+        herdr_shell::init(cx);
+        apply_theme(cx);
+        // One runtime per process, shared by the rail, popovers and surfaces:
+        // the first Mods makes it.
+        thread_local! {
+            static RUNTIME: std::cell::RefCell<Option<Rc<ShellRuntime>>> = const { std::cell::RefCell::new(None) };
+        }
+        let runtime = RUNTIME.with_borrow(|r| r.clone()).or_else(|| {
+            let made = ShellRuntime::new_with_components(cx, crate::embed::components()).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
+            RUNTIME.set(made.clone());
+            made
+        });
+        Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default() }
+    }
+
+    /// Loads a mod folder as a view to put in the window.
+    /// Loads a mod as a view, kept as `key` (one mod can be loaded
+    /// once per place), told where it is through `props`.
+    pub fn load(&mut self, name: &str, key: &str, props: serde_json::Value, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
+        self.props.insert(key.to_string(), cell.clone());
+        if let Some(v) = newer_spec(name) {
+            eprintln!("managr: mod {name} is written for spec {v}, newer than this Managr's {}.{}", SPEC.0, SPEC.1);
+        }
+        let policy = policy(name, key, cell).map_err(|e| e.to_string())?;
+        self.load_from(key, dir(name), policy, window, cx)
+    }
+
+    /// Makes a loaded mod fill its host instead of fitting its content.
+    pub fn fill(&self, key: &str, cx: &mut App) {
+        if let Some(root) = self.roots.get(key) {
+            root.update(cx, |r, cx| r.set_fit_content(false, cx));
+        }
+    }
+
+    /// Tells a loaded mod it's somewhere else or another size, and redraws
+    /// it. False if it isn't loaded.
+    pub fn set_props(&mut self, key: &str, props: serde_json::Value, cx: &mut App) -> bool {
+        let Some(cell) = self.props.get(key) else { return false };
+        if *cell.borrow() != props {
+            *cell.borrow_mut() = props;
+            self.refresh(key, cx);
+        }
+        true
+    }
+
+    /// Loads one of herdr-app's own mods (`~/.config/herdr-app/mods/<name>`),
+    /// with Managr standing in for herdr's module. Kept as `herdr:<name>`.
+    pub fn load_herdr_mod(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr's mod {name} isn't installed"))?;
+        let store = support().join("storage").join(format!("herdr-{name}.json"));
+        let _ = std::fs::create_dir_all(store.parent().unwrap_or(&support()));
+        let policy = Policy::new()
+            .with_application(format!("managr.herdr.{name}"))
+            .with_capabilities(Capabilities::new().read_roots([dir.clone(), crate::herdr_compat::home()]).storage(true))
+            .with_shared_storage_path(store)
+            .with_host_module(crate::herdr_compat::module())
+            .map_err(|e| e.to_string())?;
+        self.load_from(&format!("herdr:{name}"), dir, policy, window, cx)
+    }
+
+    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let runtime = self.runtime.as_ref().ok_or("mods are off")?;
+        herdr_shell::policy::set_default(policy);
+        let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
+        // As tall as the mod draws, not the size of its parent: a popover
+        // grows to fit what's in it.
+        root.update(cx, |r, cx| r.set_fit_content(true, cx));
+        // Edits show up without restarting, as with herdr's mods.
+        match runtime.watch(&root, window, cx) {
+            // One per loaded copy: loading it again replaces its watcher.
+            Ok(watcher) => {
+                self.watchers.insert(name.to_string(), watcher);
+            }
+            Err(e) => eprintln!("managr: mod {name} won't reload on edits: {e:#}"),
+        }
+        self.roots.insert(name.to_string(), root.clone());
+        Ok(root.into())
+    }
+
+    /// Draws every loaded mod again (the appearance changed: theme() reads
+    /// the other palette).
+    pub fn refresh_all(&self, cx: &mut App) {
+        for name in self.roots.keys() {
+            self.refresh(name, cx);
+        }
+    }
+
+    /// Draws a mod again, for when what it reads from Managr changed.
+    pub fn refresh(&self, name: &str, cx: &mut App) {
+        if let (Some(runtime), Some(root)) = (&self.runtime, self.roots.get(name)) {
+            let _ = runtime.refresh(root, cx);
+        }
+    }
+}
+
+/// What a mod may do: read its own folder, keep its own storage, and use
+/// the `managr` module. No network, no running programs.
+fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
+    let store = support().join("storage").join(format!("{}.json", key.replace(':', "-")));
+    if let Some(parent) = store.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    Policy::new()
+        .with_application(format!("managr.{}", key.replace(':', ".")))
+        .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true))
+        .with_shared_storage_path(store)
+        .with_host_module(module("managr", name.to_string(), props))
+}

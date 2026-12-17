@@ -1,0 +1,386 @@
+//! The mod model: where mods are, their mod.json and what it says,
+//! switching them on and off, copies of built-ins.
+
+use super::*;
+
+/// Managr's folder in Application Support (mods you install, mod storage).
+pub fn support() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Managr")
+}
+
+/// Your mods: `~/Library/Application Support/Managr/mods/`.
+pub fn user_dir() -> PathBuf {
+    support().join("mods")
+}
+
+/// The built-in mods: the repo's `mods/` for a build run from the repo
+/// (so edits reload live), else the copy inside the app.
+pub fn builtin_dir() -> PathBuf {
+    let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
+    let repo = exe.as_ref().and_then(|exe| exe.ancestors().find(|a| a.join("mods").is_dir() && a.join("app").is_dir()).map(|a| a.join("mods")));
+    let bundled = exe.as_ref().and_then(|exe| {
+        exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.join("Contents/Resources/mods"))
+    });
+    repo.or(bundled.filter(|d| d.is_dir()))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods"))
+}
+
+/// The size a mod's tile opens at, when its mod.json says (`"tile":
+/// { "width", "height" }`); else the tile fits what it draws.
+pub fn tile_size(name: &str) -> Option<(f32, f32)> {
+    let t = manifest(name).get("tile").cloned()?;
+    let n = |k: &str| t.get(k).and_then(|v| v.as_f64()).filter(|v| *v >= 200.).map(|v| v as f32);
+    Some((n("width")?, n("height")?))
+}
+
+
+/// The mod Preferences is: always the built-in one, so a broken copy of
+/// yours can't lock you out of the place you'd fix it.
+pub const PREFERENCES: &str = "managr-preferences";
+
+/// A mod's folder: yours, if you have one by that name (it overrides the
+/// built-in), else the built-in one. Never yours for Preferences.
+pub fn dir(name: &str) -> PathBuf {
+    let mine = user_dir().join(name);
+    if !name.is_empty() && name != PREFERENCES && mine.join("mod.json").is_file() {
+        return mine;
+    }
+    builtin_dir().join(name)
+}
+
+pub(super) const DISABLED: &str = "disabled_mods";
+
+/// Whether a mod is on (Preferences › Mods).
+pub fn is_enabled(name: &str) -> bool {
+    is_fixed(name) || crate::settings::get(name, "enabled").and_then(|v| v.as_bool()) != Some(false)
+}
+
+/// Turns a mod on or off; routes are re-read at once.
+pub fn set_enabled(name: &str, on: bool) {
+    // On is the default: only off is written down.
+    crate::settings::set(name, "enabled", if on { serde_json::Value::Null } else { serde_json::Value::Bool(false) });
+}
+
+/// A mod's name as a folder in the mods folder: never empty, `.`, `..` or
+/// with a `/` (an empty one would be the whole mods folder).
+pub(super) fn plain_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']);
+    if ok { Ok(()) } else { Err(format!("{name:?} isn't a mod's name")) }
+}
+
+/// Copies a built-in mod into your mods folder, to work on there (yours
+/// wins over the built-in by name), and returns where it went.
+pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
+    plain_name(name)?;
+    let (src, dst) = (builtin_dir().join(name), user_dir().join(name));
+    if dst.exists() {
+        return Err(format!("you already have a mod called {name}"));
+    }
+    copy_dir(&src, &dst).map_err(|e| format!("cannot copy {name}: {e}"))?;
+    Ok(dst)
+}
+
+/// Moves your copy of a built-in mod to the Trash, so the built-in one
+/// shows again.
+pub fn drop_copy(name: &str) -> Result<(), String> {
+    plain_name(name)?;
+    let dir = user_dir().join(name);
+    if !dir.join("mod.json").is_file() {
+        return Err(format!("you have no copy of {name}"));
+    }
+    let trash = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".Trash");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let to = trash.join(format!("{name} (Managr mod {stamp})"));
+    std::fs::rename(&dir, &to).map_err(|e| format!("cannot move {name} to the Trash: {e}"))
+}
+
+pub(super) fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let target = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &target)?;
+        } else {
+            std::fs::copy(e.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a mod is yours (in Application Support) rather than built in.
+pub fn is_yours(name: &str) -> bool {
+    user_dir().join(name).join("mod.json").is_file()
+}
+
+/// Where routes place a mod, in words for people: "In popovers: all other
+/// apps", "In the rail and popovers: Music".
+pub fn placements(name: &str) -> Vec<String> {
+    routes()
+        .iter()
+        .filter_map(|r| {
+            let rail = r.rail.as_deref() == Some(name);
+            let popover = r.popover.as_deref() == Some(name);
+            let place = match (rail, popover) {
+                (true, true) => "In the rail and popovers",
+                (true, false) => "In the rail",
+                (false, true) => "In popovers",
+                (false, false) => return None,
+            };
+            let apps: Vec<String> = r.matches.iter().map(|m| app_words(m)).collect();
+            Some(format!("{place}: {}", apps.join(", ")))
+        })
+        .collect()
+}
+
+/// One route pattern in words: `*` is all other apps, a bundle id is the
+/// app's name, a pattern says so.
+pub(super) fn app_words(pattern: &str) -> String {
+    if pattern == "*" {
+        return "all other apps".into();
+    }
+    if pattern.contains('*') {
+        return format!("apps matching {pattern}");
+    }
+    crate::pin::app_path(pattern)
+        .and_then(|p| std::path::Path::new(&p).file_stem().map(|f| f.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| pattern.to_string())
+}
+
+/// Every mod's name, yours and built in.
+pub fn names() -> Vec<String> {
+    // Asked for every frame (routes, the menu bar's tiles): looked up again
+    // at most once a second.
+    thread_local! {
+        static NAMES: std::cell::RefCell<Option<(std::time::Instant, Vec<String>)>> = const { std::cell::RefCell::new(None) };
+    }
+    if let Some(names) = NAMES.with_borrow(|n| n.as_ref().filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(1)).map(|(_, v)| v.clone())) {
+        return names;
+    }
+    let mut out: Vec<String> = [user_dir(), builtin_dir()]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|e| e.path().join("mod.json").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out.dedup();
+    NAMES.with_borrow_mut(|n| *n = Some((std::time::Instant::now(), out.clone())));
+    out
+}
+
+/// Where a mod can go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Place {
+    Rail,
+    Popover,
+}
+
+/// A mod's `mod.json`, or null.
+pub(super) fn manifest(name: &str) -> serde_json::Value {
+    // Read for nearly every question about a mod, many per frame: from
+    // disk at most once a second each (edits still show within a second).
+    thread_local! {
+        static MANIFESTS: std::cell::RefCell<std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>> = Default::default();
+    }
+    if let Some(m) = MANIFESTS.with_borrow(|c| c.get(name).filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(1)).map(|(_, m)| m.clone())) {
+        return m;
+    }
+    let m: serde_json::Value = std::fs::read_to_string(dir(name).join("mod.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    MANIFESTS.with_borrow_mut(|c| c.insert(name.to_string(), (std::time::Instant::now(), m.clone())));
+    m
+}
+
+/// How a mod's own box looks: `"surface"` in its `mod.json`. Rust draws
+/// it (native glass can't come from a script); the mod decides it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    /// Liquid Glass behind it (where macOS has it), else a solid fill.
+    pub glass: bool,
+    /// How much of the palette's color lies over the glass, 0 to 1.
+    pub tint: f32,
+    pub radius: f32,
+    /// A thin bright edge.
+    pub edge: bool,
+    pub shadow: bool,
+}
+
+impl Surface {
+    fn from(v: &serde_json::Value) -> Option<Surface> {
+        let v = v.get("surface")?;
+        let d = Surface::default();
+        let num = |k: &str, or: f32| v.get(k).and_then(|x| x.as_f64()).map_or(or, |x| x as f32);
+        let flag = |k: &str, or: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(or);
+        Some(Surface {
+            glass: flag("glass", d.glass),
+            tint: num("tint", d.tint).clamp(0., 1.),
+            radius: num("radius", d.radius).max(0.),
+            edge: flag("edge", d.edge),
+            shadow: flag("shadow", d.shadow),
+        })
+    }
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface { glass: true, tint: 0.2, radius: 12., edge: true, shadow: true }
+    }
+}
+
+thread_local! {
+    /// Surfaces as last read, for a second: they're asked for every frame.
+    static SURFACES: std::cell::RefCell<std::collections::HashMap<String, (std::time::Instant, Option<Surface>)>> = Default::default();
+}
+
+/// A mod's surface, if it declares one. Read again within a second of an
+/// edit, so a changed `mod.json` shows without a restart.
+pub fn surface(name: &str) -> Option<Surface> {
+    SURFACES.with_borrow_mut(|cache| {
+        if let Some((at, s)) = cache.get(name)
+            && at.elapsed() < std::time::Duration::from_secs(1)
+        {
+            return *s;
+        }
+        // The mod's own surface, then yours from settings.json on top.
+        let mut m = manifest(name);
+        if let Some(serde_json::Value::Object(mine)) = crate::settings::get(name, "surface") {
+            if !m.is_object() {
+                m = serde_json::json!({});
+            }
+            let base = m.as_object_mut().unwrap().entry("surface").or_insert_with(|| serde_json::json!({}));
+            if let serde_json::Value::Object(base) = base {
+                base.extend(mine);
+            }
+        }
+        let s = Surface::from(&m);
+        cache.insert(name.to_string(), (std::time::Instant::now(), s));
+        s
+    })
+}
+
+
+/// A service: a built-in mod that draws nothing (the window manager), only
+/// keeps its settings.
+pub fn is_service(name: &str) -> bool {
+    manifest(name).get("service").and_then(|x| x.as_bool()).unwrap_or(false)
+}
+
+/// Part of Managr: can't be switched off (the window preview, popovers'
+/// default content). Hosts and services are fixed too.
+pub fn is_fixed(name: &str) -> bool {
+    let m = manifest(name);
+    ["fixed", "host", "service"].iter().any(|k| m.get(*k).and_then(|x| x.as_bool()).unwrap_or(false))
+}
+
+/// Whether a mod is installed (yours or built in).
+pub fn exists(name: &str) -> bool {
+    dir(name).join("mod.json").is_file()
+}
+
+
+/// A host: a mod that's a place others go (the rail, popovers), drawn by
+/// Managr. It has a surface but no script, and can't be routed to.
+pub fn is_host(name: &str) -> bool {
+    manifest(name).get("host").and_then(|x| x.as_bool()).unwrap_or(false)
+}
+
+/// The mod spec this Managr implements (mods/README.md). 0.x may break
+/// between versions; from 1.0, every 1.x only adds.
+pub const SPEC: (u32, u32) = (0, 4);
+
+/// A spec version, "0.1" → (0, 1).
+pub(super) fn parse_spec(v: &str) -> Option<(u32, u32)> {
+    let (major, minor) = v.trim().split_once('.').unwrap_or((v.trim(), "0"));
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// The spec a mod was written for, when it's newer than this Managr's:
+/// it may use something not here yet.
+pub fn newer_spec(name: &str) -> Option<String> {
+    let v = manifest(name).get("spec")?.as_str()?.to_string();
+    (parse_spec(&v)? > SPEC).then_some(v)
+}
+
+/// A tile's mod, from its window title ("Managr · Desk" → "desk"): the
+/// mod whose `mod.json` title matches, else none.
+pub fn by_tile_title(window_title: &str) -> Option<String> {
+    let title = window_title.strip_prefix("Managr · ")?;
+    names().into_iter().find(|name| manifest(name).get("title").and_then(|x| x.as_str()) == Some(title))
+}
+
+/// A mod's icon (`"icon"` in its `mod.json`: a Lucide icon name).
+pub fn icon(name: &str) -> Option<String> {
+    manifest(name).get("icon")?.as_str().map(String::from)
+}
+
+/// A mod's title, from its `mod.json`.
+pub fn title(name: &str) -> Option<String> {
+    manifest(name).get("title")?.as_str().map(String::from)
+}
+
+/// A mod made of others, stacked top to bottom (`"stack"` in its
+/// `mod.json`): each runs on its own, with its own permissions and props.
+/// `herdr:<mod>` names one of herdr-app's mods.
+pub fn stack(name: &str) -> Option<Vec<String>> {
+    stack_of(&manifest(name))
+}
+
+pub(super) fn stack_of(m: &serde_json::Value) -> Option<Vec<String>> {
+    let list: Vec<String> = m.get("stack")?.as_array()?.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    (!list.is_empty()).then_some(list)
+}
+
+/// Mods to offer as "Open <title>" (`"launch": true`), as (name, title).
+pub fn launchable() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = names()
+        .into_iter()
+        .filter_map(|name| {
+            let m = manifest(&name);
+            // Preferences has its own place (the menu's Preferences…).
+            (m.get("launch").and_then(|x| x.as_bool()) == Some(true) && is_enabled(&name) && name != PREFERENCES)
+                .then(|| (name.clone(), m.get("title").and_then(|x| x.as_str()).unwrap_or(&name).to_string()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+/// Whether a mod declared it writes another mod's settings (`"writes"` in
+/// its mod.json), as the apps mod writes the windows mod's pinned apps.
+pub(super) fn may_write(name: &str, block: &str) -> bool {
+    manifest(name).get("writes").and_then(|w| w.as_array()).is_some_and(|w| w.iter().any(|b| b.as_str() == Some(block)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spec_versions_compare() {
+        assert_eq!(parse_spec("0.1"), Some((0, 1)));
+        assert_eq!(parse_spec("1"), Some((1, 0)));
+        assert!(parse_spec("0.5").unwrap() > SPEC);
+        assert!(parse_spec("0.4").unwrap() <= SPEC);
+        assert_eq!(parse_spec("x"), None);
+    }
+
+    #[test]
+    fn mod_names_are_plain_folder_names() {
+        // An empty name would be the whole mods folder; ".." the folder above.
+        for bad in ["", ".", "..", "a/b", "../x"] {
+            assert!(plain_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(plain_name("rail").is_ok());
+        assert!(drop_copy("").is_err());
+    }
+
+    #[test]
+    fn stacks_list_their_plugins() {
+        let m = serde_json::json!({"title": "Desk", "stack": ["titlebar", "music", "herdr:asks"]});
+        assert_eq!(stack_of(&m), Some(vec!["titlebar".to_string(), "music".into(), "herdr:asks".into()]));
+        assert_eq!(stack_of(&serde_json::json!({"title": "Music"})), None);
+        assert_eq!(stack_of(&serde_json::json!({"stack": []})), None);
+    }
+}
