@@ -2,7 +2,7 @@
 
 Signal management for macOS, not just window management: Managr integrates deeply with apps so the UI shows what's going on in them and what wants the user, beyond "this app has a window or two". The core is the integrations, the signal bus, the window manager (an embedded Rift fork) and mods (herdr's mod runtime), none tied to one surface. The rail (a thin bar at the screen's edge with spaces, Dock-style apps, popovers and tiles) is the surface that ships today, an example rather than the concept: keep the core usable without it. The signals inbox was an earlier surface; the premise stands. It was called marmot, then Sidestep, until December 2026. Licensed Apache-2.0: `NOTICE` credits Rift and herdr-app, and `bundle.sh` ships both files in the app.
 
-Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its "Items and places" section is current. Older sections still mention AeroSpace.
+Why it's built this way: `docs/decisions/` (one short record per decision; read the relevant ones before changing what they cover, and add one for a new decision). Design doc (Claude Docs): https://claude.ai/artifact/PisaRc2wsP1tpsZ6TPVEEi. Its "Items and places" section is current. Older sections still mention AeroSpace.
 
 ## Support
 - macOS 26 and 27 only (the last two releases; `LSMinimumSystemVersion` 26.0). Nothing uses Liquid Glass or blur: everything visible is a mod, and mods' surfaces are solid. The minimum stays 26.0 until someone can test older releases (the realistic floor is macOS 14, for EventKit's full access). Managr is for AI-friendly users on current macOS, not a wide net.

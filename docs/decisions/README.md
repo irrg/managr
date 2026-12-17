@@ -1,0 +1,31 @@
+# Decisions
+
+Why Managr is built the way it is: one short record per decision, in the
+order they were made. A record isn't rewritten when things change; a later
+one that replaces it says so, and the earlier one gets a line pointing to it.
+
+Each record says what was decided, why, what else was considered, and what
+it costs. The design doc (Claude Docs, linked from CLAUDE.md) says what
+Managr is; these say why the code looks like it does.
+
+| # | Decision | Date |
+| --- | --- | --- |
+| 0001 | [Managr is signal management; the rail is one surface](0001-signal-management.md) | 2026-12-09 |
+| 0002 | [Rust, on herdr's mod engine](0002-rust-on-herdrs-mod-engine.md) | 2026-12-09 |
+| 0003 | [The window manager is built in: an embedded Rift fork](0003-built-in-window-manager.md) | 2026-12-10 |
+| 0004 | [One kind of thing, shown in different places](0004-mods-in-places-with-routes.md) | 2026-12-10 |
+| 0005 | [Every mod owns its box](0005-mods-own-their-box.md) | 2026-12-12 |
+| 0006 | [One settings.json, a block per mod, comments kept](0006-settings-json.md) | 2026-12-12 |
+| 0007 | [A versioned mod spec](0007-versioned-mod-spec.md) | 2026-12-12 |
+| 0008 | [Browser tabs through Apple Events](0008-tabs-through-apple-events.md) | 2026-12-13 |
+| 0009 | [macOS 26 and 27 only](0009-macos-26-and-27.md) | 2026-12-13 |
+| 0010 | [Apache-2.0, with pinned dependencies](0010-license-and-dependencies.md) | 2026-12-13 |
+| 0011 | [Managr's own signal bus](0011-signal-bus.md) | 2026-12-14 |
+| 0012 | [Everything visible is a mod; Rust gives facts and verbs](0012-everything-visible-is-a-mod.md) | 2026-12-15 |
+| 0013 | [Mod surfaces are solid](0013-solid-surfaces.md) | 2026-12-15 |
+| 0014 | [Mods stay JavaScript](0014-mods-stay-javascript.md) | 2026-12-16 |
+| 0015 | [Managr is an agent app; tiles are helper apps](0015-agent-app-and-tile-helpers.md) | 2026-12-16 |
+| 0016 | [Per-mod permissions, through a helper app per mod](0016-per-mod-permissions.md) | 2026-12-16 |
+| 0017 | [Preferences is a mod, always the built-in copy](0017-preferences-is-a-mod.md) | 2026-12-16 |
+| 0018 | [Rift floats; windows keep their frames, on screen](0018-rift-floating.md) | 2026-12-15 |
+| 0019 | [Hiding the Dock is opt-in and restores](0019-hiding-the-dock.md) | 2026-12-16 |
