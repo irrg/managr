@@ -12,7 +12,12 @@ export default class DragGhost extends View {
       const p = pointer();
       if (!p.buttons) return closeWindow();
       const size = props().iconSize ?? 40;
-      setFrame({ x: p.x - size / 2, y: p.y - size / 2, width: Math.max(size, 80), height: size + 24 });
+      // Moved only when the pointer has.
+      if (p.x !== this.x || p.y !== this.y) {
+        this.x = p.x;
+        this.y = p.y;
+        setFrame({ x: p.x - size / 2, y: p.y - size / 2, width: Math.max(size, 80), height: size + 24 });
+      }
       const out = Boolean(shared("app-drag")?.out);
       if (out !== this.out) {
         this.out = out;

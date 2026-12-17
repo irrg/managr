@@ -39,7 +39,11 @@ pub fn call(name: &str, request: Value) -> Result<Value, String> {
     let stream = match UnixStream::connect(socket(&id)) {
         Ok(s) => s,
         Err(_) => {
-            start(name, &id)?;
+            // One caller starts it; the others find it answering.
+            let _turn = crate::pin::lock_file(&dir().join(format!("{id}.start.lock")), true);
+            if UnixStream::connect(socket(&id)).is_err() {
+                start(name, &id)?;
+            }
             let until = Instant::now() + Duration::from_secs(10);
             loop {
                 match UnixStream::connect(socket(&id)) {
@@ -123,9 +127,13 @@ pub fn run(id: &str, parent: i32) {
         let _: *mut objc2::runtime::AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
     }
     let path = socket(id);
-    if UnixStream::connect(&path).is_ok() {
+    // One helper per mod: the one holding this lock (for its whole life).
+    // A second leaves before touching the socket, so it can't later remove
+    // the live one's.
+    let Some(only) = crate::pin::lock_file(&dir().join(format!("{id}.run.lock")), false) else {
         return;
-    }
+    };
+    std::mem::forget(only);
     let _ = std::fs::create_dir_all(dir());
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {

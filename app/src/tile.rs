@@ -270,6 +270,9 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
     let plugin = folder;
     let app = mods::support().join(dir).join(format!("{folder}.app"));
     let kind = if background { "LSBackgroundOnly" } else { "LSUIElement" };
+    // One build at a time per helper, whichever process asks (Managr, a
+    // tile, two calls at once): two at once copied over each other.
+    let _building = crate::pin::lock_file(&mods::support().join(dir).join(format!("{folder}.lock")), true);
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).ok()?;
     let plist = format!(

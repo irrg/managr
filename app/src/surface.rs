@@ -94,7 +94,15 @@ impl Render for Surface {
                                 if w >= 1. && h >= 1. && off && fitted.get() != Some((w, h, vw, vh)) {
                                     fitted.set(Some((w, h, vw, vh)));
                                     if let Some(native) = pin::native(window) {
-                                        cx.spawn(async move |_| pin::resize_keeping(native, w, h, keep)).detach();
+                                        // Only while it's still open: a
+                                        // closed one's window is gone.
+                                        let handle = window.window_handle();
+                                        cx.spawn(async move |cx| {
+                                            if handle.update(cx, |_, _, _| ()).is_ok() {
+                                                pin::resize_keeping(native, w, h, keep);
+                                            }
+                                        })
+                                        .detach();
                                     }
                                 }
                                 // This frame is at its fitted size: show it.
@@ -269,10 +277,17 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 // Outside GPUI's update, or GPUI misses the size. A fitted
                 // one keeps the size it has (its fit may already have run):
                 // only its place is set.
-                match fit {
-                    Some(keep) => cx.spawn(async move |_| pin::place_keeping(native, x, y, h, keep)).detach(),
-                    None => cx.spawn(async move |_| pin::set_frame_in(native, x, y, w, h)).detach(),
-                }
+                // Only while it's still open (another may replace it first).
+                cx.spawn(async move |cx| {
+                    if handle.update(cx, |_, _, _| ()).is_err() {
+                        return;
+                    }
+                    match fit {
+                        Some(keep) => pin::place_keeping(native, x, y, h, keep),
+                        None => pin::set_frame_in(native, x, y, w, h),
+                    }
+                })
+                .detach();
             }
             // One that can't fit (taller than its screen allows) never
             // draws at its fitted size: shown anyway, shortly.

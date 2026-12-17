@@ -439,6 +439,24 @@ pub fn exit_now() -> ! {
     unsafe { _exit(0) }
 }
 
+/// An exclusive lock on a file (made if missing), shared by every process
+/// that asks for the same path: held until the returned file closes. With
+/// `wait` false, None when someone else holds it.
+pub fn lock_file(path: &std::path::Path, wait: bool) -> Option<std::fs::File> {
+    unsafe extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    const EXCLUSIVE: i32 = 2;
+    const NO_WAIT: i32 = 4;
+    use std::os::fd::AsRawFd;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+    let op = if wait { EXCLUSIVE } else { EXCLUSIVE | NO_WAIT };
+    (unsafe { flock(file.as_raw_fd(), op) } == 0).then_some(file)
+}
+
 /// Brings the running app with this bundle id forward. False when none is.
 pub fn activate_bundle(bundle_id: &str) -> bool {
     unsafe {

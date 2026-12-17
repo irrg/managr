@@ -40,7 +40,8 @@ export default class Preferences extends View {
     this.section = "mods";
     this.mods = modList();
     this.selected = pickSelected(this.mods, "rail");
-    this.perms = permissions();
+    this.perms = [];
+    this.refreshPermissions(cx);
     // The editor, and which mod's block it holds: the text it was loaded
     // with (edits show as unsaved), settings.json's change time then, and
     // unsaved edits to other mods kept while you look elsewhere.
@@ -66,10 +67,16 @@ export default class Preferences extends View {
     let tick = 0;
     cx.timer.every(1000, (cx) => {
       tick += 1;
+      // Drawn again only when something changed.
+      let changed = false;
       const mods = modList();
-      if (JSON.stringify(mods) !== JSON.stringify(this.mods)) this.mods = mods;
+      if (JSON.stringify(mods) !== JSON.stringify(this.mods)) {
+        this.mods = mods;
+        changed = true;
+      }
       const at = settingsChanged();
       if (at !== this.loadedAt) {
+        changed = true;
         this.loadedAt = at;
         // Unsaved edits keep what they started from: Save checks it, so a
         // change made meanwhile isn't overwritten without asking.
@@ -81,7 +88,18 @@ export default class Preferences extends View {
           this.force = false;
         }
       }
-      if (this.section === "permissions" && tick % 2 === 0) this.perms = permissions();
+      if (this.section === "permissions" && tick % 2 === 0) this.refreshPermissions(cx);
+      if (changed) cx.notify();
+    });
+  }
+
+  // Managr's and the mods' helpers' permissions (asked off the UI
+  // thread), drawn again when they changed.
+  refreshPermissions(cx) {
+    cx.spawn(async (cx) => {
+      const perms = await permissions().catch(() => this.perms);
+      if (JSON.stringify(perms) === JSON.stringify(this.perms)) return;
+      this.perms = perms;
       cx.notify();
     });
   }
@@ -202,7 +220,7 @@ export default class Preferences extends View {
             .hover((st) => st.bg(t.tile))
             .on_click((_e, cx) => {
               this.section = s.id;
-              if (s.id === "permissions") this.perms = permissions();
+              if (s.id === "permissions") this.refreshPermissions(cx);
               cx.notify();
             })
             .child(svg(`icons/${s.icon}.svg`).size(16).text_color(s.id === this.section ? t.fg : t.muted))

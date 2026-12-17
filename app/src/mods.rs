@@ -65,7 +65,7 @@ const PREFERENCES_DECLARATIONS: &str = r#"
   /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
    * a change waits on a fresh start), then each mod's helper app's (what
    * macOS has decided for it; `running` false: not asked right now). */
-  export function permissions(): { app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[];
+  export function permissions(): Promise<{ app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[]>;
   /** Opens a System Settings page (a permission's `settingsUrl`). */
   export function openSystemSettings(url: string): null;
   /** Starts Managr afresh (permissions it reads only at launch). */
@@ -1145,8 +1145,15 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             let (x, y, w, h) = (n("x")?, n("y")?, n("width")?, n("height")?);
             herdr_shell::with_current(|window, cx| {
                 if let Some(native) = crate::pin::native(window) {
-                    // Outside GPUI's update, or GPUI misses the new size.
-                    cx.spawn(async move |_| crate::pin::set_frame_in(native, x, y, w, h)).detach();
+                    // Outside GPUI's update, or GPUI misses the new size;
+                    // only while the window's still open (it may close first).
+                    let handle = window.window_handle();
+                    cx.spawn(async move |cx| {
+                        if handle.update(cx, |_, _, _| ()).is_ok() {
+                            crate::pin::set_frame_in(native, x, y, w, h);
+                        }
+                    })
+                    .detach();
                 }
             });
             Ok(HostValue::Null)
@@ -1554,7 +1561,10 @@ fn preferences_functions(m: HostModule) -> HostModule {
             let _ = std::process::Command::new("open").arg(&dir).spawn();
             Ok(HostValue::Null)
         })
-        .function("permissions", |_| {
+        // Off the UI thread: it asks each running helper, which can be slow.
+        .async_function("permissions", |_| {
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
             // Managr's own (as it publishes them: this may be a tile's app),
             // then each mod helper's, asked if it's running.
             let now = crate::permissions::published(false);
@@ -1577,7 +1587,12 @@ fn preferences_functions(m: HostModule) -> HostModule {
                 let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
                 groups.push(serde_json::json!({ "app": app, "mod": id, "running": asked.is_some(), "permissions": asked.unwrap_or(serde_json::json!([])) }));
             }
-            Ok(json_to_host(&serde_json::Value::Array(groups)))
+                let _ = tx.send_blocking(serde_json::Value::Array(groups));
+            });
+            Ok(async move {
+                let groups = rx.recv().await.map_err(|_| HostError::new("the permissions check was lost"))?;
+                Ok(json_to_host(&groups))
+            })
         })
         .function("openSystemSettings", |a| {
             let url = a.string(0)?;

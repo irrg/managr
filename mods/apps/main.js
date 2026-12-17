@@ -53,14 +53,20 @@ export default class Apps extends View {
     this.lifted = null;
     // Apps coming and going in "this space" (see inMotion).
     this.motion = motionState();
+    let tick = 0;
     cx.timer.every(33, (cx) => {
+      tick += 1;
       this.dragTick(cx);
-      // A new space shows at once, not on the next second's check.
-      const active = (spaces() ?? []).find((s) => s.is_active)?.index ?? null;
-      if (active !== this.active) {
-        this.active = active;
-        this.where = JSON.stringify((spaces() ?? []).map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
-        cx.notify();
+      // A new space shows within a tenth of a second, not on the next
+      // second's check.
+      if (tick % 3 === 0) {
+        const all = spaces() ?? [];
+        const active = all.find((s) => s.is_active)?.index ?? null;
+        if (active !== this.active) {
+          this.active = active;
+          this.where = JSON.stringify(all.map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
+          cx.notify();
+        }
       }
       if (motionTick(this.motion)) cx.notify();
     });
@@ -73,9 +79,10 @@ export default class Apps extends View {
   }
 
   dragTick(cx) {
-    const p = pointer();
     const d = this.press;
+    // The pointer only matters while a press is on.
     if (d) {
+      const p = pointer();
       if (!p.buttons) {
         if (d.dragging) this.finish();
         this.press = null;
@@ -110,7 +117,13 @@ export default class Apps extends View {
   // removed), or anywhere else (it goes back).
   finish() {
     const drag = shared("app-drag");
-    const drop = shared("app-drop");
+    // A gap counts only if the button came up over the rail: let go
+    // elsewhere, the last gap shown may be stale (the pointer left without
+    // the rail seeing it go).
+    const rail = props().rail ?? props().frame;
+    const at = pointer();
+    const over = rail && at.x >= rail.x && at.x <= rail.x + rail.width && at.y >= rail.y && at.y <= rail.y + rail.height;
+    const drop = over ? shared("app-drop") : null;
     share("app-drag", null);
     share("app-drop", null);
     this.dropped = Date.now();
