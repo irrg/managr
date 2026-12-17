@@ -86,8 +86,9 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * every setting it accepts described (unset ones commented out). */
   export function modSettings(name: string): string;
   /** Saves a mod's block from that text (comments kept): null, or what's
-   * wrong with it. */
-  export function saveModSettings(name: string, text: string): string | null;
+   * wrong. Given `loaded` (the text the editor started from), it refuses
+   * when the block has changed since, rather than overwrite that change. */
+  export function saveModSettings(name: string, text: string, loaded?: string): string | null;
   /** What's wrong with settings text, or null when it reads. */
   export function checkSettings(text: string): string | null;
   /** When settings.json last changed (ms), to notice edits made elsewhere. */
@@ -265,6 +266,9 @@ pub fn tile_size(name: &str) -> Option<(f32, f32)> {
     Some((n("width")?, n("height")?))
 }
 
+/// What saveModSettings answers when the block changed while being edited.
+const CHANGED_UNDER_YOU: &str = "This block changed since you started editing it (a drag, or another edit). Save again to keep yours, or Revert to see the file's.";
+
 /// The mod Preferences is: always the built-in one, so a broken copy of
 /// yours can't lock you out of the place you'd fix it.
 pub const PREFERENCES: &str = "managr-preferences";
@@ -290,9 +294,17 @@ pub fn set_enabled(name: &str, on: bool) {
     crate::settings::set(name, "enabled", if on { serde_json::Value::Null } else { serde_json::Value::Bool(false) });
 }
 
+/// A mod's name as a folder in the mods folder: never empty, `.`, `..` or
+/// with a `/` (an empty one would be the whole mods folder).
+fn plain_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']);
+    if ok { Ok(()) } else { Err(format!("{name:?} isn't a mod's name")) }
+}
+
 /// Copies a built-in mod into your mods folder, to work on there (yours
 /// wins over the built-in by name), and returns where it went.
 pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
+    plain_name(name)?;
     let (src, dst) = (builtin_dir().join(name), user_dir().join(name));
     if dst.exists() {
         return Err(format!("you already have a mod called {name}"));
@@ -304,7 +316,11 @@ pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
 /// Moves your copy of a built-in mod to the Trash, so the built-in one
 /// shows again.
 pub fn drop_copy(name: &str) -> Result<(), String> {
+    plain_name(name)?;
     let dir = user_dir().join(name);
+    if !dir.join("mod.json").is_file() {
+        return Err(format!("you have no copy of {name}"));
+    }
     let trash = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".Trash");
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let to = trash.join(format!("{name} (Managr mod {stamp})"));
@@ -997,7 +1013,10 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
 }
 
 fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
-    HostModule::new(id)
+    // Preferences' functions (other mods' settings, switches, copies,
+    // relaunching) are only Preferences': any other mod could misuse them.
+    let preferences = name == PREFERENCES;
+    let m = HostModule::new(id)
         .function("props", move |_| Ok(json_to_host(&props.borrow())))
         // This mod's settings: its schema's defaults, then what you set in
         // settings.json.
@@ -1144,131 +1163,6 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 Some(id) => HostValue::from(id as f64),
                 None => HostValue::Null,
             })
-        })
-        .function("modList", |_| {
-            let mut names = names();
-            names.sort_by_key(|n| (!is_fixed(n), n.clone()));
-            let list: Vec<serde_json::Value> = names
-                .iter()
-                .map(|name| {
-                    let built_in = builtin_dir().join(name).join("mod.json").is_file();
-                    let mut notes = vec![
-                        match (is_yours(name), built_in) {
-                            (true, true) => "Your copy of a built-in mod",
-                            (true, false) => "Yours",
-                            _ => "Built in",
-                        }
-                        .to_string(),
-                    ];
-                    if is_service(name) {
-                        notes.push("Runs without drawing anything".into());
-                    } else if is_host(name) {
-                        notes.push("A place mods go".into());
-                    } else if is_fixed(name) {
-                        notes.push("Part of Managr: always on".into());
-                    }
-                    if let Some(v) = newer_spec(name) {
-                        notes.push(format!("Written for mod spec {v}, newer than this Managr"));
-                    }
-                    if let Some(stack) = stack(name) {
-                        notes.push(format!("Made of {}", stack.join(", ")));
-                    }
-                    notes.extend(placements(name));
-                    serde_json::json!({
-                        "name": name,
-                        "title": title(name).unwrap_or_else(|| name.clone()),
-                        "icon": icon(name).filter(|i| crate::assets::has_icon(i)).unwrap_or_else(|| "blocks".into()),
-                        "fixed": is_fixed(name),
-                        "enabled": is_enabled(name),
-                        "builtIn": built_in,
-                        "yours": is_yours(name),
-                        "notes": notes,
-                    })
-                })
-                .collect();
-            Ok(json_to_host(&serde_json::Value::Array(list)))
-        })
-        .function("setModEnabled", |a| {
-            let (name, on) = (a.string(0)?.to_owned(), a.boolean(1)?);
-            if !is_fixed(&name) {
-                set_enabled(&name, on);
-            }
-            Ok(HostValue::Null)
-        })
-        .function("modSettings", |a| Ok(HostValue::Str(settings_document(a.string(0)?))))
-        .function("saveModSettings", |a| {
-            Ok(match crate::settings::save_block(a.string(0)?, a.string(1)?) {
-                Ok(()) => HostValue::Null,
-                Err(e) => HostValue::Str(e),
-            })
-        })
-        .function("checkSettings", |a| {
-            Ok(match crate::settings::parse(a.string(0)?) {
-                Ok(_) => HostValue::Null,
-                Err(e) => HostValue::Str(e),
-            })
-        })
-        .function("settingsChanged", |_| {
-            let ms = crate::settings::stamp()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0., |d| d.as_millis() as f64);
-            Ok(HostValue::from(ms))
-        })
-        .function("settingsProblem", |_| Ok(crate::settings::problem().map_or(HostValue::Null, HostValue::Str)))
-        .function("copyMod", |a| {
-            Ok(match copy_builtin(a.string(0)?) {
-                Ok(dir) => {
-                    let _ = std::process::Command::new("open").arg(&dir).spawn();
-                    HostValue::Null
-                }
-                Err(e) => HostValue::Str(e),
-            })
-        })
-        .function("dropModCopy", |a| Ok(drop_copy(a.string(0)?).err().map_or(HostValue::Null, HostValue::Str)))
-        .function("revealMod", |a| {
-            let dir = match a.string(0) {
-                Ok(name) if !name.is_empty() => user_dir().join(name),
-                _ => user_dir(),
-            };
-            let _ = std::fs::create_dir_all(user_dir());
-            let _ = std::process::Command::new("open").arg(&dir).spawn();
-            Ok(HostValue::Null)
-        })
-        .function("permissions", |_| {
-            // Managr's own (as it publishes them: this may be a tile's app),
-            // then each mod helper's, asked if it's running.
-            let now = crate::permissions::published(false);
-            let launch = crate::permissions::published(true);
-            let own: Vec<serde_json::Value> = now
-                .iter()
-                .map(|p| {
-                    // Allowed since Managr started: the window engine only
-                    // picks that up on a fresh start.
-                    let needs = p.status == crate::permissions::Status::Allowed
-                        && launch.iter().any(|l| l.title == p.title && l.status != p.status);
-                    serde_json::json!({
-                        "title": p.title, "why": p.why, "status": p.status.key(), "label": p.status.label(),
-                        "settingsUrl": p.settings_url, "needsRelaunch": needs,
-                    })
-                })
-                .collect();
-            let mut groups = vec![serde_json::json!({ "app": "Managr", "running": true, "permissions": own })];
-            for (id, app) in crate::broker::helpers() {
-                let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
-                groups.push(serde_json::json!({ "app": app, "mod": id, "running": asked.is_some(), "permissions": asked.unwrap_or(serde_json::json!([])) }));
-            }
-            Ok(json_to_host(&serde_json::Value::Array(groups)))
-        })
-        .function("openSystemSettings", |a| {
-            let url = a.string(0)?;
-            if url.starts_with("x-apple.systempreferences:") {
-                crate::permissions::open_settings(url);
-            }
-            Ok(HostValue::Null)
-        })
-        .function("relaunchManagr", |_| {
-            crate::pin::relaunch_managr();
-            Ok(HostValue::Null)
         })
         .function("setVisible", |a| {
             let on = a.boolean(0)?;
@@ -1542,8 +1436,148 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                 let list = rx.recv().await.map_err(|_| HostError::new("the calendar read was lost"))?.map_err(HostError::new)?;
                 Ok(json_to_host(&list))
             })
-        }})
-        .declarations(DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1))
+        }});
+    let m = if preferences { preferences_functions(m) } else { m };
+    m.declarations(DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1))
+}
+
+/// What only the managr-preferences mod may call: the mods and their
+/// settings, switches and copies, Managr's permissions, relaunching.
+fn preferences_functions(m: HostModule) -> HostModule {
+    m
+        .function("modList", |_| {
+            let mut names = names();
+            names.sort_by_key(|n| (!is_fixed(n), n.clone()));
+            let list: Vec<serde_json::Value> = names
+                .iter()
+                .map(|name| {
+                    let built_in = builtin_dir().join(name).join("mod.json").is_file();
+                    let mut notes = vec![
+                        match (is_yours(name), built_in) {
+                            (true, true) => "Your copy of a built-in mod",
+                            (true, false) => "Yours",
+                            _ => "Built in",
+                        }
+                        .to_string(),
+                    ];
+                    if is_service(name) {
+                        notes.push("Runs without drawing anything".into());
+                    } else if is_host(name) {
+                        notes.push("A place mods go".into());
+                    } else if is_fixed(name) {
+                        notes.push("Part of Managr: always on".into());
+                    }
+                    if let Some(v) = newer_spec(name) {
+                        notes.push(format!("Written for mod spec {v}, newer than this Managr"));
+                    }
+                    if let Some(stack) = stack(name) {
+                        notes.push(format!("Made of {}", stack.join(", ")));
+                    }
+                    notes.extend(placements(name));
+                    serde_json::json!({
+                        "name": name,
+                        "title": title(name).unwrap_or_else(|| name.clone()),
+                        "icon": icon(name).filter(|i| crate::assets::has_icon(i)).unwrap_or_else(|| "blocks".into()),
+                        "fixed": is_fixed(name),
+                        "enabled": is_enabled(name),
+                        "builtIn": built_in,
+                        "yours": is_yours(name),
+                        "notes": notes,
+                    })
+                })
+                .collect();
+            Ok(json_to_host(&serde_json::Value::Array(list)))
+        })
+        .function("setModEnabled", |a| {
+            let (name, on) = (a.string(0)?.to_owned(), a.boolean(1)?);
+            if !is_fixed(&name) {
+                set_enabled(&name, on);
+            }
+            Ok(HostValue::Null)
+        })
+        .function("modSettings", |a| Ok(HostValue::Str(settings_document(a.string(0)?))))
+        .function("saveModSettings", |a| {
+            let name = a.string(0)?;
+            // Changed since the editor loaded it (a drag, another window):
+            // say so instead of overwriting it.
+            if let Ok(loaded) = a.string(2)
+                && settings_document(name) != loaded
+            {
+                return Ok(HostValue::Str(CHANGED_UNDER_YOU.into()));
+            }
+            Ok(match crate::settings::save_block(name, a.string(1)?) {
+                Ok(()) => HostValue::Null,
+                Err(e) => HostValue::Str(e),
+            })
+        })
+        .function("checkSettings", |a| {
+            Ok(match crate::settings::parse(a.string(0)?) {
+                Ok(_) => HostValue::Null,
+                Err(e) => HostValue::Str(e),
+            })
+        })
+        .function("settingsChanged", |_| {
+            let ms = crate::settings::stamp()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0., |d| d.as_millis() as f64);
+            Ok(HostValue::from(ms))
+        })
+        .function("settingsProblem", |_| Ok(crate::settings::problem().map_or(HostValue::Null, HostValue::Str)))
+        .function("copyMod", |a| {
+            Ok(match copy_builtin(a.string(0)?) {
+                Ok(dir) => {
+                    let _ = std::process::Command::new("open").arg(&dir).spawn();
+                    HostValue::Null
+                }
+                Err(e) => HostValue::Str(e),
+            })
+        })
+        .function("dropModCopy", |a| Ok(drop_copy(a.string(0)?).err().map_or(HostValue::Null, HostValue::Str)))
+        .function("revealMod", |a| {
+            let dir = match a.string(0) {
+                Ok(name) if !name.is_empty() => user_dir().join(name),
+                _ => user_dir(),
+            };
+            let _ = std::fs::create_dir_all(user_dir());
+            let _ = std::process::Command::new("open").arg(&dir).spawn();
+            Ok(HostValue::Null)
+        })
+        .function("permissions", |_| {
+            // Managr's own (as it publishes them: this may be a tile's app),
+            // then each mod helper's, asked if it's running.
+            let now = crate::permissions::published(false);
+            let launch = crate::permissions::published(true);
+            let own: Vec<serde_json::Value> = now
+                .iter()
+                .map(|p| {
+                    // Allowed since Managr started: the window engine only
+                    // picks that up on a fresh start.
+                    let needs = p.status == crate::permissions::Status::Allowed
+                        && launch.iter().any(|l| l.title == p.title && l.status != p.status);
+                    serde_json::json!({
+                        "title": p.title, "why": p.why, "status": p.status.key(), "label": p.status.label(),
+                        "settingsUrl": p.settings_url, "needsRelaunch": needs,
+                    })
+                })
+                .collect();
+            let mut groups = vec![serde_json::json!({ "app": "Managr", "running": true, "permissions": own })];
+            for (id, app) in crate::broker::helpers() {
+                let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
+                groups.push(serde_json::json!({ "app": app, "mod": id, "running": asked.is_some(), "permissions": asked.unwrap_or(serde_json::json!([])) }));
+            }
+            Ok(json_to_host(&serde_json::Value::Array(groups)))
+        })
+        .function("openSystemSettings", |a| {
+            let url = a.string(0)?;
+            if url.starts_with("x-apple.systempreferences:") {
+                crate::permissions::open_settings(url);
+            }
+            Ok(HostValue::Null)
+        })
+        .function("relaunchManagr", |_| {
+            crate::pin::relaunch_managr();
+            Ok(HostValue::Null)
+        })
 }
 
 /// Gives herdr's base components Managr's colors. Call again when the
@@ -1713,6 +1747,16 @@ mod tests {
         assert!(rail.contains("\"position\": \"center\",\n") && !rail.contains(",,"), "{rail}");
         assert!(crate::settings::parse(&rail).is_ok(), "{rail}");
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn mod_names_are_plain_folder_names() {
+        // An empty name would be the whole mods folder; ".." the folder above.
+        for bad in ["", ".", "..", "a/b", "../x"] {
+            assert!(plain_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(plain_name("rail").is_ok());
+        assert!(drop_copy("").is_err());
     }
 
     #[test]

@@ -99,7 +99,7 @@ fn run(command: menubar::Command, cx: &mut App) {
 
 /// Quits, the Dock back as you had it first (if the rail hid it).
 fn quit(cx: &mut App) {
-    crate::dock_hide::apply(false);
+    crate::dock_hide::restore_for_quit();
     cx.quit();
 }
 

@@ -225,6 +225,10 @@ pub fn set(name: &str, key: &str, value: Value) {
 /// As `set`, saying whether it worked (for moves that must not lose the
 /// original when the save didn't happen).
 pub fn try_set(name: &str, key: &str, value: Value) -> Result<(), String> {
+    locked(|| set_locked(name, key, value))
+}
+
+fn set_locked(name: &str, key: &str, value: Value) -> Result<(), String> {
     if !value.is_null() {
         return put_raw(name, Some(key), &layout(&value, 1, true));
     }
@@ -314,14 +318,44 @@ fn save_file(text: &str) -> Result<(), String> {
     write_atomic(&path(), text)
 }
 
-/// Writes any file the same way: whole, or not at all.
+/// Runs one read-change-write of settings.json while holding a lock that
+/// every Managr process (Managr, Preferences, tiles) takes for it, so two
+/// writes happen one after the other, each on the other's result. A lock
+/// that can't be taken (an unwritable folder) doesn't stop the write.
+fn locked<T>(write: impl FnOnce() -> T) -> T {
+    unsafe extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    const EXCLUSIVE: i32 = 2;
+    use std::os::fd::AsRawFd;
+    let lock = path().with_extension("json.lock");
+    if let Some(dir) = lock.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock);
+    if let Ok(f) = &file {
+        unsafe { flock(f.as_raw_fd(), EXCLUSIVE) };
+    }
+    // Released when `file` closes.
+    write()
+}
+
+/// Writes any file the same way: whole, or not at all. Each write has a
+/// temporary file of its own: shared, two writers could each rename the
+/// other's half-written one into place.
 pub(crate) fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let temp = path.with_extension("json.saving");
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = path.with_file_name(format!(".{name}.{}.{n}.saving", std::process::id()));
     std::fs::write(&temp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, &path).map_err(|e| e.to_string())
+    std::fs::rename(&temp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })
 }
 
 /// A stand-in value, swapped for the real text once the tree has put it in
@@ -410,6 +444,10 @@ pub fn block_text(name: &str) -> Option<String> {
 /// Saves one mod's block from edited text, comments and all: an object, or
 /// empty to clear it. The rest of the file stays as it is.
 pub fn save_block(name: &str, text: &str) -> Result<(), String> {
+    locked(|| save_block_locked(name, text))
+}
+
+fn save_block_locked(name: &str, text: &str) -> Result<(), String> {
     let block = parse(text)?;
     if block.is_empty() && !text.contains("//") && !text.contains("/*") {
         let text = edit_file(|root| {
@@ -629,6 +667,19 @@ mod tests {
         assert!(!text.contains("Which edge") && text.contains("// Where it sits."), "{text}");
         assert_eq!(get("rail", "position").unwrap(), "center");
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn atomic_writes_leave_no_temporary_files() {
+        let dir = std::env::temp_dir().join(format!("managr-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("x.json");
+        write_atomic(&file, "{\"a\":1}").unwrap();
+        write_atomic(&file, "{\"a\":2}").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"a\":2}");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

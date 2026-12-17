@@ -16,6 +16,14 @@ use serde_json::{Value, json};
 const NEVER: &str = "1000";
 const SAVED: &str = "dock_saved";
 
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Managr is quitting: the Dock comes back, and nothing hides it again.
+pub fn restore_for_quit() {
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    apply(false);
+}
+
 /// Whether the Dock should be hidden now: the setting's on, and the rail
 /// is showing.
 pub fn wanted() -> bool {
@@ -23,8 +31,16 @@ pub fn wanted() -> bool {
     on("hide_dock") && !on("hidden")
 }
 
-/// Hides or restores the Dock to match `hide`, if it doesn't already.
+/// Hides or restores the Dock to match `hide`, if it doesn't already. One
+/// at a time (they run on threads of their own), and once Managr is
+/// quitting, only a restore: a late hide would leave the Dock hidden with
+/// nothing saved to bring it back.
 pub fn apply(hide: bool) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if hide && QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let hidden = crate::state::get(SAVED).is_some_and(|v| !v.is_null());
     if hide == hidden {
         return;

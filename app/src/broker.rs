@@ -170,10 +170,11 @@ fn serve(stream: UnixStream) {
             Ok(request) => match handle(&request) {
                 Ok(v) => json!({ "ok": v }),
                 Err(e) => {
-                    // A window picture refused: macOS applies Screen
-                    // Recording only when an app starts, so this one leaves
-                    // and the next request starts one that has it.
-                    refused = request.get("op").and_then(|o| o.as_str()) == Some("windowImage");
+                    // A window picture refused for want of Screen Recording
+                    // (not a window that's minimized or gone): macOS applies
+                    // it only when an app starts, so this one leaves and the
+                    // next request starts one that has it.
+                    refused = request.get("op").and_then(|o| o.as_str()) == Some("windowImage") && !crate::capture::allowed();
                     json!({ "error": e })
                 }
             },

@@ -22446,10 +22446,10 @@ declare module "managr" {
     export function dropModCopy(name: string): string | null;
     /** Shows your copy of a mod, or the mods folder, in Finder. */
     export function revealMod(name?: string): null;
-    /** Managr's permissions (not this mod's app's): each one's status, the
-     * System Settings page that changes it, and whether Managr needs a
-     * relaunch to pick a change up. */
-    export function permissions(): { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch: boolean }[];
+    /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
+     * a change waits on a fresh start), then each mod's helper app's (what
+     * macOS has decided for it; `running` false: not asked right now). */
+    export function permissions(): { app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[];
     /** Opens a System Settings page (a permission's `settingsUrl`). */
     export function openSystemSettings(url: string): null;
     /** Starts Managr afresh (permissions it reads only at launch). */
@@ -22644,10 +22644,10 @@ declare module "sidestep" {
     export function dropModCopy(name: string): string | null;
     /** Shows your copy of a mod, or the mods folder, in Finder. */
     export function revealMod(name?: string): null;
-    /** Managr's permissions (not this mod's app's): each one's status, the
-     * System Settings page that changes it, and whether Managr needs a
-     * relaunch to pick a change up. */
-    export function permissions(): { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch: boolean }[];
+    /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
+     * a change waits on a fresh start), then each mod's helper app's (what
+     * macOS has decided for it; `running` false: not asked right now). */
+    export function permissions(): { app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[];
     /** Opens a System Settings page (a permission's `settingsUrl`). */
     export function openSystemSettings(url: string): null;
     /** Starts Managr afresh (permissions it reads only at launch). */

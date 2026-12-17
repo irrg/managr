@@ -66,8 +66,10 @@ export default class Preferences extends View {
       const at = settingsChanged();
       if (at !== this.loadedAt) {
         this.loadedAt = at;
+        // Unsaved edits keep what they started from: Save checks it, so a
+        // change made meanwhile isn't overwritten without asking.
         if (this.dirty()) {
-          this.note = { error: "settings.json changed while you were editing. Save keeps your text; Revert shows the file's." };
+          if (modSettings(this.editing) !== this.loaded) this.note = { error: "This block changed while you were editing. Save checks before writing; Revert shows the file's." };
         } else {
           this.loaded = modSettings(this.editing);
           this.editor.set_value(this.loaded);
@@ -93,15 +95,20 @@ export default class Preferences extends View {
     this.loaded = saved;
     this.loadedAt = settingsChanged();
     this.editing = name;
+    this.force = false;
     const problem = checkSettings(text);
     this.note = problem ? { error: problem } : null;
   }
 
   save() {
     const text = this.editor.value();
-    const problem = saveModSettings(this.editing, text);
+    // The first Save checks the block didn't change under you; after it
+    // said so, the next Save keeps yours.
+    const problem = this.force ? saveModSettings(this.editing, text) : saveModSettings(this.editing, text, this.loaded);
+    this.force = false;
     if (problem) {
       this.note = { error: problem };
+      this.force = problem.startsWith("This block changed");
       return;
     }
     this.loaded = text;
