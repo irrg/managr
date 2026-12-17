@@ -482,19 +482,6 @@ pub fn relaunch_managr() {
     }
 }
 
-/// Brings the app with this pid forward. False when there's none.
-pub fn activate_pid(pid: i32) -> bool {
-    unsafe {
-        let app: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
-        if app.is_null() {
-            return false;
-        }
-        const ALL_WINDOWS: usize = 1 << 0;
-        let _: bool = msg_send![app, activateWithOptions: ALL_WINDOWS];
-        true
-    }
-}
-
 /// Hides a window's traffic-light buttons (close, minimize, zoom), for
 /// windows that draw their own controls.
 pub fn hide_window_buttons(window: &gpui::Window) {

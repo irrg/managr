@@ -29,7 +29,6 @@ mod surface;
 mod tile;
 mod state;
 mod settings;
-mod json_edit;
 mod tabs;
 mod menubar;
 mod mods;
@@ -80,12 +79,6 @@ fn main() {
         && flag == "--tile"
     {
         tile::run(plugin.clone());
-        return;
-    }
-    // `Managr --preferences`: Preferences in a process of its own (a
-    // regular app, in ⌘-Tab while open).
-    if std::env::args().nth(1).as_deref() == Some("--preferences") {
-        prefs::run();
         return;
     }
     // `managr signal …`: sends to the running Managr's bus, then exits.

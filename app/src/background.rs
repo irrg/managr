@@ -117,7 +117,7 @@ fn requests(cx: &mut App) {
 fn each_second(seen: &mut Seen) {
     // Managr's permissions, for Preferences (its own app has its own),
     // while it's open.
-    if prefs::pid_file().exists() || pin::is_running("dev.irrg.managr.tile.managr-preferences") {
+    if pin::is_running(&format!("dev.irrg.managr.tile.{}", mods::PREFERENCES)) {
         std::thread::spawn(|| crate::permissions::publish(false));
     }
     // The Dock hidden while the rail shows (`hide_dock`), off the UI
