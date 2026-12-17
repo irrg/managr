@@ -136,7 +136,8 @@ export default class Spaces extends View {
     const pairs = () => inPairs(spaces);
     const box =
       wrap && p.side === "bottom"
-        ? h_flex().items_start().gap(gap).children(pairs().map((two) => v_flex().gap(gap).children(two)))
+        ? // Centered in the rail's height, as the row is.
+          h_flex().h_full().items_center().gap(gap).children(pairs().map((two) => v_flex().gap(gap).children(two)))
         : wrap
           ? v_flex().w_full().items_center().gap(gap).child(v_flex().w(2 * pitch - gap).gap(gap).children(pairs().map((two) => h_flex().gap(gap).children(two))))
           : p.side === "bottom"

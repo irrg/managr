@@ -30,6 +30,8 @@ export default class MenuBar extends View {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
+        // The battery, read once per refresh (not while drawing).
+        this.battery = battery();
         const list = await menuBarItems();
         const now = fingerprint(list);
         if (now !== this.seen || this.error) {
@@ -92,7 +94,7 @@ export default class MenuBar extends View {
   }
 
   icon(item, t) {
-    const sym = symbol(item, item.bundle?.includes("battery") ? battery() : null);
+    const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
     if (sym) return svg(`icons/${sym.icon}.svg`).size(14).text_color(t.fg);
     const path = item.bundle ? appIcon(item.bundle, 16) : null;
     return path ? image(path).size(16) : svg("icons/panel-top.svg").size(14).text_color(t.muted);
@@ -108,7 +110,7 @@ export default class MenuBar extends View {
 
   // The item's name, with Apple's items' state ("82%") muted after it.
   name(item, t, color = t.fg) {
-    const sym = symbol(item, item.bundle?.includes("battery") ? battery() : null);
+    const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
     return div()
       .flex_1()
       .min_w(0)
