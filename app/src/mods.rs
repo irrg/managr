@@ -100,10 +100,10 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function dropModCopy(name: string): string | null;
   /** Shows your copy of a mod, or the mods folder, in Finder. */
   export function revealMod(name?: string): null;
-  /** Managr's permissions (not this mod's app's): each one's status, the
-   * System Settings page that changes it, and whether Managr needs a
-   * relaunch to pick a change up. */
-  export function permissions(): { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch: boolean }[];
+  /** Permissions by app: Managr's own (Accessibility; `needsRelaunch` when
+   * a change waits on a fresh start), then each mod's helper app's (what
+   * macOS has decided for it; `running` false: not asked right now). */
+  export function permissions(): { app: string; mod?: string; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch?: boolean }[] }[];
   /** Opens a System Settings page (a permission's `settingsUrl`). */
   export function openSystemSettings(url: string): null;
   /** Starts Managr afresh (permissions it reads only at launch). */
@@ -1235,13 +1235,15 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
             Ok(HostValue::Null)
         })
         .function("permissions", |_| {
+            // Managr's own (as it publishes them: this may be a tile's app),
+            // then each mod helper's, asked if it's running.
             let now = crate::permissions::published(false);
             let launch = crate::permissions::published(true);
-            let list: Vec<serde_json::Value> = now
+            let own: Vec<serde_json::Value> = now
                 .iter()
                 .map(|p| {
-                    // Allowed since Managr started: the window engine and screen
-                    // pictures only pick that up on a fresh start.
+                    // Allowed since Managr started: the window engine only
+                    // picks that up on a fresh start.
                     let needs = p.status == crate::permissions::Status::Allowed
                         && launch.iter().any(|l| l.title == p.title && l.status != p.status);
                     serde_json::json!({
@@ -1250,7 +1252,12 @@ fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_js
                     })
                 })
                 .collect();
-            Ok(json_to_host(&serde_json::Value::Array(list)))
+            let mut groups = vec![serde_json::json!({ "app": "Managr", "running": true, "permissions": own })];
+            for (id, app) in crate::broker::helpers() {
+                let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
+                groups.push(serde_json::json!({ "app": app, "mod": id, "running": asked.is_some(), "permissions": asked.unwrap_or(serde_json::json!([])) }));
+            }
+            Ok(json_to_host(&serde_json::Value::Array(groups)))
         })
         .function("openSystemSettings", |a| {
             let url = a.string(0)?;

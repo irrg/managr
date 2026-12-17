@@ -321,14 +321,46 @@ export default class Preferences extends View {
       );
   }
 
+  // One permission: what it's for, its status, and its System Settings page.
+  permissionRow(p, t) {
+    const look = statusLook(p.status);
+    const color = look.tone === "bad" ? t.alert : look.tone === "good" ? t.fg : t.muted;
+    return h_flex()
+      .id(`perm-${p.app}-${p.title}`)
+      .gap(12)
+      .items_center()
+      .py(8)
+      .border_b(1)
+      .border_color(t.border)
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().text_size(13).text_color(t.fg).child(p.title))
+          .child(div().text_size(11).text_color(t.muted).child(p.why)),
+      )
+      .child(
+        h_flex()
+          .gap(6)
+          .items_center()
+          .when(Boolean(look.icon), (el) => el.child(svg(`icons/${look.icon}.svg`).size(14).text_color(color)))
+          .child(div().text_size(12).font_weight(500).text_color(color).child(p.label)),
+      )
+      .when(p.status !== "allowed", (el) => el.child(this.button(`open-${p.app}-${p.title}`, "Open Settings", t, () => openSystemSettings(p.settingsUrl))));
+  }
+
+  // By app: Managr's own, then each mod's helper app (what macOS asks
+  // about for a mod is the mod's, in System Settings under its name).
   permissionsPage(t) {
-    const relaunch = this.perms.some((p) => p.needsRelaunch);
+    const groups = this.perms;
+    const relaunch = groups.some((g) => g.permissions.some((p) => p.needsRelaunch));
     return v_flex()
       .id("permissions")
       .size_full()
       .gap(4)
       .overflow_y_scroll()
-      .child(div().text_size(17).font_weight(600).text_color(t.fg).pb(8).child("Permissions"))
+      .child(div().text_size(17).font_weight(600).text_color(t.fg).pb(4).child("Permissions"))
+      .child(div().text_size(11).text_color(t.muted).pb(8).child("Mods ask for what they use under their own names, so you can allow one and not another."))
       .when(relaunch, (el) =>
         el.child(
           h_flex()
@@ -343,32 +375,14 @@ export default class Preferences extends View {
         ),
       )
       .children(
-        this.perms.map((p) => {
-          const look = statusLook(p.status);
-          const color = look.tone === "bad" ? t.alert : look.tone === "good" ? t.fg : t.muted;
-          return h_flex()
-            .id(`perm-${p.title}`)
-            .gap(12)
-            .items_center()
-            .py(8)
-            .border_b(1)
-            .border_color(t.border)
-            .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .child(div().text_size(13).text_color(t.fg).child(p.title))
-                .child(div().text_size(11).text_color(t.muted).child(p.why)),
-            )
-            .child(
-              h_flex()
-                .gap(6)
-                .items_center()
-                .when(Boolean(look.icon), (el) => el.child(svg(`icons/${look.icon}.svg`).size(14).text_color(color)))
-                .child(div().text_size(12).font_weight(500).text_color(color).child(p.label)),
-            )
-            .when(p.status !== "allowed", (el) => el.child(this.button(`open-${p.title}`, "Open Settings", t, () => openSystemSettings(p.settingsUrl))));
-        }),
+        groups.map((g) =>
+          v_flex()
+            .pt(12)
+            .child(div().text_size(13).font_weight(600).text_color(t.fg).pb(2).child(g.app))
+            .when(!g.running, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Not running now: what it's allowed shows once its mod next asks.")))
+            .when(g.running && g.permissions.length === 0, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Hasn't asked for anything yet.")))
+            .children(g.permissions.map((p) => this.permissionRow({ ...p, app: g.app }, t))),
+        ),
       );
   }
 

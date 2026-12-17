@@ -60,11 +60,12 @@ test("the ends: the length from the free end, in whole icons", () => {
 });
 
 test("section lines: pinned grow as theirs moves on, spaces as theirs moves back", () => {
-  assert.equal(sectionSize(true, 300, 200, 260, 42, 400), 160);
-  assert.equal(sectionSize(false, 800, 200, 760, 42, 400), 240);
+  // Whole icons: 42 apart, 2 between (n take 42n − 2).
+  assert.equal(sectionSize(true, 300, 200, 260, 42, 420, 2), 166);
+  assert.equal(sectionSize(false, 800, 200, 760, 42, 420, 2), 250);
   // At least a row; all of them fits again.
-  assert.equal(sectionSize(true, 300, 200, 0, 42, 400), 42);
-  assert.equal(sectionSize(true, 300, 200, 600, 42, 400), null);
+  assert.equal(sectionSize(true, 300, 200, 0, 42, 420, 2), 40);
+  assert.equal(sectionSize(true, 300, 200, 600, 42, 420, 2), null);
 });
 
 test("wide is 240 on a side, and ignored on the bottom", () => {

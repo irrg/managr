@@ -60,10 +60,26 @@ fn file(launch: bool) -> std::path::PathBuf {
     crate::mods::support().join(if launch { "permissions-at-launch.json" } else { "permissions.json" })
 }
 
+/// What Managr itself still needs: Accessibility (the window engine).
+/// What mods do that macOS asks about runs in their own helper apps.
+pub fn managr_own() -> Vec<Permission> {
+    all().into_iter().filter(|p| p.title == "Accessibility").collect()
+}
+
+/// A mod's helper app's permissions (this process's): only what macOS has
+/// decided, allowed or not, so a mod lists only what it has asked for.
+pub fn decided() -> Vec<serde_json::Value> {
+    all()
+        .into_iter()
+        .filter(|p| p.title != "Accessibility" && matches!(p.status, Status::Allowed | Status::Denied))
+        .map(|p| serde_json::json!({ "title": p.title, "why": p.why, "status": p.status.key(), "label": p.status.label(), "settingsUrl": p.settings_url }))
+        .collect()
+}
+
 /// Managr's permissions, checked now, left for Preferences (`launch`: as
 /// they were when Managr started, for "relaunch to apply").
 pub fn publish(launch: bool) {
-    let list: Vec<serde_json::Value> = all()
+    let list: Vec<serde_json::Value> = managr_own()
         .into_iter()
         .map(|p| serde_json::json!({ "title": p.title, "why": p.why, "status": p.status.key(), "settings_url": p.settings_url }))
         .collect();

@@ -62,6 +62,36 @@ pub fn call(name: &str, request: Value) -> Result<Value, String> {
     }
 }
 
+/// Every mod helper app made so far: (its mod's id, its name).
+pub fn helpers() -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir()) else { return Vec::new() };
+    let mut out: Vec<(String, String)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            (path.extension()? == "app").then_some(())?;
+            let plist = std::fs::read_to_string(path.join("Contents/Info.plist")).ok()?;
+            let id = plist.split("dev.irrg.managr.mod.").nth(1)?.split('<').next()?.to_string();
+            Some((id, path.file_stem()?.to_string_lossy().into_owned()))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
+/// Asks a helper that's already running; None when it isn't (nothing is
+/// started for it).
+pub fn ask_running(id: &str, request: Value) -> Option<Value> {
+    let stream = UnixStream::connect(socket(id)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let mut writer = stream.try_clone().ok()?;
+    writeln!(writer, "{request}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    let answer: Value = serde_json::from_str(&line).ok()?;
+    answer.get("ok").cloned()
+}
+
 /// Makes (or updates) the mod's helper app and starts it.
 fn start(name: &str, id: &str) -> Result<(), String> {
     let managr = crate::pin::app_bundle().ok_or("cannot find Managr.app")?;
@@ -190,6 +220,8 @@ fn handle(r: &Value) -> Result<Value, String> {
             std::fs::write(&file, &png).map_err(|e| e.to_string())?;
             Ok(Value::from(file.to_string_lossy().into_owned()))
         }
+        // What macOS has decided for this helper (its own permissions).
+        "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),
     }
 }

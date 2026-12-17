@@ -258,7 +258,7 @@ export default class Rail extends View {
       const natural = pitch * this.rows(d.pinned);
       const start = Math.min(typeof s[key] === "number" ? s[key] : natural, natural);
       d.start ??= start;
-      const size = sectionSize(d.pinned, d.at, d.start, this.along(p), pitch, natural);
+      const size = sectionSize(d.pinned, d.at, d.start, this.along(p), pitch, natural, gap(step));
       if (size === (s[key] ?? null)) return;
       setSetting(key, size);
     }

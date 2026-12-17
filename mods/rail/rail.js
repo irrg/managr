@@ -89,11 +89,15 @@ export function draggedLength(position, end, a, start, len, avail, pitch) {
 
 // A section's size with its line dragged from `from` to `a` (along the
 // rail), the section `start` long then: the pinned apps (`pinned`) grow as
-// their line moves on, the spaces as theirs moves back. At least one row
-// (`pitch`); all of them (`natural`) or more is null: it fits.
-export function sectionSize(pinned, from, start, a, pitch, natural) {
+// their line moves on, the spaces as theirs moves back. Whole icons only
+// (`pitch` apart, `gap` between: n of them take n × pitch − gap), at least
+// one; all of them (`natural`) or more is null: it fits.
+export function sectionSize(pinned, from, start, a, pitch, natural, gap = 0) {
   const want = pinned ? start + (a - from) : start - (a - from);
-  return want >= natural - 1 ? null : Math.round(Math.max(pitch, want));
+  if (want >= natural - 1) return null;
+  const rows = Math.max(1, Math.round((want + gap) / pitch));
+  const size = rows * pitch - gap;
+  return size >= natural - gap - 1 ? null : size;
 }
 
 // A theme color ("#rrggbb" or "#rrggbbaa") at another opacity.
