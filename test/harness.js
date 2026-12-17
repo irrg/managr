@@ -1,0 +1,196 @@
+// A harness for running a mod's main.js View in Node.
+//
+// How: a module loader hook (node:module register) points the host's
+// modules elsewhere. "gpui-kit", "gpui-base" and "managr-ui" load
+// test/harness-ui.js: element builders that record the tree instead of
+// drawing it. "managr" loads a generated module whose every export calls
+// the matching function on `fake` (below), which tests configure and
+// which records each call in `calls`. The export names are read from the
+// mods' own `import … from "managr"` lines, so a new host function only
+// needs a fake when a test cares what it returns.
+//
+// Limits: no layout (elements have no bounds; tests pass them in events),
+// no style (hover styles aren't run), no event bubbling (a fired handler
+// runs alone; stop_propagation is only recorded), and one View per mount.
+// Timers run on a fake clock that also drives Date.now while a mount is
+// live. Module-level state in a main.js is shared between mounts.
+import { register } from "node:module";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+
+// Every name the mods import from "managr".
+function managrNames() {
+  const names = new Set();
+  for (const mod of readdirSync(join(root, "mods"))) {
+    const file = join(root, "mods", mod, "main.js");
+    if (!existsSync(file)) continue;
+    const src = readFileSync(file, "utf8");
+    for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"managr"/g)) {
+      for (const part of m[1].split(",")) {
+        const name = part.trim().split(/\s+as\s+/)[0].trim();
+        if (name) names.add(name);
+      }
+    }
+  }
+  return [...names];
+}
+
+const hooks = `
+const ui = ${JSON.stringify(pathToFileURL(join(here, "harness-ui.js")).href)};
+const names = ${JSON.stringify(managrNames())};
+export async function resolve(spec, context, next) {
+  if (spec === "gpui-kit" || spec === "gpui-base" || spec === "managr-ui") return { url: ui, shortCircuit: true };
+  if (spec === "managr") return { url: "managr-fake:managr", shortCircuit: true };
+  return next(spec, context);
+}
+export async function load(url, context, next) {
+  if (url !== "managr-fake:managr") return next(url, context);
+  const src = names.map((n) => "export const " + n + " = (...a) => globalThis.__managrFake.call(" + JSON.stringify(n) + ", a);").join("\\n");
+  return { format: "module", source: src, shortCircuit: true };
+}
+`;
+register("data:text/javascript," + encodeURIComponent(hooks));
+
+import { Element } from "./harness-ui.js";
+
+// Sensible defaults for the host's facts; anything else returns undefined.
+function defaults() {
+  return {
+    theme: () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? k : undefined) }),
+    props: () => ({}),
+    settings: () => ({}),
+    shared: () => undefined,
+    pointer: () => ({ x: 0, y: 0 }),
+    openSurfaceKey: () => null,
+    spaces: () => [],
+    apps: () => [],
+    screens: () => [],
+    signals: () => [],
+    agents: () => [],
+  };
+}
+
+// Mounts a mod's View. `fakes` overrides host functions; `state.settings`
+// and `state.shared` back settings()/setSetting() and shared()/share().
+export async function mount(mod, { props = {}, settings = {}, shared = {}, fakes = {}, now = 1_000_000 } = {}) {
+  const clock = { now };
+  const timers = [];
+  const pending = new Set();
+  const calls = [];
+  const state = { props: { ...props }, settings: structuredClone(settings), shared: { ...shared } };
+  const fake = {
+    ...defaults(),
+    props: () => state.props,
+    settings: (name) => state.settings[name ?? mod] ?? {},
+    setSetting: (key, value) => {
+      state.settings[mod] = { ...state.settings[mod], [key]: value };
+    },
+    shared: (key) => state.shared[key],
+    share: (key, value) => {
+      state.shared[key] = value;
+    },
+    ...fakes,
+  };
+  globalThis.__managrFake = {
+    call(name, args) {
+      calls.push({ name, args });
+      const f = fake[name];
+      return f ? f(...args) : undefined;
+    },
+  };
+  const realNow = Date.now;
+  Date.now = () => clock.now;
+
+  const cx = {
+    notified: 0,
+    stopped: 0,
+    notify() {
+      cx.notified++;
+    },
+    stop_propagation() {
+      cx.stopped++;
+    },
+    spawn(fn) {
+      const p = Promise.resolve().then(() => fn(cx));
+      pending.add(p);
+      p.finally(() => pending.delete(p)).catch(() => {});
+      return p;
+    },
+    timer: {
+      after(ms, fn) {
+        const t = { at: clock.now + ms, fn };
+        timers.push(t);
+        return { cancel: () => (t.done = true) };
+      },
+      every(ms, fn) {
+        const t = { at: clock.now + ms, every: ms, fn };
+        timers.push(t);
+        return { cancel: () => (t.done = true) };
+      },
+    },
+  };
+
+  const { default: View } = await import(pathToFileURL(join(root, "mods", mod, "main.js")).href);
+  const view = new View();
+  view.init(state.props, cx);
+  await settle();
+
+  // Waits for spawned work (and the work it spawns).
+  async function settle() {
+    for (let i = 0; i < 50 && pending.size; i++) await Promise.allSettled([...pending]);
+    await new Promise((r) => setImmediate(r));
+  }
+
+  // Moves the clock on, running due timers in order.
+  async function advance(ms) {
+    const end = clock.now + ms;
+    for (;;) {
+      const due = timers.filter((t) => !t.done && t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      clock.now = due.at;
+      if (due.every) due.at += due.every;
+      else due.done = true;
+      due.fn(cx);
+      await settle();
+    }
+    clock.now = end;
+  }
+
+  const render = () => view.render(cx);
+
+  // Fires a handler on the element `which` finds in a fresh render:
+  // kind is "click", "hover", "mouse_move", "mouse_down:right", …
+  async function fire(which, kind, event = {}) {
+    const el = typeof which === "string" ? render().find(which) : which;
+    if (!el) throw new Error(`no element ${which}`);
+    const h = el.handlers[kind];
+    if (!h) throw new Error(`${el.idOf ?? "element"} has no ${kind} handler`);
+    if (kind === "hover") h(event, cx);
+    else h(event, cx);
+    await settle();
+  }
+
+  return {
+    view,
+    cx,
+    state,
+    fake,
+    calls,
+    clock,
+    render,
+    fire,
+    advance,
+    settle,
+    // Calls of one host function, as argument lists.
+    called: (name) => calls.filter((c) => c.name === name).map((c) => c.args),
+    unmount() {
+      Date.now = realNow;
+    },
+  };
+}
+
+export { Element };

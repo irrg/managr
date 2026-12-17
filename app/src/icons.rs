@@ -70,3 +70,23 @@ fn png(bundle_id: &str, pixels: f64) -> Option<Vec<u8>> {
         Some(std::slice::from_raw_parts(bytes, len).to_vec())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asset_paths_round_and_clamp() {
+        assert_eq!(asset_path("com.apple.Safari", 40.4), "app-icons/com.apple.Safari@40.png");
+        assert_eq!(asset_path("x", 2.0), "app-icons/x@8.png");
+        assert_eq!(asset_path("x", 9000.0), "app-icons/x@512.png");
+    }
+
+    #[test]
+    fn other_paths_are_not_icons() {
+        assert_eq!(asset("icons/pin.svg"), None);
+        assert_eq!(asset("app-icons/@40.png"), None);
+        assert_eq!(asset("app-icons/../x@40.png"), None);
+        assert_eq!(asset("app-icons/x@big.png"), None);
+    }
+}

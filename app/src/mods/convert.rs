@@ -28,3 +28,26 @@ pub(super) fn json_to_host(v: &serde_json::Value) -> HostValue {
         Value::Object(o) => HostValue::Object(o.iter().map(|(k, v)| (k.clone(), json_to_host(v))).collect()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn whole_numbers_stay_whole() {
+        assert_eq!(host_to_json(&HostValue::Number(40.0)), json!(40));
+        assert_eq!(host_to_json(&HostValue::Number(-3.0)), json!(-3));
+        assert_eq!(host_to_json(&HostValue::Number(0.5)), json!(0.5));
+        // Not representable in JSON: null.
+        assert_eq!(host_to_json(&HostValue::Number(f64::NAN)), json!(null));
+        // Too big for i64 without loss: left as a float.
+        assert_eq!(host_to_json(&HostValue::Number(1e16)), json!(1e16));
+    }
+
+    #[test]
+    fn round_trips() {
+        let v = json!({ "keep": ["a|b", "c"], "size": 40, "wide": true, "x": null, "f": 1.25 });
+        assert_eq!(host_to_json(&json_to_host(&v)), v);
+    }
+}
