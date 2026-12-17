@@ -547,18 +547,12 @@ pub fn pid_file() -> std::path::PathBuf {
 /// brings the open one forward. Its own process is a regular app: in
 /// ⌘-Tab and with a menu bar while open, as Managr itself isn't.
 pub fn show() {
-    if let Some(pid) = std::fs::read_to_string(pid_file()).ok().and_then(|t| t.trim().parse::<i32>().ok())
-        && crate::pin::activate_pid(pid)
-    {
+    // The managr-preferences mod, as a tile (its own app in ⌘-Tab); the
+    // open one comes forward.
+    if crate::pin::activate_bundle(&format!("dev.irrg.managr.tile.{}", crate::mods::PREFERENCES)) {
         return;
     }
-    let Some(app) = crate::pin::app_bundle() else {
-        eprintln!("managr: cannot find Managr.app to open Preferences");
-        return;
-    };
-    // Through a helper app, so ⌘-Tab calls it Managr Preferences.
-    let launch = crate::tile::helper_app("Managr Preferences", "Managr Preferences", "dev.irrg.managr.preferences", &app).unwrap_or(app);
-    let _ = std::process::Command::new("open").args(["-n", "--stdout", crate::tile::SUB_LOG, "--stderr", crate::tile::SUB_LOG]).arg(&launch).args(["--args", "--preferences"]).spawn();
+    crate::tile::open(crate::mods::PREFERENCES);
 }
 
 /// Runs the Preferences process: its window, and the process ends when it

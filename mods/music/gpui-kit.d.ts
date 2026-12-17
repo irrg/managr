@@ -609,7 +609,7 @@ declare module "gpui-kit" {
    * belongs to the render pass that built it; storing one and using it
    * again throws, which no type can prevent.
    */
-  export type Element = NativeElement;
+  export type Element = NativeElement | import("gpui-component").ModViewElement;
 
   /** The fluent builder returned by native and Base element factories. */
   export interface NativeElement {
@@ -22116,6 +22116,29 @@ declare module "gpui-component" {
     hovered: boolean;
     bounds: { x: number; y: number; width: number; height: number };
   }
+  export type ModViewElement = Omit<NativeElement, "disabled" | "selected" | "on_click" | "role" | "transition"> & {
+    /**
+     * Not available on this component: `ModView` does not declare `disabled`, and the runtime refuses it.
+     */
+    disabled(unavailable: never): never;
+    /**
+     * Not available on this component: `ModView` does not declare `selected`, and the runtime refuses it.
+     */
+    selected(unavailable: never): never;
+    /**
+     * Not available on this component: `ModView` does not declare `on_click`, and the runtime refuses it.
+     */
+    on_click(unavailable: never): never;
+    /**
+     * Not available on this component: `ModView` does not declare `role`, and the runtime refuses it.
+     */
+    role(unavailable: never): never;
+    /**
+     * Not available on this component: `ModView` does not declare `transition`, and the runtime refuses it.
+     */
+    transition(unavailable: never): never;
+  }
+  export const Mod: { new(name: string, key?: string, props?: string): ModViewElement };
 }
 
 declare module "gpui-shell" {
@@ -22360,27 +22383,334 @@ declare const process: typeof import("process").default;
 
 declare module "managr" {
   declare module "managr" {
-    /** Managr's colors, as hex strings, for the current appearance. */
-    export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string };
+    /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
+     * attention (today's date, an event about to start); `quiet` is a badge
+     * that isn't urgent, and `onAlert` the text on either. */
+    /** The screens, in points from the main screen's top left: the whole
+     * screen and the part the menu bar and Dock leave. The main screen first. */
+    export function screens(): { frame: Rect; visible: Rect; main: boolean }[];
+    /** The pointer anywhere on screen, in the same points, and the mouse
+     * buttons held down anywhere (bit 1 left, bit 2 right): a pop-up closes
+     * itself on a press outside it. */
+    export function pointer(): { x: number; y: number; buttons: number };
+    /** Opens a mod as a pop-up surface (a menu, a popover): over other
+     * windows, drawn entirely by that mod, at `frame` until it moves itself.
+     * `props` reach its `props()`, with `surface` (its id). Opening one with
+     * the `key` of an open one replaces it. With `fit`, its window takes the
+     * size the mod draws at, no taller than the screen allows: `"start"` (or
+     * true) keeps its top edge, `"end"` its bottom (it grows upward),
+     * `"center"` its middle (it grows both ways, then moves to stay on the
+     * screen). Returns its id. */
+    export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" | "center" }): number;
+    /** A value every mod can read (null if unset), kept in memory while
+     * Managr runs: for mods that work together, like two app groups sharing
+     * a drag. */
+    export function shared(key: string): any;
+    /** Sets a shared value (null clears it). */
+    export function share(key: string, value: any): null;
+    /** The order this space's apps were dragged into (bundle ids), as the
+     * Rail keeps it; apps not in it go after. */
+    export function appOrder(): string[];
+    export function setAppOrder(order: string[]): null;
+    /** A mod's title (its mod.json's), or its name. */
+    export function modTitle(name: string): string;
+    /** The mod open as a surface under `key` (openSurface's), or null. */
+    export function openSurfaceKey(key: string): string | null;
+    /** Closes a surface by id (one that's already closed is fine). */
+    export function closeSurface(id: number): null;
+    /** Moves and sizes the window this mod is in (a surface), in the same points. */
+    export function setFrame(rect: Rect): null;
+    /** Shows or hides the window this mod is in (a surface); hidden, it
+     * keeps running. */
+    export function setVisible(visible: boolean): null;
+    /** The window server id of an app's (by pid) front window, from the
+     * window server itself (the window engine's focus can lag between two
+     * windows of one app); null when it has none on screen. */
+    export function frontWindow(pid: number): number | null;
+    /** How a mod's box looks: its `mod.json` surface with the user's
+     * `surface` overrides on top, or null when it declares none. */
+    export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
+    /** While true, clicks pass through this mod's window to what's under it. */
+    export function ignoreMouse(through: boolean): null;
+    export type Rect = { x: number; y: number; width: number; height: number };
+    /** Running apps that show in the Dock, in launch order. `icon` is a path
+     * for `image()`, rendered for 40 pt (appIcon for other sizes); `active` is the app in front; `helper` marks macOS helpers
+     * (in /System/Library) that most surfaces leave out. */
+    export function apps(): { name: string; bundle: string; icon: string; active: boolean; hidden: boolean; helper: boolean }[];
+    /** An app's icon, running or not, as a path for `image()`, rendered for
+     * drawing `size` points wide (default 40). Drawn much smaller than it was
+     * rendered for, an icon turns jagged. */
+    /** An app's icon for image(), drawn for `size` points (40 unless given);
+     * null when it has none. */
+    export function appIcon(bundle: string, size?: number): string | null;
+    /** A tile's mod (Managr's own window, by its title), or null. */
+    export function tileOf(windowTitle: string): { name: string; title: string; icon: string } | null;
+    /** Closes a tile (by its window's pid). */
+    export function closeTile(pid: number): null;
+    /** herdr's agents and terminals; is_agent false for a plain terminal. */
+    export function agents(): { terminal: string; name: string; detail: string; folder: string | null; activity: "blocked" | "error" | "working" | "done" | "idle"; is_agent: boolean; place: string | null }[];
+    /** Whether herdr's Asks panel is installed and has something waiting. */
+    export function asksWaiting(): boolean;
+    /** Shows a herdr terminal (agents()'s `terminal`) and brings Herdr forward. */
+    export function focusPane(terminal: string): null;
+    /** The badges the Dock shows, by the Dock item's title (usually the app's
+     * name). Needs Accessibility, which Managr has. */
+    export function dockBadges(): Promise<{ name: string; badge: string }[]>;
+    /** The spaces and their windows, from the window engine (Rift), in order;
+     * null while it isn't running or hasn't answered yet. A window's `id` and
+     * `window_server_id` are what focusWindow and moveWindowToSpace take. */
+    export function spaces(): null | {
+      index: number; name: string; is_active: boolean; window_count: number;
+      windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
+    }[];
+    /** Why the window engine isn't answering, while it isn't; else null. */
+    export function windowEngineStatus(): string | null;
+    /** Whether the window engine manages windows now (⌥Z): when off, it
+     * watches windows but moves none, and switching spaces shows nothing. */
+    export function managed(): boolean;
+    /** Turns managing windows on or off, as ⌥Z does. */
+    export function setManaged(on: boolean): null;
+    export function switchSpace(index: number): null;
+    /** Moves a window (by its window_server_id) to a space, staying here. */
+    export function moveWindowToSpace(windowServerId: number, index: number): null;
+    /** Brings a window from spaces() forward. */
+    export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
+    /** Brings an app forward, opening it (or a window of it) if needed. */
+    export function activateApp(bundle: string): null;
+    /** An app's name, from where it's installed (its bundle id if it isn't). */
+    export function appName(bundle: string): string;
+    /** Shows an app in the Finder. */
+    export function revealApp(bundle: string): null;
+    export function hideApp(bundle: string): null;
+    export function quitApp(bundle: string): null;
+    export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string; quiet: string; onAlert: string };
     /** Runs AppleScript and resolves to its result as text. Each app asks once
      * before Managr may control it. */
     export function appleScript(source: string): Promise<string>;
-    /** Calendar events overlapping [from, to), in seconds since 1970, all-day
-     * ones first. macOS asks once before Managr may read calendars. */
-    /** The window the popover is about, when it shows the default window
-     * name: its window-server id, title and app. */
-    export function popoverWindow(): { id: number; title: string; app: string; opened: number } | null;
+    /** The window the popover is about (for the window preview): its
+     * window-server id, title and app, and when the popover opened. */
+    /** A browser's tabs (Safari, Chrome and its kin, Arc, Dia, Firefox…),
+     * through Apple Events: macOS asks for Automation the first time. Null
+     * for an app that isn't a browser Managr knows. */
+    export function tabs(bundle: string): Promise<null | { window: number; index: number; title: string; url: string; active: boolean }[]>;
+    /** Brings a tab from tabs() (and its window) to the front. */
+    export function focusTab(bundle: string, tab: { window: number; index: number }): null;
+    /** Which mod the routes (`routes` in the rail's or popover's settings)
+     * give an app, by bundle id: a mod name, or null for none. */
+    export function route(bundle: string, place: "rail" | "popover"): string | null;
+    /** Which space each app was last used in (bundle id → space index), so a
+     * windowless app can show in that space only. */
+    export function lastSpaces(): Record<string, number>;
+    /** Whether Managr ships a Lucide icon by that name, for
+     * `svg("icons/<name>.svg")`. */
+    export function hasIcon(name: string): boolean;
+    /** How far the window engine keeps windows from the screen's left, right
+     * and bottom edges, in points (room for a rail); applies live. */
+    export function setGaps(left: number, right: number, bottom: number): null;
     /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
      * `image()` and its size in pixels. Needs Screen Recording permission. */
     export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
-    /** Where this copy of the name is and how big: place "rail" or
-     * "popover", size "icon" (narrow rail), "tile" (wide rail) or "card"
-     * (popover), and its width and height in points. */
-    export function props(): { place: string; size: string; width: number; height: number };
-    /** Closes the window this name is in (for chrome mods). */
+    /** This mod's settings (or another mod's, by name): the defaults from its
+     * mod.json `settings`, then what the user set in
+     * ~/.config/managr/settings.json. */
+    export function settings(block?: string): Record<string, any>;
+    /** Saves one of this mod's settings in settings.json (null clears it),
+     * keeping the user's comments. Another mod's block only if this mod's
+     * mod.json lists it in `"writes"`. Throws if the save fails. */
+    export function setSetting(key: string, value: any, block?: string): null;
+    /** Where this copy of the mod is and how big: place "rail", "popover" or
+     * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
+     * and height in points (0 height: as tall as it draws). In the rail and
+     * popovers, `app` (bundle id) and `name`; in tiles, `title`. */
+    export function props(): { place: string; size: string; width: number; height: number; icon?: { size: number; radius: number; inset: number }; app?: string; name?: string; title?: string };
+    /** Closes the window this name is in (for title bar mods). */
     export function closeWindow(): null;
     /** Starts moving the window with the pointer; call on mouse down. */
     export function moveWindow(): null;
+    /** Opens Managr's Preferences. */
+    export function openPreferences(): null;
+    /** The mods that open as tiles, by folder name and title. */
+    export function tiles(): Array<{ name: string; title: string }>;
+    /** Opens a mod (by folder name) as a tile in the current space. */
+    export function openTile(name: string): null;
+    /** Quits Managr. */
+    export function quit(): null;
+    /** The live signals (things that want you, sent to Managr's bus), most
+     * urgent first. A signal with no `app` belongs to no app on the rail. */
+    export function signals(): Array<{ source: string; id: string; kind: string; title: string; detail?: string; urgency?: "low" | "normal" | "high"; app?: string; created: string; updated: string; actions?: Array<{ type: string; label?: string }> }>;
+    /** Runs a signal's first action (opens its URL, brings its app forward…). */
+    export function openSignal(source: string, id: string): null;
+    /** Hides a signal until its sender sends it again with a newer `updated`. */
+    export function dismissSignal(source: string, id: string): null;
+    /** Calendar events overlapping [from, to), in seconds since 1970, all-day
+     * ones first. macOS asks once before Managr may read calendars. */
+    export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
+  }
+}
+
+declare module "sidestep" {
+  declare module "sidestep" {
+    /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
+     * attention (today's date, an event about to start); `quiet` is a badge
+     * that isn't urgent, and `onAlert` the text on either. */
+    /** The screens, in points from the main screen's top left: the whole
+     * screen and the part the menu bar and Dock leave. The main screen first. */
+    export function screens(): { frame: Rect; visible: Rect; main: boolean }[];
+    /** The pointer anywhere on screen, in the same points, and the mouse
+     * buttons held down anywhere (bit 1 left, bit 2 right): a pop-up closes
+     * itself on a press outside it. */
+    export function pointer(): { x: number; y: number; buttons: number };
+    /** Opens a mod as a pop-up surface (a menu, a popover): over other
+     * windows, drawn entirely by that mod, at `frame` until it moves itself.
+     * `props` reach its `props()`, with `surface` (its id). Opening one with
+     * the `key` of an open one replaces it. With `fit`, its window takes the
+     * size the mod draws at, no taller than the screen allows: `"start"` (or
+     * true) keeps its top edge, `"end"` its bottom (it grows upward),
+     * `"center"` its middle (it grows both ways, then moves to stay on the
+     * screen). Returns its id. */
+    export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" | "center" }): number;
+    /** A value every mod can read (null if unset), kept in memory while
+     * Managr runs: for mods that work together, like two app groups sharing
+     * a drag. */
+    export function shared(key: string): any;
+    /** Sets a shared value (null clears it). */
+    export function share(key: string, value: any): null;
+    /** The order this space's apps were dragged into (bundle ids), as the
+     * Rail keeps it; apps not in it go after. */
+    export function appOrder(): string[];
+    export function setAppOrder(order: string[]): null;
+    /** A mod's title (its mod.json's), or its name. */
+    export function modTitle(name: string): string;
+    /** The mod open as a surface under `key` (openSurface's), or null. */
+    export function openSurfaceKey(key: string): string | null;
+    /** Closes a surface by id (one that's already closed is fine). */
+    export function closeSurface(id: number): null;
+    /** Moves and sizes the window this mod is in (a surface), in the same points. */
+    export function setFrame(rect: Rect): null;
+    /** Shows or hides the window this mod is in (a surface); hidden, it
+     * keeps running. */
+    export function setVisible(visible: boolean): null;
+    /** The window server id of an app's (by pid) front window, from the
+     * window server itself (the window engine's focus can lag between two
+     * windows of one app); null when it has none on screen. */
+    export function frontWindow(pid: number): number | null;
+    /** How a mod's box looks: its `mod.json` surface with the user's
+     * `surface` overrides on top, or null when it declares none. */
+    export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
+    /** While true, clicks pass through this mod's window to what's under it. */
+    export function ignoreMouse(through: boolean): null;
+    export type Rect = { x: number; y: number; width: number; height: number };
+    /** Running apps that show in the Dock, in launch order. `icon` is a path
+     * for `image()`, rendered for 40 pt (appIcon for other sizes); `active` is the app in front; `helper` marks macOS helpers
+     * (in /System/Library) that most surfaces leave out. */
+    export function apps(): { name: string; bundle: string; icon: string; active: boolean; hidden: boolean; helper: boolean }[];
+    /** An app's icon, running or not, as a path for `image()`, rendered for
+     * drawing `size` points wide (default 40). Drawn much smaller than it was
+     * rendered for, an icon turns jagged. */
+    /** An app's icon for image(), drawn for `size` points (40 unless given);
+     * null when it has none. */
+    export function appIcon(bundle: string, size?: number): string | null;
+    /** A tile's mod (Managr's own window, by its title), or null. */
+    export function tileOf(windowTitle: string): { name: string; title: string; icon: string } | null;
+    /** Closes a tile (by its window's pid). */
+    export function closeTile(pid: number): null;
+    /** herdr's agents and terminals; is_agent false for a plain terminal. */
+    export function agents(): { terminal: string; name: string; detail: string; folder: string | null; activity: "blocked" | "error" | "working" | "done" | "idle"; is_agent: boolean; place: string | null }[];
+    /** Whether herdr's Asks panel is installed and has something waiting. */
+    export function asksWaiting(): boolean;
+    /** Shows a herdr terminal (agents()'s `terminal`) and brings Herdr forward. */
+    export function focusPane(terminal: string): null;
+    /** The badges the Dock shows, by the Dock item's title (usually the app's
+     * name). Needs Accessibility, which Managr has. */
+    export function dockBadges(): Promise<{ name: string; badge: string }[]>;
+    /** The spaces and their windows, from the window engine (Rift), in order;
+     * null while it isn't running or hasn't answered yet. A window's `id` and
+     * `window_server_id` are what focusWindow and moveWindowToSpace take. */
+    export function spaces(): null | {
+      index: number; name: string; is_active: boolean; window_count: number;
+      windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
+    }[];
+    /** Why the window engine isn't answering, while it isn't; else null. */
+    export function windowEngineStatus(): string | null;
+    /** Whether the window engine manages windows now (⌥Z): when off, it
+     * watches windows but moves none, and switching spaces shows nothing. */
+    export function managed(): boolean;
+    /** Turns managing windows on or off, as ⌥Z does. */
+    export function setManaged(on: boolean): null;
+    export function switchSpace(index: number): null;
+    /** Moves a window (by its window_server_id) to a space, staying here. */
+    export function moveWindowToSpace(windowServerId: number, index: number): null;
+    /** Brings a window from spaces() forward. */
+    export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
+    /** Brings an app forward, opening it (or a window of it) if needed. */
+    export function activateApp(bundle: string): null;
+    /** An app's name, from where it's installed (its bundle id if it isn't). */
+    export function appName(bundle: string): string;
+    /** Shows an app in the Finder. */
+    export function revealApp(bundle: string): null;
+    export function hideApp(bundle: string): null;
+    export function quitApp(bundle: string): null;
+    export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string; quiet: string; onAlert: string };
+    /** Runs AppleScript and resolves to its result as text. Each app asks once
+     * before Managr may control it. */
+    export function appleScript(source: string): Promise<string>;
+    /** The window the popover is about (for the window preview): its
+     * window-server id, title and app, and when the popover opened. */
+    /** A browser's tabs (Safari, Chrome and its kin, Arc, Dia, Firefox…),
+     * through Apple Events: macOS asks for Automation the first time. Null
+     * for an app that isn't a browser Managr knows. */
+    export function tabs(bundle: string): Promise<null | { window: number; index: number; title: string; url: string; active: boolean }[]>;
+    /** Brings a tab from tabs() (and its window) to the front. */
+    export function focusTab(bundle: string, tab: { window: number; index: number }): null;
+    /** Which mod the routes (`routes` in the rail's or popover's settings)
+     * give an app, by bundle id: a mod name, or null for none. */
+    export function route(bundle: string, place: "rail" | "popover"): string | null;
+    /** Which space each app was last used in (bundle id → space index), so a
+     * windowless app can show in that space only. */
+    export function lastSpaces(): Record<string, number>;
+    /** Whether Managr ships a Lucide icon by that name, for
+     * `svg("icons/<name>.svg")`. */
+    export function hasIcon(name: string): boolean;
+    /** How far the window engine keeps windows from the screen's left, right
+     * and bottom edges, in points (room for a rail); applies live. */
+    export function setGaps(left: number, right: number, bottom: number): null;
+    /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
+     * `image()` and its size in pixels. Needs Screen Recording permission. */
+    export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
+    /** This mod's settings (or another mod's, by name): the defaults from its
+     * mod.json `settings`, then what the user set in
+     * ~/.config/managr/settings.json. */
+    export function settings(block?: string): Record<string, any>;
+    /** Saves one of this mod's settings in settings.json (null clears it),
+     * keeping the user's comments. Another mod's block only if this mod's
+     * mod.json lists it in `"writes"`. Throws if the save fails. */
+    export function setSetting(key: string, value: any, block?: string): null;
+    /** Where this copy of the mod is and how big: place "rail", "popover" or
+     * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
+     * and height in points (0 height: as tall as it draws). In the rail and
+     * popovers, `app` (bundle id) and `name`; in tiles, `title`. */
+    export function props(): { place: string; size: string; width: number; height: number; icon?: { size: number; radius: number; inset: number }; app?: string; name?: string; title?: string };
+    /** Closes the window this name is in (for title bar mods). */
+    export function closeWindow(): null;
+    /** Starts moving the window with the pointer; call on mouse down. */
+    export function moveWindow(): null;
+    /** Opens Managr's Preferences. */
+    export function openPreferences(): null;
+    /** The mods that open as tiles, by folder name and title. */
+    export function tiles(): Array<{ name: string; title: string }>;
+    /** Opens a mod (by folder name) as a tile in the current space. */
+    export function openTile(name: string): null;
+    /** Quits Managr. */
+    export function quit(): null;
+    /** The live signals (things that want you, sent to Managr's bus), most
+     * urgent first. A signal with no `app` belongs to no app on the rail. */
+    export function signals(): Array<{ source: string; id: string; kind: string; title: string; detail?: string; urgency?: "low" | "normal" | "high"; app?: string; created: string; updated: string; actions?: Array<{ type: string; label?: string }> }>;
+    /** Runs a signal's first action (opens its URL, brings its app forward…). */
+    export function openSignal(source: string, id: string): null;
+    /** Hides a signal until its sender sends it again with a newer `updated`. */
+    export function dismissSignal(source: string, id: string): null;
+    /** Calendar events overlapping [from, to), in seconds since 1970, all-day
+     * ones first. macOS asks once before Managr may read calendars. */
     export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
   }
 }

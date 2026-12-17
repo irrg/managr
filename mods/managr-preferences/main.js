@@ -1,0 +1,390 @@
+// Managr Preferences: Mods and Permissions, as a tile (its own app in
+// ⌘-Tab). Mods lists every installed mod with its switch and, beside it,
+// the selected mod's block of settings.json in a JSON editor (the settings
+// it accepts described, unset ones commented out). Permissions shows
+// Managr's (not this app's) and the System Settings page for each.
+// Managr always loads the built-in copy of this mod, so a broken mod of
+// yours can't lock you out of the place you'd fix it.
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
+import {
+  theme,
+  props,
+  modList,
+  setModEnabled,
+  modSettings,
+  saveModSettings,
+  checkSettings,
+  settingsChanged,
+  settingsProblem,
+  copyMod,
+  dropModCopy,
+  revealMod,
+  permissions,
+  openSystemSettings,
+  relaunchManagr,
+} from "managr";
+import { pickSelected, statusLook } from "./prefs.js";
+
+const SECTIONS = [
+  { id: "mods", title: "Mods", icon: "blocks" },
+  { id: "permissions", title: "Permissions", icon: "shield-check" },
+];
+
+// The window's size the first time it opens (after that, the window's).
+const WIDTH = 980;
+const HEIGHT = 680;
+
+export default class Preferences extends View {
+  init(_props, cx) {
+    this.section = "mods";
+    this.mods = modList();
+    this.selected = pickSelected(this.mods, "rail");
+    this.perms = permissions();
+    // The editor, and which mod's block it holds: the text it was loaded
+    // with (edits show as unsaved), settings.json's change time then, and
+    // unsaved edits to other mods kept while you look elsewhere.
+    this.editor = EditorState.new({ language: "json", value: "", line_numbers: true, folding: true });
+    this.editor.on("change", (_e, cx) => {
+      const problem = checkSettings(this.editor.value());
+      this.note = problem ? { error: problem } : null;
+      cx.notify();
+    });
+    this.editing = null;
+    this.loaded = "";
+    this.loadedAt = 0;
+    this.drafts = {};
+    this.note = null;
+    this.load(this.selected);
+    // Each second: the mods (a switch flipped elsewhere), and the block if
+    // settings.json changed under it; Managr's permissions every two.
+    let tick = 0;
+    cx.timer.every(1000, (cx) => {
+      tick += 1;
+      const mods = modList();
+      if (JSON.stringify(mods) !== JSON.stringify(this.mods)) this.mods = mods;
+      const at = settingsChanged();
+      if (at !== this.loadedAt) {
+        this.loadedAt = at;
+        if (this.dirty()) {
+          this.note = { error: "settings.json changed while you were editing. Save keeps your text; Revert shows the file's." };
+        } else {
+          this.loaded = modSettings(this.editing);
+          this.editor.set_value(this.loaded);
+        }
+      }
+      if (this.section === "permissions" && tick % 2 === 0) this.perms = permissions();
+      cx.notify();
+    });
+  }
+
+  dirty() {
+    return this.editing !== null && this.editor.value() !== this.loaded;
+  }
+
+  // Puts a mod's block in the editor, keeping unsaved edits to the one it
+  // held as a draft.
+  load(name) {
+    if (this.editing !== null && this.dirty()) this.drafts[this.editing] = this.editor.value();
+    const saved = modSettings(name);
+    const text = this.drafts[name] ?? saved;
+    delete this.drafts[name];
+    this.editor.set_value(text);
+    this.loaded = saved;
+    this.loadedAt = settingsChanged();
+    this.editing = name;
+    const problem = checkSettings(text);
+    this.note = problem ? { error: problem } : null;
+  }
+
+  save() {
+    const text = this.editor.value();
+    const problem = saveModSettings(this.editing, text);
+    if (problem) {
+      this.note = { error: problem };
+      return;
+    }
+    this.loaded = text;
+    this.loadedAt = settingsChanged();
+    delete this.drafts[this.editing];
+    this.note = { saved: true };
+  }
+
+  revert() {
+    delete this.drafts[this.editing];
+    this.loaded = modSettings(this.editing);
+    this.editor.set_value(this.loaded);
+    this.loadedAt = settingsChanged();
+    this.note = null;
+  }
+
+  button(id, label, t, run) {
+    return div()
+      .id(id)
+      .flex_none()
+      .h(26)
+      .px(10)
+      .flex()
+      .items_center()
+      .rounded(6)
+      .border(1)
+      .border_color(t.border)
+      .text_size(12)
+      .text_color(t.fg)
+      .hover((s) => s.bg(t.tile))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        run(cx);
+        cx.notify();
+      })
+      .child(label);
+  }
+
+  toggle(id, on, t, flip) {
+    return div()
+      .id(id)
+      .flex_none()
+      .w(28)
+      .h(16)
+      .p(2)
+      .rounded(8)
+      .flex()
+      .when(on, (el) => el.justify_end())
+      .bg(on ? t.fg : t.border)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        flip();
+        cx.notify();
+      })
+      .child(div().size(12).rounded(6).bg(on ? t.column : t.muted));
+  }
+
+  sidebar(t) {
+    return v_flex()
+      .w(170)
+      .h_full()
+      .flex_none()
+      .gap(2)
+      .px(8)
+      .pt(12)
+      .bg(t.rail)
+      .border_r(1)
+      .border_color(t.border)
+      .children(
+        SECTIONS.map((s) =>
+          h_flex()
+            .id(`section-${s.id}`)
+            .h(32)
+            .px(8)
+            .gap(8)
+            .items_center()
+            .rounded(6)
+            .text_size(13)
+            .text_color(s.id === this.section ? t.fg : t.muted)
+            .when(s.id === this.section, (el) => el.bg(t.tile))
+            .hover((st) => st.bg(t.tile))
+            .on_click((_e, cx) => {
+              this.section = s.id;
+              if (s.id === "permissions") this.perms = permissions();
+              cx.notify();
+            })
+            .child(svg(`icons/${s.icon}.svg`).size(16).text_color(s.id === this.section ? t.fg : t.muted))
+            .child(s.title),
+        ),
+      );
+  }
+
+  modList(t) {
+    return v_flex()
+      .id("mod-list")
+      .w(210)
+      .h_full()
+      .flex_none()
+      .gap(2)
+      .pr(12)
+      .border_r(1)
+      .border_color(t.border)
+      .overflow_y_scroll()
+      .children(
+        this.mods.map((m) =>
+          h_flex()
+            .id(`mod-${m.name}`)
+            .h(36)
+            .px(8)
+            .gap(8)
+            .items_center()
+            .rounded(6)
+            .when(m.name === this.selected, (el) => el.bg(t.tile))
+            .hover((st) => st.bg(t.tile))
+            .on_click((_e, cx) => {
+              this.selected = m.name;
+              this.load(m.name);
+              cx.notify();
+            })
+            .child(svg(`icons/${m.icon}.svg`).size(16).text_color(m.enabled ? t.fg : t.dim))
+            .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(m.enabled ? t.fg : t.muted).child(m.title))
+            // Managr's own (hosts, the window manager, this) are always on.
+            .when(!m.fixed, (el) =>
+              el.child(
+                this.toggle(`switch-${m.name}`, m.enabled, t, () => {
+                  setModEnabled(m.name, !m.enabled);
+                  this.mods = modList();
+                }),
+              ),
+            ),
+        ),
+      )
+      .child(
+        div()
+          .id("reveal-mods")
+          .mt(12)
+          .px(8)
+          .text_size(11)
+          .text_color(t.muted)
+          .hover((s) => s.text_color(t.fg))
+          .on_click(() => revealMod())
+          .child("Open the mods folder ›"),
+      );
+  }
+
+  modDetail(t) {
+    const m = this.mods.find((x) => x.name === this.selected);
+    if (!m) return div();
+    const problem = settingsProblem();
+    const note = this.note?.saved
+      ? div().text_size(11).text_color(t.fg).child("Saved. Changes apply within a second.")
+      : this.note?.error
+        ? div().text_size(11).text_color(t.alert).child(this.note.error)
+        : div().text_size(11).text_color(t.dim).child(`"${m.name}" in ~/.config/managr/settings.json. Uncomment a setting to change it; your comments are kept.`);
+    return v_flex()
+      .flex_1()
+      .min_w(0)
+      .h_full()
+      .gap(8)
+      .pl(16)
+      .when(Boolean(problem), (el) =>
+        el.child(
+          div()
+            .p(8)
+            .rounded(6)
+            .bg(t.tile)
+            .text_size(11)
+            .text_color(t.alert)
+            .child(`${problem}. Until it's fixed, every setting counts as unset; Managr won't write to it.`),
+        ),
+      )
+      .child(div().text_size(17).font_weight(600).text_color(t.fg).child(m.title))
+      .child(
+        h_flex()
+          .gap(8)
+          .items_center()
+          .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(m.notes.join(" · ")))
+          // A built-in mod is worked on as your copy: made on request,
+          // dropped to go back to the built-in.
+          .when(m.builtIn && !m.yours && !m.fixed, (el) =>
+            el.child(
+              this.button("copy-mod", "Edit a Copy", t, () => {
+                const why = copyMod(m.name);
+                this.note = why ? { error: why } : null;
+                this.mods = modList();
+              }),
+            ),
+          )
+          .when(m.yours, (el) => el.child(this.button("show-mod", "Show in Finder", t, () => revealMod(m.name))))
+          .when(m.builtIn && m.yours, (el) =>
+            el.child(
+              this.button("drop-mod", "Use Built-in", t, () => {
+                const why = dropModCopy(m.name);
+                this.note = why ? { error: why } : null;
+                this.mods = modList();
+              }),
+            ),
+          ),
+      )
+      .child(
+        div()
+          .flex_1()
+          .min_h(220)
+          .rounded(6)
+          .border(1)
+          .border_color(t.border)
+          .overflow_hidden()
+          .child(Editor.new(this.editor).font_family("Menlo").text_size(12).size_full()),
+      )
+      .child(
+        h_flex()
+          .gap(8)
+          .items_center()
+          .child(div().flex_1().min_w(0).child(note))
+          .child(this.button("settings-revert", "Revert", t, () => this.revert()))
+          .child(this.button("settings-save", "Save", t, () => this.save())),
+      );
+  }
+
+  permissionsPage(t) {
+    const relaunch = this.perms.some((p) => p.needsRelaunch);
+    return v_flex()
+      .id("permissions")
+      .size_full()
+      .gap(4)
+      .overflow_y_scroll()
+      .child(div().text_size(17).font_weight(600).text_color(t.fg).pb(8).child("Permissions"))
+      .when(relaunch, (el) =>
+        el.child(
+          h_flex()
+            .gap(8)
+            .items_center()
+            .p(8)
+            .mb(8)
+            .rounded(6)
+            .bg(t.tile)
+            .child(div().flex_1().text_size(12).text_color(t.fg).child("Something was allowed since Managr started. Relaunch Managr to use it."))
+            .child(this.button("relaunch", "Relaunch Managr", t, () => relaunchManagr())),
+        ),
+      )
+      .children(
+        this.perms.map((p) => {
+          const look = statusLook(p.status);
+          const color = look.tone === "bad" ? t.alert : look.tone === "good" ? t.fg : t.muted;
+          return h_flex()
+            .id(`perm-${p.title}`)
+            .gap(12)
+            .items_center()
+            .py(8)
+            .border_b(1)
+            .border_color(t.border)
+            .child(
+              v_flex()
+                .flex_1()
+                .min_w(0)
+                .child(div().text_size(13).text_color(t.fg).child(p.title))
+                .child(div().text_size(11).text_color(t.muted).child(p.why)),
+            )
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .when(Boolean(look.icon), (el) => el.child(svg(`icons/${look.icon}.svg`).size(14).text_color(color)))
+                .child(div().text_size(12).font_weight(500).text_color(color).child(p.label)),
+            )
+            .when(p.status !== "allowed", (el) => el.child(this.button(`open-${p.title}`, "Open Settings", t, () => openSystemSettings(p.settingsUrl))));
+        }),
+      );
+  }
+
+  render() {
+    const t = theme();
+    const p = props();
+    // The size it opens at, then the window's.
+    const w = p.width >= 700 ? p.width : WIDTH;
+    const h = p.height > 0 ? p.height : HEIGHT;
+    const content = this.section === "permissions" ? this.permissionsPage(t) : h_flex().size_full().child(this.modList(t)).child(this.modDetail(t));
+    return h_flex()
+      .w(w)
+      .h(h)
+      .bg(t.column)
+      .text_color(t.fg)
+      .child(this.sidebar(t))
+      .child(div().flex_1().min_w(0).h_full().px(24).pt(16).pb(24).child(content));
+  }
+}

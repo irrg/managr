@@ -1,0 +1,11 @@
+{
+  "spec": "0.4",
+  "title": "Managr Preferences",
+  "icon": "settings",
+  "fixed": true,
+  "launch": true,
+  "tile": {
+    "width": 980,
+    "height": 680
+  }
+}

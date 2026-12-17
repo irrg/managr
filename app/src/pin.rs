@@ -439,6 +439,49 @@ pub fn exit_now() -> ! {
     unsafe { _exit(0) }
 }
 
+/// Brings the running app with this bundle id forward. False when none is.
+pub fn activate_bundle(bundle_id: &str) -> bool {
+    unsafe {
+        let id = objc2_foundation::NSString::from_str(bundle_id);
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        if n == 0 {
+            return false;
+        }
+        let app: *mut AnyObject = msg_send![apps, objectAtIndex: 0usize];
+        const ALL_WINDOWS: usize = 1 << 0;
+        let _: bool = msg_send![app, activateWithOptions: ALL_WINDOWS];
+        true
+    }
+}
+
+/// Whether an app with this bundle id is running.
+pub fn is_running(bundle_id: &str) -> bool {
+    unsafe {
+        let id = objc2_foundation::NSString::from_str(bundle_id);
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        n > 0
+    }
+}
+
+/// Quits the running Managr (not tiles or Preferences: their apps have ids
+/// of their own) and opens it again a moment later.
+pub fn relaunch_managr() {
+    unsafe {
+        let id = objc2_foundation::NSString::from_str("dev.irrg.managr");
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        for i in 0..n {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            let _: bool = msg_send![app, terminate];
+        }
+    }
+    if let Some(app) = app_bundle() {
+        let _ = std::process::Command::new("sh").arg("-c").arg(format!("sleep 2; open -g '{}'", app.display())).spawn();
+    }
+}
+
 /// Brings the app with this pid forward. False when there's none.
 pub fn activate_pid(pid: i32) -> bool {
     unsafe {

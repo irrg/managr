@@ -323,8 +323,17 @@ pub fn run(plugin: String) {
                 view: None,
             })
             .collect();
+        let fixed_size = names.first().and_then(|n| mods::tile_size(n)).or_else(|| mods::tile_size(&plugin));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(PREFERRED_W), px(320.)), cx))),
+            // The size its mod.json asks for, else small until it fits.
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                match fixed_size {
+                    Some((w, h)) => size(px(w), px(h)),
+                    None => size(px(PREFERRED_W), px(320.)),
+                },
+                cx,
+            ))),
             // No macOS title bar: a titlebar mod or the tile draws one. The
             // title stays (unseen): Rift's rule finds tiles by it.
             titlebar: Some(gpui::TitlebarOptions {
@@ -352,7 +361,8 @@ pub fn run(plugin: String) {
                         own_chrome,
                         mods: mods::Mods::new(cx),
                         content: Rc::default(),
-                        sized: false,
+                        // A size from mod.json: nothing to fit.
+                        sized: fixed_size.is_some(),
                         loaded_at: None,
                     }
                 })

@@ -37,7 +37,7 @@ pub struct Permission {
 }
 
 impl Status {
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Status::Allowed => "allowed",
             Status::Denied => "denied",

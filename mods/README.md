@@ -62,6 +62,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
 | `launch` | no | `true` if the mod can be opened by itself as a tile (Managr's menu bar item offers to open it). |
+| `tile` | no | `{ "width", "height" }` in points: the size its tile opens at. Without it, a new tile fits what the mod draws (468 wide). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
