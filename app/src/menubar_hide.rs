@@ -64,14 +64,27 @@ const SYSTEM: &[(&str, &str)] = &[
     ("com.apple.menuextra.timer", "Timer"),
     ("com.apple.menuextra.TimeMachine", "TimeMachine"),
     ("com.apple.menuextra.vpn", "VPN"),
-    // Measured on macOS 27.3: Siri's checkbox, 2 shown (StatusMenuVisible
-    // in com.apple.Siri is the older switch, left alone).
+    // Measured on macOS 27.3: 8 when you turn Battery off.
+    ("com.apple.menuextra.battery", "Battery"),
+    // Measured on macOS 27.3: Siri's checkbox, 2 shown. Its icon ignores
+    // it there, so StatusMenuVisible is switched too (see SIRI_MENU).
     ("com.apple.menuextra.siri", "Siri"),
+    ("com.apple.menuextra.siri", SIRI_MENU),
 ];
 
-/// The checkbox key of one of Apple's items, by its menu extra id.
-pub fn system_key(id: &str) -> Option<&'static str> {
-    SYSTEM.iter().find(|(i, _)| *i == id).map(|(_, k)| *k)
+/// Stands for StatusMenuVisible in com.apple.Siri (any host, a bool),
+/// which governs Siri's icon on macOS 27.3. Read as 2 (true) or 8
+/// (false) so it hides, saves and restores like a checkbox.
+const SIRI_MENU: &str = "Siri.StatusMenuVisible";
+
+/// Where a checkbox key lives: (domain, key, current host only).
+fn locate(key: &str) -> (&'static str, &str, bool) {
+    if key == SIRI_MENU { ("com.apple.Siri", "StatusMenuVisible", false) } else { (CONTROL_CENTER, key, true) }
+}
+
+/// The checkbox keys of one of Apple's items, by its menu extra id.
+pub fn system_keys(id: &str) -> Vec<&'static str> {
+    SYSTEM.iter().filter(|(i, _)| *i == id).map(|(_, k)| *k).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,8 +222,9 @@ pub fn wanted(mode: Mode, keep: &[String], sw: &Switches) -> (Vec<String>, Vec<S
                 if bundle.is_empty() || ours(bundle) {
                     continue;
                 }
-                if let Some(s) = sw.system.iter().find(|s| s.id == bundle) {
-                    keys.push(s.key.clone());
+                let mine: Vec<_> = sw.system.iter().filter(|s| s.id == bundle).collect();
+                if !mine.is_empty() {
+                    keys.extend(mine.iter().map(|s| s.key.clone()));
                     continue;
                 }
                 for a in resolve(bundle, &sw.outer, &sw.apps) {
@@ -811,11 +825,14 @@ fn app_switches() -> Vec<AppSwitch> {
 }
 
 fn system_value(key: &str) -> Option<i64> {
+    let (d, key, current) = locate(key);
+    let bool_key = d != CONTROL_CENTER;
     autoreleasepool(|_| unsafe {
-        let domain = ns(CONTROL_CENTER);
+        let domain = ns(d);
         let k = ns(key);
-        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
-        let v = CFPreferencesCopyValue(ptr(&k), ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+        let host = if current { kCFPreferencesCurrentHost } else { kCFPreferencesAnyHost };
+        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, host);
+        let v = CFPreferencesCopyValue(ptr(&k), ptr(&domain), kCFPreferencesCurrentUser, host);
         if v.is_null() {
             return None;
         }
@@ -823,20 +840,34 @@ fn system_value(key: &str) -> Option<i64> {
         let is: bool = msg_send![o, isKindOfClass: objc2::class!(NSNumber)];
         let n = if is { let n: i64 = msg_send![o, longLongValue]; Some(n) } else { None };
         CFRelease(v);
-        n
+        if bool_key { n.map(from_bool) } else { n }
     })
 }
 
+/// A bool switch as a checkbox value: true 2 (shown), false 8 (hidden).
+fn from_bool(n: i64) -> i64 {
+    if n != 0 { SHOWN } else { HIDDEN }
+}
+
+/// A checkbox value as a bool switch: shown unless the hide bit is set.
+fn to_bool(v: i64) -> bool {
+    v & HIDDEN == 0
+}
+
 pub fn set_system(key: &str, value: Option<i64>) {
+    let (d, key, current) = locate(key);
+    let bool_key = d != CONTROL_CENTER;
     autoreleasepool(|_| unsafe {
-        let domain = ns(CONTROL_CENTER);
+        let domain = ns(d);
         let k = ns(key);
+        let host = if current { kCFPreferencesCurrentHost } else { kCFPreferencesAnyHost };
         let v: *mut AnyObject = match value {
+            Some(n) if bool_key => msg_send![objc2::class!(NSNumber), numberWithBool: to_bool(n)],
             Some(n) => msg_send![objc2::class!(NSNumber), numberWithLongLong: n],
             None => std::ptr::null_mut(),
         };
-        CFPreferencesSetValue(ptr(&k), v as *const c_void, ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
-        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+        CFPreferencesSetValue(ptr(&k), v as *const c_void, ptr(&domain), kCFPreferencesCurrentUser, host);
+        CFPreferencesSynchronize(ptr(&domain), kCFPreferencesCurrentUser, host);
     })
 }
 
@@ -935,7 +966,7 @@ pub fn hidden_bundles() -> Vec<String> {
 
 /// Whether one of Apple's items is hidden by its checkbox now.
 pub fn system_hidden(id: &str) -> bool {
-    system_key(id).is_some_and(|k| system_value(k).is_some_and(|v| v & HIDDEN != 0))
+    system_keys(id).first().is_some_and(|k| is_hidden(system_value(k)))
 }
 
 /// Whether a menu or popover hangs from the menu bar now: a window at a
@@ -973,17 +1004,21 @@ fn menu_open() -> bool {
 /// click on it once it's drawn, and off again once its menu closes.
 /// Runs on a thread of its own; true if it started.
 pub fn peek(id: &str) -> bool {
-    let Some(key) = system_key(id) else { return false };
-    let before = system_value(key);
-    if !is_hidden(before) {
+    let keys = system_keys(id);
+    let Some(first) = keys.first() else { return false };
+    if !is_hidden(system_value(first)) {
         return false;
     }
+    // Every switch for the item, each put back as it was.
+    let before: Vec<_> = keys.iter().map(|k| (*k, system_value(k))).collect();
     if PEEKING.swap(true, Ordering::SeqCst) {
         return false;
     }
     let id = id.to_string();
     std::thread::spawn(move || {
-        set_system(key, Some(show_value(before)));
+        for (k, v) in &before {
+            set_system(k, Some(show_value(*v)));
+        }
         let wait = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
         let mut clicked = false;
         for _ in 0..30 {
@@ -1013,7 +1048,9 @@ pub fn peek(id: &str) -> bool {
             }
         }
         // Back exactly as it was (Managr's writes wait for the peek).
-        set_system(key, before);
+        for (k, v) in &before {
+            set_system(k, *v);
+        }
         PEEKING.store(false, Ordering::SeqCst);
     });
     true
@@ -1258,7 +1295,39 @@ mod tests {
         // Saves from before (plain bools) still read.
         let old: Saved = serde_json::from_value(json!({ "apps": { "a": true }, "system": {} })).unwrap();
         assert_eq!(old.apps, BTreeMap::from([("a".into(), Some(true))]));
-        assert_eq!(system_key("com.apple.menuextra.wifi"), Some("WiFi"));
-        assert_eq!(system_key("com.apple.menuextra.clock"), None);
+        assert_eq!(system_keys("com.apple.menuextra.wifi"), vec!["WiFi"]);
+        assert_eq!(system_keys("com.apple.menuextra.battery"), vec!["Battery"]);
+        assert!(system_keys("com.apple.menuextra.clock").is_empty());
+    }
+
+    #[test]
+    fn siri_hides_by_both_switches_and_restores_each() {
+        assert_eq!(system_keys("com.apple.menuextra.siri"), vec!["Siri", SIRI_MENU]);
+        let sw = Switches {
+            system: vec![
+                SystemSwitch { id: "com.apple.menuextra.siri".into(), key: "Siri".into(), value: Some(2) },
+                SystemSwitch { id: "com.apple.menuextra.siri".into(), key: SIRI_MENU.into(), value: None },
+            ],
+            ..Default::default()
+        };
+        let p = plan(Mode::Kept, &keep(&["com.apple.menuextra.siri"]), &sw, &Saved::default());
+        assert_eq!(p.writes.system.get(SIRI_MENU), Some(&Some(HIDDEN)));
+        assert_eq!(p.saving.system.get(SIRI_MENU), Some(&None));
+        // Off again, both hidden now: absent stays absent.
+        let mut hid = sw.clone();
+        for s in &mut hid.system {
+            s.value = Some(HIDDEN);
+        }
+        let back = plan(Mode::Off, &[], &hid, &p.saving);
+        assert_eq!(back.writes.system.get(SIRI_MENU), Some(&None));
+        assert_eq!(back.writes.system.get("Siri"), Some(&Some(2)));
+    }
+
+    #[test]
+    fn bool_switches_map_to_checkbox_values() {
+        assert_eq!(from_bool(1), SHOWN);
+        assert_eq!(from_bool(0), HIDDEN);
+        assert!(!to_bool(hide_value(Some(from_bool(1)))));
+        assert!(to_bool(show_value(Some(from_bool(0)))));
     }
 }
