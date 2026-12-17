@@ -122,7 +122,7 @@ A mod declares what it uses that macOS asks permission for. A call that needs a 
 | `calendar` | `events()` | Calendars |
 | `screenRecording` | `windowImage()` | Screen Recording |
 | `menuBar` | `menuBarItems()`, `pressItem()`, `itemMenu()`, `runMenuEntry()` | Accessibility |
-| `menuBarHiding` | `menuBarHiding()`, and Managr hiding menu bar items for the Menu Bar band (the built-in `menubar` mod only, not a copy) | The menu bar's settings file, allowed in Preferences |
+| `menuBarHiding` | `menuBarHiding()`, `restartApp()`, and Managr hiding menu bar items for the Menu Bar band (the built-in `menubar` mod only, not a copy) | The menu bar's settings file, allowed in Preferences |
 
 `appleScript()` scripts must name every app they talk to, as `application "Name"` or `application id "bundle id"` (`app` works too; "System Events" is `com.apple.systemevents`), and each must be declared as `automation:<bundle id>`. Managr refuses, before running anything:
 
@@ -275,7 +275,8 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
 | `menuBarItems()` | `Promise<[{ id, app, bundle, title, frame }]>` | The items in the main screen's menu bar, left to right; macOS 27 and later (`[]` before). `id` stays the same while the item does. Needs the `menuBar` capability, and Accessibility (Managr's for a built-in mod, your mod's helper's for yours; System & App Protection Override on macOS 27.3); until then it fails saying so. |
-| `menuBarHiding()` | `{ hidden, error }` | What Managr hides in the menu bar for the Menu Bar band (`hide_in_menu_bar`): `hidden` holds the bundle ids and Apple's item ids it switched off; `error` says why it can't (the menu bar's settings file isn't allowed yet in Preferences › Permissions). Items hidden this way come from `menuBarItems()` with `hidden: true` and no frame while their app still offers them. |
+| `menuBarHiding()` | `{ hidden, restart, error }` | What Managr hides in the menu bar for the Menu Bar band (`hide_in_menu_bar`): `hidden` holds the bundle ids and Apple's item ids it switched off; `error` says why it can't (the menu bar's settings file isn't allowed yet in Preferences › Permissions). Items hidden this way come from `menuBarItems()` with `hidden: true` and no frame while their app still offers them. `restart` lists `{ bundle, name }` for apps Managr switched off whose item is still drawn after two passes: they hide it only after they restart. |
+| `restartApp(bundle)` | `Promise<boolean>` | Quits an app on `menuBarHiding()`'s `restart` list politely and opens it again once it has quit (up to 10 s). If it didn't quit (it asked to save, say), it's left alone and the promise fails saying so. Other apps are refused. Needs the `menuBarHiding` capability. |
 | `pressItem(id)` | `Promise<boolean>` | Opens an item as a click would. |
 | `itemMenu(id)` | `Promise<[{ title, enabled, checked, index, children? }] \| null>` | An item's menu, read without it showing; `null` when it opens a popover or window. A separator has an empty title. |
 | `runMenuEntry(id, path)` | `Promise<boolean>` | Runs an entry by its `index`es, down through submenus (`[2, 0]`), without the menu showing. |

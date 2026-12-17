@@ -6,7 +6,7 @@
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, openSurface, openSurfaceKey } from "managr";
+import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol, titleParts } from "./entries.js";
 import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile } from "./band.js";
 
@@ -121,7 +121,7 @@ export default class MenuBar extends View {
           } catch {}
         }
         // The battery's level counts too: its item's title never changes.
-        const now = fingerprint(list) + JSON.stringify(this.battery);
+        const now = fingerprint(list) + JSON.stringify(this.battery) + JSON.stringify(this.hiding.restart ?? []);
         // Kept every time, so each item's last-seen time stays fresh.
         this.items = list;
         if (now !== this.seen || this.error || this.hiding.error !== this.hidingError) {
@@ -405,6 +405,23 @@ export default class MenuBar extends View {
       .when(r.submenu, (el) => el.child(div().text_color(t.dim).child(r.open ? "▾" : "▸")));
   }
 
+  // Quits an app politely and opens it again, only when asked.
+  restart(app, cx) {
+    if (this.restarting) return;
+    this.restarting = app.bundle;
+    this.restartNote = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await restartApp(app.bundle);
+      } catch (e) {
+        this.restartNote = String(e?.message ?? e);
+      }
+      this.restarting = null;
+      cx.notify();
+    });
+  }
+
   render() {
     const t = theme();
     const p = props();
@@ -458,6 +475,17 @@ export default class MenuBar extends View {
             .child(svg("icons/settings.svg").size(14).text_color(t.fg))
             .child(div().flex_1().child("Open Preferences")),
         ),
+      )
+      .when(Boolean(this.restartNote), (el) => el.child(note(this.restartNote)))
+      .children(
+        (this.hiding?.restart ?? []).flatMap((app) => [
+          note(`${app.name} hides its icon after it restarts.`),
+          this.row(`restart-${app.bundle}`, t)
+            .hover((s) => s.bg(t.border))
+            .on_click((_e, cx) => this.restart(app, cx))
+            .child(svg("icons/rotate-cw.svg").size(14).text_color(t.fg))
+            .child(div().flex_1().child(this.restarting === app.bundle ? `Restarting ${app.name}…` : `Restart ${app.name}`)),
+        ]),
       )
       .when(!this.error && this.items.length === 0, (el) => el.child(note("No menu bar items (they need macOS 27).")))
       // From the band's More: only the items it doesn't show.

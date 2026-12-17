@@ -219,8 +219,13 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect; hidden: boolean }[]>;
   /** What Managr hides in the menu bar while the Menu Bar band is in the
    * rail (`hide_in_menu_bar`): ids of apps and Apple's items it switched
-   * off, and why it can't (the menu bar's file not allowed yet), if it can't. */
-  export function menuBarHiding(): { hidden: string[]; error?: string | null };
+   * off, apps that hide their item only after a restart (`restart`), and
+   * why it can't (the menu bar's file not allowed yet), if it can't. */
+  export function menuBarHiding(): { hidden: string[]; restart: { bundle: string; name: string }[]; error?: string | null };
+  /** Quits an app on menuBarHiding()'s `restart` list politely and opens
+   * it again once it has quit (up to 10 s). Fails, leaving the app alone,
+   * when it didn't quit. Needs the `menuBarHiding` capability. */
+  export function restartApp(bundle: string): Promise<boolean>;
   /** Opens a menu bar item as a click would; true if done. */
   export function pressItem(id: string): Promise<boolean>;
   /** A menu bar item's menu, read without it showing; null when it has

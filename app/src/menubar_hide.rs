@@ -347,6 +347,74 @@ pub fn report(mode: Mode, keep: &[String], drawn: &[String], sw: &Switches, plan
     out
 }
 
+/// Entries Managr turned off whose items are still drawn (all mode): apps
+/// that only drop their item after a restart. Entries you turned off, and
+/// ones turned off this pass, don't count.
+pub fn still_drawn(mode: Mode, drawn: &[String], sw: &Switches, plan: &Plan) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if mode != Mode::All {
+        return out;
+    }
+    for bundle in drawn {
+        if bundle.is_empty() || ours(bundle) || bundle.starts_with("com.apple.menuextra.") {
+            continue;
+        }
+        for a in resolve(bundle, &sw.outer, &sw.apps) {
+            let managrs = plan.after.apps.contains_key(&a.bundle) && !plan.after.yours_apps.contains(&a.bundle);
+            if !a.allowed && managrs && !plan.writes.apps.contains_key(&a.bundle) && !a.items.iter().any(|i| ours(i)) {
+                out.insert(a.bundle.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Passes in a row each entry was seen still drawn; one missing pass
+/// starts it over.
+pub fn count_passes(last: &BTreeMap<String, u32>, now: &BTreeSet<String>) -> BTreeMap<String, u32> {
+    now.iter().map(|b| (b.clone(), last.get(b).copied().unwrap_or(0) + 1)).collect()
+}
+
+/// Passes in a row before an app counts as needing a restart.
+const RESTART_AFTER: u32 = 2;
+
+/// Entries still drawn, by passes in a row.
+static STUCK: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+
+fn note_stuck(now: &BTreeSet<String>) {
+    let mut stuck = STUCK.lock().unwrap_or_else(|e| e.into_inner());
+    *stuck = count_passes(&stuck, now);
+}
+
+/// Apps that hide their item only after they restart.
+pub fn restart_list() -> Vec<String> {
+    STUCK.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, n)| **n >= RESTART_AFTER).map(|(b, _)| b.clone()).collect()
+}
+
+/// Quits an app on the restart list politely and opens it again once it
+/// has quit (up to 10 s). Never forces: an app that stays (asking to
+/// save, say) is left alone.
+pub fn restart_app(bundle: &str) -> Result<(), String> {
+    if !restart_list().iter().any(|b| b == bundle) {
+        return Err(format!("{bundle} isn't waiting for a restart"));
+    }
+    let name = crate::pin::app_name(bundle).unwrap_or_else(|| bundle.to_string());
+    crate::pin::app_command(bundle, crate::pin::AppCommand::Quit);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while crate::pin::is_running(bundle) {
+        if std::time::Instant::now() >= until {
+            return Err(format!("{name} didn't quit (it may be asking something), so Managr left it alone."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    STUCK.lock().unwrap_or_else(|e| e.into_inner()).remove(bundle);
+    let opened = std::process::Command::new("open").args(["-g", "-b", bundle]).status().map_err(|e| e.to_string())?;
+    if !opened.success() {
+        return Err(format!("{name} quit but didn't open again"));
+    }
+    Ok(())
+}
+
 /// Logs the outcomes that changed since the last pass, to stderr.
 fn log_changes(now: BTreeMap<String, String>) {
     static LAST: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
@@ -432,6 +500,11 @@ pub fn status() -> Value {
     let mut hidden: Vec<String> = saved.apps.keys().cloned().collect();
     hidden.extend(SYSTEM.iter().filter(|(_, k)| saved.system.contains_key(*k)).map(|(i, _)| i.to_string()));
     v["hidden"] = json!(hidden);
+    let restart: Vec<Value> = restart_list()
+        .into_iter()
+        .map(|b| json!({ "name": crate::pin::app_name(&b).unwrap_or_else(|| b.clone()), "bundle": b }))
+        .collect();
+    v["restart"] = json!(restart);
     v
 }
 
@@ -511,6 +584,9 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
     let mode = if QUITTING.load(Ordering::SeqCst) || !crate::state::healthy() { Mode::Off } else { mode };
     let saved = load();
     PENDING.store(!saved.is_empty(), Ordering::SeqCst);
+    if mode != Mode::All {
+        note_stuck(&BTreeSet::new());
+    }
     if mode == Mode::Off && saved.is_empty() {
         // Hiding stopped: your marks are forgotten too.
         if !saved.yours_apps.is_empty() || !saved.yours_system.is_empty() {
@@ -537,6 +613,7 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
     let p = plan(mode, keep, &sw, &saved);
     let drawn = if mode == Mode::All { crate::menubar_items::drawn_bundles() } else { Vec::new() };
     let outcomes = report(mode, keep, &drawn, &sw, &p);
+    note_stuck(&still_drawn(mode, &drawn, &sw, &p));
     if p.writes == Writes::default() {
         log_changes(outcomes);
         let _ = store(&p.after);
@@ -960,6 +1037,33 @@ mod tests {
             peeking: false,
             outer: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn still_drawn_counts_only_entries_managr_turned_off() {
+        let mut p = plan(Mode::All, &[], &sw(), &Saved::default());
+        p.writes = Writes::default();
+        // com.off: not Managr's, so not listed.
+        assert!(still_drawn(Mode::All, &keep(&["com.off"]), &sw(), &p).is_empty());
+        p.after.apps.insert("com.off".into(), Some(true));
+        assert_eq!(still_drawn(Mode::All, &keep(&["com.off"]), &sw(), &p).into_iter().collect::<Vec<_>>(), ["com.off"]);
+        assert!(still_drawn(Mode::Kept, &keep(&["com.off"]), &sw(), &p).is_empty());
+        // Yours, or just turned off this pass: not listed.
+        p.after.yours_apps.insert("com.off".into());
+        assert!(still_drawn(Mode::All, &keep(&["com.off"]), &sw(), &p).is_empty());
+        p.after.yours_apps.clear();
+        p.writes.apps.insert("com.off".into(), Some(false));
+        assert!(still_drawn(Mode::All, &keep(&["com.off"]), &sw(), &p).is_empty());
+    }
+
+    #[test]
+    fn passes_count_in_a_row() {
+        let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let one = count_passes(&BTreeMap::new(), &set(&["a", "b"]));
+        let two = count_passes(&one, &set(&["a"]));
+        assert_eq!(two.get("a"), Some(&2));
+        assert_eq!(two.get("b"), None);
+        assert_eq!(count_passes(&two, &set(&["b"])).get("b"), Some(&1));
     }
 
     fn keep(l: &[&str]) -> Vec<String> {

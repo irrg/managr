@@ -111,6 +111,25 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 Ok(json_to_host(&status))
             }
         })
+        // Restarts an app whose menu bar item hides only after a restart:
+        // only apps on menuBarHiding()'s restart list, for the same mods.
+        .async_function("restartApp", {
+            let who = name.clone();
+            move |a| {
+                let bundle = a.string(0)?.to_string();
+                let declared = crate::privileged::declared(true, &crate::mods::capabilities_with_why_in(&who.dir));
+                let allowed = crate::privileged::is_trusted_now(&who) && crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": "menuBarHiding" })).is_ok();
+                let (tx, rx) = async_channel::bounded(1);
+                std::thread::spawn(move || {
+                    let got = if allowed { crate::menubar_hide::restart_app(&bundle) } else { Err("only built-in mods that declare \"menuBarHiding\" can restart apps".into()) };
+                    let _ = tx.send_blocking(got);
+                });
+                Ok(async move {
+                    rx.recv().await.map_err(|_| HostError::new("the restart was lost"))?.map_err(HostError::new)?;
+                    Ok(true.into())
+                })
+            }
+        })
         .async_function("runMenuEntry", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "runMenuEntry", "id": a.string(0)?, "path": host_to_json(a.value(1)?) }))))
 }
 

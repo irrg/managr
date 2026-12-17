@@ -479,6 +479,20 @@ pub fn activate_bundle(bundle_id: &str) -> bool {
     }
 }
 
+/// A running app's name, from its first instance.
+pub fn app_name(bundle_id: &str) -> Option<String> {
+    unsafe {
+        let id = objc2_foundation::NSString::from_str(bundle_id);
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        if n == 0 {
+            return None;
+        }
+        let app: *mut AnyObject = msg_send![apps, objectAtIndex: 0usize];
+        ns_text(msg_send![app, localizedName])
+    }
+}
+
 /// Whether an app with this bundle id is running.
 pub fn is_running(bundle_id: &str) -> bool {
     unsafe {
