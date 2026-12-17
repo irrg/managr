@@ -105,13 +105,10 @@ fn start(name: &str, id: &str) -> Result<(), String> {
     // Info.plist's, when they differ.
     let title = format!("Managr {}", crate::mods::title(name).unwrap_or_else(|| name.to_string())).replace(['/', ':'], " ");
     // Not "Mods": the file system ignores case, and that's your mods folder.
-    let app = crate::tile::helper_app("brokers", &title, &title, &format!("dev.irrg.managr.mod.{id}"), true, &managr)
+    let app = crate::helper_app::helper_app("brokers", &title, &title, &format!("dev.irrg.managr.mod.{id}"), true, &managr)
         .ok_or_else(|| format!("cannot make {name}'s helper app"))?;
     let _ = std::fs::create_dir_all(dir());
-    std::process::Command::new("open")
-        .args(["-g", "-n", "--stdout", crate::tile::SUB_LOG, "--stderr", crate::tile::SUB_LOG])
-        .arg(&app)
-        .args(["--args", "--broker", id, &std::process::id().to_string()])
+    crate::helper_app::open(&["-g", "-n"], &app, &["--broker", id, &std::process::id().to_string()])
         .status()
         .map_err(|e| e.to_string())?;
     Ok(())

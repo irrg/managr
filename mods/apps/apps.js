@@ -92,8 +92,10 @@ export function clickPlan(bundle, spaces = [], pinned = false) {
 
 // Where an app's popover opens, toward the screen's middle, and which end
 // stays put as it fits what it shows (openSurface's `fit`): beside the
-// icon on a side rail, its top a little above the icon's ("start": it
-// grows down); above the icon on the bottom ("end": it grows up).
+// icon on a side rail, centered on it ("center": it grows both ways);
+// above the icon on the bottom ("end": it grows up).
+// Mods can't import each other, so mods/rail/rail.js has a copy: the two
+// must match (test/pop-frame.test.js checks).
 export const POP_WIDTH = 300;
 export function popFrame(anchor, side = "left") {
   // Beside a side rail, centered on the row; the window keeps that middle
@@ -117,7 +119,7 @@ export function badgeFor(bundle, signals) {
 // does. As { top | bottom | left | right } offsets in points.
 export function dotPlace(side, icon = 40) {
   const mid = icon / 2 - 2;
-  // As the Rust Rail had it: round(icon × 0.15) in from the rail's edge,
+  // round(icon × 0.15) in from the rail's edge,
   // the icon centered in a rail round(icon × 1.55) thick.
   const out = Math.round(icon * 0.15) - (Math.round(icon * 1.55) - icon) / 2;
   if (side === "left") return { left: out, top: mid };

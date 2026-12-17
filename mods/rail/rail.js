@@ -136,14 +136,25 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
 
 // The `items` setting (mods' names, for the rail's end) as mods drawn in
 // the rail's place, an icon's size. Anything but a name is dropped.
+// Items get what the spec promises rail mods (size "icon" and the app
+// icon's shape, as the apps mod's routedProps gives), plus the rail's
+// frame and side.
 export function endItems(items, frame, icon, side = "left") {
   return (Array.isArray(items) ? items : [])
     .filter((name) => typeof name === "string" && name)
     .map((name) => ({
       mod: name,
       key: `item-${name}`,
-      // An icon's box.
-      props: { place: "rail", frame, icon, side, width: icon, height: icon },
+      // An icon's box, and the icon's shape inside it.
+      props: {
+        place: "rail",
+        size: "icon",
+        width: icon,
+        height: icon,
+        icon: { size: icon * 0.8, radius: icon * 0.175, inset: icon * 0.1 },
+        frame,
+        side,
+      },
     }));
 }
 
@@ -228,7 +239,9 @@ export function gapsFor(frame, side = "left", margin = 5, away = false) {
 }
 
 // Where a popover opens beside an anchor (in screen points), toward the
-// screen's middle, and which end stays put as it fits (as the apps mod's).
+// screen's middle, and which end stays put as it fits. Mods can't import
+// each other, so mods/apps/apps.js has a copy: the two must match
+// (test/pop-frame.test.js checks).
 export const POP_WIDTH = 300;
 export function popFrame(anchor, side = "left") {
   // Beside a side rail, centered on the row; the window keeps that middle

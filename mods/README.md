@@ -4,7 +4,7 @@
 
 This is everything needed to write a Managr mod from scratch, without reading Managr's code. It is written to be handed to a person or a language model as the whole brief.
 
-Managr does signal management for macOS: it reads what's going on in your apps and what wants you. Everything it shows is drawn by mods; the first surface is the Rail, a Dock replacement in progress: your apps and spaces on any edge of the screen. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
+Managr does signal management for macOS: it reads what's going on in your apps and what wants you. Everything it shows is drawn by mods. The surface it ships with is the rail: a thin bar on any edge of the screen with your apps (Dock-style, running dots and badges), your spaces, and items such as Trash and Preferences. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
 
 | Place | What it is | Typical size |
 | --- | --- | --- |
@@ -65,6 +65,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `tile` | no | `{ "width", "height" }` in points: the size its tile opens at. Without it, a new tile fits what the mod draws (468 wide). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
+| `writes` | no | Other mods' settings blocks this mod may change with `setSetting(key, value, block)`, such as `["windows"]`. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 
 ## 2a. Settings
@@ -198,6 +199,55 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | `dismissSignal(source, id)` | `null` | Hides the signal until its sender sends it again with a newer `updated`. |
 | `closeWindow()` | `null` | In a tile: closes the tile's window. |
 | `moveWindow()` | `null` | In a tile: starts dragging the window. Call it from `on_mouse_down`. |
+| `setSetting(key, value, block?)` | `null` | Saves one of this mod's settings in `settings.json` (`null` clears it), keeping the user's comments. Another mod's block only if `writes` lists it. Throws if the save fails. |
+
+## 4a. More of the `managr` module
+
+The built-in mods (the rail, apps, spaces, popovers, menus) are written with the same module. These calls are for mods that draw surfaces of their own or work with apps, windows and spaces. Points are measured from the main screen's top left.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `screens()` | `[{ frame, visible, main }]` | Each screen, the main one first: the whole screen and the part the menu bar and Dock leave. Rects are `{ x, y, width, height }`. |
+| `pointer()` | `{ x, y, buttons }` | Where the pointer is on screen, and the buttons held anywhere (bit 1 left, bit 2 right). A pop-up closes itself on a press outside it. |
+| `openSurface(mod, { frame?, props?, key?, fit? })` | `number` | Opens a mod as a pop-up surface over other windows, at `frame`. `props` reach its `props()`, with `surface` (its id). A `key` replaces the surface open under it. `fit` sizes the window to what the mod draws: `"start"` (or `true`) keeps its top, `"end"` its bottom, `"center"` its middle. Returns its id. |
+| `openSurfaceKey(key)` | `string \| null` | The mod open as a surface under `key`, or `null`. |
+| `closeSurface(id)` | `null` | Closes a surface. One already closed is fine. |
+| `setFrame(rect)` | `null` | In a surface: moves and sizes its window. |
+| `setVisible(visible)` | `null` | In a surface: shows or hides its window. Hidden, it keeps running. |
+| `ignoreMouse(through)` | `null` | In a surface: while `true`, clicks pass through its window to what's under it. |
+| `surface(mod)` | `{ radius, edge, shadow, … } \| null` | A mod's box: its `mod.json` `surface` with the user's overrides, or `null` when it declares none. |
+| `modTitle(name)` | `string` | A mod's title, or its name. |
+| `shared(key)` | any | A value any mod can read (`null` if unset), kept in memory while Managr runs. |
+| `share(key, value)` | `null` | Sets a shared value; `null` clears it. |
+| `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
+| `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
+| `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
+| `appIcon(bundle, size?)` | `string \| null` | An app's icon, running or not, as a path for `image()`, rendered for `size` points (40 unless given). |
+| `appName(bundle)` | `string` | An app's name, or its bundle id if it isn't installed. |
+| `activateApp(bundle)` | `null` | Brings an app forward, opening it if needed. |
+| `hideApp(bundle)`, `quitApp(bundle)`, `revealApp(bundle)` | `null` | Hides an app, quits it, or shows it in the Finder. |
+| `frontWindow(pid)` | `number \| null` | The window server id of an app's front window, or `null` when it has none on screen. |
+| `appOrder()` | `string[]` | The order apps were dragged into, as bundle ids. Apps not in it go after. |
+| `setAppOrder(order)` | `null` | Saves that order. |
+| `lastSpaces()` | `{ [bundle]: index }` | The space each app was last used in. |
+| `dockBadges()` | `Promise<[{ name, badge }]>` | The badges the Dock shows, by the Dock item's title. |
+| `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
+| `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
+| `spaces()` | `[{ index, name, is_active, window_count, windows }] \| null` | The window engine's spaces and their windows, in order. `null` while it isn't answering. |
+| `windowEngineStatus()` | `string \| null` | Why the window engine isn't answering, while it isn't. |
+| `managed()` | `boolean` | Whether the window engine is managing windows now (⌥Z toggles it). |
+| `setManaged(on)` | `null` | Turns managing windows on or off. |
+| `switchSpace(index)` | `null` | Shows a space. |
+| `moveWindowToSpace(windowServerId, index)` | `null` | Moves a window to a space, staying where you are. |
+| `focusWindow(window)` | `null` | Brings a window from `spaces()` forward. |
+| `setGaps(left, right, bottom)` | `null` | How far the window engine keeps windows from the screen's edges, in points (room for a rail). Applies at once. |
+| `tileOf(windowTitle)` | `{ name, title, icon } \| null` | The mod a tile window shows, by the window's title. |
+| `closeTile(pid)` | `null` | Closes a tile by its process id. |
+| `agents()` | `[{ terminal, name, detail, folder, activity, is_agent, place }]` | herdr's agents and terminals. `activity` is `blocked`, `error`, `working`, `done` or `idle`. |
+| `asksWaiting()` | `boolean` | Whether herdr's Asks panel is installed and has something waiting. |
+| `focusPane(terminal)` | `null` | Shows a herdr terminal and brings Herdr forward. |
+
+Preferences (the `managr-preferences` mod) also gets calls for editing other mods' settings, switching mods on and off, copying them, and permissions. They exist only for that mod; any other mod that imports them fails to load.
 
 ### `props()` in each place
 
@@ -292,16 +342,16 @@ No glass and no blur: mods' boxes are solid, in `theme()` colors.
 
 Without `surface`, your mod has no box of its own and draws straight onto its host's surface. That's right for most mods.
 
-The rail and popovers are mods too: `rail` and `popover` in the mods folder, with `"host": true` (places other mods go; always on). The rail reads its own surface with `surface("rail")` and draws it. To change how the rail looks, override its `surface` in `settings.json`. Drawing other mods' surfaces in a card is coming.
+The rail and popovers are mods too: `rail` and `popover` in the mods folder, with `"host": true` (places other mods go; always on). The rail reads its own surface with `surface("rail")` and draws it. To change how the rail looks, override its `surface` in `settings.json`. In a popover's card, a mod whose `surface` asks for a box gets one: the popover frames it with that radius, edge and shadow.
 
-The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods can't reach it yet; `store` and `emit` (below) will be how.
+The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods read them with `settings("windows")`; a mod that lists `"windows"` in `writes` may change them. The window engine's live state comes from `spaces()` and the calls in section 4a.
 
 ### Coming: talking to your host
 
 These aren't built yet. They're listed so mods written today fit them:
 
 - **`emit(name, payload)`:** a child asks its host for something (open, close, more room); the host decides.
-- **`store`:** shared state by key (the current space, the agent list), read and subscribed to, instead of every mod polling for it.
+- **`store`:** shared state by key (the current space, the agent list), read and subscribed to, instead of every mod polling for it. Until then, `shared()` and `share()` (section 4a) hold values by key that any mod can read, without subscriptions.
 - **`slot(name)`:** a host mod placing children, the way routes place mods in the rail and popovers.
 
 Until then, keep a mod self-contained: everything it shows comes from its own state, `props()`, `theme()` and the `managr` calls.
@@ -502,7 +552,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background. Adds only; 0.3 mods work unchanged. |
-| 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; `"sidestep"` still imports it). Adds only; 0.2 mods work unchanged. |
+| 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Otherwise adds only; 0.3 mods work unchanged. |
+| 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
 | 0.1 | First version: `mod.json` (`spec`, `title`, `icon`, `launch`, `stack`, `surface`), the `View` lifecycle, the `managr` module, places and `props()`, routes. |

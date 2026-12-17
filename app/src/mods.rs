@@ -99,8 +99,8 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   export function shared(key: string): any;
   /** Sets a shared value (null clears it). */
   export function share(key: string, value: any): null;
-  /** The order this space's apps were dragged into (bundle ids), as the
-   * Rail keeps it; apps not in it go after. */
+  /** The order this space's apps were dragged into (bundle ids), kept in
+   * state.json; apps not in it go after. */
   export function appOrder(): string[];
   export function setAppOrder(order: string[]): null;
   /** A mod's title (its mod.json's), or its name. */
@@ -128,9 +128,6 @@ const DECLARATIONS: &str = r#"declare module "managr" {
    * for `image()`, rendered for 40 pt (appIcon for other sizes); `active` is the app in front; `helper` marks macOS helpers
    * (in /System/Library) that most surfaces leave out. */
   export function apps(): { name: string; bundle: string; icon: string; active: boolean; hidden: boolean; helper: boolean }[];
-  /** An app's icon, running or not, as a path for `image()`, rendered for
-   * drawing `size` points wide (default 40). Drawn much smaller than it was
-   * rendered for, an icon turns jagged. */
   /** An app's icon for image(), drawn for `size` points (40 unless given);
    * null when it has none. */
   export function appIcon(bundle: string, size?: number): string | null;
@@ -178,8 +175,6 @@ const DECLARATIONS: &str = r#"declare module "managr" {
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Managr may control it. */
   export function appleScript(source: string): Promise<string>;
-  /** The window the popover is about (for the window preview): its
-   * window-server id, title and app, and when the popover opened. */
   /** A browser's tabs (Safari, Chrome and its kin, Arc, Dia, Firefox…),
    * through Apple Events: macOS asks for Automation the first time. Null
    * for an app that isn't a browser Managr knows. */
@@ -1012,9 +1007,7 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
         .with_application(format!("managr.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true))
         .with_shared_storage_path(store)
-        .with_host_module(module("managr", name.to_string(), props.clone()))?
-        // Mods written when Managr was Sidestep import "sidestep".
-        .with_host_module(module("sidestep", name.to_string(), props))
+        .with_host_module(module("managr", name.to_string(), props))
 }
 
 fn module(id: &str, name: String, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
@@ -1638,7 +1631,7 @@ thread_local! {
 }
 
 /// Whether a mod declared it writes another mod's settings (`"writes"` in
-/// its mod.json), as the Rail writes the windows mod's pinned apps.
+/// its mod.json), as the apps mod writes the windows mod's pinned apps.
 fn may_write(name: &str, block: &str) -> bool {
     manifest(name).get("writes").and_then(|w| w.as_array()).is_some_and(|w| w.iter().any(|b| b.as_str() == Some(block)))
 }

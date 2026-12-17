@@ -15,6 +15,7 @@ mod core;
 mod dock;
 mod dock_hide;
 mod embed;
+mod helper_app;
 mod herdr_compat;
 mod icons;
 mod last_space;

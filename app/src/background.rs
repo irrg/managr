@@ -25,7 +25,7 @@ pub fn wm_status() -> Option<String> {
 }
 
 /// Opens Preferences (its own process), or brings it forward.
-pub fn open_preferences(_cx: &mut App) {
+pub fn open_preferences() {
     prefs::show();
 }
 
@@ -83,8 +83,8 @@ pub fn start(wm_running: bool, cx: &mut App) {
 /// A menu bar command.
 fn run(command: menubar::Command, cx: &mut App) {
     match command {
-        menubar::Command::Preferences => open_preferences(cx),
-        // The rail's `hidden` setting: whichever rail is showing follows it.
+        menubar::Command::Preferences => open_preferences(),
+        // Flips the rail's `hidden` setting; the rail mod follows it.
         menubar::Command::ToggleRail => {
             let hidden = settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false);
             settings::set("rail", "hidden", serde_json::Value::from(!hidden));
@@ -107,7 +107,7 @@ fn quit(cx: &mut App) {
 fn requests(cx: &mut App) {
     for request in mods::take_requests() {
         match request {
-            mods::Request::Preferences => open_preferences(cx),
+            mods::Request::Preferences => open_preferences(),
             mods::Request::OpenTile(name) => tile::open(&name),
             mods::Request::Quit => quit(cx),
         }

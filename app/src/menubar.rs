@@ -3,8 +3,9 @@
 //! the spaces, Quit.
 //!
 //! AppKit sends menu clicks to an Objective-C object; this one forwards them
-//! to the rail over a channel. The menu is rebuilt each time it opens, from
-//! a snapshot the rail keeps current.
+//! over a channel to `background`, which carries them out (Show/Hide Rail
+//! flips the rail mod's `hidden` setting). The menu is rebuilt each time it
+//! opens, from a snapshot `background` refreshes every second.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -12,7 +13,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 
-/// What a menu item asks the rail to do.
+/// What a menu item asks Managr to do.
 #[derive(Clone, Debug)]
 pub enum Command {
     Preferences,
@@ -23,11 +24,12 @@ pub enum Command {
     Quit,
 }
 
-/// What the menu shows, kept current by the rail.
+/// What the menu shows, refreshed every second by `background`.
 #[derive(Clone, Default)]
 pub struct Snapshot {
     /// Each space's name, and whether it's the one shown.
     pub spaces: Vec<(String, bool)>,
+    /// Whether the rail's `hidden` setting is off.
     pub rail_shown: bool,
     /// Mods that open as tiles: name and title.
     pub tiles: Vec<(String, String)>,
