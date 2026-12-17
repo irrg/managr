@@ -46,6 +46,11 @@ export default class Preferences extends View {
     // unsaved edits to other mods kept while you look elsewhere.
     this.editor = EditorState.new({ language: "json", value: "", line_numbers: true, folding: true });
     this.editor.on("change", (_e, cx) => {
+      // Saving anyway is for the Save right after a refusal, not after
+      // more typing.
+      this.force = false;
+      // The text set from the file (a load, after a save): its note stays.
+      if (this.editor.value() === this.loaded) return;
       const problem = checkSettings(this.editor.value());
       this.note = problem ? { error: problem } : null;
       cx.notify();
@@ -73,6 +78,7 @@ export default class Preferences extends View {
         } else {
           this.loaded = modSettings(this.editing);
           this.editor.set_value(this.loaded);
+          this.force = false;
         }
       }
       if (this.section === "permissions" && tick % 2 === 0) this.perms = permissions();
@@ -111,13 +117,17 @@ export default class Preferences extends View {
       this.force = problem.startsWith("This block changed");
       return;
     }
-    this.loaded = text;
+    // What the file has now, as this editor shows it (descriptions and
+    // unset settings added): the next Save checks against that.
+    this.loaded = modSettings(this.editing);
+    this.editor.set_value(this.loaded);
     this.loadedAt = settingsChanged();
     delete this.drafts[this.editing];
     this.note = { saved: true };
   }
 
   revert() {
+    this.force = false;
     delete this.drafts[this.editing];
     this.loaded = modSettings(this.editing);
     this.editor.set_value(this.loaded);
