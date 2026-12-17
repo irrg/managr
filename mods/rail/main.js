@@ -284,7 +284,7 @@ export default class Rail extends View {
     const thick = this.frame ? (flat ? this.frame.height : this.frame.width) : thickness(icon);
     const line = withAlpha(t.fg, 0.15);
     // Lines between the sections, inset.
-    const drawn = (key) => (flat ? div().h(icon - 12).w(1).mx(4) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
+    const drawn = (key) => (flat ? div().h(thick - 16).w(1).mx(6) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
     // The lines after the pinned apps and before the spaces drag to size
     // those sections (a wider target than the line itself).
     const divider = (key) => {
