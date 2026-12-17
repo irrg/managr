@@ -30,6 +30,18 @@ pub(super) fn register(m: HostModule) -> HostModule {
             request(Request::OpenTile(a.string(0)?.to_owned()));
             Ok(HostValue::Null)
         })
+        // The battery's charge, or null on a Mac without one.
+        .function("battery", |_| {
+            Ok(match crate::battery::read() {
+                Some(b) => HostObject::new().field("percent", b.percent).field("charging", b.charging).field("plugged", b.plugged).into(),
+                None => HostValue::Null,
+            })
+        })
+        // Only opens the pane; any mod may.
+        .function("openAccessibilitySettings", |_| {
+            crate::permissions::open_settings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+            Ok(HostValue::Null)
+        })
         .function("quit", |_| {
             request(Request::Quit);
             Ok(HostValue::Null)

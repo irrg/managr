@@ -220,6 +220,8 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `shared(key)` | any | A value any mod can read (`null` if unset), kept in memory while Managr runs. |
 | `share(key, value)` | `null` | Sets a shared value; `null` clears it. |
 | `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
+| `battery()` | `{ percent, charging, plugged } \| null` | The battery's charge (0 to 100), whether it's charging and whether the Mac is plugged in. `null` on a Mac without a battery. |
+| `openAccessibilitySettings()` | `null` | Opens System Settings at Privacy & Security › Accessibility, for a mod whose helper needs it. |
 | `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
 | `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
 | `appIcon(bundle, size?)` | `string \| null` | An app's icon, running or not, as a path for `image()`, rendered for `size` points (40 unless given). |

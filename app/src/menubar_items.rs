@@ -69,6 +69,12 @@ fn major_version() -> u32 {
     text.split('.').next().and_then(|m| m.trim_matches('\0').parse().ok()).unwrap_or(0)
 }
 
+/// Whether this process has Accessibility (true before macOS 27, where
+/// there's nothing to read).
+pub fn trusted() -> bool {
+    !supported() || unsafe { AXIsProcessTrusted() }
+}
+
 static PROMPTED: AtomicBool = AtomicBool::new(false);
 
 /// Ok when this process has Accessibility. Otherwise macOS is asked once to
@@ -80,7 +86,11 @@ fn check_access() -> Result<(), String> {
     if unsafe { AXIsProcessTrusted() } {
         return Ok(());
     }
-    if !PROMPTED.swap(true, Ordering::SeqCst) {
+    // Asked once until a restart, not once per helper: each leaves when refused (broker.rs).
+    let asked = std::env::temp_dir().join(format!("{}-asked-accessibility", own_name()));
+    let first = !asked.exists();
+    if first && !PROMPTED.swap(true, Ordering::SeqCst) {
+        let _ = std::fs::write(&asked, b"");
         autoreleasepool(|_| unsafe {
             let key = objc2_foundation::NSString::from_str("AXTrustedCheckOptionPrompt");
             let yes: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: true];

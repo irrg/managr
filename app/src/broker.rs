@@ -162,7 +162,7 @@ pub fn run(id: &str, parent: i32) {
 fn serve(stream: UnixStream) {
     let Ok(mut writer) = stream.try_clone() else { return };
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
-        let (answer, refused) = answer(&line, handle, crate::capture::allowed);
+        let (answer, refused) = answer(&line, handle, has_permission);
         if writeln!(writer, "{answer}").is_err() {
             return;
         }
@@ -172,18 +172,28 @@ fn serve(stream: UnixStream) {
     }
 }
 
+/// Whether this helper has the permission an op needs (true for ops that
+/// need none).
+fn has_permission(op: &str) -> bool {
+    match op {
+        "windowImage" => crate::capture::allowed(),
+        "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => crate::menubar_items::trusted(),
+        _ => true,
+    }
+}
+
 /// The answer to one request line, and whether the helper should leave
 /// after sending it.
-fn answer(line: &str, handle: impl Fn(&Value) -> Result<Value, String>, allowed: impl Fn() -> bool) -> (Value, bool) {
+fn answer(line: &str, handle: impl Fn(&Value) -> Result<Value, String>, allowed: impl Fn(&str) -> bool) -> (Value, bool) {
     match serde_json::from_str::<Value>(line) {
         Ok(request) => match handle(&request) {
             Ok(v) => (json!({ "ok": v }), false),
             Err(e) => {
-                // A window picture refused for want of Screen Recording
-                // (not a window that's minimized or gone): macOS applies
-                // it only when an app starts, so this one leaves and the
-                // next request starts one that has it.
-                let refused = request.get("op").and_then(|o| o.as_str()) == Some("windowImage") && !allowed();
+                // Refused for want of a permission (Screen Recording for a
+                // window picture, Accessibility for the menu bar): macOS
+                // applies it only when an app starts, so this one leaves
+                // and the next request starts one that has it.
+                let refused = !allowed(request.get("op").and_then(|o| o.as_str()).unwrap_or_default());
                 (json!({ "error": e }), refused)
             }
         },
@@ -259,12 +269,16 @@ mod tests {
     fn answers_to_lines() {
         let fail = |_: &Value| -> Result<Value, String> { Err("no".into()) };
         let ok = |_: &Value| -> Result<Value, String> { Ok(json!(1)) };
-        let (a, exit) = answer("not json", ok, || true);
+        let lacks = |op: &str| op != "windowImage" && op != "itemMenu";
+        let (a, exit) = answer("not json", ok, |_| true);
         assert!(a["error"].is_string() && !exit);
-        assert_eq!(answer("{}", ok, || true), (json!({ "ok": 1 }), false));
-        assert_eq!(answer(r#"{"op":"tabs"}"#, fail, || false), (json!({ "error": "no" }), false));
-        // A refused window picture without Screen Recording: the helper leaves.
-        assert_eq!(answer(r#"{"op":"windowImage"}"#, fail, || false), (json!({ "error": "no" }), true));
-        assert!(!answer(r#"{"op":"windowImage"}"#, fail, || true).1);
+        assert_eq!(answer("{}", ok, |_| true), (json!({ "ok": 1 }), false));
+        assert_eq!(answer(r#"{"op":"tabs"}"#, fail, lacks), (json!({ "error": "no" }), false));
+        // Refused for want of a permission: the helper leaves.
+        assert_eq!(answer(r#"{"op":"windowImage"}"#, fail, lacks), (json!({ "error": "no" }), true));
+        assert!(answer(r#"{"op":"itemMenu"}"#, fail, lacks).1);
+        assert!(!answer(r#"{"op":"windowImage"}"#, fail, |_| true).1);
+        // A permission's lack doesn't matter when the op worked.
+        assert!(!answer(r#"{"op":"itemMenu"}"#, ok, lacks).1);
     }
 }

@@ -29,3 +29,55 @@ export function label(item) {
 export function fingerprint(items) {
   return (items ?? []).map((i) => `${i.id}:${i.title}`).join("\n");
 }
+
+// Apple's own items (com.apple.menuextra.<name>): a Lucide icon, a short
+// state and a name, from the item's title ("Wi-Fi, connected, 3 bars").
+// `battery` is battery()'s answer. Null for any other item.
+export function symbol(item, battery = null) {
+  const id = String(item?.bundle || item?.id || "");
+  if (!id.startsWith("com.apple.menuextra.")) return null;
+  const kind = id.slice("com.apple.menuextra.".length).split("|")[0].toLowerCase();
+  const parts = String(item.title || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const rest = parts.slice(1).join(", ").toLowerCase();
+  const name = parts[0] || item.app || kind;
+  const percent = (s) => {
+    const m = /(\d+)\s*%/.exec(s);
+    return m ? Number(m[1]) : null;
+  };
+  const is = (...words) => words.some((w) => kind.includes(w));
+  if (is("wifi")) {
+    if (/not connected|\boff\b|disconnected/.test(rest)) return { icon: "wifi-off", state: "Off", name };
+    const m = /(\d+)\s*bars?/.exec(rest);
+    if (!m) return { icon: "wifi", state: /connected/.test(rest) ? "Connected" : "", name };
+    const bars = Number(m[1]);
+    const icon = bars >= 3 ? "wifi" : bars === 2 ? "wifi-high" : bars === 1 ? "wifi-low" : "wifi-zero";
+    return { icon, state: `${bars} bar${bars === 1 ? "" : "s"}`, name };
+  }
+  if (is("battery")) {
+    const p = battery?.percent ?? percent(rest);
+    const icon = battery?.charging ? "battery-charging" : p == null ? "battery" : p >= 67 ? "battery-full" : p >= 34 ? "battery-medium" : "battery-low";
+    return { icon, state: p == null ? "" : `${Math.round(p)}%`, name };
+  }
+  if (is("sound", "volume", "audio")) {
+    const p = percent(rest);
+    const muted = /mute/.test(rest) || p === 0;
+    const icon = muted ? "volume-x" : p != null && p < 50 ? "volume-1" : "volume-2";
+    return { icon, state: muted ? "Muted" : p == null ? "" : `${p}%`, name };
+  }
+  if (is("bluetooth")) {
+    const off = /\boff\b/.test(rest);
+    return { icon: off ? "bluetooth-off" : "bluetooth", state: off ? "Off" : /\bon\b/.test(rest) ? "On" : "", name };
+  }
+  const plain = [
+    [["focus"], "moon"],
+    [["controlcenter", "control"], "sliders-horizontal"],
+    [["clock"], "clock"],
+    [["siri"], "sparkles"],
+    [["spotlight"], "search"],
+    [["nowplaying"], "music"],
+    [["screenmirroring", "airplay"], "cast"],
+    [["textinput", "keyboard", "input"], "keyboard"],
+  ];
+  const found = plain.find(([words]) => is(...words));
+  return found ? { icon: found[1], state: "", name } : null;
+}

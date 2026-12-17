@@ -7,6 +7,7 @@
 mod agents;
 mod assets;
 mod background;
+mod battery;
 mod broker;
 mod bus;
 mod calendar;

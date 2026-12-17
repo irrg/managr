@@ -185,6 +185,11 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function tiles(): Array<{ name: string; title: string }>;
   /** Opens a mod (by folder name) as a tile in the current space. */
   export function openTile(name: string): null;
+  /** The battery's charge (0–100), whether it's charging and whether the
+   * Mac is plugged in; null on a Mac without a battery. */
+  export function battery(): { percent: number; charging: boolean; plugged: boolean } | null;
+  /** Opens System Settings at Privacy & Security › Accessibility. */
+  export function openAccessibilitySettings(): null;
   /** Quits Managr. */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most

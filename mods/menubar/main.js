@@ -3,8 +3,11 @@
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { theme, props, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share } from "managr";
-import { rows, label, fingerprint } from "./entries.js";
+import { theme, props, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, battery, openAccessibilitySettings } from "managr";
+import { rows, label, fingerprint, symbol } from "./entries.js";
+
+// The helper's error when it lacks Accessibility (broker: "Allow … in Privacy & Security").
+const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
 
 export default class MenuBar extends View {
   init(_props, cx) {
@@ -22,6 +25,8 @@ export default class MenuBar extends View {
 
   refresh(cx) {
     if (this.busy) return;
+    // Waiting on Accessibility: each try starts a new helper, so try less often.
+    if (needsAccess(this.error) && (this.waits = (this.waits ?? 0) + 1) % 5 !== 0) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
@@ -87,6 +92,8 @@ export default class MenuBar extends View {
   }
 
   icon(item, t) {
+    const sym = symbol(item, item.bundle?.includes("battery") ? battery() : null);
+    if (sym) return svg(`icons/${sym.icon}.svg`).size(14).text_color(t.fg);
     const path = item.bundle ? appIcon(item.bundle, 16) : null;
     return path ? image(path).size(16) : svg("icons/panel-top.svg").size(14).text_color(t.muted);
   }
@@ -96,7 +103,19 @@ export default class MenuBar extends View {
       .hover((s) => s.bg(t.border))
       .on_click((_e, cx) => this.choose(item, cx))
       .child(this.icon(item, t))
-      .child(div().flex_1().min_w(0).truncate().child(label(item)));
+      .child(this.name(item, t));
+  }
+
+  // The item's name, with Apple's items' state ("82%") muted after it.
+  name(item, t, color = t.fg) {
+    const sym = symbol(item, item.bundle?.includes("battery") ? battery() : null);
+    return div()
+      .flex_1()
+      .min_w(0)
+      .flex()
+      .gap(6)
+      .child(div().min_w(0).truncate().text_color(color).child(sym ? sym.name : label(item)))
+      .when(Boolean(sym?.state), (el) => el.child(div().flex_none().text_color(t.muted).child(sym.state)));
   }
 
   entryRow(r, t) {
@@ -149,7 +168,7 @@ export default class MenuBar extends View {
             })
             .child(div().text_color(t.muted).child("‹"))
             .child(this.icon(item, t))
-            .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(label(item))),
+            .child(this.name(item, t, t.muted)),
         )
         .child(div().h(1).mx(12).my(4).bg(t.border))
         .when(Boolean(this.failed), (el) => el.child(note(this.failed)))
@@ -158,7 +177,16 @@ export default class MenuBar extends View {
     }
     return v_flex()
       .py(2)
-      .when(Boolean(this.error), (el) => el.child(note(this.error)))
+      .when(Boolean(this.error) && !needsAccess(this.error), (el) => el.child(note(this.error)))
+      .when(needsAccess(this.error), (el) =>
+        el.child(note("Allow Managr Menu Bar in Settings › Privacy & Security › System & App Protection Override (it's under recently requested).")).child(
+          this.row("open-settings", t)
+            .hover((s) => s.bg(t.border))
+            .on_click(() => openAccessibilitySettings())
+            .child(svg("icons/settings.svg").size(14).text_color(t.fg))
+            .child(div().flex_1().child("Open Settings")),
+        ),
+      )
       .when(!this.error && this.items.length === 0, (el) => el.child(note("No menu bar items (they need macOS 27).")))
       .children(this.items.map((i) => this.itemRow(i, t)));
   }
