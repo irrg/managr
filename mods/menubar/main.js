@@ -33,7 +33,8 @@ export default class MenuBar extends View {
         // The battery, read once per refresh (not while drawing).
         this.battery = battery();
         const list = await menuBarItems();
-        const now = fingerprint(list);
+        // The battery's level counts too: its item's title never changes.
+        const now = fingerprint(list) + JSON.stringify(this.battery);
         if (now !== this.seen || this.error) {
           this.items = list;
           this.seen = now;
