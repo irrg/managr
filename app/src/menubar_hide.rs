@@ -173,23 +173,15 @@ fn entries_for<'a>(bundle: &str, apps: &'a [AppSwitch]) -> Vec<&'a AppSwitch> {
 }
 
 /// The entries for an item's bundle, trying in turn: its own or one
-/// listing it; the app it's inside (`outer`, a login item or helper); an
-/// entry whose id it extends (com.x.app.helper → com.x.app). Empty when
-/// none fits.
+/// listing it; the app it's inside (`outer`, a login item or helper).
+/// Empty when neither fits (the report says "no Allow entry found"): an
+/// id that merely extends another's isn't enough.
 pub fn resolve<'a>(bundle: &str, outer: &BTreeMap<String, String>, apps: &'a [AppSwitch]) -> Vec<&'a AppSwitch> {
     let direct = entries_for(bundle, apps);
     if !direct.is_empty() {
         return direct;
     }
-    if let Some(o) = outer.get(bundle) {
-        let found = entries_for(o, apps);
-        if !found.is_empty() {
-            return found;
-        }
-    }
-    // The longest such id: the closest app.
-    let best = apps.iter().filter(|a| bundle.strip_prefix(a.bundle.as_str()).is_some_and(|r| r.starts_with('.'))).max_by_key(|a| a.bundle.len());
-    best.into_iter().collect()
+    outer.get(bundle).map(|o| entries_for(o, apps)).unwrap_or_default()
 }
 
 /// The containing app of a bundle at `path`: the first `.app` in it, when
@@ -1122,8 +1114,12 @@ mod tests {
         s.apps.push(AppSwitch { bundle: "com.devon-technologies.think".into(), allowed: true, ..Default::default() });
         s.outer.insert("com.login.item".into(), "com.a".into());
         let by = |b: &str| resolve(b, &s.outer, &s.apps).iter().map(|a| a.bundle.clone()).collect::<Vec<_>>();
-        assert_eq!(by("com.b.helper"), ["com.b"]);
         assert_eq!(by("com.login.item"), ["com.a"]);
+        // A longer id alone isn't the app's: only one inside it is.
+        assert_eq!(by("com.b.helper"), ["com.b"]);
+        assert!(by("com.devon-technologies.think.mcp-server").is_empty());
+        s.outer.insert("com.devon-technologies.think.mcp-server".into(), "com.devon-technologies.think".into());
+        let by = |b: &str| resolve(b, &s.outer, &s.apps).iter().map(|a| a.bundle.clone()).collect::<Vec<_>>();
         assert_eq!(by("com.devon-technologies.think.mcp-server"), ["com.devon-technologies.think"]);
         assert!(by("com.devon-technologies.thinker").is_empty());
         assert_eq!(outer_path("/Applications/DEVONthink.app/Contents/Library/LoginItems/DEVONthink MCP.app"), Some("/Applications/DEVONthink.app"));

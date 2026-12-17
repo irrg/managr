@@ -41,6 +41,16 @@ import {
   popFrame,
 } from "./rail.js";
 
+// The menu bar's card is open: other icons take over only when rested on.
+function menuCardOpen() {
+  const aim = shared("aim");
+  return Boolean(aim) && openSurfaceKey("popover") === aim.mod;
+}
+const over = (r) => {
+  const p = pointer();
+  return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+};
+
 // On the way to the menu bar's open card: other icons let the pointer pass.
 function passing() {
   const aim = shared("aim");
@@ -208,12 +218,14 @@ export default class Rail extends View {
     const side = this.side();
     const open = () => {
       if (this.pendingItem !== name) return;
+      // Passing over it on the way to the menu bar's card doesn't count.
+      if (!now && menuCardOpen() && !over(anchor)) return;
       const { frame: at, fit } = popFrame(anchor, side);
       share("lit", name);
       share("aim", null); // another card: no path to the menu bar's
       openSurface("popover", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
     };
-    if (now || openSurfaceKey("popover")) open();
+    if (now || (openSurfaceKey("popover") && !menuCardOpen())) open();
     else cx.timer.after(HOVER, open);
   }
 

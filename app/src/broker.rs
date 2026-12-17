@@ -288,6 +288,8 @@ mod peer {
     pub struct Caller {
         pub path: std::path::PathBuf,
         pub id: String,
+        /// Its pid, from the audit token.
+        pub pid: i32,
         pub leaf: Vec<u8>,
         pub runtime: bool,
         /// This process's leaf certificate (Managr's).
@@ -312,6 +314,7 @@ mod peer {
         if unsafe { libc::getsockopt(stream.as_raw_fd(), 0, 6, token.as_mut_ptr().cast(), &mut len) } != 0 {
             return Err("can't tell who's calling".into());
         }
+        let raw = token;
         let token = Cf(unsafe { CFDataCreate(std::ptr::null(), token.as_ptr().cast(), len as isize) });
         let key = unsafe { kSecGuestAttributeAudit };
         let attrs = Cf(unsafe { CFDictionaryCreate(std::ptr::null(), &key, &token.0, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) });
@@ -340,7 +343,8 @@ mod peer {
         }
         let me = Cf(me);
         let (_, mine, _) = signer(me.0).map_err(|e| format!("Managr: {e}"))?;
-        Ok(Caller { path, id, leaf, runtime, mine })
+        // audit_token_t's sixth word is the pid.
+        Ok(Caller { path, id, pid: raw[5] as i32, leaf, runtime, mine })
     }
 
     /// Signed like Managr (its certificate, the hardened runtime).
@@ -365,11 +369,16 @@ mod peer {
         c.id.strip_prefix("dev.irrg.managr.tile.").filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| format!("{} isn't a tile ({})", c.path.display(), c.id))
     }
 
-    /// Who a mod's helper answers: Managr itself (its identifier, an app
-    /// outside Application Support's folder `support`) or the tile of the
-    /// helper's mod `tile`, signed like Managr either way.
-    pub(super) fn helper_verdict(c: &Caller, support: &std::path::Path, tiles: &std::path::Path, tile: &str) -> Result<(), String> {
+    /// Who a mod's helper answers: the Managr that started it (pid
+    /// `managr`, its identifier, an app outside Application Support's folder
+    /// `support`) or the tile of the helper's mod `tile`, signed like
+    /// Managr either way.
+    pub(super) fn helper_verdict(c: &Caller, managr: i32, support: &std::path::Path, tiles: &std::path::Path, tile: &str) -> Result<(), String> {
         if c.id == "dev.irrg.managr" {
+            // Another copy (an old build, one in Downloads) isn't this one.
+            if c.pid != managr {
+                return Err(format!("{} isn't the Managr that started this helper", c.path.display()));
+            }
             let canonical = c.path.canonicalize().map_err(|e| e.to_string())?;
             if canonical.extension().is_none_or(|e| e != "app") || canonical.starts_with(support) {
                 return Err(format!("{} isn't Managr's app", c.path.display()));
@@ -501,17 +510,17 @@ pub fn run(id: &str, parent: i32) {
     });
     for stream in listener.incoming().flatten() {
         let id = id.to_string();
-        std::thread::spawn(move || serve(stream, &id));
+        std::thread::spawn(move || serve(stream, &id, parent));
     }
 }
 
 /// Whether the helper for mod `id` answers this caller: Managr, or the
 /// mod's tile.
-fn helper_answers(stream: &UnixStream, id: &str) -> Result<(), String> {
+fn helper_answers(stream: &UnixStream, id: &str, managr: i32) -> Result<(), String> {
     let c = peer::caller(stream)?;
     let support = crate::mods::support().canonicalize().map_err(|e| e.to_string())?;
     let tiles = support.join("Tiles");
-    peer::helper_verdict(&c, &support, &tiles, &tile_id(id))
+    peer::helper_verdict(&c, managr, &support, &tiles, &tile_id(id))
 }
 
 /// What the mod with id `id` declares, as its mod.json in your mods folder
@@ -525,8 +534,8 @@ fn declared_by_yours(id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn serve(stream: UnixStream, id: &str) {
-    if let Err(e) = helper_answers(&stream, id) {
+fn serve(stream: UnixStream, id: &str, managr: i32) {
+    if let Err(e) = helper_answers(&stream, id, managr) {
         eprintln!("managr: {id}'s helper refused a call: {e}");
         return;
     }
@@ -578,12 +587,24 @@ fn handle(r: &Value) -> Result<Value, String> {
     let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let n = |k: &str| r.get(k).and_then(|v| v.as_f64()).unwrap_or_default();
     match s("op").as_str() {
-        "appleScript" => crate::tabs::script_text(&s("source")).map(Value::from),
+        "appleScript" => {
+            let targets = crate::script_check::targets(&s("source")).unwrap_or_default();
+            let bundles: Vec<String> = targets
+                .into_iter()
+                .filter_map(|t| match t {
+                    crate::script_check::Target::Id(b) => Some(b),
+                    crate::script_check::Target::Name(n) => crate::script_check::bundle_id(&n),
+                })
+                .collect();
+            crate::permissions::note_automation(&bundles);
+            crate::tabs::script_text(&s("source")).map(Value::from)
+        }
         "tabs" => {
             let bundle = s("bundle");
             if !crate::tabs::is_browser(&bundle) {
                 return Ok(Value::Null);
             }
+            crate::permissions::note_automation(std::slice::from_ref(&bundle));
             let list = crate::tabs::list(&bundle)?;
             Ok(Value::Array(
                 list.into_iter()
@@ -593,6 +614,7 @@ fn handle(r: &Value) -> Result<Value, String> {
         }
         "focusTab" => {
             let tab = crate::tabs::Tab { window: n("window") as usize, index: n("index") as usize, title: String::new(), url: String::new(), active: false };
+            crate::permissions::note_automation(&[s("bundle")]);
             crate::tabs::focus(&s("bundle"), &tab);
             Ok(Value::Null)
         }
@@ -666,7 +688,7 @@ mod tests {
         std::fs::create_dir_all(tmp.join("brokers/x.app")).unwrap();
         let tiles = tiles.canonicalize().unwrap();
         let id = "dev.irrg.managr.tile.music";
-        let c = |path: &std::path::Path, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path: path.to_path_buf(), id: id.into(), leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
+        let c = |path: &std::path::Path, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path: path.to_path_buf(), id: id.into(), pid: 1, leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
         assert_eq!(peer::verdict(&c(&app, id, b"me", true), &tiles).as_deref(), Ok("music"));
         assert!(peer::verdict(&c(&app, id, b"other", true), &tiles).is_err());
         assert!(peer::verdict(&c(&app, id, b"me", false), &tiles).is_err());
@@ -685,13 +707,15 @@ mod tests {
             std::fs::create_dir_all(tmp.join(d)).unwrap();
         }
         let (support, tiles) = (support.canonicalize().unwrap(), tiles.canonicalize().unwrap());
-        let c = |path: std::path::PathBuf, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path, id: id.into(), leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
+        let c = |path: std::path::PathBuf, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path, id: id.into(), pid: 1, leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
         let managr = tmp.join("Applications/Managr.app");
-        let ok = |x: peer::Caller| peer::helper_verdict(&x, &support, &tiles, "music").is_ok();
+        let ok = |x: peer::Caller| peer::helper_verdict(&x, 1, &support, &tiles, "music").is_ok();
         assert!(ok(c(managr.clone(), "dev.irrg.managr", b"me", true)));
         assert!(!ok(c(managr.clone(), "dev.irrg.managr", b"other", true)));
         assert!(!ok(c(managr.clone(), "dev.irrg.managr", b"me", false)));
-        assert!(!ok(c(managr, "com.example.other", b"me", true)));
+        assert!(!ok(c(managr.clone(), "com.example.other", b"me", true)));
+        // Signed like Managr but not the process that started the helper.
+        assert!(!ok(peer::Caller { pid: 2, ..c(managr, "dev.irrg.managr", b"me", true) }));
         // Managr's identifier on a helper in Application Support: not Managr.
         assert!(!ok(c(support.join("brokers/x.app"), "dev.irrg.managr", b"me", true)));
         assert!(ok(c(tiles.join("music.app"), "dev.irrg.managr.tile.music", b"me", true)));

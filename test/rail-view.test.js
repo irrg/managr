@@ -67,10 +67,22 @@ test("on the path to the menu bar's card, items let the pointer pass", async () 
   m.unmount();
 });
 
-test("off the path, items take over", async () => {
+test("off the path, items take over the menu bar's card once rested on", async () => {
   const m = await rail({ shared: { ...aimed }, fakes: { openSurfaceKey: popoverOpen, pointer: () => ({ x: 20, y: 720 }) } });
   await m.fire("card-trash", "mouse_move", { bounds });
+  assert.equal(m.called("openSurface").length, 0);
+  await m.advance(500);
   assert.equal(m.called("openSurface").length, 1);
+  m.unmount();
+});
+
+test("brushing an item on the way to the menu bar's card doesn't take over", async () => {
+  let p = { x: 20, y: 720 };
+  const m = await rail({ shared: { ...aimed }, fakes: { openSurfaceKey: popoverOpen, pointer: () => p } });
+  await m.fire("card-trash", "mouse_move", { bounds });
+  p = { x: 300, y: 300 }; // gone on, into the card
+  await m.advance(500);
+  assert.equal(m.called("openSurface").length, 0);
   m.unmount();
 });
 

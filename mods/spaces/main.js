@@ -12,6 +12,16 @@ import { theme, props, spaces, switchSpace, managed, setManaged, settings, hasIc
 import { Swipe, target, spaceTag, tagFrame, TAG_WIDTH } from "./swipe.js";
 import { inPairs } from "./layout.js";
 
+// The menu bar's card is open: other icons take over only when rested on.
+function menuCardOpen() {
+  const aim = shared("aim");
+  return Boolean(aim) && openSurfaceKey("popover") === aim.mod;
+}
+const over = (r) => {
+  const p = pointer();
+  return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+};
+
 // On the way to the menu bar's open card: other icons let the pointer pass.
 function passing() {
   const aim = shared("aim");
@@ -65,7 +75,7 @@ export default class Spaces extends View {
     this.pending = s.index;
     const anchor = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
     cx.timer.after(HOVER, () => {
-      if (this.pending !== s.index || passing()) return;
+      if (this.pending !== s.index || passing() || (menuCardOpen() && !over(anchor))) return;
       const tag = spaceTag(s.index, settings("windows").spaces ?? [], s.name);
       const at = tagFrame(anchor, props().side);
       // As tall as it draws: centered beside a side rail, growing up

@@ -205,12 +205,14 @@ pub fn all() -> Vec<Permission> {
     // Automation, for each installed app a built-in mod declares and Managr
     // has asked about.
     let declared: Vec<String> = crate::mods::names().into_iter().filter(|n| crate::mods::is_trusted(n)).flat_map(|n| crate::mods::capabilities(&n)).collect();
+    let used = crate::state::get_strings(AUTOMATION_USED);
     for bundle in automation_targets(&declared) {
         let Some(name) = app_name(&bundle) else { continue };
         // Only once asked (allowed or not): an app you never used with
         // Managr has nothing to show, and Managr never asks ahead.
+        // Not running reads Unknown: shown only if Managr has scripted it.
         let status = automation(&bundle);
-        if status == Status::NotAsked {
+        if !shows_automation(status, used.contains(&bundle)) {
             continue;
         }
         let why = format!("Managr sends {name} commands for the mods below.");
@@ -218,6 +220,30 @@ pub fn all() -> Vec<Permission> {
         out.push(permission(&format!("automation:{bundle}"), &format!("Control {name}"), &why, &if_not, status, "Automation"));
     }
     out
+}
+
+/// state.json's list of apps Managr has sent scripts to.
+const AUTOMATION_USED: &str = "automation_used";
+
+/// Whether an Automation row shows: decided, or an app Managr has scripted.
+fn shows_automation(status: Status, used: bool) -> bool {
+    matches!(status, Status::Allowed | Status::Denied) || used
+}
+
+/// Records that scripts went to `bundles` (once each).
+pub fn note_automation(bundles: &[String]) {
+    let mut used = crate::state::get_strings(AUTOMATION_USED);
+    let before = used.len();
+    for b in bundles {
+        if !b.is_empty() && !used.contains(b) {
+            used.push(b.clone());
+        }
+    }
+    if used.len() != before
+        && let Err(e) = crate::state::try_set(AUTOMATION_USED, serde_json::json!(used))
+    {
+        eprintln!("managr: can't record scripted apps: {e}");
+    }
 }
 
 /// The apps named by `automation:<bundle id>` capabilities, once each, in
@@ -260,6 +286,15 @@ mod tests {
         assert_eq!(status_of_automation(-1743), Status::Denied);
         assert_eq!(status_of_automation(-1744), Status::NotAsked);
         assert_eq!(status_of_automation(-600), Status::Unknown);
+    }
+
+    #[test]
+    fn automation_rows_show_once_decided_or_used() {
+        assert!(shows_automation(Status::Allowed, false));
+        assert!(shows_automation(Status::Denied, false));
+        assert!(!shows_automation(Status::Unknown, false));
+        assert!(!shows_automation(Status::NotAsked, false));
+        assert!(shows_automation(Status::Unknown, true));
     }
 
     #[test]
