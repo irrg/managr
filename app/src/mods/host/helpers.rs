@@ -101,7 +101,16 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .async_function("pressItem", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "pressItem", "id": a.string(0)? }))))
         .async_function("itemMenu", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "itemMenu", "id": a.string(0)? }))))
         // What Managr hides in the menu bar for the band, and why not.
-        .function("menuBarHiding", |_| Ok(json_to_host(&crate::menubar_hide::status())))
+        // Only for a trusted mod that declares menuBarHiding.
+        .function("menuBarHiding", {
+            let who = name.clone();
+            move |_| {
+                let declared = crate::privileged::declared(true, &crate::mods::capabilities_with_why_in(&who.dir));
+                let allowed = crate::privileged::is_trusted_now(&who) && crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": "menuBarHiding" })).is_ok();
+                let status = if allowed { crate::menubar_hide::status() } else { serde_json::json!({ "hidden": [], "error": format!("{} can't see what Managr hides (built-in mods that declare \"menuBarHiding\" only)", who.name) }) };
+                Ok(json_to_host(&status))
+            }
+        })
         .async_function("runMenuEntry", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "runMenuEntry", "id": a.string(0)?, "path": host_to_json(a.value(1)?) }))))
 }
 

@@ -317,8 +317,8 @@ pub fn wanted_now() -> (Mode, Vec<String>) {
         .and_then(|v| v.as_array().cloned())
         .map(|l| l.iter().filter_map(|s| s.as_str().map(String::from)).collect())
         .unwrap_or_else(|| ["com.apple.menuextra.battery", "com.apple.menuextra.wifi", "com.apple.menuextra.clock"].map(String::from).to_vec());
-    // Only for a menubar mod that declares it.
-    let declared = crate::mods::capabilities(MOD).iter().any(|c| c == "menuBarHiding");
+    // Only for the built-in menubar mod (not a copy of yours), declaring it.
+    let declared = crate::mods::is_trusted(MOD) && crate::mods::capabilities(MOD).iter().any(|c| c == "menuBarHiding");
     if !in_rail || hidden || !declared { (Mode::Off, keep) } else { (mode, keep) }
 }
 

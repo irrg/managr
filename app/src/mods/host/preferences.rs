@@ -121,7 +121,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
         // Managr, which keeps the access).
         .function("allowMenuBarFile", |_| {
             std::thread::spawn(|| {
-                if let Err(e) = crate::broker::call_managr(serde_json::json!({ "op": "allowMenuBarFile" }), Some(std::time::Duration::from_secs(5))) {
+                if let Err(e) = crate::broker::call_managr(crate::mods::PREFERENCES, serde_json::json!({ "op": "allowMenuBarFile" }), Some(std::time::Duration::from_secs(5))) {
                     eprintln!("managr: cannot ask Managr for the Open panel: {e}");
                 }
             });

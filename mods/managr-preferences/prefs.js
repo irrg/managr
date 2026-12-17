@@ -31,3 +31,13 @@ export function usedBy(mods) {
   if (!mods?.length) return ["No mod uses this now."];
   return mods.map((m) => m.why || `${m.title} uses it.`);
 }
+
+// One capability a mod you added declares, in words; `broad` when it may
+// control any app (automation:*), which Preferences shows as a warning.
+export function capabilityLine(c) {
+  const why = c.why ?? "no reason given, so Managr refuses it";
+  if (c.name === "automation:*") {
+    return { text: `Control any app (automation:*): it can script every app you allow it to, not only the ones it names. ${why}`, broad: true };
+  }
+  return { text: `${c.name}: ${why}`, broad: false };
+}

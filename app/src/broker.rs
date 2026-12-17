@@ -82,16 +82,32 @@ fn exchange(stream: UnixStream, request: &Value, timeout: Option<Duration>) -> R
 static IN_MANAGR: AtomicBool = AtomicBool::new(false);
 
 fn managr_socket() -> PathBuf {
-    // A dot first: no mod's helper can have this name (`safe`).
-    dir().join(".managr.sock")
+    // In a folder of its own, yours only, so the socket is never open to
+    // others, not even between bind and chmod.
+    dir().join(".managr").join("managr.sock")
+}
+
+/// Makes `path` a folder only you can open, and checks it is.
+fn private_dir(path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    let m = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let uid = unsafe { libc::getuid() };
+    if !m.is_dir() || m.uid() != uid || m.mode() & 0o077 != 0 {
+        return Err(format!("{} isn't a folder only you can open", path.display()));
+    }
+    Ok(())
 }
 
 /// Does `request` with Managr's own permissions: here when this is
 /// Managr, else over Managr's socket (a built-in mod in a tile).
-pub fn call_managr(request: Value, timeout: Option<Duration>) -> Result<Value, String> {
+pub fn call_managr(mod_name: &str, mut request: Value, timeout: Option<Duration>) -> Result<Value, String> {
     if IN_MANAGR.load(Ordering::SeqCst) {
         return handle_in_managr(&request);
     }
+    // Managr checks which mod asks, and what it may do, itself.
+    request["mod"] = Value::from(mod_name);
     let stream = UnixStream::connect(managr_socket()).map_err(|_| "Managr isn't running".to_string())?;
     exchange(stream, &request, timeout).map_err(|e| if e.is_empty() { "Managr gave no answer".into() } else { e })
 }
@@ -108,11 +124,16 @@ fn handle_in_managr(r: &Value) -> Result<Value, String> {
     }
 }
 
-/// In Managr: answers built-in mods' tiles on Managr's socket.
+/// In Managr: answers built-in mods' tiles on Managr's socket. Only a
+/// tile's helper app Managr made (signed like Managr) is answered, and
+/// only for the mod it runs.
 pub fn serve_managr() {
     IN_MANAGR.store(true, Ordering::SeqCst);
     let path = managr_socket();
-    let _ = std::fs::create_dir_all(dir());
+    if let Err(e) = path.parent().ok_or_else(String::new).and_then(private_dir) {
+        eprintln!("managr: cannot answer tiles' calls: {e}");
+        return;
+    }
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
@@ -121,16 +142,26 @@ pub fn serve_managr() {
             return;
         }
     };
-    // Yours only.
+    // Yours only (the folder already is).
     use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+        eprintln!("managr: cannot make the tiles' socket private: {e}");
+        return;
+    }
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || {
+                let tile = match peer::tile_of(&stream) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("managr: refused a call on Managr's socket: {e}");
+                        return;
+                    }
+                };
                 let Ok(mut writer) = stream.try_clone() else { return };
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     // Managr never leaves over a refusal.
-                    let (answer, _) = answer(&line, handle_in_managr, |_| true);
+                    let (answer, _) = answer(&line, |r| for_tile(&tile, r, &peer::DECLARED).and_then(|()| handle_in_managr(r)), |_| true);
                     if writeln!(writer, "{answer}").is_err() {
                         return;
                     }
@@ -138,6 +169,162 @@ pub fn serve_managr() {
             });
         }
     });
+}
+
+/// A tile's id from its mod's name, as tile.rs names its helper app.
+fn tile_id(mod_name: &str) -> String {
+    mod_name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
+}
+
+/// Ok if the tile `tile` (its helper's id) may make request `r`: it names
+/// the mod the tile runs, a trusted one, which declares what `r` needs.
+/// Never takes the tile's word for it.
+fn for_tile(tile: &str, r: &Value, declared_by: &dyn Fn(&str) -> Option<Vec<String>>) -> Result<(), String> {
+    let name = r.get("mod").and_then(|m| m.as_str()).unwrap_or_default();
+    if safe(name).is_none() || tile_id(name) != tile {
+        eprintln!("managr: the {tile} tile asked for mod {name:?}");
+        return Err(format!("the {tile} tile can't ask for {name:?}"));
+    }
+    let declared = declared_by(name).ok_or_else(|| format!("{name} isn't a built-in mod: it uses its own helper"))?;
+    if r.get("op").and_then(|o| o.as_str()) == Some("allowMenuBarFile") && name != crate::mods::PREFERENCES {
+        return Err("only Preferences can ask for the menu bar's file".into());
+    }
+    crate::privileged::check(name, &declared, r)
+}
+
+/// Who's on the other end of Managr's socket.
+mod peer {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    /// A trusted mod's declared capabilities; None when it isn't trusted now.
+    pub static DECLARED: fn(&str) -> Option<Vec<String>> = |name| {
+        crate::mods::is_trusted(name).then(|| crate::privileged::declared(true, &crate::mods::capabilities_with_why_in(&crate::mods::builtin_dir().join(name))))
+    };
+
+    type CFTypeRef = *const std::ffi::c_void;
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecGuestAttributeAudit: CFTypeRef;
+        static kSecCodeInfoCertificates: CFTypeRef;
+        static kSecCodeInfoIdentifier: CFTypeRef;
+        fn SecCodeCopySelf(flags: u32, code: *mut CFTypeRef) -> i32;
+        fn SecCodeCopyGuestWithAttributes(host: CFTypeRef, attrs: CFTypeRef, flags: u32, guest: *mut CFTypeRef) -> i32;
+        fn SecCodeCheckValidity(code: CFTypeRef, flags: u32, requirement: CFTypeRef) -> i32;
+        fn SecCodeCopyPath(code: CFTypeRef, flags: u32, path: *mut CFTypeRef) -> i32;
+        fn SecCodeCopySigningInformation(code: CFTypeRef, flags: u32, info: *mut CFTypeRef) -> i32;
+        fn SecCertificateCopyData(cert: CFTypeRef) -> CFTypeRef;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: u8;
+        static kCFTypeDictionaryValueCallBacks: u8;
+        fn CFRelease(cf: CFTypeRef);
+        fn CFDataCreate(alloc: CFTypeRef, bytes: *const u8, len: isize) -> CFTypeRef;
+        fn CFDataGetLength(data: CFTypeRef) -> isize;
+        fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
+        fn CFDictionaryCreate(alloc: CFTypeRef, keys: *const CFTypeRef, values: *const CFTypeRef, n: isize, kcb: *const u8, vcb: *const u8) -> CFTypeRef;
+        fn CFDictionaryGetValue(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFArrayGetCount(array: CFTypeRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CFTypeRef, i: isize) -> CFTypeRef;
+        fn CFURLGetFileSystemRepresentation(url: CFTypeRef, resolve: u8, buf: *mut u8, len: isize) -> u8;
+        fn CFStringGetCString(s: CFTypeRef, buf: *mut u8, len: isize, encoding: u32) -> u8;
+    }
+
+    /// Released when dropped.
+    struct Cf(CFTypeRef);
+    impl Drop for Cf {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) }
+            }
+        }
+    }
+
+    const SIGNING_INFORMATION: u32 = 1 << 1;
+
+    fn bytes(data: CFTypeRef) -> Vec<u8> {
+        unsafe { std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize).to_vec() }
+    }
+
+    /// A code's signing identifier and leaf certificate (None: unsigned or ad hoc).
+    fn signer(code: CFTypeRef) -> Result<(String, Vec<u8>), String> {
+        let mut info: CFTypeRef = std::ptr::null();
+        if unsafe { SecCodeCopySigningInformation(code, SIGNING_INFORMATION, &mut info) } != 0 {
+            return Err("its signature can't be read".into());
+        }
+        let info = Cf(info);
+        let certs = unsafe { CFDictionaryGetValue(info.0, kSecCodeInfoCertificates) };
+        if certs.is_null() || unsafe { CFArrayGetCount(certs) } == 0 {
+            return Err("it's not signed with a certificate".into());
+        }
+        let leaf = Cf(unsafe { SecCertificateCopyData(CFArrayGetValueAtIndex(certs, 0)) });
+        let id = unsafe { CFDictionaryGetValue(info.0, kSecCodeInfoIdentifier) };
+        let mut buf = [0u8; 512];
+        if id.is_null() || unsafe { CFStringGetCString(id, buf.as_mut_ptr(), buf.len() as isize, 0x0800_0100) } == 0 {
+            return Err("its signature has no identifier".into());
+        }
+        let id = std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        Ok((id, bytes(leaf.0)))
+    }
+
+    /// The peer's id as a tile (its helper's `dev.irrg.managr.tile.<id>`),
+    /// when it is a tile helper Managr made: in Tiles/, with a valid
+    /// signature by Managr's own certificate.
+    pub fn tile_of(stream: &UnixStream) -> Result<String, String> {
+        // The peer's audit token (LOCAL_PEERTOKEN), not its pid, which
+        // could be reused.
+        let mut token = [0u32; 8];
+        let mut len = std::mem::size_of_val(&token) as libc::socklen_t;
+        if unsafe { libc::getsockopt(stream.as_raw_fd(), 0, 6, token.as_mut_ptr().cast(), &mut len) } != 0 {
+            return Err("can't tell who's calling".into());
+        }
+        let token = Cf(unsafe { CFDataCreate(std::ptr::null(), token.as_ptr().cast(), len as isize) });
+        let key = unsafe { kSecGuestAttributeAudit };
+        let attrs = Cf(unsafe { CFDictionaryCreate(std::ptr::null(), &key, &token.0, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) });
+        let mut guest: CFTypeRef = std::ptr::null();
+        if unsafe { SecCodeCopyGuestWithAttributes(std::ptr::null(), attrs.0, 0, &mut guest) } != 0 {
+            return Err("can't find the calling process's code".into());
+        }
+        let guest = Cf(guest);
+        if unsafe { SecCodeCheckValidity(guest.0, 0, std::ptr::null()) } != 0 {
+            return Err("the caller's signature isn't valid".into());
+        }
+        let mut url: CFTypeRef = std::ptr::null();
+        if unsafe { SecCodeCopyPath(guest.0, 0, &mut url) } != 0 {
+            return Err("can't find the caller's app".into());
+        }
+        let url = Cf(url);
+        let mut buf = [0u8; 4096];
+        if unsafe { CFURLGetFileSystemRepresentation(url.0, 1, buf.as_mut_ptr(), buf.len() as isize) } == 0 {
+            return Err("can't find the caller's app".into());
+        }
+        let path = std::path::PathBuf::from(std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|e| e.to_string())?.to_string_lossy().into_owned());
+        let (id, leaf) = signer(guest.0).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut me: CFTypeRef = std::ptr::null();
+        if unsafe { SecCodeCopySelf(0, &mut me) } != 0 {
+            return Err("can't read Managr's own signature".into());
+        }
+        let me = Cf(me);
+        let (_, mine) = signer(me.0).map_err(|e| format!("Managr: {e}"))?;
+        let tiles = crate::mods::support().join("Tiles").canonicalize().map_err(|e| e.to_string())?;
+        verdict(&path, &tiles, &id, &leaf, &mine)
+    }
+
+    /// The rule, apart from macOS: an app right in `tiles`, signed with
+    /// Managr's leaf certificate, as a tile helper.
+    pub(super) fn verdict(path: &std::path::Path, tiles: &std::path::Path, id: &str, leaf: &[u8], mine: &[u8]) -> Result<String, String> {
+        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+        if canonical.parent() != Some(tiles) || canonical.extension().is_none_or(|e| e != "app") {
+            return Err(format!("{} isn't one of Managr's tiles", path.display()));
+        }
+        if leaf != mine {
+            return Err(format!("{} isn't signed like Managr", path.display()));
+        }
+        id.strip_prefix("dev.irrg.managr.tile.").filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| format!("{} isn't a tile ({id})", path.display()))
+    }
 }
 
 /// Every mod helper app made so far: (its mod's id, its name).
@@ -205,7 +392,11 @@ pub fn run(id: &str, parent: i32) {
         return;
     };
     std::mem::forget(only);
-    let _ = std::fs::create_dir_all(dir());
+    // Yours only, so the socket is never open to others.
+    if let Err(e) = private_dir(&dir()) {
+        eprintln!("managr: {id}'s helper cannot listen: {e}");
+        return;
+    }
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
@@ -337,6 +528,54 @@ mod tests {
     fn requests_that_stay_off_macos() {
         assert!(handle(&json!({ "op": "nope" })).unwrap_err().contains("no such request"));
         assert_eq!(handle(&json!({ "op": "tabs", "bundle": "com.example.notabrowser" })), Ok(Value::Null));
+    }
+
+    #[test]
+    fn tiles_only_ask_for_their_own_trusted_mod() {
+        let declared = |name: &str| match name {
+            "music" => Some(vec!["automation:com.apple.Music".to_string()]),
+            "managr-preferences" => Some(vec![]),
+            _ => None,
+        };
+        let play = json!({ "op": "appleScript", "mod": "music", "source": "tell application id \"com.apple.Music\" to play" });
+        assert!(for_tile("music", &play, &declared).is_ok());
+        // Another tile, no mod, or a mod that isn't trusted.
+        assert!(for_tile("calendar", &play, &declared).is_err());
+        assert!(for_tile("music", &json!({ "op": "appleScript" }), &declared).is_err());
+        assert!(for_tile("mine", &json!({ "op": "permissions", "mod": "mine" }), &declared).is_err());
+        assert!(for_tile("..-x", &json!({ "op": "permissions", "mod": "../x" }), &declared).is_err());
+        // Undeclared: checked here, whatever the tile checked.
+        assert!(for_tile("music", &json!({ "op": "events", "mod": "music" }), &declared).is_err());
+        assert!(for_tile("music", &json!({ "op": "allowMenuBarFile", "mod": "music" }), &declared).is_err());
+        assert!(for_tile("managr-preferences", &json!({ "op": "allowMenuBarFile", "mod": "managr-preferences" }), &declared).is_ok());
+    }
+
+    #[test]
+    fn only_managrs_tile_helpers_are_answered() {
+        let tmp = std::env::temp_dir().join(format!("managr-peer-{}", std::process::id()));
+        let tiles = tmp.join("Tiles");
+        let app = tiles.join("music.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(tmp.join("brokers/x.app")).unwrap();
+        let tiles = tiles.canonicalize().unwrap();
+        let id = "dev.irrg.managr.tile.music";
+        assert_eq!(peer::verdict(&app, &tiles, id, b"me", b"me").as_deref(), Ok("music"));
+        assert!(peer::verdict(&app, &tiles, id, b"other", b"me").is_err());
+        assert!(peer::verdict(&app, &tiles, "dev.irrg.managr.mod.music", b"me", b"me").is_err());
+        assert!(peer::verdict(&tmp.join("brokers/x.app"), &tiles, id, b"me", b"me").is_err());
+        assert!(peer::verdict(&tiles.join("../Tiles/../brokers/x.app"), &tiles, id, b"me", b"me").is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn private_dirs_are_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("managr-private-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(private_dir(&tmp).is_ok());
+        assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

@@ -41,12 +41,23 @@ pub fn need(request: &Value) -> Need {
         "events" => Need::Capability("calendar".into()),
         "windowImage" => Need::Capability("screenRecording".into()),
         "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => Need::Capability("menuBar".into()),
+        "menuBarHiding" => Need::Capability("menuBarHiding".into()),
         _ => Need::Nothing,
     }
 }
 
 /// Ok if `declared` covers what the request needs, else why not.
 pub fn check(name: &str, declared: &[String], request: &Value) -> Result<(), String> {
+    check_with(name, declared, request, crate::script_check::bundle_id)
+}
+
+/// `check`, with `resolve` turning an app's name into its bundle id.
+pub fn check_with(name: &str, declared: &[String], request: &Value, resolve: impl Fn(&str) -> Option<String>) -> Result<(), String> {
+    if need(request) == Need::AnyAutomation {
+        // Every app the script talks to must be declared.
+        let source = request.get("source").and_then(|s| s.as_str()).unwrap_or_default();
+        return crate::script_check::check(source, declared, resolve).map_err(|e| format!("{name}'s script was refused: {e}"));
+    }
     let has = |c: &str| declared.iter().any(|d| d == c);
     let ok = match need(request) {
         Need::Nothing => true,
@@ -70,12 +81,19 @@ pub fn declared(trusted: bool, list: &[(String, Option<String>)]) -> Vec<String>
     list.iter().filter(|(_, why)| trusted || why.is_some()).map(|(n, _)| n.clone()).collect()
 }
 
+/// Trusted when it loaded and still: a copy of yours made since (Edit a
+/// Copy) takes Managr's permissions away at once, without a reload.
+pub fn is_trusted_now(caller: &Caller) -> bool {
+    caller.trusted && crate::mods::is_trusted(&caller.name)
+}
+
 /// Makes a call for `caller`: checked against what it declares, then done
 /// with Managr's permissions (trusted) or in its helper (yours). Blocks;
 /// call it off the main thread.
 pub fn call(caller: &Caller, request: Value, timeout: Option<Duration>) -> Result<Value, String> {
-    check(&caller.name, &declared(caller.trusted, &crate::mods::capabilities_with_why_in(&caller.dir)), &request)?;
-    if caller.trusted { crate::broker::call_managr(request, timeout) } else { crate::broker::call_within(&caller.name, request, timeout) }
+    let trusted = is_trusted_now(caller);
+    check(&caller.name, &declared(trusted, &crate::mods::capabilities_with_why_in(&caller.dir)), &request)?;
+    if trusted { crate::broker::call_managr(&caller.name, request, timeout) } else { crate::broker::call_within(&caller.name, request, timeout) }
 }
 
 #[cfg(test)]
@@ -104,8 +122,14 @@ mod tests {
         assert!(e.contains("automation:com.apple.Safari") && e.contains("capabilities"), "{e}");
         assert!(check("m", &[], &json!({ "op": "windowImage" })).is_err());
         assert!(check("m", &caps(&["screenRecording"]), &json!({ "op": "windowImage" })).is_ok());
-        assert!(check("m", &caps(&["automation:com.apple.Music"]), &json!({ "op": "appleScript" })).is_ok());
-        assert!(check("m", &caps(&["calendar"]), &json!({ "op": "appleScript" })).is_err());
+        let music = |_: &str| Some("com.apple.Music".to_string());
+        let play = json!({ "op": "appleScript", "source": "tell application \"Music\" to play" });
+        assert!(check_with("m", &caps(&["automation:com.apple.Music"]), &play, music).is_ok());
+        assert!(check_with("m", &caps(&["automation:com.apple.finder"]), &play, music).is_err());
+        assert!(check_with("m", &caps(&["calendar"]), &play, music).is_err());
+        assert!(check_with("m", &caps(&["automation:com.apple.Music"]), &json!({ "op": "appleScript" }), music).is_err());
+        assert!(check("m", &[], &json!({ "op": "menuBarHiding" })).is_err());
+        assert!(check("m", &caps(&["menuBarHiding"]), &json!({ "op": "menuBarHiding" })).is_ok());
         assert!(check("m", &[], &json!({ "op": "menuBarItems" })).is_err());
         // Yours need a why; built-ins don't.
         let list = vec![("calendar".to_string(), None), ("menuBar".to_string(), Some("Shows items".to_string()))];
@@ -150,6 +174,11 @@ mod tests {
                 }
             }
             for op in used {
+                // Scripts are checked one by one (script_check's tests).
+                if op == "appleScript" {
+                    assert!(declared.iter().any(|d| d.starts_with("automation:")), "{name} imports appleScript without automation");
+                    continue;
+                }
                 // Tabs: every browser Managr reads.
                 let bundles: Vec<&str> = if op == "tabs" || op == "focusTab" { crate::tabs::BROWSERS.to_vec() } else { vec![""] };
                 for b in bundles {

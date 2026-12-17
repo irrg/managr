@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickSelected, statusLook, permissionAction, usedBy } from "../mods/managr-preferences/prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine } from "../mods/managr-preferences/prefs.js";
 
 test("Preferences opens on the rail, else the first mod", () => {
   const mods = [{ name: "apps" }, { name: "rail" }];
@@ -24,4 +24,12 @@ test("a permission's button: Managr's Open panel or System Settings, none once a
 test("who uses a permission, in words", () => {
   assert.deepEqual(usedBy([{ title: "Music", why: "Music mod: shows what's playing." }, { title: "Trash", why: null }]), ["Music mod: shows what's playing.", "Trash uses it."]);
   assert.deepEqual(usedBy([]), ["No mod uses this now."]);
+});
+
+test("automation:* reads as a warning; other capabilities as they are", () => {
+  const broad = capabilityLine({ name: "automation:*", why: "Scripts things." });
+  assert.equal(broad.broad, true);
+  assert.match(broad.text, /any app/);
+  assert.deepEqual(capabilityLine({ name: "calendar", why: "Shows events." }), { text: "calendar: Shows events.", broad: false });
+  assert.match(capabilityLine({ name: "calendar" }).text, /refuses/);
 });

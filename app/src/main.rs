@@ -38,6 +38,7 @@ mod menubar_items;
 mod menubar_hide;
 mod menubar_access;
 mod privileged;
+mod script_check;
 mod mods;
 mod wm;
 mod ui;

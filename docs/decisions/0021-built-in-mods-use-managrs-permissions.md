@@ -30,7 +30,9 @@ code you didn't get from Managr.
 - Permissions granted to the old built-in helpers ("Managr Music",
   "Managr Menu Bar"…) don't carry over: Managr asks again, and the old
   entries can be removed.
-- Any process of yours can ask Managr's socket for these calls, as it
-  could a helper's.
+- Managr's socket answers only its own tile helpers (in `Tiles/`, signed
+  with Managr's certificate), each for the mod it runs, re-checked in
+  Managr. Builds without a certificate (ad hoc) can't use it. A mod's
+  helper socket still answers any process of yours.
 - A user copy of the Menu Bar mod can't see which items Managr hid
   (its helper can't open the file).

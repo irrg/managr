@@ -121,9 +121,16 @@ A mod declares what it uses that macOS asks permission for. A call that needs a 
 | `calendar` | `events()` | Calendars |
 | `screenRecording` | `windowImage()` | Screen Recording |
 | `menuBar` | `menuBarItems()`, `pressItem()`, `itemMenu()`, `runMenuEntry()` | Accessibility |
-| `menuBarHiding` | Managr hiding menu bar items for the Menu Bar band (the `menubar` mod only) | The menu bar's settings file, allowed in Preferences |
+| `menuBarHiding` | `menuBarHiding()`, and Managr hiding menu bar items for the Menu Bar band (the built-in `menubar` mod only, not a copy) | The menu bar's settings file, allowed in Preferences |
 
-`appleScript()` needs any `automation:` entry: Managr can't tell which app a script talks to, and macOS still asks once per app.
+`appleScript()` scripts must name every app they talk to, as `application "Name"` or `application id "bundle id"` (`app` works too; "System Events" is `com.apple.systemevents`), and each must be declared as `automation:<bundle id>`. Managr refuses, before running anything:
+
+- a script that names no app, or names one only at run time (`application someName`, `application ("Mu" & "sic")`);
+- an app that isn't declared, or a name no installed app has;
+- `do shell script`, `run script`, `load script`, `store script`, `osascript`, `use` (frameworks, scripting additions), `current application`, reading or writing files (`read`, `write`, `open for access`), `open location`, `system attribute`, the clipboard, other machines and `call method`;
+- raw event codes (`«…»`), `|piped identifiers|`, and anything else it can't read for sure. Words in strings and comments don't count.
+
+`automation:*` lets a script talk to any app, with the same refusals. It's for mods whose job is scripting other apps; Preferences shows it as a warning, so declare single apps when you can. Mods' scripts can still do whatever the apps they control allow (Finder can move files, Terminal can run commands): declare only what the mod needs, and say why.
 
 `why` says, in a sentence for someone who isn't technical, what the mod does with it; Preferences › Permissions shows it. A bare string (`"calendar"`) is accepted for built-in mods, but a mod you add needs a `why` for each capability, or it's treated as undeclared.
 
@@ -213,7 +220,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `props()` | `{ place, size, width, height, icon?, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
-| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. Needs an `automation:` capability. |
+| `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. Needs `automation:<bundle id>` for every app it names (section 2b). |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. Needs the `calendar` capability. |
 | `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs the `screenRecording` capability. |
 | `openPreferences()` | `null` | Opens Managr's Preferences (the Preferences rail item uses it). |

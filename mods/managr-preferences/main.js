@@ -26,7 +26,7 @@ import {
   relaunchManagr,
   allowMenuBarFile,
 } from "managr";
-import { pickSelected, statusLook, permissionAction, usedBy, NO_PERMISSIONS } from "./prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
 
 const SECTIONS = [
   { id: "mods", title: "Mods", icon: "blocks" },
@@ -441,7 +441,12 @@ export default class Preferences extends View {
             .pt(8)
             .child(div().text_size(12).font_weight(600).text_color(t.fg).child(`${g.title} (${g.app})`))
             .child(div().text_size(11).text_color(t.dim).child(g.capabilities.length ? "It says it uses:" : "It declares no capabilities."))
-            .children(g.capabilities.map((c) => div().text_size(11).text_color(t.dim).child(`${c.name}: ${c.why ?? "no reason given, so Managr refuses it"}`)))
+            .children(
+              g.capabilities.map((c) => {
+                const line = capabilityLine(c);
+                return div().text_size(11).text_color(line.broad ? t.alert : t.dim).child(line.text);
+              }),
+            )
             .when(!g.running, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Not running now: what it's allowed shows once its mod next asks.")))
             .when(g.running && g.permissions.length === 0, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Hasn't asked for anything yet.")))
             .children(g.permissions.map((p) => this.permissionRow(p, t, `${g.mod}-${p.title}`))),
