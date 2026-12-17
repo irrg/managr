@@ -86,6 +86,12 @@ fn start(name: &str, id: &str) -> Result<(), String> {
 /// The helper: answers on its socket until the process that started it
 /// is gone. One already answering: this one leaves.
 pub fn run(id: &str, parent: i32) {
+    // A connection to the window server, as any app has: ScreenCaptureKit
+    // (window pictures) asserts on one and aborts without it. Made by
+    // setting NSApplication up; it's never run (no windows, no Dock icon).
+    unsafe {
+        let _: *mut objc2::runtime::AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+    }
     let path = socket(id);
     if UnixStream::connect(&path).is_ok() {
         return;
