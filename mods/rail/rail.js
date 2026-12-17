@@ -122,7 +122,39 @@ export function glyphSize(icon, wide = false) {
   return wide ? icon : Math.min(icon, STANDARD_ICON);
 }
 
-export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame) {
+// How the small icons (the spaces, the items at the end) are laid out:
+// "row" along the rail as before; "wrap" folds each set onto two lines
+// across the rail; "storeys" puts the spaces and the items side by side
+// across it, one set per line.
+export const SMALL_ICONS = ["row", "wrap", "storeys"];
+
+// Room left over when two small icons sit across the rail: the gap
+// between them and a thin line between storeys.
+export const ACROSS_ROOM = 6;
+
+// Whether two small icons fit across the rail's thickness (never wide).
+export function twoFit(icon, wide = false, side = "left") {
+  if (wide && side !== "bottom") return false;
+  return 2 * glyphSize(icon) + ACROSS_ROOM <= thickness(icon);
+}
+
+// The layout in use for `small_icons`: "row" when two don't fit, and
+// when storeys would have only the spaces (no items).
+export function smallLayout(setting, icon, wide = false, side = "left", items = 1) {
+  const mode = SMALL_ICONS.includes(setting) ? setting : "row";
+  if (mode === "row" || !twoFit(icon, wide, side)) return "row";
+  return mode === "storeys" && items === 0 ? "row" : mode;
+}
+
+// A list in twos: the lines across the rail when wrapped (columns on the
+// bottom, rows on a side), in order.
+export function inPairs(list) {
+  const out = [];
+  for (let i = 0; i < list.length; i += 2) out.push(list.slice(i, i + 2));
+  return out;
+}
+
+export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row") {
   const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
   const size = (v) => (typeof v === "number" && v > 0 ? v : null);
   return [
@@ -132,7 +164,7 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
     { line: true, key: "line-spaces" },
     // The spaces always show whole (their swipe switches spaces, so they
     // can't scroll): no size, no scroll box.
-    { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide) }, clips: true },
+    { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
   ];
 }
 

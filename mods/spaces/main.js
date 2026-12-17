@@ -4,11 +4,13 @@
 // one for its name and shortcut, swipe two fingers across them for the next
 // or previous space. Drawn inside a container (the rail), at
 // `props().icon` (the icon size): a column on a side, a row on the bottom,
-// rows of four when `wide`. Always every space: it never clips or scrolls.
+// rows of four when `wide`; with `props().small` "wrap", two across the
+// rail (columns of two on the bottom, rows of two on a side). Always every space: it never clips or scrolls.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, spaces, switchSpace, managed, setManaged, settings, hasIcon, openSurface } from "managr";
 import { Swipe, target, spaceTag, tagFrame, TAG_WIDTH } from "./swipe.js";
+import { inPairs } from "./layout.js";
 
 // How long the pointer rests on a space before its tag shows.
 const HOVER = 150;
@@ -129,8 +131,15 @@ export default class Spaces extends View {
     // Every space, always: the two-finger swipe switches spaces here, so
     // a clipped list could never be scrolled. A column on a side, a row on
     // the bottom; wide, rows of WIDE_FIT across the rail.
+    // Wrapped: in twos across the rail, filled in reading order.
+    const wrap = p.small === "wrap" && !p.wide;
+    const pairs = () => inPairs(spaces);
     const box =
-      p.side === "bottom"
+      wrap && p.side === "bottom"
+        ? h_flex().items_start().gap(gap).children(pairs().map((two) => v_flex().gap(gap).children(two)))
+        : wrap
+          ? v_flex().w_full().items_center().gap(gap).child(v_flex().w(2 * pitch - gap).gap(gap).children(pairs().map((two) => h_flex().gap(gap).children(two))))
+          : p.side === "bottom"
         ? h_flex().h_full().items_center().gap(gap).children(spaces)
         : p.wide
           ? h_flex().w_full().justify_center().child(h_flex().flex_wrap().w(WIDE_FIT * pitch - gap).gap(gap).children(spaces))

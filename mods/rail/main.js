@@ -1,6 +1,6 @@
 // Rail: a container mod at the edge of the screen, with its settings
 // (side, length, position, margin, icon_size, wide, hidden, autohide,
-// items). A surface, all JS: Managr opens it at launch and gives the
+// items, small_icons). A surface, all JS: Managr opens it at launch and gives the
 // window (clear, over other windows, on every space) and the facts and
 // verbs; this mod places itself on an edge of the main screen, draws its
 // panel (the `rail` surface: radius, edge, shadow), changes its icon size
@@ -34,6 +34,8 @@ import {
   wholeIconsTrim,
   LEFT_NUDGE,
   glyphSize,
+  smallLayout,
+  inPairs,
   SIDES,
   STANDARD_ICON,
   popFrame,
@@ -313,6 +315,17 @@ export default class Rail extends View {
       return flat ? div().h_full().flex_none().flex().items_center().child(el) : el.w_full();
     };
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
+    // The small icons' layout (row, wrap or storeys), and their size.
+    const glyph = glyphSize(icon, wide);
+    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyph, side);
+    const small = smallLayout(s.small_icons, icon, wide, side, ends.length);
+    // A small icon's mod in a compact layout: sized outright, as its lines
+    // across the rail have no size of their own.
+    const bare = (c) =>
+      Mod(c.mod, c.key, JSON.stringify(c.props))
+        .flex_none()
+        .when(flat, (el) => el.h(glyph))
+        .when(!flat, (el) => el.w(glyph));
     // An item at the rail's end: hovering (or clicking) opens its card.
     // Items that act on a click themselves (Trash opens the Trash) stop it.
     const item = (c) =>
@@ -329,7 +342,32 @@ export default class Rail extends View {
         })
         // A click has no bounds of its own: where the pointer last rested.
         .on_click((_e, cx) => this.card(c.mod, this.itemAt?.[c.mod], true, cx))
-        .child(mod(c));
+        .child(small === "row" ? mod(c) : bare(c));
+    const gapOf = gap(glyph);
+    // The items as drawn: in a row, or in twos across the rail (columns on
+    // the bottom, rows on a side).
+    const items = () => {
+      const all = ends.map(item);
+      if (small !== "wrap") return all;
+      return flat
+        ? [h_flex().flex_none().items_start().gap(gapOf).children(inPairs(all).map((two) => v_flex().gap(gapOf).children(two)))]
+        : [v_flex().flex_none().w(2 * glyph + gapOf).gap(gapOf).children(inPairs(all).map((two) => h_flex().gap(gapOf).children(two)))];
+    };
+    // Storeys: the spaces and the items side by side across the rail (the
+    // spaces on top on the bottom, on the left on a side), a thin line
+    // between; as long as the longer set.
+    const storeys = (spacesSection) => {
+      const storey = (flat ? h_flex().h(glyph) : v_flex().w(glyph)).flex_none().gap(gapOf);
+      const between = (flat ? div().h(1).w_full() : div().w(1).self_stretch()).flex_none().bg(line);
+      return (flat ? v_flex() : h_flex())
+        .id("storeys")
+        .flex_none()
+        .items_start()
+        .gap(1)
+        .child(storey.child(bare(spacesSection)))
+        .child(between)
+        .child((flat ? h_flex().h(glyph) : v_flex().w(glyph)).flex_none().gap(gapOf).children(ends.map(item)));
+    };
     // The inner edge (facing the screen's middle): press, then follow the
     // pointer anywhere on screen: the icons grow a step at a time, and on a
     // side, past the largest size the rail goes wide (and back in, narrow).
@@ -374,8 +412,10 @@ export default class Rail extends View {
       if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
       return c.size ? (flat ? box.w(c.size) : box.h(c.size)).flex_none() : box.flex_shrink_0();
     };
-    const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size }, this.frame).map((c) => (c.line ? divider(c.key) : section(c)));
-    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyphSize(icon, wide), side);
+    // Storeys put the items beside the spaces, in the spaces' place.
+    const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size }, this.frame, small).map((c) =>
+      c.line ? divider(c.key) : c.key === "spaces" && small === "storeys" ? storeys(c) : section(c),
+    );
     // A little room at the start, more at the
     // end; half the rail's spare thickness at each end on the bottom.
     const pad = Math.round((thick - icon) / 2);
@@ -390,8 +430,8 @@ export default class Rail extends View {
       // The window engine's trouble, when there is any (wide: there's room
       // to say it).
       .when(wide && Boolean(windowEngineStatus()), (el) => el.child(div().w_full().px(16).py(8).text_size(11).text_color(t.dim).child(windowEngineStatus() ?? "")))
-      .when(ends.length > 0, (el) =>
-        el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(ends.map(item))),
+      .when(ends.length > 0 && small !== "storeys", (el) =>
+        el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(items())),
       );
     // The `rail` surface's look, without glass:
     // a solid fill, rounded, the palette's border for its edge, a soft

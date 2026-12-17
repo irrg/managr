@@ -87,6 +87,16 @@
       ],
       "title": "Mods at the rail's end, in order, for things that aren't apps. Default: Trash, then Preferences"
     },
+    "small_icons": {
+      "type": "choice",
+      "options": [
+        "row",
+        "wrap",
+        "storeys"
+      ],
+      "default": "row",
+      "title": "How the spaces and the items at the end lie when the rail is thick enough for two across (icon size 56 and up, not wide): row, along the rail; wrap, each set in twos across the rail; storeys, the spaces and the items side by side across the rail, sharing one stretch of it"
+    },
     "routes": {
       "type": "list",
       "title": "Which mod takes an app's icon: { match: bundle ids, * for any; mod: a mod's name, or none for the icon }, first match wins",

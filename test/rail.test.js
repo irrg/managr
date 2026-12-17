@@ -354,3 +354,36 @@ test("whole-icon trim: edge cases and settling", () => {
     }
   }
 });
+
+import { twoFit, smallLayout, inPairs, SMALL_ICONS } from "../mods/rail/rail.js";
+import { inPairs as spacePairs } from "../mods/spaces/layout.js";
+
+test("two small icons fit across the rail from icon size 56, never wide", () => {
+  assert.deepEqual([32, 40, 48, 52, 56, 60, 64].map((i) => twoFit(i)), [false, false, false, false, true, true, true]);
+  assert.equal(twoFit(64, true, "left"), false);
+  // The bottom has no wide rail.
+  assert.equal(twoFit(64, true, "bottom"), true);
+});
+
+test("small_icons falls back to a row when two don't fit or storeys would be the spaces alone", () => {
+  assert.deepEqual(SMALL_ICONS, ["row", "wrap", "storeys"]);
+  assert.equal(smallLayout("wrap", 64, false, "bottom"), "wrap");
+  assert.equal(smallLayout("storeys", 56, false, "left"), "storeys");
+  assert.equal(smallLayout("storeys", 48, false, "bottom"), "row");
+  assert.equal(smallLayout("wrap", 64, true, "right"), "row");
+  assert.equal(smallLayout("storeys", 64, false, "bottom", 0), "row");
+  assert.equal(smallLayout("bogus", 64), "row");
+  assert.equal(smallLayout(undefined, 64), "row");
+});
+
+test("wrapped small icons go in twos, in order", () => {
+  assert.deepEqual(inPairs([1, 2, 3, 4, 5]), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(inPairs([]), []);
+  assert.deepEqual(spacePairs([1, 2, 3]), inPairs([1, 2, 3]));
+});
+
+test("the spaces section is told the small icons' layout", () => {
+  const frame = { x: 0, y: 0, width: 99, height: 600 };
+  assert.equal(sections(frame, 64, "bottom", false, {}, frame, "wrap").find((c) => c.key === "spaces").props.small, "wrap");
+  assert.equal(sections(frame, 40, "left").find((c) => c.key === "spaces").props.small, "row");
+});
