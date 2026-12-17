@@ -64,6 +64,9 @@ const SYSTEM: &[(&str, &str)] = &[
     ("com.apple.menuextra.timer", "Timer"),
     ("com.apple.menuextra.TimeMachine", "TimeMachine"),
     ("com.apple.menuextra.vpn", "VPN"),
+    // Measured on macOS 27.3: Siri's checkbox, 2 shown (StatusMenuVisible
+    // in com.apple.Siri is the older switch, left alone).
+    ("com.apple.menuextra.siri", "Siri"),
 ];
 
 /// The checkbox key of one of Apple's items, by its menu extra id.
@@ -108,6 +111,10 @@ pub struct Switches {
     /// A peek has an item shown for a moment: no changes now.
     #[serde(default)]
     pub peeking: bool,
+    /// Running helpers and login items inside another app: their bundle
+    /// id → the containing app's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outer: BTreeMap<String, String>,
 }
 
 /// What Managr changed, as it was before: per app, its isAllowed (None:
@@ -165,6 +172,34 @@ fn entries_for<'a>(bundle: &str, apps: &'a [AppSwitch]) -> Vec<&'a AppSwitch> {
     if own.is_empty() { apps.iter().filter(|a| a.items.iter().any(|i| i == bundle)).collect() } else { own }
 }
 
+/// The entries for an item's bundle, trying in turn: its own or one
+/// listing it; the app it's inside (`outer`, a login item or helper); an
+/// entry whose id it extends (com.x.app.helper → com.x.app). Empty when
+/// none fits.
+pub fn resolve<'a>(bundle: &str, outer: &BTreeMap<String, String>, apps: &'a [AppSwitch]) -> Vec<&'a AppSwitch> {
+    let direct = entries_for(bundle, apps);
+    if !direct.is_empty() {
+        return direct;
+    }
+    if let Some(o) = outer.get(bundle) {
+        let found = entries_for(o, apps);
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    // The longest such id: the closest app.
+    let best = apps.iter().filter(|a| bundle.strip_prefix(a.bundle.as_str()).is_some_and(|r| r.starts_with('.'))).max_by_key(|a| a.bundle.len());
+    best.into_iter().collect()
+}
+
+/// The containing app of a bundle at `path`: the first `.app` in it, when
+/// the bundle is inside one ("/A.app/Contents/Library/LoginItems/B.app").
+pub fn outer_path(path: &str) -> Option<&str> {
+    let path = path.trim_end_matches('/');
+    let end = path.find(".app/")? + ".app".len();
+    Some(&path[..end])
+}
+
 /// What should be hidden: (app bundles, checkbox keys). `keep` holds the
 /// band's entries ("bundle" or "bundle|identifier|n").
 pub fn wanted(mode: Mode, keep: &[String], sw: &Switches) -> (Vec<String>, Vec<String>) {
@@ -186,7 +221,7 @@ pub fn wanted(mode: Mode, keep: &[String], sw: &Switches) -> (Vec<String>, Vec<S
                     keys.push(s.key.clone());
                     continue;
                 }
-                for a in entries_for(bundle, &sw.apps) {
+                for a in resolve(bundle, &sw.outer, &sw.apps) {
                     if !a.items.iter().any(|i| ours(i)) {
                         apps.push(a.bundle.clone());
                     }
@@ -254,6 +289,82 @@ pub fn plan(mode: Mode, keep: &[String], sw: &Switches, saved: &Saved) -> Plan {
     after.yours_apps.retain(|b| apps.contains(b));
     after.yours_system.retain(|k| keys.contains(k));
     Plan { writes, saving, after }
+}
+
+/// What a pass did for each item it meant to hide, for the log: by item
+/// bundle (or checkbox key), a short outcome. `drawn` holds the bundles
+/// of items drawn in the menu bar now; in all mode they're what's meant.
+pub fn report(mode: Mode, keep: &[String], drawn: &[String], sw: &Switches, plan: &Plan) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let meant: Vec<String> = match mode {
+        Mode::Off => return out,
+        Mode::Kept => keep.iter().map(|e| e.split('|').next().unwrap_or_default().to_string()).collect(),
+        Mode::All => drawn.to_vec(),
+    };
+    let (_, keys) = wanted(mode, keep, sw);
+    for bundle in meant {
+        if bundle.is_empty() || ours(&bundle) {
+            continue;
+        }
+        if let Some(s) = sw.system.iter().find(|s| s.id == bundle) {
+            if !keys.contains(&s.key) {
+                continue;
+            }
+            let what = if plan.after.yours_system.contains(&s.key) {
+                "left shown: your choice"
+            } else if plan.writes.system.get(&s.key).is_some_and(|v| is_hidden(*v)) {
+                "hid"
+            } else if is_hidden(s.value) {
+                "already hidden"
+            } else {
+                "not hidden"
+            };
+            out.insert(bundle, format!("{what} (checkbox {})", s.key));
+            continue;
+        }
+        // Apple's items without a checkbox (the clock, Control Center).
+        if bundle.starts_with("com.apple.menuextra.") {
+            continue;
+        }
+        let entries = resolve(&bundle, &sw.outer, &sw.apps);
+        if entries.is_empty() {
+            let inside = sw.outer.get(&bundle).map(|o| format!(", inside {o}")).unwrap_or_default();
+            out.insert(bundle.clone(), format!("no Allow entry found for {bundle}{inside}"));
+            continue;
+        }
+        let what: Vec<String> = entries
+            .iter()
+            .map(|a| {
+                let w = if a.items.iter().any(|i| ours(i)) {
+                    "left shown: it holds Managr's item"
+                } else if plan.after.yours_apps.contains(&a.bundle) {
+                    "left shown: your choice"
+                } else if plan.writes.apps.get(&a.bundle) == Some(&Some(false)) {
+                    "hid"
+                } else if !a.allowed {
+                    // Drawn anyway in all mode: the entry isn't this item's.
+                    if mode == Mode::All { "entry already off, item still drawn" } else { "already hidden" }
+                } else {
+                    "not hidden"
+                };
+                format!("{w} (entry {})", a.bundle)
+            })
+            .collect();
+        out.insert(bundle, what.join("; "));
+    }
+    out
+}
+
+/// Logs the outcomes that changed since the last pass, to stderr.
+fn log_changes(now: BTreeMap<String, String>) {
+    static LAST: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    for (k, v) in &now {
+        if last.get(k) != Some(v) {
+            eprintln!("menubar_hide: {k}: {v}");
+        }
+    }
+    *last = now;
 }
 
 // ---- In Managr: when to hide ----
@@ -432,7 +543,10 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
         return Ok(());
     }
     let p = plan(mode, keep, &sw, &saved);
+    let drawn = if mode == Mode::All { crate::menubar_items::drawn_bundles() } else { Vec::new() };
+    let outcomes = report(mode, keep, &drawn, &sw, &p);
     if p.writes == Writes::default() {
+        log_changes(outcomes);
         let _ = store(&p.after);
         set_status(None);
         return Ok(());
@@ -448,11 +562,15 @@ fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>)
     }
     match switch(&serde_json::to_value(&writes).unwrap_or_default()) {
         Ok(_) => {
+            log_changes(outcomes);
             let _ = store(&p.after);
             set_status(None);
             Ok(())
         }
-        Err(e) => failed(e),
+        Err(e) => {
+            log_changes(outcomes.into_iter().map(|(k, v)| (k, if v.starts_with("hid ") { format!("write failed: {e} ({v})") } else { v })).collect());
+            failed(e)
+        }
     }
 }
 
@@ -657,7 +775,35 @@ pub fn set_system(key: &str, value: Option<i64>) {
 pub fn switches() -> Result<Value, String> {
     need_access()?;
     let system = SYSTEM.iter().map(|(id, key)| SystemSwitch { id: id.to_string(), key: key.to_string(), value: system_value(key) }).collect();
-    serde_json::to_value(Switches { apps: app_switches(), system, peeking: PEEKING.load(Ordering::SeqCst) }).map_err(|e| e.to_string())
+    serde_json::to_value(Switches { apps: app_switches(), system, peeking: PEEKING.load(Ordering::SeqCst), outer: outers() }).map_err(|e| e.to_string())
+}
+
+/// Running apps inside another app: bundle id → the containing app's.
+fn outers() -> BTreeMap<String, String> {
+    autoreleasepool(|_| unsafe {
+        let mut out = BTreeMap::new();
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let apps: *mut AnyObject = msg_send![ws, runningApplications];
+        let n: usize = msg_send![apps, count];
+        for i in 0..n {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            let url: *mut AnyObject = msg_send![app, bundleURL];
+            let Some(id) = text(msg_send![app, bundleIdentifier]) else { continue };
+            if url.is_null() {
+                continue;
+            }
+            let Some(path) = text(msg_send![url, path]) else { continue };
+            let Some(outer) = outer_path(&path) else { continue };
+            let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), bundleWithPath: &*ns(outer)];
+            if bundle.is_null() {
+                continue;
+            }
+            if let Some(o) = text(msg_send![bundle, bundleIdentifier]).filter(|o| *o != id) {
+                out.insert(id, o);
+            }
+        }
+        out
+    })
 }
 
 /// Does the writes. The list is read again
@@ -820,6 +966,7 @@ mod tests {
             ],
             system: vec![sys("com.apple.menuextra.wifi", "WiFi", None), sys("com.apple.menuextra.sound", "Sound", Some(18)), sys("com.apple.menuextra.vpn", "VPN", Some(8))],
             peeking: false,
+            outer: BTreeMap::new(),
         }
     }
 
@@ -967,6 +1114,34 @@ mod tests {
         let r = restores_only(&w, &saved);
         assert!(r.apps.is_empty());
         assert_eq!(r.system, BTreeMap::from([("WiFi".into(), None)]));
+    }
+
+    #[test]
+    fn helpers_resolve_to_the_app_they_belong_to() {
+        let mut s = sw();
+        s.apps.push(AppSwitch { bundle: "com.devon-technologies.think".into(), allowed: true, ..Default::default() });
+        s.outer.insert("com.login.item".into(), "com.a".into());
+        let by = |b: &str| resolve(b, &s.outer, &s.apps).iter().map(|a| a.bundle.clone()).collect::<Vec<_>>();
+        assert_eq!(by("com.b.helper"), ["com.b"]);
+        assert_eq!(by("com.login.item"), ["com.a"]);
+        assert_eq!(by("com.devon-technologies.think.mcp-server"), ["com.devon-technologies.think"]);
+        assert!(by("com.devon-technologies.thinker").is_empty());
+        assert_eq!(outer_path("/Applications/DEVONthink.app/Contents/Library/LoginItems/DEVONthink MCP.app"), Some("/Applications/DEVONthink.app"));
+        assert_eq!(outer_path("/Applications/DEVONthink.app"), None);
+        assert_eq!(outer_path("/Applications/DEVONthink.app/"), None);
+    }
+
+    #[test]
+    fn the_report_says_what_happened_to_each_item() {
+        let s = sw();
+        let p = plan(Mode::All, &[], &s, &Saved::default());
+        let r = report(Mode::All, &[], &keep(&["com.a", "com.off", "com.nobody", "dev.irrg.managr", "com.apple.menuextra.wifi", "com.apple.menuextra.clock"]), &s, &p);
+        assert_eq!(r.get("com.a").map(String::as_str), Some("hid (entry com.a)"));
+        assert_eq!(r.get("com.off").map(String::as_str), Some("entry already off, item still drawn (entry com.off)"));
+        assert_eq!(r.get("com.nobody").map(String::as_str), Some("no Allow entry found for com.nobody"));
+        assert_eq!(r.get("com.apple.menuextra.wifi").map(String::as_str), Some("hid (checkbox WiFi)"));
+        assert!(!r.contains_key("dev.irrg.managr") && !r.contains_key("com.apple.menuextra.clock"));
+        assert!(report(Mode::Off, &[], &keep(&["com.a"]), &s, &p).is_empty());
     }
 
     #[test]

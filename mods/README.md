@@ -118,6 +118,7 @@ A mod declares what it uses that macOS asks permission for. A call that needs a 
 | --- | --- | --- |
 | `automation:<bundle id>` | `tabs()`, `focusTab()` for that app; `appleScript()` | Automation for that app |
 | `automation:*` | the same, for any app | Automation, per app |
+| `runCode` | `appleScript()` scripts that hand an app code to run (see below) | None of its own |
 | `calendar` | `events()` | Calendars |
 | `screenRecording` | `windowImage()` | Screen Recording |
 | `menuBar` | `menuBarItems()`, `pressItem()`, `itemMenu()`, `runMenuEntry()` | Accessibility |
@@ -128,7 +129,12 @@ A mod declares what it uses that macOS asks permission for. A call that needs a 
 - a script that names no app, or names one only at run time (`application someName`, `application ("Mu" & "sic")`);
 - an app that isn't declared, or a name no installed app has;
 - `do shell script`, `run script`, `load script`, `store script`, `osascript`, `use` (frameworks, scripting additions), `current application`, reading or writing files (`read`, `write`, `open for access`), `open location`, `system attribute`, the clipboard, other machines and `call method`;
-- raw event codes (`«…»`), `|piped identifiers|`, and anything else it can't read for sure. Words in strings and comments don't count.
+- `display dialog … default answer`, `choose file`, `list folder`, `info for`, `mount volume`, `system info`;
+- raw event codes (`«…»`), `|piped identifiers|`, `"` inside `(* … *)` comments, whitespace other than ASCII outside strings, and anything else it can't read for sure. Words in strings and comments don't count.
+
+Scripts that hand an app code to run need `runCode` declared too: `do script` (Terminal), `create window … command` (Terminal, iTerm), `do JavaScript` and `execute … javascript` (browsers), `execute`, `run shortcut`. iTerm's `write text` is refused with `write`.
+
+Preferences shows some capabilities as high risk, in the alert color: `runCode`, `automation:*`, and automation for Terminal, iTerm2, System Events, Script Editor and Shortcuts (they can run anything on your Mac) or for a browser (Safari, Chrome, Arc, Edge, Brave, Firefox, Orion, Vivaldi, Opera: it can act in your signed-in web pages).
 
 `automation:*` lets a script talk to any app, with the same refusals. It's for mods whose job is scripting other apps; Preferences shows it as a warning, so declare single apps when you can. Mods' scripts can still do whatever the apps they control allow (Finder can move files, Terminal can run commands): declare only what the mod needs, and say why.
 

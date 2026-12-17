@@ -32,12 +32,37 @@ export function usedBy(mods) {
   return mods.map((m) => m.why || `${m.title} uses it.`);
 }
 
-// One capability a mod you added declares, in words; `broad` when it may
-// control any app (automation:*), which Preferences shows as a warning.
+// Apps whose control lets a mod run anything on your Mac.
+const RUNS_ANYTHING = ["com.apple.terminal", "com.googlecode.iterm2", "com.apple.systemevents", "com.apple.scripteditor2", "com.apple.shortcuts", "com.apple.shortcuts.events"];
+// Browsers: control lets a mod act in your signed-in web pages.
+const BROWSERS = [
+  "com.apple.safari",
+  "com.google.chrome",
+  "company.thebrowser.browser",
+  "com.microsoft.edgemac",
+  "com.brave.browser",
+  "org.mozilla.firefox",
+  "com.kagi.kagimacos",
+  "com.vivaldi.vivaldi",
+  "com.operasoftware.opera",
+];
+
+// One capability a mod you added declares, in words; `broad` when it's
+// high risk, which Preferences shows in the alert color.
 export function capabilityLine(c) {
   const why = c.why ?? "no reason given, so Managr refuses it";
   if (c.name === "automation:*") {
-    return { text: `Control any app (automation:*): it can script every app you allow it to, not only the ones it names. ${why}`, broad: true };
+    return { text: `Control any app (automation:*): it can run anything on your Mac. ${why}`, broad: true };
+  }
+  if (c.name === "runCode") {
+    return { text: `Run code in apps it controls (runCode): it can run anything on your Mac. ${why}`, broad: true };
+  }
+  const app = c.name.startsWith("automation:") ? c.name.slice("automation:".length).toLowerCase() : null;
+  if (app && RUNS_ANYTHING.includes(app)) {
+    return { text: `${c.name}: it can run anything on your Mac. ${why}`, broad: true };
+  }
+  if (app && BROWSERS.includes(app)) {
+    return { text: `${c.name}: it can act in your signed-in web pages. ${why}`, broad: true };
   }
   return { text: `${c.name}: ${why}`, broad: false };
 }

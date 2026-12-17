@@ -25,6 +25,7 @@ import {
   openSystemSettings,
   relaunchManagr,
   allowMenuBarFile,
+  deleteHelper,
 } from "managr";
 import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
 
@@ -453,12 +454,32 @@ export default class Preferences extends View {
         ),
       )
       .when(unused.length > 0, (el) =>
-        el.child(this.heading("No longer used", t)).child(
-          div()
-            .text_size(11)
-            .text_color(t.muted)
-            .child(`${unused.join(", ")}: no mod uses these helper apps now. You can remove them in System Settings › Privacy & Security.`),
-        ),
+        el
+          .child(this.heading("No longer used", t))
+          .child(
+            div()
+              .text_size(11)
+              .text_color(t.muted)
+              .child(
+                "No mod uses these helper apps now. In System Settings › Privacy & Security, remove their entries (Automation, Calendars, Screen Recording, Accessibility), then delete the helper.",
+              ),
+          )
+          .when(Boolean(this.helperError), (el) => el.child(div().text_size(11).text_color(t.alert).child(this.helperError)))
+          .children(
+            unused.map((app) =>
+              h_flex()
+                .gap(8)
+                .items_center()
+                .py(4)
+                .child(div().flex_1().text_size(12).text_color(t.fg).child(app))
+                .child(
+                  this.button(`delete-${app}`, "Delete helper", t, (cx) => {
+                    this.helperError = deleteHelper(app);
+                    this.refreshPermissions(cx);
+                  }),
+                ),
+            ),
+          ),
       );
   }
 

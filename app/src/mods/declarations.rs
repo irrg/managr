@@ -46,6 +46,8 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function openSystemSettings(url: string): null;
   /** Starts Managr afresh (permissions it reads only at launch). */
   export function relaunchManagr(): null;
+  /** Moves a helper app no mod uses now (`unused` in permissions()) to the Trash. A string says why it couldn't. */
+  export function deleteHelper(app: string): string | null;
 "#;
 
 /// What a mod sees of the `managr` module, for editors.

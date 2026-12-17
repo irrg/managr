@@ -43,6 +43,10 @@ fn safe(name: &str) -> Option<String> {
 /// Blocks; call it off the main thread.
 pub fn call_within(name: &str, request: Value, timeout: Option<Duration>) -> Result<Value, String> {
     let id = safe(name).ok_or_else(|| format!("no permissions for a mod named {name:?}"))?;
+    // A built-in's old helper (from before 0021) is never started again.
+    if crate::mods::is_trusted(name) {
+        return Err(format!("{name} is built in: it uses Managr's permissions"));
+    }
     let stream = match UnixStream::connect(socket(&id)) {
         Ok(s) => s,
         Err(_) => {
@@ -209,6 +213,7 @@ mod peer {
         static kSecGuestAttributeAudit: CFTypeRef;
         static kSecCodeInfoCertificates: CFTypeRef;
         static kSecCodeInfoIdentifier: CFTypeRef;
+        static kSecCodeInfoFlags: CFTypeRef;
         fn SecCodeCopySelf(flags: u32, code: *mut CFTypeRef) -> i32;
         fn SecCodeCopyGuestWithAttributes(host: CFTypeRef, attrs: CFTypeRef, flags: u32, guest: *mut CFTypeRef) -> i32;
         fn SecCodeCheckValidity(code: CFTypeRef, flags: u32, requirement: CFTypeRef) -> i32;
@@ -230,6 +235,7 @@ mod peer {
         fn CFArrayGetCount(array: CFTypeRef) -> isize;
         fn CFArrayGetValueAtIndex(array: CFTypeRef, i: isize) -> CFTypeRef;
         fn CFURLGetFileSystemRepresentation(url: CFTypeRef, resolve: u8, buf: *mut u8, len: isize) -> u8;
+        fn CFNumberGetValue(n: CFTypeRef, kind: isize, out: *mut std::ffi::c_void) -> u8;
         fn CFStringGetCString(s: CFTypeRef, buf: *mut u8, len: isize, encoding: u32) -> u8;
     }
 
@@ -249,8 +255,12 @@ mod peer {
         unsafe { std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize).to_vec() }
     }
 
-    /// A code's signing identifier and leaf certificate (None: unsigned or ad hoc).
-    fn signer(code: CFTypeRef) -> Result<(String, Vec<u8>), String> {
+    /// kSecCodeSignatureRuntime: signed with the hardened runtime.
+    const RUNTIME: u32 = 0x10000;
+
+    /// A code's signing identifier, leaf certificate and whether it has
+    /// the hardened runtime (Err: unsigned or ad hoc).
+    fn signer(code: CFTypeRef) -> Result<(String, Vec<u8>, bool), String> {
         let mut info: CFTypeRef = std::ptr::null();
         if unsafe { SecCodeCopySigningInformation(code, SIGNING_INFORMATION, &mut info) } != 0 {
             return Err("its signature can't be read".into());
@@ -267,13 +277,34 @@ mod peer {
             return Err("its signature has no identifier".into());
         }
         let id = std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-        Ok((id, bytes(leaf.0)))
+        let flags = unsafe { CFDictionaryGetValue(info.0, kSecCodeInfoFlags) };
+        let mut bits: u32 = 0;
+        // kCFNumberSInt32Type
+        let runtime = !flags.is_null() && unsafe { CFNumberGetValue(flags, 3, (&mut bits as *mut u32).cast()) } != 0 && bits & RUNTIME != 0;
+        Ok((id, bytes(leaf.0), runtime))
+    }
+
+    /// Who's calling, as its signature says.
+    pub struct Caller {
+        pub path: std::path::PathBuf,
+        pub id: String,
+        pub leaf: Vec<u8>,
+        pub runtime: bool,
+        /// This process's leaf certificate (Managr's).
+        pub mine: Vec<u8>,
     }
 
     /// The peer's id as a tile (its helper's `dev.irrg.managr.tile.<id>`),
     /// when it is a tile helper Managr made: in Tiles/, with a valid
     /// signature by Managr's own certificate.
     pub fn tile_of(stream: &UnixStream) -> Result<String, String> {
+        let c = caller(stream)?;
+        let tiles = crate::mods::support().join("Tiles").canonicalize().map_err(|e| e.to_string())?;
+        verdict(&c, &tiles)
+    }
+
+    /// The process on the other end of `stream`, with a valid signature.
+    pub fn caller(stream: &UnixStream) -> Result<Caller, String> {
         // The peer's audit token (LOCAL_PEERTOKEN), not its pid, which
         // could be reused.
         let mut token = [0u32; 8];
@@ -302,28 +333,53 @@ mod peer {
             return Err("can't find the caller's app".into());
         }
         let path = std::path::PathBuf::from(std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|e| e.to_string())?.to_string_lossy().into_owned());
-        let (id, leaf) = signer(guest.0).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (id, leaf, runtime) = signer(guest.0).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut me: CFTypeRef = std::ptr::null();
         if unsafe { SecCodeCopySelf(0, &mut me) } != 0 {
             return Err("can't read Managr's own signature".into());
         }
         let me = Cf(me);
-        let (_, mine) = signer(me.0).map_err(|e| format!("Managr: {e}"))?;
-        let tiles = crate::mods::support().join("Tiles").canonicalize().map_err(|e| e.to_string())?;
-        verdict(&path, &tiles, &id, &leaf, &mine)
+        let (_, mine, _) = signer(me.0).map_err(|e| format!("Managr: {e}"))?;
+        Ok(Caller { path, id, leaf, runtime, mine })
     }
 
-    /// The rule, apart from macOS: an app right in `tiles`, signed with
-    /// Managr's leaf certificate, as a tile helper.
-    pub(super) fn verdict(path: &std::path::Path, tiles: &std::path::Path, id: &str, leaf: &[u8], mine: &[u8]) -> Result<String, String> {
-        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+    /// Signed like Managr (its certificate, the hardened runtime).
+    fn signed_like_managr(c: &Caller) -> Result<(), String> {
+        if c.leaf != c.mine {
+            return Err(format!("{} isn't signed like Managr", c.path.display()));
+        }
+        if !c.runtime {
+            return Err(format!("{} isn't signed with the hardened runtime", c.path.display()));
+        }
+        Ok(())
+    }
+
+    /// The rule, apart from macOS: an app right in `tiles`, signed like
+    /// Managr, as a tile helper.
+    pub(super) fn verdict(c: &Caller, tiles: &std::path::Path) -> Result<String, String> {
+        let canonical = c.path.canonicalize().map_err(|e| e.to_string())?;
         if canonical.parent() != Some(tiles) || canonical.extension().is_none_or(|e| e != "app") {
-            return Err(format!("{} isn't one of Managr's tiles", path.display()));
+            return Err(format!("{} isn't one of Managr's tiles", c.path.display()));
         }
-        if leaf != mine {
-            return Err(format!("{} isn't signed like Managr", path.display()));
+        signed_like_managr(c)?;
+        c.id.strip_prefix("dev.irrg.managr.tile.").filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| format!("{} isn't a tile ({})", c.path.display(), c.id))
+    }
+
+    /// Who a mod's helper answers: Managr itself (its identifier, an app
+    /// outside Application Support's folder `support`) or the tile of the
+    /// helper's mod `tile`, signed like Managr either way.
+    pub(super) fn helper_verdict(c: &Caller, support: &std::path::Path, tiles: &std::path::Path, tile: &str) -> Result<(), String> {
+        if c.id == "dev.irrg.managr" {
+            let canonical = c.path.canonicalize().map_err(|e| e.to_string())?;
+            if canonical.extension().is_none_or(|e| e != "app") || canonical.starts_with(support) {
+                return Err(format!("{} isn't Managr's app", c.path.display()));
+            }
+            return signed_like_managr(c);
         }
-        id.strip_prefix("dev.irrg.managr.tile.").filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| format!("{} isn't a tile ({id})", path.display()))
+        match verdict(c, tiles)? {
+            t if t == tile => Ok(()),
+            t => Err(format!("the {t} tile isn't this helper's mod's")),
+        }
     }
 }
 
@@ -342,6 +398,30 @@ pub fn helpers() -> Vec<(String, String)> {
         .collect();
     out.sort_by(|a, b| a.1.cmp(&b.1));
     out
+}
+
+/// Moves the helper app named `app` (as helpers() lists it) to the
+/// Trash, with its stamp. Its System Settings entries stay until removed.
+pub fn trash_helper(app: &str) -> Result<(), String> {
+    if !helpers().iter().any(|(_, a)| a == app) {
+        return Err(format!("no helper app named {app:?}"));
+    }
+    let path = dir().join(format!("{app}.app"));
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+    let ns = NSString::from_str(&path.to_string_lossy());
+    let ok: bool = unsafe {
+        let url: *mut AnyObject = msg_send![objc2::class!(NSURL), fileURLWithPath: &*ns];
+        let fm: *mut AnyObject = msg_send![objc2::class!(NSFileManager), defaultManager];
+        let none: *mut AnyObject = std::ptr::null_mut();
+        msg_send![fm, trashItemAtURL: url, resultingItemURL: none, error: none]
+    };
+    if !ok {
+        return Err(format!("couldn't move {} to the Trash", path.display()));
+    }
+    let _ = std::fs::remove_file(path.with_extension("stamp"));
+    Ok(())
 }
 
 /// Asks a helper that's already running; None when it isn't (nothing is
@@ -420,14 +500,41 @@ pub fn run(id: &str, parent: i32) {
         }
     });
     for stream in listener.incoming().flatten() {
-        std::thread::spawn(move || serve(stream));
+        let id = id.to_string();
+        std::thread::spawn(move || serve(stream, &id));
     }
 }
 
-fn serve(stream: UnixStream) {
+/// Whether the helper for mod `id` answers this caller: Managr, or the
+/// mod's tile.
+fn helper_answers(stream: &UnixStream, id: &str) -> Result<(), String> {
+    let c = peer::caller(stream)?;
+    let support = crate::mods::support().canonicalize().map_err(|e| e.to_string())?;
+    let tiles = support.join("Tiles");
+    peer::helper_verdict(&c, &support, &tiles, &tile_id(id))
+}
+
+/// What the mod with id `id` declares, as its mod.json in your mods folder
+/// says now (a built-in, or a mod that's gone, declares nothing here).
+fn declared_by_yours(id: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(crate::mods::user_dir()) else { return Vec::new() };
+    entries
+        .flatten()
+        .find(|e| safe(&e.file_name().to_string_lossy()).as_deref() == Some(id))
+        .map(|e| crate::privileged::declared(false, &crate::mods::capabilities_with_why_in(&e.path())))
+        .unwrap_or_default()
+}
+
+fn serve(stream: UnixStream, id: &str) {
+    if let Err(e) = helper_answers(&stream, id) {
+        eprintln!("managr: {id}'s helper refused a call: {e}");
+        return;
+    }
     let Ok(mut writer) = stream.try_clone() else { return };
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
-        let (answer, refused) = answer(&line, handle, has_permission);
+        // Checked here too, whatever the caller checked.
+        let checked = |r: &Value| crate::privileged::check(id, &declared_by_yours(id), r).and_then(|()| handle(r));
+        let (answer, refused) = answer(&line, checked, has_permission);
         if writeln!(writer, "{answer}").is_err() {
             return;
         }
@@ -559,11 +666,36 @@ mod tests {
         std::fs::create_dir_all(tmp.join("brokers/x.app")).unwrap();
         let tiles = tiles.canonicalize().unwrap();
         let id = "dev.irrg.managr.tile.music";
-        assert_eq!(peer::verdict(&app, &tiles, id, b"me", b"me").as_deref(), Ok("music"));
-        assert!(peer::verdict(&app, &tiles, id, b"other", b"me").is_err());
-        assert!(peer::verdict(&app, &tiles, "dev.irrg.managr.mod.music", b"me", b"me").is_err());
-        assert!(peer::verdict(&tmp.join("brokers/x.app"), &tiles, id, b"me", b"me").is_err());
-        assert!(peer::verdict(&tiles.join("../Tiles/../brokers/x.app"), &tiles, id, b"me", b"me").is_err());
+        let c = |path: &std::path::Path, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path: path.to_path_buf(), id: id.into(), leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
+        assert_eq!(peer::verdict(&c(&app, id, b"me", true), &tiles).as_deref(), Ok("music"));
+        assert!(peer::verdict(&c(&app, id, b"other", true), &tiles).is_err());
+        assert!(peer::verdict(&c(&app, id, b"me", false), &tiles).is_err());
+        assert!(peer::verdict(&c(&app, "dev.irrg.managr.mod.music", b"me", true), &tiles).is_err());
+        assert!(peer::verdict(&c(&tmp.join("brokers/x.app"), id, b"me", true), &tiles).is_err());
+        assert!(peer::verdict(&c(&tiles.join("../Tiles/../brokers/x.app"), id, b"me", true), &tiles).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn helpers_answer_managr_and_their_mods_tile() {
+        let tmp = std::env::temp_dir().join(format!("managr-helper-peer-{}", std::process::id()));
+        let support = tmp.join("Support");
+        let tiles = support.join("Tiles");
+        for d in ["Support/Tiles/music.app", "Support/Tiles/calendar.app", "Support/brokers/x.app", "Applications/Managr.app"] {
+            std::fs::create_dir_all(tmp.join(d)).unwrap();
+        }
+        let (support, tiles) = (support.canonicalize().unwrap(), tiles.canonicalize().unwrap());
+        let c = |path: std::path::PathBuf, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path, id: id.into(), leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
+        let managr = tmp.join("Applications/Managr.app");
+        let ok = |x: peer::Caller| peer::helper_verdict(&x, &support, &tiles, "music").is_ok();
+        assert!(ok(c(managr.clone(), "dev.irrg.managr", b"me", true)));
+        assert!(!ok(c(managr.clone(), "dev.irrg.managr", b"other", true)));
+        assert!(!ok(c(managr.clone(), "dev.irrg.managr", b"me", false)));
+        assert!(!ok(c(managr, "com.example.other", b"me", true)));
+        // Managr's identifier on a helper in Application Support: not Managr.
+        assert!(!ok(c(support.join("brokers/x.app"), "dev.irrg.managr", b"me", true)));
+        assert!(ok(c(tiles.join("music.app"), "dev.irrg.managr.tile.music", b"me", true)));
+        assert!(!ok(c(tiles.join("calendar.app"), "dev.irrg.managr.tile.calendar", b"me", true)));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

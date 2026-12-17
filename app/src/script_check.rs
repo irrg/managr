@@ -20,10 +20,18 @@ fn tokens(src: &str) -> Result<Vec<Tok>, String> {
     while i < c.len() {
         let ch = c[i];
         let next = c.get(i + 1).copied();
-        if ch.is_whitespace() || ch == '¬' {
+        // Only ASCII whitespace outside strings: others (a line separator,
+        // say) could end a comment for AppleScript but not for this.
+        if ch.is_whitespace() && !ch.is_ascii() {
+            return Err(format!("it uses {ch:?}, which mods' scripts can't"));
+        }
+        if ch.is_ascii_whitespace() || ch == '¬' {
             i += 1;
         } else if (ch == '-' && next == Some('-')) || ch == '#' {
             while i < c.len() && c[i] != '\n' && c[i] != '\r' {
+                if c[i].is_whitespace() && !c[i].is_ascii() {
+                    return Err(format!("it uses {:?}, which mods' scripts can't", c[i]));
+                }
                 i += 1;
             }
         } else if ch == '(' && next == Some('*') {
@@ -42,6 +50,10 @@ fn tokens(src: &str) -> Result<Vec<Tok>, String> {
                     if depth == 0 {
                         break;
                     }
+                } else if c[i] == '"' || (c[i].is_whitespace() && !c[i].is_ascii()) {
+                    // AppleScript reads strings inside comments: too easy
+                    // to read differently.
+                    return Err(format!("it uses {:?} in a comment, which mods' scripts can't", c[i]));
                 } else {
                     i += 1;
                 }
@@ -101,7 +113,41 @@ const FORBIDDEN: &[&[&str]] = &[
     &["clipboard"],
     &["machine"],
     &["call", "method"],
+    &["default", "answer"],
+    &["choose", "file"],
+    &["list", "folder"],
+    &["info", "for"],
+    &["mount", "volume"],
+    &["system", "info"],
 ];
+
+/// Phrases that run code an app is given (a shell command in Terminal,
+/// JavaScript in a web page, a shortcut): only with "runCode" declared.
+const RUNS_CODE: &[&[&str]] = &[&["do", "script"], &["javascript"], &["execute"], &["run", "shortcut"]];
+
+/// The capability that allows RUNS_CODE.
+pub const RUN_CODE: &str = "runCode";
+
+/// Why a script runs code it's given, if it does: RUNS_CODE, or `create
+/// window … command` (Terminal, iTerm). iTerm's `write text` is refused
+/// anyway, with `write`.
+fn runs_code(toks: &[Tok]) -> Option<String> {
+    let word = |i: usize| match toks.get(i) {
+        Some(Tok::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    for i in 0..toks.len() {
+        for phrase in RUNS_CODE {
+            if phrase.iter().enumerate().all(|(k, p)| word(i + k) == Some(p)) {
+                return Some(phrase.join(" "));
+            }
+        }
+        if word(i) == Some("create") && (i + 1..i + 12).any(|k| word(k) == Some("command")) {
+            return Some("create … command".into());
+        }
+    }
+    None
+}
 
 /// One app a script talks to, as written.
 #[derive(Debug, PartialEq)]
@@ -149,6 +195,11 @@ pub fn targets(src: &str) -> Result<Vec<Target>, String> {
 /// app's name into its bundle id.
 pub fn check(src: &str, declared: &[String], resolve: impl Fn(&str) -> Option<String>) -> Result<(), String> {
     let list = targets(src)?;
+    if !declared.iter().any(|d| d == RUN_CODE)
+        && let Some(p) = runs_code(&tokens(src)?)
+    {
+        return Err(format!("it runs code (\"{p}\"), which needs \"{RUN_CODE}\" declared"));
+    }
     if declared.iter().any(|d| d == "automation:*") {
         return Ok(());
     }
@@ -241,6 +292,49 @@ mod tests {
         // automation:* allows any app, not the escapes.
         assert!(check("tell application \"Finder\" to empty trash", &caps(&["automation:*"]), known).is_ok());
         assert!(check("display dialog 1", &caps(&["automation:*"]), known).is_err());
+    }
+
+    #[test]
+    fn running_code_needs_run_code() {
+        let term = |n: &str| match n {
+            "Terminal" => Some("com.apple.Terminal".to_string()),
+            "Google Chrome" => Some("com.google.Chrome".to_string()),
+            _ => None,
+        };
+        let all = caps(&["automation:*"]);
+        let with = caps(&["automation:*", "runCode"]);
+        for s in [
+            "tell application \"Terminal\" to do script \"id\"",
+            "tell application \"Terminal\" to create window with default profile command \"id\"",
+            "tell application \"Safari\" to do JavaScript \"x\" in document 1",
+            "tell application \"Google Chrome\" to execute front window's active tab javascript \"x\"",
+            "tell application \"Shortcuts Events\" to run shortcut \"x\"",
+        ] {
+            assert!(check(s, &all, term).is_err(), "{s}");
+            assert!(check(s, &with, term).is_ok(), "{s}");
+        }
+        // Never, even with runCode.
+        assert!(check("tell application \"iTerm\" to write text \"id\"", &with, term).is_err());
+    }
+
+    #[test]
+    fn hard_to_read_scripts_are_refused() {
+        let music = caps(&["automation:com.apple.Music"]);
+        for bad in [
+            "tell application \"Music\" to play (* \" *) \" *)",
+            "tell application \"Music\" to play -- x\u{2028}do shell script \"id\"",
+            "tell application \"Music\"\u{00a0}to play",
+            "tell application \"Music\" to display dialog \"x\" default answer \"\"",
+            "tell application \"Music\" to choose file",
+            "tell application \"Music\" to list folder \"/\"",
+            "tell application \"Music\" to info for \"/\"",
+            "tell application \"Music\" to mount volume \"smb://x\"",
+            "tell application \"Music\" to system info",
+        ] {
+            assert!(check(bad, &music, known).is_err(), "{bad}");
+        }
+        // Non-ASCII spaces in strings are just text.
+        assert!(check("tell application \"Music\" to search \"a\u{00a0}b\"", &music, known).is_ok());
     }
 
     /// The template strings in a mod's JS that hold a script.

@@ -37,6 +37,9 @@ fn signing_identity(managr: &std::path::Path) -> String {
     .clone()
 }
 
+/// What the hardened runtime lets helpers do, as for Managr (bundle.sh).
+const ENTITLEMENTS: &str = include_str!("../Managr.entitlements");
+
 /// The helper's Info.plist: named `title` (escaped), with `bundle_id`, in
 /// the background (no window or Dock icon) or as an agent app.
 fn info_plist(title: &str, bundle_id: &str, background: bool) -> String {
@@ -97,7 +100,8 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
     let _ = std::fs::remove_file(app.join("Contents/managr.stamp"));
     let stamp = app.with_extension("stamp");
     let source = std::fs::metadata(&exe).ok()?;
-    let mark = format!("{}:{:?}", source.len(), source.modified().ok());
+    // "rt": signed with the hardened runtime (older helpers weren't).
+    let mark = format!("rt:{}:{:?}", source.len(), source.modified().ok());
     let stale = is_stale(std::fs::read_to_string(&stamp).ok().as_deref(), &mark, copy.is_file());
     if stale || fresh {
         let cloned = !stale || {
@@ -107,8 +111,22 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
         // With Managr's own certificate when it has one: macOS ties what
         // you've allowed to it, so a rebuild (a new copy, signed again)
         // keeps your permissions. Ad hoc otherwise.
+        // The hardened runtime (library validation included), with
+        // Managr's entitlements: Managr's socket and mods' helpers answer
+        // only callers signed with it.
         let identity = signing_identity(managr);
-        let signed = cloned && std::process::Command::new("codesign").args(["--force", "--sign", &identity]).arg(&app).status().ok()?.success();
+        let entitlements = mods::support().join(dir).join(format!("{folder}.entitlements"));
+        let _ = std::fs::write(&entitlements, ENTITLEMENTS);
+        let signed = cloned
+            && std::process::Command::new("codesign")
+                .args(["--force", "--options", "runtime", "--entitlements"])
+                .arg(&entitlements)
+                .args(["--sign", &identity])
+                .arg(&app)
+                .status()
+                .ok()?
+                .success();
+        let _ = std::fs::remove_file(&entitlements);
         if !signed {
             eprintln!("managr: cannot make the helper app for {plugin}");
             return None;
@@ -131,6 +149,13 @@ mod tests {
         assert!(p.contains("<key>LSBackgroundOnly</key>") && !p.contains("LSUIElement"));
         let p = info_plist("Tile", "dev.irrg.managr.tile.x", false);
         assert!(p.contains("<key>LSUIElement</key>") && !p.contains("LSBackgroundOnly"));
+    }
+
+    #[test]
+    fn entitlements_are_only_apple_events_and_calendars() {
+        assert!(ENTITLEMENTS.contains("com.apple.security.automation.apple-events"));
+        assert!(ENTITLEMENTS.contains("com.apple.security.personal-information.calendars"));
+        assert_eq!(ENTITLEMENTS.matches("<key>").count(), 2);
     }
 
     #[test]

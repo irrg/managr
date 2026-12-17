@@ -31,3 +31,4 @@ Managr is; these say why the code looks like it does.
 | 0019 | [Hiding the Dock is opt-in and restores](0019-hiding-the-dock.md) | 2026-12-16 |
 | 0020 | [Hiding menu bar items is opt-in and restores](0020-hiding-menu-bar-items.md) | 2026-12-17 |
 | 0021 | [Built-in mods use Managr's permissions; mods declare capabilities](0021-built-in-mods-use-managrs-permissions.md) | 2026-12-17 |
+| 0022 | [Hardened runtime, checked callers, high-risk capabilities](0022-hardened-runtime-and-high-risk-capabilities.md) | 2026-12-17 |

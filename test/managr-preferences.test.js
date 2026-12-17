@@ -30,6 +30,16 @@ test("automation:* reads as a warning; other capabilities as they are", () => {
   const broad = capabilityLine({ name: "automation:*", why: "Scripts things." });
   assert.equal(broad.broad, true);
   assert.match(broad.text, /any app/);
+  assert.match(broad.text, /run anything/);
+  for (const name of ["runCode", "automation:com.apple.Terminal", "automation:com.googlecode.iterm2", "automation:com.apple.systemevents"]) {
+    const line = capabilityLine({ name, why: "x" });
+    assert.equal(line.broad, true, name);
+    assert.match(line.text, /run anything on your Mac/);
+  }
+  const web = capabilityLine({ name: "automation:com.google.Chrome", why: "x" });
+  assert.equal(web.broad, true);
+  assert.match(web.text, /signed-in web pages/);
+  assert.equal(capabilityLine({ name: "automation:com.apple.Music", why: "x" }).broad, false);
   assert.deepEqual(capabilityLine({ name: "calendar", why: "Shows events." }), { text: "calendar: Shows events.", broad: false });
   assert.match(capabilityLine({ name: "calendar" }).text, /refuses/);
 });

@@ -159,13 +159,19 @@ pub fn install() -> Option<async_channel::Receiver<Command>> {
         }
         let _: *mut AnyObject = msg_send![item, retain];
         let button: *mut AnyObject = msg_send![item, button];
-        // Apple's sidebar symbol for now (whatever edge the rail is on), until
-        // there's a template version of Managr's own icon.
-        let name = objc2_foundation::NSString::from_str("sidebar.right");
+        // The app icon's dog as an outline, a template so macOS tints it;
+        // Apple's sidebar symbol if the SVG won't load.
         let label = objc2_foundation::NSString::from_str("Managr");
-        let image: *mut AnyObject = msg_send![objc2::class!(NSImage), imageWithSystemSymbolName: &*name, accessibilityDescription: &*label];
+        let image = icon();
+        let image: *mut AnyObject = if image.is_null() {
+            let name = objc2_foundation::NSString::from_str("sidebar.right");
+            msg_send![objc2::class!(NSImage), imageWithSystemSymbolName: &*name, accessibilityDescription: &*label]
+        } else {
+            image
+        };
         if !image.is_null() {
             let _: () = msg_send![image, setTemplate: true];
+            let _: () = msg_send![image, setAccessibilityDescription: &*label];
             let _: () = msg_send![button, setImage: image];
         } else {
             let _: () = msg_send![button, setTitle: &*label];
@@ -178,4 +184,18 @@ pub fn install() -> Option<async_channel::Receiver<Command>> {
         std::mem::forget(target);
     }
     Some(rx)
+}
+
+/// The menu bar icon (assets/menubar-icon.svg), 18 pt; null if it won't load.
+unsafe fn icon() -> *mut AnyObject {
+    const SVG: &[u8] = include_bytes!("../assets/menubar-icon.svg");
+    unsafe {
+        let data: *mut AnyObject = msg_send![objc2::class!(NSData), dataWithBytes: SVG.as_ptr() as *const std::ffi::c_void, length: SVG.len()];
+        let image: *mut AnyObject = msg_send![objc2::class!(NSImage), alloc];
+        let image: *mut AnyObject = msg_send![image, initWithData: data];
+        if !image.is_null() {
+            let _: () = msg_send![image, setSize: objc2_foundation::NSSize::new(18.0, 18.0)];
+        }
+        image
+    }
 }

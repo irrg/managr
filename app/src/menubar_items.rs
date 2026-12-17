@@ -200,8 +200,10 @@ fn name_untitled(out: &mut [Found]) {
     let mut seen: std::collections::HashMap<(String, String), usize> = std::collections::HashMap::new();
     for f in out.iter_mut() {
         if f.app == "SystemUIServer" {
-            f.app = if f.ident.is_empty() { "Menu extra".into() } else { system_name(&f.ident) };
-            if f.title == "SystemUIServer" {
+            // By its identifier, else its own label, else a plain name.
+            let own = (f.title != "SystemUIServer").then(|| f.title.clone());
+            f.app = if !f.ident.is_empty() { system_name(&f.ident) } else { own.clone().unwrap_or_else(|| "Menu bar item".into()) };
+            if own.is_none() {
                 f.title = f.app.clone();
             }
         }
@@ -213,6 +215,17 @@ fn name_untitled(out: &mut [Found]) {
             }
         }
     }
+}
+
+/// An item's own label: its title, description or help text.
+fn label(e: &AXUIElement) -> Option<String> {
+    string(e, "AXTitle").or_else(|| string(e, "AXDescription")).or_else(|| string(e, "AXHelp"))
+}
+
+/// Which of a view's identifiers names the item: a menuextra one first,
+/// else the first.
+fn pick_ident<'a>(idents: impl Iterator<Item = &'a str> + Clone) -> Option<usize> {
+    idents.clone().position(|i| i.starts_with("com.apple.menuextra.")).or_else(|| (idents.count() > 0).then_some(0))
 }
 
 /// The menu extra under an app's element: AXMenuExtra in its extras bar.
@@ -252,9 +265,11 @@ fn read() -> Result<Vec<Found>, String> {
             let Ok(pid) = owner.process_id() else { continue };
             let found = if pid == agent {
                 // MenuBarAgent's own item: the extra is under a hosting view.
-                let extra = children(&owner).into_iter().find(|c| string(c, "AXIdentifier").is_some());
-                let Some(extra) = extra else { continue };
-                let ident = string(&extra, "AXIdentifier").unwrap_or_default();
+                // The menuextra identifier first, so the id stays the same
+                // from read to read when a view holds others too.
+                let kids: Vec<_> = children(&owner).into_iter().filter_map(|c| string(&c, "AXIdentifier").map(|i| (i, c))).collect();
+                let Some(at) = pick_ident(kids.iter().map(|(i, _)| i.as_str())) else { continue };
+                let (ident, extra) = kids.into_iter().nth(at).expect("picked");
                 let title = string(&extra, "AXDescription").or_else(|| string(&extra, "AXTitle")).unwrap_or_else(|| system_name(&ident));
                 let pressable = extra_of(&owner).or(Some(extra));
                 Found { bundle: ident.clone(), app: system_name(&ident), ident: String::new(), title, frame, extra: pressable, hidden: false }
@@ -262,15 +277,15 @@ fn read() -> Result<Vec<Found>, String> {
                 let Some((bundle, name)) = app_of(pid) else { continue };
                 let extra = extra_of(&owner);
                 let ident = extra.as_ref().and_then(|e| string(e, "AXIdentifier")).unwrap_or_default();
-                let title = extra
-                    .as_ref()
-                    .and_then(|e| string(e, "AXTitle").or_else(|| string(e, "AXDescription")))
-                    .unwrap_or_else(|| name.clone());
+                let title = extra.as_ref().and_then(label).unwrap_or_else(|| name.clone());
                 Found { bundle, app: name, ident, title, frame, extra, hidden: false }
             };
             // The same item shows in every space's window, and sometimes
-            // twice in one (stand-ins): keep one.
-            let same = |o: &Found| o.bundle == found.bundle && o.ident == found.ident && (o.frame.origin.x - found.frame.origin.x).abs() < 2.0;
+            // twice in one (stand-ins): keep one. Apple's items are one
+            // each, wherever drawn: a stand-in elsewhere would make a
+            // second id that comes and goes.
+            let apple = pid == agent;
+            let same = |o: &Found| o.bundle == found.bundle && o.ident == found.ident && (apple || (o.frame.origin.x - found.frame.origin.x).abs() < 2.0);
             if !out.iter().any(same) {
                 out.push(found);
             }
@@ -289,12 +304,24 @@ fn read() -> Result<Vec<Found>, String> {
             timeout(&app, READ);
             let Some(extra) = extra_of(&app) else { continue };
             let ident = string(&extra, "AXIdentifier").unwrap_or_default();
-            let title = string(&extra, "AXTitle").or_else(|| string(&extra, "AXDescription")).unwrap_or_else(|| name.clone());
+            let title = label(&extra).unwrap_or_else(|| name.clone());
             out.push(Found { bundle: bundle.clone(), app: name, ident, title, frame: Rect::default(), extra: Some(extra), hidden: true });
         }
     }
     name_untitled(&mut out);
     Ok(out)
+}
+
+/// The bundles of the items drawn in the menu bar now, for menubar_hide's
+/// log. Empty without Accessibility (never asks for it).
+pub fn drawn_bundles() -> Vec<String> {
+    if !supported() || !unsafe { AXIsProcessTrusted() } {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = read().unwrap_or_default().into_iter().filter(|f| !f.hidden).map(|f| f.bundle).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Running processes with a bundle id: (pid, name).
@@ -537,12 +564,22 @@ mod tests {
         let mut list = vec![
             f("com.apple.systemuiserver", "SystemUIServer", "com.apple.menuextra.a", "SystemUIServer", false),
             f("com.apple.systemuiserver", "SystemUIServer", "com.apple.menuextra.b", "SystemUIServer", false),
+            f("com.apple.systemuiserver", "SystemUIServer", "", "Text Input", false),
+            f("com.apple.systemuiserver", "SystemUIServer", "", "SystemUIServer", false),
             f("com.itsy", "Itsyhome", "", "Itsyhome", false),
             f("com.itsy", "Itsyhome", "", "Itsyhome", true),
         ];
         name_untitled(&mut list);
         let titles: Vec<_> = list.iter().map(|f| f.title.as_str()).collect();
-        assert_eq!(titles, ["a", "b", "Itsyhome", "Itsyhome 2"]);
+        assert_eq!(titles, ["a", "b", "Text Input", "Menu bar item", "Itsyhome", "Itsyhome 2"]);
+        assert_eq!(list[2].app, "Text Input");
+    }
+
+    #[test]
+    fn menuextra_identifier_first() {
+        assert_eq!(pick_ident(["x.view", "com.apple.menuextra.siri"].into_iter()), Some(1));
+        assert_eq!(pick_ident(["x.view", "y"].into_iter()), Some(0));
+        assert_eq!(pick_ident(std::iter::empty::<&str>()), None);
     }
 
     #[test]

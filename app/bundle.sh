@@ -59,7 +59,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSAppleEventsUsageDescription</key><string>Managr reads your browser tabs so you can jump to one from the rail.</string>
 </dict></plist>
 PLIST
-codesign --force --sign "${MANAGR_SIGN:-futureproof-dev}" --identifier dev.irrg.managr "$app"
+# The hardened runtime (with library validation), allowing only what
+# Managr.entitlements lists: Apple Events and calendars.
+codesign --force --options runtime --entitlements Managr.entitlements \
+  --sign "${MANAGR_SIGN:-futureproof-dev}" --identifier dev.irrg.managr "$app"
 echo "built $PWD/$app"
 # Installed in Applications: on macOS 27 the menu bar only fully handles
 # apps run from there (an app run from elsewhere gets a menu bar item that

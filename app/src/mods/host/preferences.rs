@@ -134,6 +134,14 @@ pub(super) fn register(m: HostModule) -> HostModule {
             }
             Ok(HostValue::Null)
         })
+        // Moves a helper app no mod uses now to the Trash (only those).
+        .function("deleteHelper", |a| {
+            let app = a.string(0)?;
+            if !unused_helpers().iter().any(|u| u == app) {
+                return Ok(HostValue::Str(format!("{app} is still used by a mod")));
+            }
+            Ok(crate::broker::trash_helper(app).err().map_or(HostValue::Null, HostValue::Str))
+        })
         .function("relaunchManagr", |_| {
             crate::pin::relaunch_managr();
             Ok(HostValue::Null)
@@ -175,7 +183,7 @@ fn permissions_now() -> serde_json::Value {
         .collect();
     let (mut helpers, mut unused) = (Vec::new(), Vec::new());
     for (id, app) in crate::broker::helpers() {
-        let mine = names().into_iter().find(|n| n.replace('_', "-") == id && !is_trusted(n));
+        let mine = helper_user(&id);
         match mine {
             Some(name) => {
                 let asked = crate::broker::ask_running(&id, serde_json::json!({ "op": "permissions" }));
@@ -188,4 +196,15 @@ fn permissions_now() -> serde_json::Value {
         }
     }
     serde_json::json!({ "managr": managr, "helpers": helpers, "unused": unused })
+}
+
+/// The mod you added that uses the helper with id `id`, if any (a
+/// built-in's old helper has none: built-ins use Managr's permissions).
+fn helper_user(id: &str) -> Option<String> {
+    names().into_iter().find(|n| n.replace('_', "-") == id && !is_trusted(n))
+}
+
+/// The helper apps no mod uses now, by name.
+fn unused_helpers() -> Vec<String> {
+    crate::broker::helpers().into_iter().filter(|(id, _)| helper_user(id).is_none()).map(|(_, app)| app).collect()
 }

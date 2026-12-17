@@ -33,6 +33,7 @@ code you didn't get from Managr.
 - Managr's socket answers only its own tile helpers (in `Tiles/`, signed
   with Managr's certificate), each for the mod it runs, re-checked in
   Managr. Builds without a certificate (ad hoc) can't use it. A mod's
-  helper socket still answers any process of yours.
+  helper answers only Managr and that mod's tile, and checks the mod's
+  capabilities itself (0022).
 - A user copy of the Menu Bar mod can't see which items Managr hid
   (its helper can't open the file).

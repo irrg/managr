@@ -202,13 +202,20 @@ pub fn all() -> Vec<Permission> {
             "Without it, the icons show in both places.",
             status, "AllFiles"));
     }
-    // Automation, for each installed app a built-in mod declares.
+    // Automation, for each installed app a built-in mod declares and Managr
+    // has asked about.
     let declared: Vec<String> = crate::mods::names().into_iter().filter(|n| crate::mods::is_trusted(n)).flat_map(|n| crate::mods::capabilities(&n)).collect();
     for bundle in automation_targets(&declared) {
         let Some(name) = app_name(&bundle) else { continue };
+        // Only once asked (allowed or not): an app you never used with
+        // Managr has nothing to show, and Managr never asks ahead.
+        let status = automation(&bundle);
+        if status == Status::NotAsked {
+            continue;
+        }
         let why = format!("Managr sends {name} commands for the mods below.");
         let if_not = format!("Without it, those mods can't read or control {name}.");
-        out.push(permission(&format!("automation:{bundle}"), &format!("Control {name}"), &why, &if_not, automation(&bundle), "Automation"));
+        out.push(permission(&format!("automation:{bundle}"), &format!("Control {name}"), &why, &if_not, status, "Automation"));
     }
     out
 }
