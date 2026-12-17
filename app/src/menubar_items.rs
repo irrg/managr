@@ -194,9 +194,10 @@ struct Found {
 
 /// Items with no title of their own: SystemUIServer (the host of older
 /// items) never shows as a name, and a second untitled item of an app
-/// gets a number ("Itsyhome 2").
+/// gets a number ("Itsyhome 2"), counted per app (SystemUIServer's items
+/// per identifier), hidden ones included.
 fn name_untitled(out: &mut [Found]) {
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<(String, String), usize> = std::collections::HashMap::new();
     for f in out.iter_mut() {
         if f.app == "SystemUIServer" {
             f.app = if f.ident.is_empty() { "Menu extra".into() } else { system_name(&f.ident) };
@@ -205,7 +206,7 @@ fn name_untitled(out: &mut [Found]) {
             }
         }
         if f.title == f.app {
-            let n = seen.entry(f.bundle.clone()).or_insert(0);
+            let n = seen.entry((f.bundle.clone(), f.app.clone())).or_insert(0);
             *n += 1;
             if *n > 1 {
                 f.title = format!("{} {}", f.app, n);
@@ -276,7 +277,6 @@ fn read() -> Result<Vec<Found>, String> {
         }
     }
     out.sort_by(|a, b| a.frame.origin.x.total_cmp(&b.frame.origin.x));
-    name_untitled(&mut out);
     // Apps switched off in the menu bar: their items aren't drawn, but the
     // app's extras menu bar still holds them (measured by Chest), after
     // the drawn ones.
@@ -293,6 +293,7 @@ fn read() -> Result<Vec<Found>, String> {
             out.push(Found { bundle: bundle.clone(), app: name, ident, title, frame: Rect::default(), extra: Some(extra), hidden: true });
         }
     }
+    name_untitled(&mut out);
     Ok(out)
 }
 
@@ -520,6 +521,28 @@ mod tests {
         let k = |a: &str, b: &str| (a.to_string(), b.to_string());
         let got = ids(&[k("a", ""), k("b", "x"), k("a", ""), k("b", "y")]);
         assert_eq!(got, ["a||0", "b|x|0", "a||1", "b|y|0"]);
+    }
+
+    #[test]
+    fn untitled_items_are_numbered_per_app() {
+        let f = |bundle: &str, app: &str, ident: &str, title: &str, hidden: bool| Found {
+            bundle: bundle.into(),
+            app: app.into(),
+            ident: ident.into(),
+            title: title.into(),
+            frame: Rect::default(),
+            extra: None,
+            hidden,
+        };
+        let mut list = vec![
+            f("com.apple.systemuiserver", "SystemUIServer", "com.apple.menuextra.a", "SystemUIServer", false),
+            f("com.apple.systemuiserver", "SystemUIServer", "com.apple.menuextra.b", "SystemUIServer", false),
+            f("com.itsy", "Itsyhome", "", "Itsyhome", false),
+            f("com.itsy", "Itsyhome", "", "Itsyhome", true),
+        ];
+        name_untitled(&mut list);
+        let titles: Vec<_> = list.iter().map(|f| f.title.as_str()).collect();
+        assert_eq!(titles, ["a", "b", "Itsyhome", "Itsyhome 2"]);
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub(super) fn register(m: HostModule) -> HostModule {
             Ok(HostValue::Null)
         })
         .function("openFullDiskAccessSettings", |_| {
+            // Granted there, the next refresh sees it without waiting out the back-off.
+            crate::menubar_hide::access_asked();
             crate::permissions::open_settings("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
             Ok(HostValue::Null)
         })

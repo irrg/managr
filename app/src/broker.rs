@@ -35,6 +35,11 @@ fn safe(name: &str) -> Option<String> {
 /// Asks the mod's helper to do `request`, starting it if it isn't running.
 /// Blocks; call it off the main thread.
 pub fn call(name: &str, request: Value) -> Result<Value, String> {
+    call_within(name, request, None)
+}
+
+/// `call`, waiting at most `timeout` for the answer (default 60 s).
+pub fn call_within(name: &str, request: Value, timeout: Option<Duration>) -> Result<Value, String> {
     let id = safe(name).ok_or_else(|| format!("no permissions for a mod named {name:?}"))?;
     let stream = match UnixStream::connect(socket(&id)) {
         Ok(s) => s,
@@ -54,7 +59,7 @@ pub fn call(name: &str, request: Value) -> Result<Value, String> {
             }
         }
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_read_timeout(Some(timeout.unwrap_or(Duration::from_secs(60))));
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     writeln!(writer, "{request}").map_err(|e| e.to_string())?;
     let mut line = String::new();

@@ -17,12 +17,49 @@ fn read() -> Map<String, Value> {
     read_at(&path())
 }
 
+/// For reading: the file, else its last good copy, else empty.
 fn read_at(path: &std::path::Path) -> Map<String, Value> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+    parse_at(path).or_else(|_| parse_at(&backup(path))).unwrap_or_default()
+}
+
+/// The file as it is: empty if missing, an error if it doesn't parse.
+fn parse_at(path: &std::path::Path) -> Result<Map<String, Value>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err("not an object".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn backup(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_extension("json.bak")
+}
+
+/// Runs `f` holding the state lock: a mutex for this process, and flock
+/// on a lock file for other processes (a second Managr, a helper).
+fn locked<T>(path: &std::path::Path, f: impl FnOnce() -> T) -> T {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    const EXCLUSIVE: i32 = 2;
+    use std::os::fd::AsRawFd;
+    let lock = path.with_extension("json.lock");
+    if let Some(dir) = lock.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock);
+    if let Ok(file) = &file {
+        unsafe { flock(file.as_raw_fd(), EXCLUSIVE) };
+    }
+    // Released when `file` closes.
+    f()
 }
 
 pub fn get_bool(key: &str) -> Option<bool> {
@@ -50,9 +87,25 @@ pub fn set_strings(key: &str, list: &[String]) {
 }
 
 fn set_at(path: &std::path::Path, key: &str, value: impl Into<Value>) {
-    let mut state = read_at(path);
-    state.insert(key.into(), value.into());
-    let _ = std::fs::write(path, Value::Object(state).to_string());
+    let value = value.into();
+    locked(path, || {
+        // A file that doesn't parse isn't written over: it may hold saves
+        // (the Dock's, the menu bar's) that a fresh file would lose.
+        let mut state = match parse_at(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("managr: state.json can't be read ({e}), so {key} isn't saved; fix or remove it");
+                return;
+            }
+        };
+        if !state.is_empty() {
+            let _ = crate::settings::write_atomic(&backup(path), &Value::Object(state.clone()).to_string());
+        }
+        state.insert(key.into(), value);
+        if let Err(e) = crate::settings::write_atomic(path, &Value::Object(state).to_string()) {
+            eprintln!("managr: cannot save {key} in state.json: {e}");
+        }
+    })
 }
 
 #[cfg(test)]
@@ -70,7 +123,39 @@ mod tests {
         assert_eq!(m.get("managed"), Some(&Value::Bool(true)));
         assert_eq!(m.get("pinned"), Some(&Value::Bool(false)));
         std::fs::write(&path, "garbage").unwrap();
-        assert!(read_at(&path).is_empty());
+        assert!(parse_at(&path).is_err());
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup(&path));
+    }
+
+    #[test]
+    fn a_broken_file_is_never_written_over() {
+        let path = std::env::temp_dir().join(format!("managr-state-broken-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(backup(&path));
+        set_at(&path, "a", 1);
+        set_at(&path, "b", 2);
+        std::fs::write(&path, "{broken").unwrap();
+        set_at(&path, "c", 3);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
+        // Reads fall back to the last good copy.
+        assert_eq!(read_at(&path).get("a"), Some(&Value::from(1)));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup(&path));
+    }
+
+    #[test]
+    fn writes_from_many_threads_all_land() {
+        let path = std::env::temp_dir().join(format!("managr-state-threads-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let threads: Vec<_> = (0..16)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || set_at(&path, &format!("k{i}"), i))
+            })
+            .collect();
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(parse_at(&path).unwrap().len(), 16);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup(&path));
     }
 }

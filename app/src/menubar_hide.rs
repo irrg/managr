@@ -13,7 +13,7 @@
 //! permission is "Managr Menu Bar"'s. The format and keys are adapted from
 //! Chest (MIT, see NOTICE).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,6 +70,9 @@ pub enum Mode {
 pub struct AppSwitch {
     pub bundle: String,
     pub allowed: bool,
+    /// The entry's isAllowed as stored (None: no key, which means allowed).
+    #[serde(default)]
+    pub raw: Option<bool>,
     #[serde(default)]
     pub items: Vec<String>,
 }
@@ -86,30 +89,46 @@ pub struct SystemSwitch {
 pub struct Switches {
     pub apps: Vec<AppSwitch>,
     pub system: Vec<SystemSwitch>,
+    /// A peek has an item shown for a moment: no changes now.
+    #[serde(default)]
+    pub peeking: bool,
 }
 
-/// What Managr changed, as it was before: per app, whether it was allowed;
-/// per checkbox key, its value (None: it was unset).
+/// What Managr changed, as it was before: per app, its isAllowed (None:
+/// no key); per checkbox key, its value (None: it was unset). Managr's own
+/// write for each is the hidden value (false, HIDDEN).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
-    pub apps: BTreeMap<String, bool>,
+    pub apps: BTreeMap<String, Option<bool>>,
     #[serde(default)]
     pub system: BTreeMap<String, Option<i64>>,
+    /// Switches you changed after Managr hid them: left alone until
+    /// hiding stops or they're no longer wanted.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub yours_apps: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub yours_system: BTreeSet<String>,
 }
 
 impl Saved {
+    /// Nothing to put back.
     pub fn is_empty(&self) -> bool {
         self.apps.is_empty() && self.system.is_empty()
     }
 }
 
-/// Writes for the helper: apps to allow (true) or not, keys to set (None
-/// removes the key).
+/// Writes for the helper: apps' isAllowed (None removes the key), keys to
+/// set (None removes the key).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Writes {
-    pub apps: BTreeMap<String, bool>,
+    pub apps: BTreeMap<String, Option<bool>>,
     pub system: BTreeMap<String, Option<i64>>,
+}
+
+/// Whether a checkbox value shows its item (the 8 bit hides it).
+fn shows(value: Option<i64>) -> bool {
+    value.is_none_or(|v| v & HIDDEN == 0)
 }
 
 #[derive(Debug, PartialEq)]
@@ -177,31 +196,53 @@ pub fn plan(mode: Mode, keep: &[String], sw: &Switches, saved: &Saved) -> Plan {
     let (apps, keys) = wanted(mode, keep, sw);
     let mut writes = Writes::default();
     let mut saving = saved.clone();
-    for a in sw.apps.iter().filter(|a| apps.contains(&a.bundle)) {
-        if a.allowed {
-            saving.apps.entry(a.bundle.clone()).or_insert(true);
-            writes.apps.insert(a.bundle.clone(), false);
+    // A saved switch no longer as Managr wrote it was changed by you: yours
+    // from now on. Turned on: dropped, so it isn't hidden again. Turned off
+    // another way: its saved value becomes that, so a restore keeps it off.
+    for a in &sw.apps {
+        if saving.apps.contains_key(&a.bundle) && a.allowed {
+            saving.apps.remove(&a.bundle);
+            saving.yours_apps.insert(a.bundle.clone());
         }
     }
-    for s in sw.system.iter().filter(|s| keys.contains(&s.key)) {
+    for s in &sw.system {
+        if saving.system.contains_key(&s.key) && s.value != Some(HIDDEN) {
+            if shows(s.value) {
+                saving.system.remove(&s.key);
+            } else {
+                saving.system.insert(s.key.clone(), s.value);
+            }
+            saving.yours_system.insert(s.key.clone());
+        }
+    }
+    for a in sw.apps.iter().filter(|a| apps.contains(&a.bundle) && !saving.yours_apps.contains(&a.bundle)) {
+        if a.allowed {
+            saving.apps.entry(a.bundle.clone()).or_insert(a.raw);
+            writes.apps.insert(a.bundle.clone(), Some(false));
+        }
+    }
+    for s in sw.system.iter().filter(|s| keys.contains(&s.key) && !saving.yours_system.contains(&s.key)) {
         if s.value != Some(HIDDEN) {
             saving.system.entry(s.key.clone()).or_insert(s.value);
             writes.system.insert(s.key.clone(), Some(HIDDEN));
         }
     }
     let mut after = saving.clone();
-    for (bundle, was) in &saved.apps {
+    for (bundle, was) in &saving.apps {
         if !apps.contains(bundle) {
             writes.apps.insert(bundle.clone(), *was);
             after.apps.remove(bundle);
         }
     }
-    for (key, was) in &saved.system {
+    for (key, was) in &saving.system {
         if !keys.contains(key) {
             writes.system.insert(key.clone(), *was);
             after.system.remove(key);
         }
     }
+    // Yours only while still wanted hidden: off or narrowed, forgotten.
+    after.yours_apps.retain(|b| apps.contains(b));
+    after.yours_system.retain(|k| keys.contains(k));
     Plan { writes, saving, after }
 }
 
@@ -209,6 +250,44 @@ pub fn plan(mode: Mode, keep: &[String], sw: &Switches, saved: &Saved) -> Plan {
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<Option<Value>> = Mutex::new(None);
+/// Something is saved to put back (so the refresh keeps running).
+static PENDING: AtomicBool = AtomicBool::new(false);
+/// The helper lacked Full Disk Access last time: refresh less often.
+static NO_ACCESS: AtomicBool = AtomicBool::new(false);
+/// A refresh is running (on a thread of its own).
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Seconds between refreshes: every 30 s while something is hidden or
+/// wanted hidden, every 5 min while the helper lacks Full Disk Access.
+pub fn refresh_every(no_access: bool) -> u64 {
+    if no_access { 300 } else { 30 }
+}
+
+/// Whether the 30 s refresh is due: something is wanted hidden or still
+/// saved to put back, and the interval has passed.
+pub fn due(mode: Mode, since: Option<std::time::Instant>) -> bool {
+    let active = mode != Mode::Off || PENDING.load(Ordering::SeqCst);
+    active && since.is_none_or(|t| t.elapsed().as_secs() >= refresh_every(NO_ACCESS.load(Ordering::SeqCst)))
+}
+
+/// The Full Disk Access settings were opened: check again at the next
+/// refresh rather than in 5 min.
+pub fn access_asked() {
+    NO_ACCESS.store(false, Ordering::SeqCst);
+}
+
+/// Starts a refresh on a thread of its own, unless one is running (then
+/// false, and the caller tries again later).
+pub fn start(mode: Mode, keep: Vec<String>) -> bool {
+    if RUNNING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return false;
+    }
+    std::thread::spawn(move || {
+        let _ = apply(mode, &keep);
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+    true
+}
 
 /// The setting, and the band's kept items, when hiding is wanted now: the
 /// band is in the rail's items, the rail shows, and the setting isn't off.
@@ -250,48 +329,70 @@ fn load() -> Saved {
 }
 
 fn store(saved: &Saved) {
-    crate::state::set(SAVED, if saved.is_empty() { Value::Null } else { serde_json::to_value(saved).unwrap_or(Value::Null) });
+    let empty = saved.is_empty() && saved.yours_apps.is_empty() && saved.yours_system.is_empty();
+    crate::state::set(SAVED, if empty { Value::Null } else { serde_json::to_value(saved).unwrap_or(Value::Null) });
+    PENDING.store(!saved.is_empty(), Ordering::SeqCst);
 }
 
-/// Managr is quitting: everything back, and nothing hidden again.
+/// Managr is quitting: everything back, and nothing hidden again. A
+/// failure gets one more short try; still failing, the save stays for the
+/// next launch.
 pub fn restore_for_quit() {
     QUITTING.store(true, Ordering::SeqCst);
-    apply(Mode::Off, &[]);
+    if apply(Mode::Off, &[]).is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let _ = apply_with(Mode::Off, &[], Some(std::time::Duration::from_secs(3)));
+    }
 }
 
-/// Brings the switches to `mode`. One at a time (each runs on a thread of
-/// its own); once quitting, only a restore. Nothing starts the helper
-/// while nothing is hidden or wanted hidden.
-pub fn apply(mode: Mode, keep: &[String]) {
+/// Brings the switches to `mode`. One at a time; once quitting, only a
+/// restore. Nothing starts the helper while nothing is hidden or wanted
+/// hidden.
+pub fn apply(mode: Mode, keep: &[String]) -> Result<(), String> {
+    apply_with(mode, keep, None)
+}
+
+fn apply_with(mode: Mode, keep: &[String], timeout: Option<std::time::Duration>) -> Result<(), String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mode = if QUITTING.load(Ordering::SeqCst) { Mode::Off } else { mode };
     let saved = load();
+    PENDING.store(!saved.is_empty(), Ordering::SeqCst);
     if mode == Mode::Off && saved.is_empty() {
         set_status(None);
-        return;
+        return Ok(());
     }
-    let sw = match crate::broker::call(MOD, json!({ "op": "menuBarSwitches" })).and_then(|v| serde_json::from_value::<Switches>(v).map_err(|e| e.to_string())) {
-        Ok(sw) => sw,
-        Err(e) => {
-            set_status(Some(e));
-            return;
-        }
+    let call = |request: Value| crate::broker::call_within(MOD, request, timeout);
+    let failed = |e: String| {
+        NO_ACCESS.store(e.contains("Full Disk Access"), Ordering::SeqCst);
+        set_status(Some(e.clone()));
+        Err(e)
     };
+    let sw = match call(json!({ "op": "menuBarSwitches" })).and_then(|v| serde_json::from_value::<Switches>(v).map_err(|e| e.to_string())) {
+        Ok(sw) => sw,
+        Err(e) => return failed(e),
+    };
+    NO_ACCESS.store(false, Ordering::SeqCst);
+    // A peek has an item shown for a moment: not the user's change, and
+    // not to be hidden under it. Next time.
+    if sw.peeking {
+        return Ok(());
+    }
     let p = plan(mode, keep, &sw, &saved);
     if p.writes == Writes::default() {
         store(&p.after);
         set_status(None);
-        return;
+        return Ok(());
     }
     // Saved before anything changes, so a crash can't lose it.
     store(&p.saving);
-    match crate::broker::call(MOD, json!({ "op": "menuBarSwitch", "writes": p.writes })) {
+    match call(json!({ "op": "menuBarSwitch", "writes": p.writes })) {
         Ok(_) => {
             store(&p.after);
             set_status(None);
+            Ok(())
         }
-        Err(e) => set_status(Some(e)),
+        Err(e) => failed(e),
     }
 }
 
@@ -400,6 +501,9 @@ unsafe fn load_list() -> Option<*mut AnyObject> {
     }
 }
 
+/// A peek is running in this helper.
+static PEEKING: AtomicBool = AtomicBool::new(false);
+
 unsafe fn store_list(list: *mut AnyObject) -> Result<(), String> {
     let domain = ns(&allow_list_domain());
     let key = ns(LIST_KEY);
@@ -436,8 +540,9 @@ fn app_switches() -> Vec<AppSwitch> {
         let Some(list) = load_list() else { return Vec::new() };
         let mut out = Vec::new();
         each_entry(list, |bundle, entry| {
-            let allowed = get(entry, "isAllowed");
-            let allowed = allowed.is_null() || { let b: bool = msg_send![allowed, boolValue]; b };
+            let raw = get(entry, "isAllowed");
+            let raw = (!raw.is_null()).then(|| { let b: bool = msg_send![raw, boolValue]; b });
+            let allowed = raw.unwrap_or(true);
             let mut items = Vec::new();
             let locations = get(entry, "menuItemLocations");
             if !locations.is_null() {
@@ -449,7 +554,7 @@ fn app_switches() -> Vec<AppSwitch> {
                     }
                 }
             }
-            out.push(AppSwitch { bundle, allowed, items });
+            out.push(AppSwitch { bundle, allowed, raw, items });
         });
         out
     })
@@ -490,13 +595,18 @@ pub fn set_system(key: &str, value: Option<i64>) {
 pub fn switches() -> Result<Value, String> {
     need_access()?;
     let system = SYSTEM.iter().map(|(id, key)| SystemSwitch { id: id.to_string(), key: key.to_string(), value: system_value(key) }).collect();
-    serde_json::to_value(Switches { apps: app_switches(), system }).map_err(|e| e.to_string())
+    serde_json::to_value(Switches { apps: app_switches(), system, peeking: PEEKING.load(Ordering::SeqCst) }).map_err(|e| e.to_string())
 }
 
-/// The helper's `menuBarSwitch`: does the writes. Only `isAllowed` of
-/// entries MenuBarAgent made is changed; it ignores entries made by others.
+/// The helper's `menuBarSwitch`: does the writes. The list is read again
+/// just before writing and only the named entries' `isAllowed` changes,
+/// so changes made since Managr last read it are kept. Only entries
+/// MenuBarAgent made are changed; it ignores entries made by others.
 pub fn switch(writes: &Value) -> Result<Value, String> {
     need_access()?;
+    if PEEKING.load(Ordering::SeqCst) {
+        return Err("an item is being shown for a moment; try again".into());
+    }
     let w: Writes = serde_json::from_value(writes.clone()).map_err(|e| e.to_string())?;
     if !w.apps.is_empty() {
         autoreleasepool(|_| unsafe {
@@ -508,9 +618,17 @@ pub fn switch(writes: &Value) -> Result<Value, String> {
                 if !is {
                     return;
                 }
-                let v: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: allow];
                 let k = ns("isAllowed");
-                let _: () = msg_send![entry, setObject: v, forKey: &*k];
+                match allow {
+                    Some(allow) => {
+                        let v: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: allow];
+                        let _: () = msg_send![entry, setObject: v, forKey: &*k];
+                    }
+                    // It had no key: removed again, not written as true.
+                    None => {
+                        let _: () = msg_send![entry, removeObjectForKey: &*k];
+                    }
+                }
                 changed = true;
             });
             if changed { store_list(list) } else { Ok(()) }
@@ -587,6 +705,9 @@ pub fn peek(id: &str) -> bool {
     if system_value(key) != Some(HIDDEN) {
         return false;
     }
+    if PEEKING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
     let id = id.to_string();
     std::thread::spawn(move || {
         set_system(key, Some(SHOWN));
@@ -622,6 +743,7 @@ pub fn peek(id: &str) -> bool {
         if hid_by_managr(key) {
             set_system(key, Some(HIDDEN));
         }
+        PEEKING.store(false, Ordering::SeqCst);
     });
     true
 }
@@ -631,7 +753,7 @@ mod tests {
     use super::*;
 
     fn sw() -> Switches {
-        let app = |b: &str, allowed: bool, items: &[&str]| AppSwitch { bundle: b.into(), allowed, items: items.iter().map(|s| s.to_string()).collect() };
+        let app = |b: &str, allowed: bool, items: &[&str]| AppSwitch { bundle: b.into(), allowed, raw: (!allowed).then_some(false), items: items.iter().map(|s| s.to_string()).collect() };
         let sys = |id: &str, key: &str, value: Option<i64>| SystemSwitch { id: id.into(), key: key.into(), value };
         Switches {
             apps: vec![
@@ -641,6 +763,7 @@ mod tests {
                 app("dev.irrg.managr", true, &["dev.irrg.managr"]),
             ],
             system: vec![sys("com.apple.menuextra.wifi", "WiFi", None), sys("com.apple.menuextra.sound", "Sound", Some(18)), sys("com.apple.menuextra.vpn", "VPN", Some(8))],
+            peeking: false,
         }
     }
 
@@ -668,10 +791,11 @@ mod tests {
     #[test]
     fn hiding_saves_what_it_changes_and_leaves_your_own_alone() {
         let p = plan(Mode::All, &[], &sw(), &Saved::default());
-        assert_eq!(p.writes.apps, BTreeMap::from([("com.a".into(), false), ("com.b".into(), false)]));
+        assert_eq!(p.writes.apps, BTreeMap::from([("com.a".into(), Some(false)), ("com.b".into(), Some(false))]));
         assert_eq!(p.writes.system, BTreeMap::from([("Sound".into(), Some(8)), ("WiFi".into(), Some(8))]));
         // com.off and VPN were off already: not saved, so they stay off.
-        assert_eq!(p.saving.apps, BTreeMap::from([("com.a".into(), true), ("com.b".into(), true)]));
+        // The apps had no isAllowed key: saved as none.
+        assert_eq!(p.saving.apps, BTreeMap::from([("com.a".into(), None), ("com.b".into(), None)]));
         assert_eq!(p.saving.system, BTreeMap::from([("Sound".into(), Some(18)), ("WiFi".into(), None)]));
         assert_eq!(p.after, p.saving);
     }
@@ -688,10 +812,12 @@ mod tests {
             s.value = Some(8);
         }
         let saved = Saved {
-            apps: BTreeMap::from([("com.a".into(), true), ("com.b".into(), true)]),
+            apps: BTreeMap::from([("com.a".into(), Some(true)), ("com.b".into(), None)]),
             system: BTreeMap::from([("Sound".into(), Some(18)), ("WiFi".into(), None)]),
+            ..Default::default()
         };
         let p = plan(Mode::Off, &[], &now, &saved);
+        // com.b had no key: the key is removed, not written as true.
         assert_eq!(p.writes.apps, saved.apps);
         // WiFi was unset: the key is removed, not written.
         assert_eq!(p.writes.system, saved.system);
@@ -701,37 +827,86 @@ mod tests {
 
     #[test]
     fn a_saved_value_survives_rehiding() {
-        // WiFi shown for a moment (a peek) while saved as unset: hidden
-        // again, and the save still says unset.
+        // WiFi hidden by Managr but not saved yet as hidden (no write in
+        // between): hidden again, the save untouched. Shown values mean
+        // you (peeks are skipped before planning: Switches.peeking).
         let saved = Saved { system: BTreeMap::from([("WiFi".into(), None)]), ..Default::default() };
         let mut now = sw();
-        now.system[0].value = Some(2);
+        now.system[0].value = Some(8);
         let p = plan(Mode::Kept, &keep(&["com.apple.menuextra.wifi"]), &now, &saved);
-        assert_eq!(p.writes.system, BTreeMap::from([("WiFi".into(), Some(8))]));
+        assert!(p.writes.system.is_empty());
         assert_eq!(p.after.system, BTreeMap::from([("WiFi".into(), None)]));
     }
 
     #[test]
     fn narrowing_puts_back_only_what_left() {
         let saved = Saved {
-            apps: BTreeMap::from([("com.a".into(), true)]),
+            apps: BTreeMap::from([("com.a".into(), Some(true))]),
             system: BTreeMap::from([("WiFi".into(), None)]),
+            ..Default::default()
         };
         let mut now = sw();
         now.apps[0].allowed = false;
         now.system[0].value = Some(8);
         let p = plan(Mode::Kept, &keep(&["com.apple.menuextra.wifi"]), &now, &saved);
-        assert_eq!(p.writes.apps, BTreeMap::from([("com.a".into(), true)]));
+        assert_eq!(p.writes.apps, BTreeMap::from([("com.a".into(), Some(true))]));
         assert!(p.writes.system.is_empty());
         assert!(p.after.apps.is_empty());
         assert_eq!(p.after.system, saved.system);
     }
 
     #[test]
+    fn what_you_turn_on_stays_on() {
+        // Managr hid com.a and WiFi; you turned both back on.
+        let saved = Saved {
+            apps: BTreeMap::from([("com.a".into(), None)]),
+            system: BTreeMap::from([("WiFi".into(), None)]),
+            ..Default::default()
+        };
+        let now = sw();
+        let p = plan(Mode::All, &[], &now, &saved);
+        assert!(!p.writes.apps.contains_key("com.a"));
+        assert!(!p.writes.system.contains_key("WiFi"));
+        assert!(!p.after.apps.contains_key("com.a"));
+        assert!(!p.after.system.contains_key("WiFi"));
+        assert!(p.after.yours_apps.contains("com.a"));
+        assert!(p.after.yours_system.contains("WiFi"));
+        // Next refresh: still left alone.
+        let p2 = plan(Mode::All, &[], &now, &p.after);
+        assert!(!p2.writes.apps.contains_key("com.a"));
+        assert!(!p2.writes.system.contains_key("WiFi"));
+        // Hiding off: forgotten, so it's Managr's again next time.
+        let p3 = plan(Mode::Off, &[], &now, &p.after);
+        assert!(p3.after.yours_apps.is_empty() && p3.after.yours_system.is_empty());
+    }
+
+    #[test]
+    fn what_you_turn_off_another_way_stays_off_at_restore() {
+        // Managr hid Sound (was 18); you set it to another hidden value.
+        let saved = Saved { system: BTreeMap::from([("Sound".into(), Some(18))]), ..Default::default() };
+        let mut now = sw();
+        now.system[1].value = Some(24);
+        let p = plan(Mode::All, &[], &now, &saved);
+        assert!(!p.writes.system.contains_key("Sound"));
+        assert_eq!(p.after.system.get("Sound"), Some(&Some(24)));
+        let back = plan(Mode::Off, &[], &now, &p.after);
+        assert_eq!(back.writes.system.get("Sound"), Some(&Some(24)));
+    }
+
+    #[test]
+    fn refresh_backs_off_without_access() {
+        assert_eq!(refresh_every(false), 30);
+        assert!(refresh_every(true) >= 180);
+    }
+
+    #[test]
     fn saved_reads_back() {
-        let s = Saved { apps: BTreeMap::from([("a".into(), true)]), system: BTreeMap::from([("WiFi".into(), None), ("Sound".into(), Some(18))]) };
+        let s = Saved { apps: BTreeMap::from([("a".into(), Some(true))]), system: BTreeMap::from([("WiFi".into(), None), ("Sound".into(), Some(18))]), ..Default::default() };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(serde_json::from_value::<Saved>(v).unwrap(), s);
+        // Saves from before (plain bools) still read.
+        let old: Saved = serde_json::from_value(json!({ "apps": { "a": true }, "system": {} })).unwrap();
+        assert_eq!(old.apps, BTreeMap::from([("a".into(), Some(true))]));
         assert_eq!(system_key("com.apple.menuextra.wifi"), Some("WiFi"));
         assert_eq!(system_key("com.apple.menuextra.clock"), None);
     }

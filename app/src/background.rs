@@ -131,14 +131,13 @@ fn each_second(seen: &mut Seen) {
         std::thread::spawn(move || crate::dock_hide::apply(hide));
     }
     // Menu bar items hidden while the band is in the rail
-    // (`hide_in_menu_bar`): on a change, and every 30 s while on, for
-    // apps that appeared since.
+    // (`hide_in_menu_bar`): on a change, and every 30 s while on (for
+    // apps that appeared since) or while a restore is still owed. Busy
+    // with the last one: tried again next second.
     let want = menubar_hide::wanted_now();
-    let stale = want.0 != menubar_hide::Mode::Off && seen.menubar_at.is_none_or(|t| t.elapsed().as_secs() >= 30);
-    if seen.menubar.as_ref() != Some(&want) || stale {
-        seen.menubar = Some(want.clone());
+    if (seen.menubar.as_ref() != Some(&want) || menubar_hide::due(want.0, seen.menubar_at)) && menubar_hide::start(want.0, want.1.clone()) {
+        seen.menubar = Some(want);
         seen.menubar_at = Some(std::time::Instant::now());
-        std::thread::spawn(move || menubar_hide::apply(want.0, &want.1));
     }
     // An app came to the front: its finished signals are seen.
     let front = pin::frontmost_bundle();
