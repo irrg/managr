@@ -8,7 +8,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol, titleParts } from "./entries.js";
-import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile } from "./band.js";
+import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
