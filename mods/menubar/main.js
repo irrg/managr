@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey } from "managr";
-import { rows, label, fingerprint, symbol, titleParts } from "./entries.js";
+import { rows, label, fingerprint, symbol, titleParts, bandLine } from "./entries.js";
 import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
@@ -121,7 +121,7 @@ export default class MenuBar extends View {
           } catch {}
         }
         // The battery's level counts too: its item's title never changes.
-        const now = fingerprint(list) + JSON.stringify(this.battery) + JSON.stringify(this.hiding.restart ?? []);
+        const now = fingerprint(list) + JSON.stringify(this.battery) + JSON.stringify(this.hiding.restart ?? []) + (props().wide ? new Date().getMinutes() : "");
         // Kept every time, so each item's last-seen time stays fresh.
         this.items = list;
         if (now !== this.seen || this.error || this.hiding.error !== this.hidingError) {
@@ -357,7 +357,8 @@ export default class MenuBar extends View {
         const key = keyOf(item);
         const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
         const tip = { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
-        cells.push(this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t));
+        const cell = this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t);
+        cells.push(p.wide ? this.wideRow(cell, bandLine(item, sym), t) : cell);
       }
       const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted));
       cells.push(this.cell("more", more, { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, glyph, t));
@@ -365,11 +366,31 @@ export default class MenuBar extends View {
         cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.muted), { title: "Hiding menu bar icons needs one more step", hint: "Preferences › Permissions" }, () => this.card("access", {}), null, glyph, t));
       }
     }
+    // Wide: each icon with its name and state beside it, a row per item.
+    if (p.wide && p.room) {
+      return v_flex().id("menubar").flex_none().w(p.room).h(bandSize(cells.length, glyph, g).length).gap(g).children(cells);
+    }
     const size = bandSize(cells.length, glyph, g, wrap);
     const lines = [];
     if (wrap) for (let i = 0; i < cells.length; i += 2) lines.push((flat ? v_flex() : h_flex()).gap(g).children(cells.slice(i, i + 2)));
     const body = (flat ? h_flex() : v_flex()).id("menubar").flex_none().gap(g).items_start().children(wrap ? lines : cells);
     return flat ? body.w(size.length).h(size.across) : body.h(size.length).w(size.across);
+  }
+
+  // A wide band's row: the icon, then its name and (muted) state.
+  wideRow(cell, line, t) {
+    return h_flex()
+      .w_full()
+      .items_center()
+      .gap(Math.round(14))
+      .child(cell)
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().truncate().text_size(15).text_color(t.fg).child(line.name))
+          .when(Boolean(line.state), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(line.state))),
+      );
   }
 
   // The item's name, with Apple's items' state ("82%") muted after it.

@@ -167,7 +167,12 @@ test("the rail holds spaces and apps, then the items at its end", () => {
     frame,
     side: "left",
     small: "row",
+    wide: false,
+    room: null,
   });
+  // Wide on a side: a band gets the rail's width for names.
+  assert.equal(endItems(["menubar"], frame, 40, "left", "row", true)[0].props.room, 166);
+  assert.equal(endItems(["menubar"], frame, 40, "bottom", "row", true)[0].props.room, null);
   assert.equal(endItems(["menubar"], frame, 40, "bottom", "wrap")[0].props.small, "wrap");
   // The same box and shape a routed mod gets.
   const routed = routedProps(40, "x", "x");

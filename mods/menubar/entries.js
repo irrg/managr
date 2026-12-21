@@ -89,3 +89,11 @@ export function symbol(item, battery = null) {
   const found = plain.find(([words]) => is(...words));
   return found ? { icon: found[1], state: "", name } : null;
 }
+
+// What a wide band row says beside an icon: the name, then its state, or
+// for the clock the time itself.
+export function bandLine(item, sym, now = new Date()) {
+  if (sym?.icon === "clock") return { name: now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), state: null };
+  if (sym) return { name: sym.name, state: sym.state || null };
+  return titleParts(item);
+}

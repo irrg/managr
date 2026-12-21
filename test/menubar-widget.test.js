@@ -162,3 +162,11 @@ test("Managr's own menu bar item never shows in the band", async () => {
   const { notManagr } = await import("../mods/menubar/band.js");
   assert.deepEqual(notManagr([{ bundle: "dev.irrg.managr" }, { bundle: "com.apple.menuextra.wifi" }]), [{ bundle: "com.apple.menuextra.wifi" }]);
 });
+
+test("a wide band row: name and state, the clock as the time", async () => {
+  const { bandLine } = await import("../mods/menubar/entries.js");
+  assert.deepEqual(bandLine({ title: "OneDrive\nBacked up and synced" }, null), { name: "OneDrive", state: "Backed up and synced" });
+  assert.deepEqual(bandLine({}, { icon: "wifi", name: "Wi-Fi", state: "3 bars" }), { name: "Wi-Fi", state: "3 bars" });
+  const at = new Date(2026, 11, 20, 19, 24);
+  assert.equal(bandLine({}, { icon: "clock", name: "Clock" }, at).name, at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+});

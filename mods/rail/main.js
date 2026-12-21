@@ -349,7 +349,7 @@ export default class Rail extends View {
     const glyph = glyphSize(icon, wide);
     const names = (s.items ?? ["trash", "preferences"]).filter((n) => typeof n === "string" && n);
     const small = smallLayout(s.small_icons, icon, wide, side, names.length);
-    const ends = endItems(names, this.window, glyph, side, small);
+    const ends = endItems(names, this.window, glyph, side, small, wide);
     // A small icon's mod in a compact layout: sized outright, as its lines
     // across the rail have no size of their own.
     const bare = (c) =>
