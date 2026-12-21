@@ -59,7 +59,8 @@ export function symbol(item, battery = null) {
     if (!m) return { icon: "wifi", state: /connected/.test(rest) ? "Connected" : "", name };
     const bars = Number(m[1]);
     const icon = bars >= 3 ? "wifi" : bars === 2 ? "wifi-high" : bars === 1 ? "wifi-low" : "wifi-zero";
-    return { icon, state: `${bars} bar${bars === 1 ? "" : "s"}`, name };
+    // The icon shows the bars; the words say only what it can't.
+    return { icon, state: bars <= 1 ? "Weak signal" : "Connected", name };
   }
   if (is("battery")) {
     const p = battery?.percent ?? percent(rest);
