@@ -587,7 +587,9 @@ mod tests {
         assert!(run("import { x } from './other.js';\nexport function describe() {}", item()).is_err());
         assert!(matches!(run("export function nothing() {}", item()), Err(Fail::Threw(e)) if e.contains("describe")));
         // Each has its own memory limit.
-        assert!(matches!(run("export function describe() { const a = []; for (let i = 0; i < 64; i++) a.push('x'.repeat(1 << 20) + i); return null; }", item()), Err(Fail::Threw(_))));
+        // (Many allocations past the limit, each cheap to make: building big strings
+        // instead takes most of CALL_LIMIT in a debug build and can turn up Late.)
+        assert!(matches!(run("export function describe() { const a = []; for (let i = 0; i < 64; i++) a.push(new ArrayBuffer(1 << 20)); return null; }", item()), Err(Fail::Threw(e)) if e.contains("out of memory")));
         // And its own stack limit.
         assert!(matches!(run("function f(n) { return f(n + 1) + 1; }\nexport function describe() { f(0); }", item()), Err(Fail::Threw(_))));
     }
