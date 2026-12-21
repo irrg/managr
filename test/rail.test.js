@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED } from "../mods/rail/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED, widePinned, MIN_APP_ROWS } from "../mods/rail/rail.js";
 import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
@@ -74,6 +74,32 @@ test("wide is 240 on a side, and ignored on the bottom", () => {
   assert.equal(railFrame(v, { wide: true, side: "bottom" }).height, 62);
   assert.equal(sections(null, 40, "left", true)[0].props.width, EXPANDED);
   assert.equal(gap(40), 2);
+});
+
+test("wide, the rail takes its whole edge whatever its length and position", () => {
+  const v = { x: 0, y: 33, width: 1728, height: 1084 };
+  const full = { x: 5, y: 38, width: EXPANDED, height: 1074 };
+  assert.deepEqual(railFrame(v, { wide: true }), full);
+  assert.deepEqual(railFrame(v, { wide: true, length: 400, position: "end", trim: 30 }), full);
+  assert.equal(railFrame(v, { wide: true, side: "right", length: 400, position: "start" }).height, 1074);
+  // The bottom keeps its length (wide doesn't apply there).
+  assert.equal(railFrame(v, { wide: true, side: "bottom", length: 600 }).width, 600);
+});
+
+test("wide, pinned apps show whole unless this space's apps would lose their rows", () => {
+  // 42 apart, 2 between: 5 pinned are 208, 3 rows of apps 124.
+  assert.equal(MIN_APP_ROWS, 3);
+  assert.equal(widePinned(208, null, 600, 42, 2), null);
+  assert.equal(widePinned(208, 80, 332, 42, 2), null);
+  // Not measured yet: whole.
+  assert.equal(widePinned(208, 80, 0, 42, 2), null);
+  // Too little room: pinned_size, if it leaves the apps their rows.
+  assert.equal(widePinned(208, 82, 300, 42, 2), 82);
+  // Unset, or too big: as many whole rows as leave them (176 → 4 rows, 166).
+  assert.equal(widePinned(208, null, 300, 42, 2), 166);
+  assert.equal(widePinned(208, 500, 300, 42, 2), 166);
+  // At least one row.
+  assert.equal(widePinned(208, null, 100, 42, 2), 40);
 });
 
 test("auto-hide: out past the edge, back when the pointer touches it", () => {

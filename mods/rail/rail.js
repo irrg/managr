@@ -28,10 +28,13 @@ export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length
   const m = Math.max(0, typeof margin === "number" ? margin : 5);
   const bottom = side === "bottom";
   const avail = Math.max(0, (bottom ? visible.width : visible.height) - 2 * m);
-  const set = typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
+  // Wide on a side, it takes the whole edge: the length, position and trim
+  // don't apply (wideSizes shares out the room).
+  const full = wide && !bottom;
+  const set = !full && typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
   // Shortened so this space's apps end on a whole icon (wholeIconsTrim).
-  const len = Math.max(Math.min(MIN_LENGTH, set), set - (trim > 0 ? trim : 0));
-  const along = m + Math.round(position === "start" ? 0 : position === "end" ? avail - len : (avail - len) / 2);
+  const len = full ? avail : Math.max(Math.min(MIN_LENGTH, set), set - (trim > 0 ? trim : 0));
+  const along = m + Math.round(full || position === "start" ? 0 : position === "end" ? avail - len : (avail - len) / 2);
   if (bottom) return { x: visible.x + along, y: visible.y + visible.height - thick - m, width: len, height: thick };
   if (side === "right") return { x: visible.x + visible.width - thick - m, y: visible.y + along, width: thick, height: len };
   return { x: visible.x + m, y: visible.y + along, width: thick, height: len };
@@ -100,6 +103,26 @@ export function sectionSize(pinned, from, start, a, pitch, natural, gap = 0) {
   const rows = Math.max(1, Math.round((want + gap) / pitch));
   const size = rows * pitch - gap;
   return size >= natural - gap - 1 ? null : size;
+}
+
+// Rows this space's apps keep on the wide rail before the pinned apps give
+// up room for them.
+export const MIN_APP_ROWS = 3;
+
+// The pinned apps' size on the wide rail: all of them (null) when they and
+// MIN_APP_ROWS of this space's apps fit in `shared` (the room the two share,
+// as measured: the rail less the spaces, the items and the lines); else
+// `pinned_size` (`set`), or as many whole rows as leave this space's apps
+// theirs, at least one. `natural` is all the pinned apps' length, `pitch`
+// and `gap` as in sectionSize. Not measured yet (`shared` 0): null.
+export function widePinned(natural, set, shared, pitch, gap = 0) {
+  const keep = MIN_APP_ROWS * pitch - gap;
+  if (!(shared > 0) || natural + keep <= shared) return null;
+  // Whole rows (n take n × pitch − gap) in what this space's apps leave.
+  const rows = Math.max(1, Math.floor((shared - keep + gap) / pitch));
+  const cap = rows * pitch - gap;
+  const size = typeof set === "number" && set > 0 ? Math.min(set, cap) : cap;
+  return size >= natural ? null : size;
 }
 
 // A theme color ("#rrggbb" or "#rrggbbaa") at another opacity.

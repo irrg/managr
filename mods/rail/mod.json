@@ -24,7 +24,7 @@
       "default": null,
       "unit": "pt",
       "min": 160,
-      "title": "Length along the edge, in pt. Unset (null), it fills the edge; set, position says where along it the rail sits",
+      "title": "Length along the edge, in pt. Unset (null), it fills the edge; set, position says where along it the rail sits. Wide, it always fills the edge",
       "example": 600
     },
     "position": {
@@ -55,7 +55,7 @@
     "wide": {
       "type": "boolean",
       "default": false,
-      "title": "Names beside icons (sides only)"
+      "title": "Names beside icons (sides only). The rail then fills its edge, and pinned apps show whole"
     },
     "hidden": {
       "type": "boolean",
@@ -76,7 +76,7 @@
       "type": "number",
       "default": null,
       "unit": "pt",
-      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them",
+      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them. Wide, it applies only when showing them all would leave this space's apps fewer than three rows",
       "example": 160
     },
     "items": {

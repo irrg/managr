@@ -118,6 +118,36 @@ test("dragging the inner edge saves the icon size on release", async () => {
   m.unmount();
 });
 
+test("wide, the rail fills the screen's height, its ends don't drag", async () => {
+  const m = await rail({ settings: { rail: { wide: true, length: 300, position: "start", items: [] }, windows: {} } });
+  const [frame] = m.called("setFrame").at(-1);
+  // The visible height (900) less the margins (5 each), in its shadow's room.
+  assert.equal(m.view.frame.height, 890);
+  assert.equal(m.view.frame.y, 5);
+  assert.ok(frame.height > 890);
+  const ids = m.render().ids();
+  assert.ok(!ids.includes("length-start") && !ids.includes("length-end"));
+  // Narrow, the length applies.
+  const n = await rail({ settings: { rail: { length: 300, items: [] }, windows: {} } });
+  assert.equal(n.view.frame.height, 300);
+  m.unmount();
+  n.unmount();
+});
+
+test("wide, pinned apps show whole until this space's apps would lose their rows", async () => {
+  const pinned = ["a", "b", "c", "d", "e"].map((b) => `com.x.${b}`);
+  const m = await rail({ settings: { rail: { wide: true, pinned_size: 82, items: [] }, windows: { pinned } } });
+  // Five pinned apps are 208; with three rows of this space's (124) in 600, all show.
+  await m.fire("scroll-pinned", "size_change", { width: 240, height: 208 });
+  await m.fire("scroll-space", "size_change", { width: 240, height: 392 });
+  assert.equal(m.view.pinnedSize(), null);
+  // In 300, they fall back to pinned_size.
+  await m.fire("scroll-space", "size_change", { width: 240, height: 92 });
+  assert.equal(m.view.pinnedSize(), 82);
+  assert.equal(m.view.trim, 0);
+  m.unmount();
+});
+
 // Spaces.
 const spaceList = [
   { index: 0, name: "One", is_active: true },

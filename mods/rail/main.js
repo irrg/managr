@@ -32,6 +32,7 @@ import {
   roomFor,
   padded,
   wholeIconsTrim,
+  widePinned,
   LEFT_NUDGE,
   glyphSize,
   smallLayout,
@@ -199,11 +200,31 @@ export default class Rail extends View {
   // This space's apps' area laid out `len` long: the rail gives up the
   // part of an icon that would show, the same on every space.
   measured(len, cx) {
+    this.spaceLen = len;
+    // Wide, the rail fills its edge: no trim, and the room goes to the
+    // pinned apps first (pinnedSize).
+    if (this.wide()) return this.shared(cx);
     const icon = this.iconSize();
     const trim = wholeIconsTrim(len + this.trim, icon + gap(icon), gap(icon));
     if (Math.abs(trim - this.trim) <= 0.5) return;
     this.trim = trim;
     if (this.place()) cx.notify();
+  }
+
+  // The pinned apps' size: `pinned_size`, or on the wide rail all of them
+  // when this space's apps keep a few rows (widePinned).
+  pinnedSize() {
+    if (!this.wide()) return settings().pinned_size;
+    const icon = this.iconSize();
+    const pitch = icon + gap(icon);
+    const shared = (this.pinnedLen ?? 0) + (this.spaceLen ?? 0);
+    return widePinned(pitch * this.rows(true) - gap(icon), settings().pinned_size, shared, pitch, gap(icon));
+  }
+
+  // The room the pinned apps and this space's apps share changed: drawn
+  // again if the pinned apps' size changes with it.
+  shared(cx) {
+    if (this.pinnedSize() !== this.pinnedDrawn) cx.notify();
   }
 
   // A rail item's card (its mod, in a popover beside it): after resting
@@ -320,8 +341,9 @@ export default class Rail extends View {
     // The lines after the pinned apps and before the spaces drag to size
     // those sections (a wider target than the line itself).
     const divider = (key) => {
-      // Only the pinned apps' line sizes its section (spaces always show whole).
-      if (key !== "line-pinned") return drawn(key);
+      // Only the pinned apps' line sizes its section (spaces always show
+      // whole), and not on the wide rail (it sizes its sections itself).
+      if (key !== "line-pinned" || wide) return drawn(key);
       const target = flat ? div().h_full().self_stretch().cursor_ew_resize() : div().w_full().cursor_ns_resize();
       return target
         .id(`drag-${key}`)
@@ -469,10 +491,19 @@ export default class Rail extends View {
         .child(mod(c));
       // This space's apps: measured, so the rail ends them on a whole icon.
       if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
-      return c.size ? (flat ? box.w(c.size) : box.h(c.size)).flex_none() : box.flex_shrink_0();
+      // The pinned apps: measured too, for the room they share with them.
+      const el =
+        c.key === "pinned"
+          ? box.on_size_change((size, cx) => {
+              this.pinnedLen = flat ? size.width : size.height;
+              if (this.wide()) this.shared(cx);
+            })
+          : box;
+      return c.size ? (flat ? el.w(c.size) : el.h(c.size)).flex_none() : el.flex_shrink_0();
     };
     // Storeys put the items beside the spaces, in the spaces' place.
-    const parts = sections(this.window, icon, side, wide, { pinned: s.pinned_size }, this.frame, small).map((c) =>
+    this.pinnedDrawn = this.pinnedSize();
+    const parts = sections(this.window, icon, side, wide, { pinned: this.pinnedDrawn }, this.frame, small).map((c) =>
       c.line ? divider(c.key) : c.key === "spaces" && small === "storeys" ? storeys(c) : section(c),
     );
     // A little room at the start, more at the
@@ -522,8 +553,9 @@ export default class Rail extends View {
       .child(
         panel
           .child(body)
-          .when(position !== "start", (el) => el.child(end(false)))
-          .when(position !== "end", (el) => el.child(end(true)))
+          // The wide rail fills its edge: its ends don't drag.
+          .when(!wide && position !== "start", (el) => el.child(end(false)))
+          .when(!wide && position !== "end", (el) => el.child(end(true)))
           .child(handle),
       );
   }
