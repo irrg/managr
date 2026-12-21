@@ -143,6 +143,13 @@ export default class MenuBar extends View {
     if (on !== this.barShown) {
       this.barShown = on;
       setVisible(on);
+      // Hidden, it forgets where it was and the front app's menus: shown
+      // again, it reads them afresh and sets its frame and level again.
+      if (!on) {
+        this.placedFor = null;
+        this.menus = null;
+        this.menusRead = 0;
+      }
       cx.notify();
     }
     if (!on) return;
@@ -175,7 +182,7 @@ export default class MenuBar extends View {
       cx.notify();
     }
     const p = pointer();
-    const through = !inside(p, frame) || Boolean(p.synthetic) || (this.holdUntil ?? 0) > now;
+    const through = !inside(p, frame) || Boolean(p.synthetic) || (this.pressing ?? 0) > 0 || (this.holdUntil ?? 0) > now;
     if (through !== this.through) {
       this.through = through;
       ignoreMouse(through);
@@ -195,7 +202,12 @@ export default class MenuBar extends View {
           cx.notify();
         }
       } catch {
-        // Without Accessibility: the bar's note says so.
+        // Without Accessibility (the bar's note says so): not another
+        // app's menus.
+        if (this.menus) {
+          this.menus = null;
+          cx.notify();
+        }
       } finally {
         this.menusBusy = false;
       }
@@ -206,13 +218,15 @@ export default class MenuBar extends View {
   // done, or the click lands on the bar.
   async pressUnder(id) {
     if (!this.bar) return pressItem(id);
-    this.holdUntil = Infinity;
+    this.pressing = (this.pressing ?? 0) + 1;
     this.through = true;
     ignoreMouse(true);
     try {
       return await pressItem(id);
     } finally {
-      this.holdUntil = Date.now() + 500;
+      // The last press done: half a second more for its click.
+      this.pressing--;
+      if (this.pressing === 0) this.holdUntil = Date.now() + 500;
     }
   }
 

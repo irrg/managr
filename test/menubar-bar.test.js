@@ -232,6 +232,18 @@ test("the bar stops short of the front app's menus and logs it once", async () =
   m.unmount();
 });
 
+test("a failed read of the front app's menus forgets the last app's", async () => {
+  const C = { id: "com.c||0", bundle: "com.c", title: "Gamma", frame: { x: 500, y: 0, width: 30, height: 33 } };
+  let fail = false;
+  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C), appMenus: async () => { if (fail) throw new Error("no access"); return { x: 0, y: 0, width: 600, height: 33, bundle: "com.front" }; } } });
+  await m.advance(1400);
+  assert.equal(lastFrame(m).x, 600 + MENUS_GAP);
+  fail = true;
+  await m.advance(1400);
+  assert.equal(lastFrame(m).x, 500);
+  m.unmount();
+});
+
 test("the bar hides while the menu bar does, and comes back with it", async () => {
   let shown = true;
   const m = await bar({ fakes: { menuBar: () => ({ frame: { x: 0, y: 0, width: 1728, height: 33 }, shown }) } });
