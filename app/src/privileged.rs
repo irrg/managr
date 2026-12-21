@@ -86,6 +86,13 @@ pub fn declared(trusted: bool, list: &[(String, Option<String>)]) -> Vec<String>
     list.iter().filter(|(_, why)| trusted || why.is_some()).map(|(n, _)| n.clone()).collect()
 }
 
+/// Whether wifiInfo() includes the network's name for a mod: only a
+/// built-in one (trusted now) that declares "location" too. The name is
+/// read with Managr's Location, which isn't your mods' to use.
+pub fn gets_wifi_name(trusted: bool, declared: &[String]) -> bool {
+    trusted && declared.iter().any(|d| d == "location")
+}
+
 /// Trusted when it loaded and still: a copy of yours made since (Edit a
 /// Copy) takes Managr's permissions away at once, without a reload.
 pub fn is_trusted_now(caller: &Caller) -> bool {
@@ -146,6 +153,19 @@ mod tests {
         let list = vec![("calendar".to_string(), None), ("menuBar".to_string(), Some("Shows items".to_string()))];
         assert_eq!(declared(false, &list), vec!["menuBar"]);
         assert_eq!(declared(true, &list), vec!["calendar", "menuBar"]);
+    }
+
+    #[test]
+    fn only_built_ins_with_location_get_the_wifi_name() {
+        let both = vec![("network".to_string(), Some("Shows Wi-Fi".to_string())), ("location".to_string(), Some("Shows its name".to_string()))];
+        assert!(gets_wifi_name(true, &declared(true, &both)));
+        // Yours never, even declared with a why.
+        assert!(!gets_wifi_name(false, &declared(false, &both)));
+        assert!(!gets_wifi_name(true, &caps(&["network"])));
+        // Yours without a why for network: refused outright.
+        let no_why = vec![("network".to_string(), None)];
+        assert!(check("m", &declared(false, &no_why), &json!({ "op": "networkRates" })).is_err());
+        assert!(check("m", &declared(true, &no_why), &json!({ "op": "networkRates" })).is_ok());
     }
 
     /// The names a script imports from "managr".

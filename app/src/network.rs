@@ -412,8 +412,13 @@ mod tests {
         let routes = routes();
         if let Some(i) = primary(&routes) {
             assert!(name_of(i).is_some());
+            // The interface list has the primary interface: what a struct
+            // layout mismatch would break.
+            let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, libc::NET_RT_IFLIST2, 0];
+            let (down, _) = counters(&sysctl(&mut mib).unwrap(), i).expect("the primary interface's counters");
+            assert!(down > 0);
+            assert!(rates().is_some());
         }
-        let _ = rates();
         assert_eq!(ipv4_of("lo0"), Some(Ipv4Addr::LOCALHOST));
         assert_eq!(index_of("no-such-interface"), None);
     }

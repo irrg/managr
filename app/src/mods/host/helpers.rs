@@ -117,8 +117,8 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .async_function("wifiInfo", {
             let who = name.clone();
             move |_| {
-                let declared = network_allowed(&who)?;
-                let with_name = crate::privileged::is_trusted_now(&who) && declared.iter().any(|d| d == "location");
+                let declared = network_allowed(&who, "wifiInfo")?;
+                let with_name = crate::privileged::gets_wifi_name(crate::privileged::is_trusted_now(&who), &declared);
                 let (tx, rx) = async_channel::bounded(1);
                 std::thread::spawn(move || {
                     let _ = tx.send_blocking(wifi_info(with_name));
@@ -134,7 +134,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .function("networkRates", {
             let who = name.clone();
             move |_| {
-                network_allowed(&who)?;
+                network_allowed(&who, "networkRates")?;
                 Ok(json_to_host(&match crate::network::rates() {
                     Some((interface, rates)) => serde_json::json!({
                         "interface": interface,
@@ -213,9 +213,9 @@ fn menu_bar_call(
 
 /// What the mod declares, if it may read network facts ("network"); yours
 /// need a why, as for any capability.
-fn network_allowed(who: &crate::privileged::Caller) -> Result<Vec<String>, HostError> {
+fn network_allowed(who: &crate::privileged::Caller, op: &str) -> Result<Vec<String>, HostError> {
     let declared = crate::privileged::declared(crate::privileged::is_trusted_now(who), &crate::mods::capabilities_with_why_in(&who.dir));
-    crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": "wifiInfo" })).map_err(HostError::new)?;
+    crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": op })).map_err(HostError::new)?;
     Ok(declared)
 }
 

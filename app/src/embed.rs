@@ -164,8 +164,19 @@ pub fn refresh_all(cx: &mut App) {
     });
 }
 
-/// Forgets the mods embedded in a window that closed.
+/// Forgets the mods embedded in a window that closed, and unloads them.
 pub fn forget_window(window_id: u64) {
     let prefix = format!("embed:{window_id}:");
     VIEWS.with_borrow_mut(|v| v.retain(|k, _| !k.starts_with(&prefix)));
+    // And the mods themselves, or each popover opened leaves its embedded
+    // mods (and their timers) running.
+    // Not while the host is busy (a mod closing its window as it loads):
+    // then they stay, as before.
+    HOST.with(|h| {
+        if let Ok(mut h) = h.try_borrow_mut()
+            && let Some(h) = h.as_mut()
+        {
+            h.forget(&prefix);
+        }
+    });
 }

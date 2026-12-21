@@ -41,5 +41,8 @@ and live traffic say more than three bars.
   theirs); they call `wifiName()`, through their helper.
 - Rates are one shared reading: two mods polling get rates over each
   other's intervals (calls under 0.5 s apart reuse the last).
-- Embedded mods stay loaded after their window closes, so routed mods must
-  poll only while drawn.
+- A routed mod sees its item's title without the `menuBar` capability;
+  routes are the user's to set.
+- Embedded mods now unload when their window closes (they used to stay,
+  timers and all); a routed mod still polls only while drawn, for a band
+  item moved to More, say.

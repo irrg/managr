@@ -335,3 +335,43 @@ test("a right-click on a routed item manages it, without its card mod", async ()
   assert.ok(el.find("keep"));
   card.unmount();
 });
+
+test("Open … menu… shows the item's own menu when it has one", async () => {
+  const card = await mount("menubar", {
+    props: { place: "popover" },
+    settings: { menubar: { keep: [] } },
+    shared: { "menubar-pick": { item: W, key: "com.apple.menuextra.wifi", at: 1_000_000 } },
+    fakes: { menuBarItems: fresh(W), route: wifiRoute, itemMenu: async () => [{ title: "Turn Wi-Fi Off", enabled: true, checked: false, index: 0 }] },
+  });
+  await card.fire("open-menu", "click");
+  const el = card.render();
+  assert.ok(![...el.walk()].some((e) => e.kind === "mod"));
+  assert.match(el.text(), /Turn Wi-Fi Off/);
+  card.unmount();
+});
+
+test("the wide rail gives a routed icon room beside it", async () => {
+  const m = await band({
+    props: { place: "rail", frame: { x: 0, y: 100 }, side: "left", width: 40, wide: true, room: 200 },
+    settings: { menubar: { keep: ["com.apple.menuextra.wifi"] }, rail: {} },
+    fakes: { menuBarItems: fresh(W), route: wifiRoute },
+  });
+  const mod = [...m.render().walk()].find((e) => e.kind === "mod");
+  assert.equal(mod.props.wide, true);
+  assert.equal(mod.props.width, 28 + 44);
+  assert.equal(mod.props.height, 28);
+  m.unmount();
+});
+
+test("changed routes reach the band on its next read", async () => {
+  let on = false;
+  const m = await band({
+    settings: { menubar: { keep: ["com.apple.menuextra.wifi"] }, rail: {} },
+    fakes: { menuBarItems: fresh(W), route: (names, place) => (on ? wifiRoute(names, place) : null) },
+  });
+  assert.ok(![...m.render().walk()].some((e) => e.kind === "mod"));
+  on = true;
+  await m.advance(2500);
+  assert.ok([...m.render().walk()].some((e) => e.kind === "mod" && e.mod === "wifi"));
+  m.unmount();
+});

@@ -144,6 +144,15 @@ impl Mods {
         Ok(root.into())
     }
 
+    /// Drops the mods loaded under keys starting with `prefix` (a closed
+    /// window's embedded mods): their roots, props and watchers. Dropping a
+    /// root cancels its timers and tasks (herdr-shell's ShellRoot).
+    pub fn forget(&mut self, prefix: &str) {
+        self.roots.retain(|k, _| !k.starts_with(prefix));
+        self.props.retain(|k, _| !k.starts_with(prefix));
+        self.watchers.retain(|k, _| !k.starts_with(prefix));
+    }
+
     /// Draws every loaded mod again (the appearance changed: theme() reads
     /// the other palette).
     pub fn refresh_all(&self, cx: &mut App) {

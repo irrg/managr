@@ -56,12 +56,15 @@ export default class Wifi extends View {
     cx.spawn(async (cx) => {
       try {
         let info = null;
+        // Each read's own error: one that worked clears the last.
+        let error = null;
         try {
           info = await wifiInfo();
         } catch (e) {
-          this.error = String(e?.message ?? e);
+          error = String(e?.message ?? e);
         }
         this.info = info ?? null;
+        this.error = error;
         if (this.wantsRates()) {
           try {
             this.rates = networkRates();
@@ -170,7 +173,7 @@ export default class Wifi extends View {
       .py(4)
       .gap(2)
       .child(head)
-      .when(!this.info.ssid, (el) => el.child(note("The network's name shows once Location is allowed for Managr.")))
+      .when(!this.info.ssid, (el) => el.child(note("No network name: macOS shares it only with Location allowed for Managr, and only with the built-in Wi-Fi mod.")))
       .children(details(this.info).map(([label, value]) => this.line(label, value, t)))
       .child(div().h(1).mx(12).my(4).bg(t.border))
       .child(this.traffic(t));

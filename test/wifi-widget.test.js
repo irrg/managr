@@ -180,3 +180,14 @@ test("the card without a name or a link", async () => {
   assert.match(refused.render().text(), /network/);
   refused.unmount();
 });
+
+test("an error clears once a read works", async () => {
+  let fail = true;
+  const m = await card({ fakes: { wifiInfo: async () => (fail ? Promise.reject(new Error("boom")) : null) } });
+  assert.match(m.render().text(), /boom/);
+  fail = false;
+  await m.advance(1000);
+  assert.doesNotMatch(m.render().text(), /boom/);
+  assert.match(m.render().text(), /not joined/);
+  m.unmount();
+});
