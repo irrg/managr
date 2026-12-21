@@ -32,3 +32,5 @@ Managr is; these say why the code looks like it does.
 | 0020 | [Hiding menu bar items is opt-in and restores](0020-hiding-menu-bar-items.md) | 2026-12-17 |
 | 0021 | [Built-in mods use Managr's permissions; mods declare capabilities](0021-built-in-mods-use-managrs-permissions.md) | 2026-12-17 |
 | 0022 | [Hardened runtime, checked callers, high-risk capabilities](0022-hardened-runtime-and-high-risk-capabilities.md) | 2026-12-17 |
+| 0023 | [Location only for the Wi-Fi network's name, asked on first use](0023-location-for-the-wifi-name.md) | 2026-12-20 |
+| 0024 | [Describer mods: plain JS, in a bare context of their own](0024-describer-mods.md) | 2026-12-20 |

@@ -26,23 +26,56 @@ export function label(item) {
 }
 
 // A title on several lines (OneDrive's "OneDrive\nBacked up and synced"):
-// the first line is the name, the rest its state.
+// the first line is the name, the rest its state. A describer mod's
+// answer (item.described) goes over both.
 export function titleParts(item) {
   const lines = String(item?.title || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const name = lines[0] || item?.app || item?.bundle || "Item";
-  return { name, state: lines.slice(1).join(" · ") || null };
+  const d = item?.described;
+  const name = d?.name || lines[0] || item?.app || item?.bundle || "Item";
+  const state = typeof d?.state === "string" ? d.state : lines.slice(1).join(" · ");
+  return { name, state: state || null };
+}
+
+// What describeItems() is given for an item: who it is and its title.
+export function describable(item) {
+  const id = String(item?.id ?? "");
+  return { id, bundle: item?.bundle ?? "", app: item?.app ?? "", ident: id.split("|")[1] ?? "", title: item?.title ?? "" };
+}
+
+// The items with describer mods' answers (one per item, in order, or null)
+// as `described`; a missing or short list leaves the rest undescribed.
+export function withDescriptions(items, answers) {
+  const list = Array.isArray(answers) ? answers : [];
+  return (items ?? []).map((item, i) => {
+    const { described: _old, ...rest } = item;
+    const d = list[i];
+    return d && typeof d === "object" ? { ...rest, described: d } : rest;
+  });
 }
 
 // A fingerprint of the item list, to redraw only when it changes.
 export function fingerprint(items) {
-  return (items ?? []).map((i) => `${i.id}:${i.title}`).join("\n");
+  return (items ?? []).map((i) => `${i.id}:${i.title}${i.described ? ":" + JSON.stringify(i.described) : ""}`).join("\n");
 }
 
-// Apple's own items (com.apple.menuextra.<name>): a Lucide icon, a short
-// state and a name, from the item's title ("Wi-Fi, connected, 3 bars").
-// `battery` is battery()'s answer, `network` wifiName()'s. Null for any
-// other item.
+// An item as a symbol: a Lucide icon, a short state and a name. A
+// describer mod's answer (item.described) comes first: with an icon, any
+// item is a symbol; without, it renames Apple's or changes their state.
+// Null for an item drawn with its app's icon.
 export function symbol(item, battery = null, network = null) {
+  const sym = appleSymbol(item, battery, network);
+  const d = item?.described;
+  if (!d) return sym;
+  const base = sym ?? titleParts(item);
+  const over = { name: d.name || base.name, state: typeof d.state === "string" ? d.state : base.state || "" };
+  if (d.icon) return { icon: d.icon, ...over };
+  return sym ? { ...sym, ...over } : null;
+}
+
+// Apple's own items (com.apple.menuextra.<name>), from the item's title
+// ("Wi-Fi, connected, 3 bars"). `battery` is battery()'s answer, `network`
+// wifiName()'s. Null for any other item.
+function appleSymbol(item, battery, network) {
   const id = String(item?.bundle || item?.id || "");
   if (!id.startsWith("com.apple.menuextra.")) return null;
   const kind = id.slice("com.apple.menuextra.".length).split("|")[0].toLowerCase();

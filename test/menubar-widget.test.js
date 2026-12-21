@@ -191,3 +191,40 @@ test("a wide band row: name and state, the clock as the time", async () => {
   assert.equal(bandLine({}, { icon: "clock", name: "Clock" }, at).name, "7:24 PM");
   assert.equal(bandLine({}, { icon: "clock" }, new Date(2026, 11, 20, 0, 5)).name, "12:05 AM");
 });
+
+import { titleParts, describable, withDescriptions, bandLine } from "../mods/menubar/entries.js";
+
+test("a describer's answer goes over the title", () => {
+  const od = { id: "com.microsoft.OneDrive-mac|od|0", bundle: "com.microsoft.OneDrive-mac", title: "OneDrive\nBacked up and synced" };
+  assert.deepEqual(titleParts(od), { name: "OneDrive", state: "Backed up and synced" });
+  const [synced] = withDescriptions([od], [{ name: "OneDrive", state: "Synced" }]);
+  assert.deepEqual(titleParts(synced), { name: "OneDrive", state: "Synced" });
+  // No icon: still drawn with its app's icon.
+  assert.equal(symbol(synced), null);
+  assert.deepEqual(bandLine(synced, symbol(synced)), { name: "OneDrive", state: "Synced" });
+  // An icon makes it a symbol.
+  const [paused] = withDescriptions([od], [{ state: "Paused", icon: "pause" }]);
+  assert.deepEqual(symbol(paused), { icon: "pause", name: "OneDrive", state: "Paused" });
+  // Name only: the title's state stays; an empty state clears it.
+  assert.deepEqual(titleParts(withDescriptions([od], [{ name: "OD" }])[0]), { name: "OD", state: "Backed up and synced" });
+  assert.deepEqual(titleParts(withDescriptions([od], [{ state: "" }])[0]), { name: "OneDrive", state: null });
+});
+
+test("a describer can rename Apple's items and keep their symbol", () => {
+  const wifi = { id: "com.apple.menuextra.wifi", bundle: "com.apple.menuextra.wifi", title: "Wi-Fi, connected, 3 bars" };
+  const [d] = withDescriptions([wifi], [{ name: "Network" }]);
+  assert.deepEqual(symbol(d), { icon: "wifi", name: "Network", state: "Connected" });
+});
+
+test("descriptions line up with items and a new read replaces old ones", () => {
+  const a = { id: "a|x|0", bundle: "a", title: "A" };
+  const b = { id: "b|y|0", bundle: "b", title: "B" };
+  const once = withDescriptions([a, b], [null, { state: "Up" }]);
+  assert.equal(once[0].described, undefined);
+  assert.deepEqual(once[1].described, { state: "Up" });
+  // Short, missing or odd answers leave items undescribed.
+  assert.deepEqual(withDescriptions(once, undefined).map((i) => i.described), [undefined, undefined]);
+  assert.deepEqual(withDescriptions([a], ["Up"]).map((i) => i.described), [undefined]);
+  assert.notEqual(fingerprint(once), fingerprint([a, b]));
+  assert.deepEqual(describable(b), { id: "b|y|0", bundle: "b", app: "", ident: "y", title: "B" });
+});

@@ -233,3 +233,47 @@ test("hiding without the menu bar's file: the band warns, the card says how", as
   card.unmount();
   m.unmount();
 });
+
+// A describer's answer, as describeItems() gives it, one per item.
+const OneDrive = { id: "com.microsoft.OneDrive-mac|od|0", bundle: "com.microsoft.OneDrive-mac", app: "OneDrive", title: "OneDrive\nBacked up and synced" };
+const describing = (answer) => ({
+  menuBarItems: fresh(A, OneDrive),
+  describeItems: (items) => items.map((i) => (i.bundle === OneDrive.bundle ? answer : null)),
+});
+
+test("a describer's words show in the band's wide row, its tag and the card", async () => {
+  const m = await band({
+    props: { place: "rail", frame: { x: 0, y: 100 }, side: "left", width: 40, wide: true, room: 200 },
+    settings: { menubar: { keep: ["com.microsoft.OneDrive-mac|od"] }, rail: {} },
+    fakes: describing({ name: "OneDrive", state: "Synced" }),
+  });
+  // Asked with who each item is and its title.
+  const [[asked]] = m.called("describeItems");
+  assert.deepEqual(asked[1], { id: OneDrive.id, bundle: OneDrive.bundle, app: "OneDrive", ident: "od", title: OneDrive.title });
+  const text = m.render().text();
+  assert.match(text, /OneDriveSynced/);
+  assert.doesNotMatch(text, /Backed up/);
+  await m.fire("band-com.microsoft.OneDrive-mac|od", "mouse_move", { bounds });
+  await m.advance(150);
+  const [[, opts]] = m.called("openSurface");
+  assert.equal(opts.props.title, "OneDrive");
+  assert.equal(opts.props.hint, "Synced");
+  m.unmount();
+
+  const card = await mount("menubar", { props: { place: "popover" }, settings: { menubar: { keep: [] } }, fakes: describing({ name: "OneDrive", state: "Paused", icon: "pause" }) });
+  const row = card.render().find(`item-${OneDrive.id}`);
+  assert.match(row.text(), /OneDrivePaused/);
+  card.unmount();
+});
+
+test("without describers (or when asking fails) titles show as before", async () => {
+  const m = await band({
+    settings: { menubar: { keep: ["com.microsoft.OneDrive-mac|od"] }, rail: {} },
+    fakes: { menuBarItems: fresh(A, OneDrive), describeItems: () => { throw new Error("no"); } },
+  });
+  await m.fire("band-com.microsoft.OneDrive-mac|od", "mouse_move", { bounds });
+  await m.advance(150);
+  const [[, opts]] = m.called("openSurface");
+  assert.equal(opts.props.hint, "Backed up and synced");
+  m.unmount();
+});

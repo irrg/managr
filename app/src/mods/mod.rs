@@ -37,6 +37,7 @@ use crate::palette;
 
 mod convert;
 mod declarations;
+mod describers;
 mod document;
 mod host;
 mod manifest;
@@ -45,6 +46,7 @@ mod theme;
 
 use convert::*;
 use declarations::*;
+pub use describers::{describe_items, describes};
 pub use document::*;
 pub use host::*;
 pub use manifest::*;

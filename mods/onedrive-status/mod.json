@@ -1,0 +1,9 @@
+{
+  "spec": "0.5",
+  "title": "OneDrive status",
+  "icon": "cloud",
+  "describes": [
+    "com.microsoft.OneDrive-mac",
+    "com.microsoft.OneDrive"
+  ]
+}

@@ -204,6 +204,10 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * isn't connected, or macOS won't say. macOS asks for Location the first
    * time. Needs the "location" capability. */
   export function wifiName(): Promise<string | null>;
+  /** What describer mods (mod.json `describes`, a describe.js) say about
+   * menu bar items: one answer per item, in order, or null where none
+   * describes it. `icon` is a Lucide icon Managr ships. */
+  export function describeItems(items: { id?: string; bundle: string; app?: string; ident?: string; title?: string }[]): ({ name?: string; state?: string; icon?: string } | null)[];
   /** Opens System Settings at Privacy & Security › Accessibility. */
   export function openAccessibilitySettings(): null;
   /** Quits Managr. */

@@ -37,6 +37,10 @@ pub(super) fn register(m: HostModule) -> HostModule {
                     if let Some(stack) = stack(name) {
                         notes.push(format!("Made of {}", stack.join(", ")));
                     }
+                    let described = describes(name);
+                    if !described.is_empty() {
+                        notes.push(format!("Describes menu bar items: {}", described.iter().map(|b| app_words(b)).collect::<Vec<_>>().join(", ")));
+                    }
                     notes.extend(placements(name));
                     serde_json::json!({
                         "name": name,

@@ -6,8 +6,8 @@
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey } from "managr";
-import { rows, label, fingerprint, symbol, titleParts, bandLine } from "./entries.js";
+import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems } from "managr";
+import { rows, label, fingerprint, symbol, titleParts, bandLine, describable, withDescriptions } from "./entries.js";
 import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
@@ -19,6 +19,15 @@ const hiding = () => {
     return menuBarHiding() ?? {};
   } catch {
     return {};
+  }
+};
+
+// What describer mods say about the items; never fails.
+const described = (items) => {
+  try {
+    return describeItems(items.map(describable));
+  } catch {
+    return [];
   }
 };
 
@@ -124,7 +133,9 @@ export default class MenuBar extends View {
         this.hiding = hiding();
         const hidden = new Set(this.hiding.hidden ?? []);
         // Items folded away a moment ago still count (macOS 27.2).
-        const list = remember(notManagr(this.items), notManagr(await menuBarItems()), Date.now(), undefined, (i) => hidden.has(i.bundle));
+        const seen = remember(notManagr(this.items), notManagr(await menuBarItems()), Date.now(), undefined, (i) => hidden.has(i.bundle));
+        // Describer mods' short lines for the items they know (OneDrive's "Synced").
+        const list = withDescriptions(seen, described(seen));
         if (this.band) {
           try {
             localStorage.setItem("ghosts", JSON.stringify(ghosts(list)));

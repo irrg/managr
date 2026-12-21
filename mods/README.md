@@ -30,7 +30,7 @@ A mod is a folder:
 ```
 my-mod/
   mod.json      required: what the mod is
-  main.js       required: the view
+  main.js       required: the view (not for a stack, or a describer: section 12)
   logic.js      optional: pure functions, testable in Node
 ```
 
@@ -67,6 +67,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `settings` | no | What the user can change, with defaults. See section 2a. |
 | `capabilities` | for some calls | What the mod uses that macOS asks permission for. See section 2b. |
 | `writes` | no | Other mods' settings blocks this mod may change with `setSetting(key, value, block)`, such as `["windows"]`. |
+| `describes` | no | Makes this mod a describer of menu bar items: their bundle ids, such as `["com.microsoft.OneDrive-mac"]` (`*` as in routes). See section 12. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 
 ## 2a. Settings
@@ -262,6 +263,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
 | `battery()` | `{ percent, charging, plugged } \| null` | The battery's charge (0 to 100), whether it's charging and whether the Mac is plugged in. `null` on a Mac without a battery. |
 | `wifiName()` | `Promise<string \| null>` | The Wi-Fi network's name. `null` when Location isn't allowed, Wi-Fi isn't connected, or macOS won't say. The first call makes macOS ask for Location (Managr's for a built-in mod, your mod's helper's for yours); that call answers `null`, and later ones the name once allowed. Needs the `location` capability. |
+| `describeItems(items)` | `[{ name?, state?, icon? } \| null]` | What describer mods (section 12) say about menu bar items, one answer per item in order: `items` are `{ id, bundle, app, ident, title }` from `menuBarItems()`. The Menu Bar mod uses it; any mod may. |
 | `openAccessibilitySettings()` | `null` | Opens System Settings at Privacy & Security › Accessibility, for a mod whose helper needs it. |
 | `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
 | `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
@@ -599,11 +601,39 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 - Empty and error states say what to do, in sentence case.
 - Pure logic sits in its own file, with a Node test if it's in Managr's repo.
 
+## 12. Describer mods
+
+A describer turns an app's menu bar item into a better short line for the Menu Bar band and its card. OneDrive's item is titled "OneDrive\nBacked up and synced"; the built-in `onedrive-status` mod makes that "OneDrive", "Synced". A describer is two files and no view:
+
+```
+onedrive-status/
+  mod.json      { "spec": "0.5", "title": "OneDrive status", "icon": "cloud",
+                  "describes": ["com.microsoft.OneDrive-mac"] }
+  describe.js   export function describe(item) { … }
+```
+
+```js
+// describe.js
+export function describe(item) {
+  const status = String(item.title).split("\n").slice(1).join(" ").toLowerCase();
+  if (/paused/.test(status)) return { name: "OneDrive", state: "Paused", icon: "pause" };
+  if (/backed up|up to date/.test(status)) return { name: "OneDrive", state: "Synced" };
+  return null;
+}
+```
+
+- `item` is `{ id, bundle, app, ident, title }`: the item's id, its app's bundle id and name, the item's identifier within the app, and its title as the menu bar has it (lines split by `\n`).
+- `describe(item)` answers `{ name?, state?, icon? }`, or `null` to leave the item as it is. `name` replaces the item's name; `state` its state (`""` shows none; leave it out to keep the title's); `icon` is a Lucide icon Managr ships, drawn in place of the app's icon. Text is cut at 60 characters; an icon Managr doesn't ship is dropped.
+- `describe.js` is plain JavaScript, one file: no imports. Importing `managr` is refused, and nothing else resolves. It runs alone in a QuickJS context of its own, with no access to files, apps or the network, so it needs no capabilities.
+- It must answer fast: a call longer than 20 ms is stopped and the describer is off until you save it again. One that throws only loses that answer. Both are logged, once.
+- The first describer (by mod name) whose `describes` names the item's bundle id answers. Yours override a built-in by name, like any mod (Preferences › Mods › Edit a Copy), and a describer switched off in Preferences isn't asked.
+- Describers reload when `describe.js` or `mod.json` changes. Keep `describe` pure, and test it in Node.
+
 ## Changes
 
 | Version | Changes |
 | --- | --- |
-| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()`, `windowImage()` or the menu bar calls without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive. |
+| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()`, `windowImage()` or the menu bar calls without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; describer mods (`describes` and `describe.js`, section 12) and `describeItems()`. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |
