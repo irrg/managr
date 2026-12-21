@@ -117,7 +117,9 @@ export default class MenuBar extends View {
         // The battery, read once per refresh (not while drawing).
         this.battery = battery();
         // The Wi-Fi network's name, once per refresh too (null without Location).
-        this.network = await wifiName().catch(() => null);
+        // Only with Wi-Fi in the band: asking is what brings Location's prompt.
+        const wifi = split(this.items, settings().keep).kept.some((i) => /menuextra\.wifi/.test(String(i.bundle)));
+        this.network = wifi ? await wifiName().catch(() => null) : null;
         // What Managr hides in the menu bar (hide_in_menu_bar) stays listed.
         this.hiding = hiding();
         const hidden = new Set(this.hiding.hidden ?? []);
@@ -162,7 +164,16 @@ export default class MenuBar extends View {
   anchor(bounds) {
     const frame = props().frame;
     if (!bounds || !frame) return null;
-    return { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
+    const at = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
+    // Wide, the row runs to the rail's edge: the card opens past it, and the
+    // pointer crosses the row's text on its way there.
+    const p = props();
+    if (p.wide && p.side !== "bottom") {
+      const left = p.side === "left";
+      const edge = left ? frame.x + frame.width : frame.x;
+      return left ? { ...at, width: edge - at.x } : { ...at, x: edge, width: at.x + at.width - edge };
+    }
+    return at;
   }
 
   // The card, beside a band icon, for `pick` (an item, or the rest).
