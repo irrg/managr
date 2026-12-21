@@ -1,18 +1,20 @@
 // Pure geometry for the Menu Bar mod's bar: a bar of its own on the main
 // screen's menu bar, over the items macOS draws there, from the leftmost
-// of them to the screen's right edge (at least as wide as what it holds),
+// of them to the clock's right end (at least as wide as what it holds),
 // never over the front app's menus. Tested in Node
 // (test/menubar-bar.test.js).
 
 // How far in from the screen's edge cards stay; the room inside each end
-// of the bar (a capsule: its round ends need it).
+// of the bar (its rounded ends need it).
 export const BAR_MARGIN = 8;
 export const BAR_PAD = 6;
-// The room kept clear at the screen's right end, where macOS shows its
-// privacy indicator (the camera, microphone or screen dot) over the menu
-// bar. Its window isn't listed while nothing records, so a fixed reserve.
+// The room kept clear at the screen's right end when no drawn item is
+// known: where macOS shows its privacy indicator (the camera, microphone or
+// screen dot) over the menu bar. Its window isn't listed while nothing
+// records, so a fixed reserve. With items known the bar ends just past the
+// rightmost (the clock), which leaves that corner clear anyway.
 export const CORNER = 24;
-// The capsule's edge, inside its width.
+// The bar's edge, inside its width.
 export const BAR_EDGE = 1;
 // The room kept clear right of the front app's menus.
 export const MENUS_GAP = 8;
@@ -38,7 +40,7 @@ export function barHeight(screen, bar) {
   return h >= 20 && h <= 60 ? Math.round(h) : menuBarHeight(screen);
 }
 
-// Sizes on a menu bar `height` tall: the capsule's height (`pill`, 24 in
+// Sizes on a menu bar `height` tall: the bar's height (`pill`, 24 in
 // a 33 pt menu bar, 4 pt short of a lower one), the glyph (16 pt, as
 // macOS draws its items; less in a very low bar), a cell's width (10 pt
 // between glyphs, as between macOS's items), More's (narrower) and the
@@ -59,24 +61,38 @@ export function barWidth(widths) {
 // The left edge of the leftmost item macOS draws in the menu bar of
 // `screen` (`items` from menuBarItems(); switched-off ones have no frame),
 // or null when none shows there.
-export function itemsLeft(items, screen, height) {
+function drawn(items, screen, height) {
   const f = screen.frame;
-  const xs = (items ?? [])
+  return (items ?? [])
     .filter((i) => !i?.hidden && i?.frame && i.frame.width > 0 && i.frame.height > 0)
-    .filter(({ frame: r }) => r.x >= f.x - 1 && r.x + r.width <= f.x + f.width + 1 && r.y >= f.y - 2 && r.y < f.y + height)
-    .map((i) => i.frame.x);
+    .filter(({ frame: r }) => r.x >= f.x - 1 && r.x + r.width <= f.x + f.width + 1 && r.y >= f.y - 2 && r.y < f.y + height);
+}
+
+export function itemsLeft(items, screen, height) {
+  const xs = drawn(items, screen, height).map((i) => i.frame.x);
   return xs.length ? Math.min(...xs) : null;
 }
 
+// The right end of the rightmost item drawn (the clock): the bar covers up
+// to it, and the privacy indicator shows right of it.
+export function itemsRight(items, screen, height) {
+  const xs = drawn(items, screen, height).map((i) => i.frame.x + i.frame.width);
+  return xs.length ? Math.max(...xs) : null;
+}
+
 // The bar's frame on the menu bar of `screen` (the main one), `height`
-// tall: a capsule `pill` tall centred in it, its right end CORNER short
-// of the screen's (the privacy indicator's room), reaching left over the
+// tall: `pill` tall centred in it, its right end 2 pt past the rightmost
+// item drawn there (the clock), at least 4 pt short of the screen's edge
+// (CORNER short when no item is known), reaching left over the
 // items drawn there (`items`) and at least `content` wide; never over the
 // front app's menus (`menus`, from appMenus(), or null): it stops short of
 // them, and `short` says so.
 export function barOnMenuBar({ screen, height, pill = height, items, menus, content }) {
   const f = screen.frame;
-  const right = f.x + f.width - CORNER;
+  // To the clock's right end (so nothing peeks out), never into the
+  // corner the privacy indicator uses.
+  const last = itemsRight(items, screen, height);
+  const right = Math.min(f.x + f.width - 4, last != null ? Math.ceil(last) + 2 : f.x + f.width - CORNER);
   const under = itemsLeft(items, screen, height);
   const want = Math.round(Math.min(under ?? right, right - content));
   const floor = menus && menus.width > 0 ? Math.ceil(menus.x + menus.width + MENUS_GAP) : f.x;

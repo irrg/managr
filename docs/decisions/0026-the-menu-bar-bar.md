@@ -2,7 +2,9 @@
 
 2026-12-20. Accepted. Changed the same day: the bar moved from under the
 menu bar onto it. 2026-12-21: a capsule, clear of the privacy indicator's
-corner, with More at its left end.
+corner, with More at its left end. Later that day: it ends just past the
+clock instead of a fixed 24 pt short of the edge (the clock's last digit
+peeked out), and it's a rounded rectangle.
 
 ## Decision
 
@@ -14,13 +16,15 @@ in its props; the mod shows or hides itself by `place`.
 
 - **Where:** centred in the menu bar's height (24 pt tall in a 33 pt menu
   bar), from the left edge of the leftmost item drawn there
-  (`menuBarItems()`, not switched off) to 24 pt short of the screen's
-  right edge, so it covers them, the clock and Control Center too, but
-  not the corner where macOS shows its privacy indicator (that dot's
-  window isn't listed while nothing records, so the room is fixed); at
+  (`menuBarItems()`, not switched off) to 2 pt past the right end of the
+  rightmost one (the clock), never closer than 4 pt to the screen's
+  edge, so it covers them, the clock and Control Center too, but not the
+  corner right of the clock where macOS shows its privacy indicator (that
+  dot's window isn't listed while nothing records; with no item known,
+  the bar stops a fixed 24 pt short of the edge); at
   least as wide as its own icons, growing left. More sits at its left
   end, a divider after it, the kept items at its right end. Its window is
-  the capsule, so clicks beside it reach the menu bar. It never covers the front app's menus
+  the bar, so clicks beside it reach the menu bar. It never covers the front app's menus
   (`appMenus()`, through Accessibility): reaching them, it stops short and
   says so once in Managr's log (`log()`).
 - **Over the menu bar:** its window is one level above the status level
@@ -28,7 +32,7 @@ in its props; the mod shows or hides itself by `place`.
   Managr's other surfaces (25), under menus (101), so an item's own menu
   still opens over it. It joins every space, stays put in Mission Control
   and stays out of window cycling, as every surface does.
-- **Look:** a capsule, solid in the rail's colors (0013) with its edge, no
+- **Look:** a rounded rectangle (7 pt corners), solid in the rail's colors (0013) with its edge, no
   shadow; 16 pt glyphs 10 pt apart, as macOS draws its items.
 - **With the menu bar:** it hides while the menu bar does (a full-screen
   app's space, or a menu bar that hides itself), read from the window

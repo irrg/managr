@@ -5,13 +5,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
-import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR, CORNER, BAR_EDGE } from "../mods/menubar/bar.js";
+import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, itemsRight, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR, CORNER, BAR_EDGE } from "../mods/menubar/bar.js";
 import { keepsOpen } from "../mods/popover/pop.js";
 
 // A notched laptop's main screen: a 33 pt menu bar, the Dock hidden.
 const screen = { main: true, frame: { x: 0, y: 0, width: 1728, height: 1117 }, visible: { x: 0, y: 33, width: 1728, height: 1084 } };
 // An item drawn in its menu bar at `x`.
 const drawn = (x, width = 30) => ({ id: `d${x}`, bundle: `com.d${x}`, frame: { x, y: 0, width, height: 33 }, hidden: false });
+// The clock, the rightmost item drawn: it ends at 1700, 28 pt short of the
+// screen's edge (the privacy indicator's corner).
+const clock = () => drawn(1620, 80);
 
 test("place is the bar unless it's the rail", () => {
   assert.equal(placeOf({}), "bar");
@@ -33,13 +36,13 @@ test("the bar is as tall as the menu bar, or 24 when it takes no room", () => {
   assert.equal(barHeight(screen, { frame: { height: 0 } }), 33);
 });
 
-test("a 24 pt capsule in a 33 pt menu bar, with 16 pt glyphs 10 pt apart", () => {
+test("a 24 pt bar in a 33 pt menu bar, with 16 pt glyphs 10 pt apart", () => {
   const m = barMetrics(33);
   assert.equal(m.pill, 24);
   assert.equal(m.glyph, 16);
   assert.equal(m.cell - m.glyph, 10);
   assert.ok(m.more < m.cell);
-  // A lower menu bar: the capsule 4 pt short of it, glyphs still 16.
+  // A lower menu bar: the bar 4 pt short of it, glyphs still 16.
   assert.equal(barMetrics(24).pill, 20);
   assert.equal(barMetrics(24).glyph, 16);
   assert.equal(barMetrics(20).glyph, 12);
@@ -58,31 +61,51 @@ test("the leftmost drawn item counts, not switched-off ones or ones elsewhere", 
   assert.equal(itemsLeft([], screen, 33), null);
 });
 
-test("the bar covers the menu bar from its leftmost item to the screen's edge", () => {
+test("the rightmost drawn item's right end counts", () => {
+  assert.equal(itemsRight([drawn(1450), clock(), { ...drawn(1710), hidden: true }], screen, 33), 1700);
+  assert.equal(itemsRight([], screen, 33), null);
+});
+
+test("the bar covers the menu bar from its leftmost item to the clock's right end", () => {
   const { frame, short } = barOnMenuBar({ screen, height: 33, pill: 24, items: [drawn(1600), drawn(1450)], menus: null, content: 100 });
-  // A capsule centred in the menu bar, ending clear of the privacy indicator's corner.
-  assert.deepEqual(frame, { x: 1450, y: 5, width: 1728 - CORNER - 1450, height: 24 });
+  // Centred in the menu bar, ending 2 pt past the rightmost item.
+  assert.deepEqual(frame, { x: 1450, y: 5, width: 1632 - 1450, height: 24 });
   assert.equal(short, false);
 });
 
+test("the bar covers the clock and leaves the corner right of it clear", () => {
+  const { frame } = barOnMenuBar({ screen, height: 33, pill: 24, items: [drawn(1450), clock()], menus: null, content: 100 });
+  const right = frame.x + frame.width;
+  // Nothing of the clock peeks out.
+  assert.ok(right >= 1700);
+  assert.equal(right, 1702);
+  // The privacy indicator's corner, right of the clock, stays clear.
+  assert.ok(right < 1728 - 4 && 1728 - right >= 26);
+  // An item reaching the edge: the bar still stops 4 pt short of it.
+  const edge = barOnMenuBar({ screen, height: 33, items: [drawn(1690, 38)], menus: null, content: 100 }).frame;
+  assert.equal(edge.x + edge.width, 1728 - 4);
+});
+
 test("the bar is at least as wide as what it holds, growing left", () => {
-  const a = barOnMenuBar({ screen, height: 33, items: [drawn(1650)], menus: null, content: 100 }).frame;
-  const b = barOnMenuBar({ screen, height: 33, items: [drawn(1650)], menus: null, content: 160 }).frame;
-  assert.equal(a.x + a.width, 1728 - CORNER);
-  assert.equal(b.x + b.width, 1728 - CORNER);
-  assert.equal(a.x, 1628 - CORNER);
-  assert.equal(b.x, 1568 - CORNER);
-  // No items drawn: just its content.
-  assert.equal(barOnMenuBar({ screen, height: 33, items: [], menus: null, content: 90 }).frame.x, 1638 - CORNER);
+  const a = barOnMenuBar({ screen, height: 33, items: [clock()], menus: null, content: 100 }).frame;
+  const b = barOnMenuBar({ screen, height: 33, items: [clock()], menus: null, content: 160 }).frame;
+  assert.equal(a.x + a.width, 1702);
+  assert.equal(b.x + b.width, 1702);
+  assert.equal(a.x, 1602);
+  assert.equal(b.x, 1542);
+  // No items drawn: just its content, CORNER short of the screen's edge.
+  const none = barOnMenuBar({ screen, height: 33, items: [], menus: null, content: 90 }).frame;
+  assert.equal(none.x + none.width, 1728 - CORNER);
+  assert.equal(none.x, 1638 - CORNER);
 });
 
 test("the bar stops short of the front app's menus, and says so", () => {
   const menus = { x: 0, y: 0, width: 700, height: 33, bundle: "com.x" };
-  const near = barOnMenuBar({ screen, height: 33, items: [drawn(600)], menus, content: 100 });
+  const near = barOnMenuBar({ screen, height: 33, items: [drawn(600), clock()], menus, content: 100 });
   assert.equal(near.frame.x, 700 + MENUS_GAP);
-  assert.equal(near.frame.x + near.frame.width, 1728 - CORNER);
+  assert.equal(near.frame.x + near.frame.width, 1702);
   assert.equal(near.short, true);
-  const far = barOnMenuBar({ screen, height: 33, items: [drawn(900)], menus, content: 100 });
+  const far = barOnMenuBar({ screen, height: 33, items: [drawn(900), clock()], menus, content: 100 });
   assert.equal(far.frame.x, 900);
   assert.equal(far.short, false);
 });
@@ -133,6 +156,8 @@ const iconAt = { x: 29, y: 0, width: 30, height: 33 };
 // The bar's view: the Menu Bar mod opened as a surface with `bar`.
 const A = { id: "com.a|x|0", bundle: "com.a", title: "Alpha" };
 const B = { id: "com.b|y|0", bundle: "com.b", title: "Beta" };
+// The clock, drawn at the menu bar's right end.
+const CLOCK = { id: "com.apple.controlcenter|Clock|0", bundle: "com.apple.controlcenter", title: "Clock", frame: { x: 1620, y: 0, width: 80, height: 33 } };
 const fresh = (...list) => async () => list.map((i) => ({ ...i }));
 
 const bar = (opts = {}) =>
@@ -157,8 +182,8 @@ test("the bar shows on the menu bar at the right: More, a divider, its kept item
   const w = lastFrame(m);
   const metrics = barMetrics(33);
   const width = barWidth([metrics.more, metrics.divider, metrics.cell]);
-  // The window is the capsule: centred in the menu bar, its right end
-  // clear of the indicator's corner.
+  // The window is the bar: centred in the menu bar; with no item's frame
+  // known, its right end CORNER short of the screen's.
   assert.equal(w.x + w.width, 1728 - CORNER);
   assert.equal(w.width, width);
   assert.equal(w.y, 5);
@@ -218,12 +243,13 @@ test("the bar doesn't hide with the rail", async () => {
 
 test("the bar reaches left over the items drawn in the menu bar", async () => {
   const C = { id: "com.c||0", bundle: "com.c", title: "Gamma", frame: { x: 1400, y: 0, width: 30, height: 33 } };
-  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C) } });
+  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C, CLOCK) } });
   await m.advance(33);
   await m.advance(33);
   const w = lastFrame(m);
   assert.equal(w.x, 1400);
-  assert.equal(w.x + w.width, 1728 - CORNER);
+  // To the clock's right end and 2 pt past it.
+  assert.equal(w.x + w.width, 1702);
   m.unmount();
 });
 
@@ -243,7 +269,7 @@ test("the bar stops short of the front app's menus and logs it once", async () =
 test("a failed read of the front app's menus forgets the last app's", async () => {
   const C = { id: "com.c||0", bundle: "com.c", title: "Gamma", frame: { x: 500, y: 0, width: 30, height: 33 } };
   let fail = false;
-  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C), appMenus: async () => { if (fail) throw new Error("no access"); return { x: 0, y: 0, width: 600, height: 33, bundle: "com.front" }; } } });
+  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C, CLOCK), appMenus: async () => { if (fail) throw new Error("no access"); return { x: 0, y: 0, width: 600, height: 33, bundle: "com.front" }; } } });
   await m.advance(1400);
   assert.equal(lastFrame(m).x, 600 + MENUS_GAP);
   fail = true;

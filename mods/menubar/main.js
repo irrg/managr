@@ -57,6 +57,8 @@ const WIDE_EXTRA = 44;
 // How long the pointer rests on a band icon before its name shows.
 const HOVER = 150;
 
+// The bar on the menu bar: a rounded rectangle, not a capsule.
+const BAR_RADIUS = 7;
 // A wide band's row height: room for a 16 pt icon and a line of text.
 const WIDE_ROW = 28;
 // The wide band's More line.
@@ -617,7 +619,7 @@ export default class MenuBar extends View {
     return out;
   }
 
-  // One of the bar's cells: as tall as the capsule.
+  // One of the bar's cells: as tall as the bar.
   barCell(c, m, t) {
     const box = { w: c.w, h: m.pill };
     if (c.key === "divider") return div().id("bar-divider").flex_none().w(c.w).h(box.h).flex().items_center().justify_center().child(div().w(1).h(Math.round(m.glyph * 0.75)).bg(t.border));
@@ -634,9 +636,9 @@ export default class MenuBar extends View {
     return this.cell(key, face, this.tip(item), (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), box, t);
   }
 
-  // The bar: a capsule centred in the menu bar's height, in the rail's
-  // colors with its edge and no shadow; More at its left end, then the
-  // kept items. The window is the capsule, so clicks beside it reach the
+  // The bar: a rounded rectangle centred in the menu bar's height, in the
+  // rail's colors with its edge and no shadow; More at its left end, then
+  // the kept items. The window is the bar, so clicks beside it reach the
   // menu bar.
   renderBar(t) {
     const frame = this.barAt;
@@ -654,7 +656,7 @@ export default class MenuBar extends View {
           .items_center()
           .justify_start()
           .overflow_hidden()
-          .rounded(frame.height / 2)
+          .rounded(BAR_RADIUS)
           .bg(t.rail)
           .border_1()
           .border_color(t.border)
