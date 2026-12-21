@@ -45,6 +45,8 @@ what it's best at: apps and spaces.
   while it shows (only one of the two reads at a time: each idles when
   `place` isn't its own).
 - With the default `place`, the bar appears for everyone on macOS 27 with
-  the Menu Bar mod on, in the rail or not.
+  the Menu Bar mod on, in the rail or not, and so does hiding menu bar
+  items (`hide_in_menu_bar`, "all" by default) once the menu bar's settings
+  file is allowed: before, it needed the band in the rail too.
 - The bar takes the rail's `surface` look; it has no `surface` of its own,
   since one would box the Menu Bar mod's card in popovers too.

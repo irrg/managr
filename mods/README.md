@@ -309,6 +309,7 @@ Preferences (the `managr-preferences` mod) also gets calls for editing other mod
 | --- | --- | --- | --- |
 | `rail` | `"icon"` | The icon's box, 40 × 40 at the standard icon size (the user can make it 32 to 64; the wide rail shows the app's name beside it, not the mod) | `icon` (the app icon's shape, below); `app` (bundle id), `name` (app name), none for rail items |
 | `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app; `window` (`{ id, title, … }`) when it's about one of its windows |
+| `surface` | `"card"` | The window's size, as the mod sets it (`setFrame`) | `surface` (its id) and whatever its opener passed: `bar: true` for the Menu Bar mod's bar, which Managr opens |
 | `tile` | `"card"` (or `"titlebar"` for the title bar mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
 
 ### Drawing as an app icon

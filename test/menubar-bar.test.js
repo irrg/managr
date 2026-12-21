@@ -272,3 +272,10 @@ test("a routed icon in the bar gets the bar's sizes", async () => {
   assert.equal(face.props.wide, false);
   m.unmount();
 });
+
+test("with no screen yet, the bar's window lets clicks through", async () => {
+  const m = await bar({ fakes: { screens: () => [] } });
+  assert.deepEqual(m.called("ignoreMouse"), [[true]]);
+  assert.equal(m.called("setFrame").length, 0);
+  m.unmount();
+});

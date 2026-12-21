@@ -136,7 +136,14 @@ export default class MenuBar extends View {
     }
     if (!on) return;
     const main = screens().find((x) => x.main);
-    if (!main) return;
+    // No screen to place it on yet: its window lets every click through.
+    if (!main) {
+      if (this.over !== false) {
+        this.over = false;
+        ignoreMouse(true);
+      }
+      return;
+    }
     const m = barMetrics(menuBarHeight(main));
     const frame = barFrame(main.visible, barWidth(this.barCells(m).map((c) => c.w)), m.height, shared("rail:frame") ?? null);
     const key = JSON.stringify(frame);
