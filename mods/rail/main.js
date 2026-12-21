@@ -217,7 +217,9 @@ export default class Rail extends View {
     if (!this.wide()) return settings().pinned_size;
     const icon = this.iconSize();
     const pitch = icon + gap(icon);
-    const shared = (this.pinnedLen ?? 0) + (this.spaceLen ?? 0);
+    // Natural size until both are measured, so it doesn't shrink for a frame.
+    if (this.pinnedLen == null || this.spaceLen == null) return null;
+    const shared = this.pinnedLen + this.spaceLen;
     return widePinned(pitch * this.rows(true) - gap(icon), settings().pinned_size, shared, pitch, gap(icon));
   }
 

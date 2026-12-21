@@ -1,15 +1,23 @@
 //! Describer mods: tiny mods that turn an app's menu bar item into a better
 //! short line. A describer's mod.json lists the items it knows
-//! (`"describes": ["com.microsoft.OneDrive-mac"]`, bundle ids, `*` as in
-//! routes) and its `describe.js` exports `describe(item)`, answering
-//! `{ name?, state?, icon? }` or null.
+//! (`"describes": ["com.microsoft.OneDrive-mac"]`, bundle ids; `*` only after
+//! a vendor's own prefix, never Apple's) and its `describe.js` exports
+//! `describe(item)`, answering `{ name?, state?, icon? }` or null.
 //!
-//! Each describer runs in a bare QuickJS context of its own, not in the
-//! mods' runtime: no `managr` module, no imports, no files, a time limit
-//! per call. So it needs no capabilities, and a slow or broken one can't
-//! hold up the menu bar mod that asks (`describeItems()`).
+//! Each describer runs in a QuickJS runtime of its own, on a thread of its
+//! own, not in the mods' runtime: no `managr` module, no imports, no files,
+//! its own memory and stack limits, a time limit per call. So it needs no
+//! capabilities, and a slow or broken one can't hold up the menu bar mod
+//! that asks (`describeItems()`): the caller waits at most `WAIT` for all
+//! answers. QuickJS's interrupt only fires between JS steps, and a built-in
+//! can loop in C for minutes, so a describer that misses its time is given
+//! up on: switched off until its files change, its thread left behind (it
+//! can't be stopped, only abandoned). A describer whose abandoned thread
+//! still runs stays off, so each leaves at most one behind.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,13 +29,36 @@ use super::*;
 const LOAD_LIMIT: Duration = Duration::from_millis(200);
 /// How long one describe(item) may take.
 const CALL_LIMIT: Duration = Duration::from_millis(20);
-/// Memory for all describers together.
-const MEMORY: usize = 32 << 20;
+/// How long describeItems() waits for every describer's answers together.
+const WAIT: Duration = Duration::from_millis(50);
+/// Each describer's memory.
+const MEMORY: usize = 8 << 20;
+/// Each describer's JS stack, on a thread with room to spare.
+const JS_STACK: usize = 256 << 10;
+const THREAD_STACK: usize = 2 << 20;
 
-/// The bundle ids (or patterns) a mod describes, from its mod.json.
-pub(super) fn describes_of(m: &serde_json::Value) -> Vec<String> {
+/// Whether a `describes` entry is too broad to take: a bare `*`, a glob
+/// without a vendor's own prefix (`com.example.*` is fine, `com.*` and
+/// `*.OneDrive` aren't), or any glob over Apple's `com.apple.` ids.
+/// Describers name bundle ids.
+pub(super) fn too_broad(pattern: &str) -> bool {
+    let Some(star) = pattern.find('*') else { return false };
+    let prefix = pattern[..star].to_lowercase();
+    let labels: Vec<&str> = prefix.split('.').collect();
+    // At least two whole labels before the star: "vendor.domain." and on.
+    let whole = labels.len() >= 3 && labels[..labels.len() - 1].iter().all(|l| !l.is_empty());
+    !whole || prefix.starts_with("com.apple.") || prefix == "com.apple"
+}
+
+fn describes_list(m: &serde_json::Value) -> Vec<String> {
     let list = m.get("describes").and_then(|d| d.as_array()).cloned().unwrap_or_default();
     list.iter().filter_map(|d| d.as_str()).map(str::trim).filter(|d| !d.is_empty()).map(String::from).collect()
+}
+
+/// The bundle ids (or patterns) a mod describes, from its mod.json, less
+/// the ones too broad to take.
+pub(super) fn describes_of(m: &serde_json::Value) -> Vec<String> {
+    describes_list(m).into_iter().filter(|d| !too_broad(d)).collect()
 }
 
 /// What a mod describes (empty for any other mod).
@@ -37,7 +68,7 @@ pub fn describes(name: &str) -> Vec<String> {
 
 /// Whether a describer's list names an item's bundle id.
 pub(super) fn names_item(describes: &[String], bundle: &str) -> bool {
-    !bundle.is_empty() && describes.iter().any(|p| glob(p, bundle))
+    !bundle.is_empty() && describes.iter().any(|p| !too_broad(p) && glob(p, bundle))
 }
 
 /// Why a describe.js won't load before running it: it imports `managr`.
@@ -66,172 +97,373 @@ pub(super) fn clean(v: &serde_json::Value, has_icon: impl Fn(&str) -> bool) -> s
     if out.is_empty() { serde_json::Value::Null } else { serde_json::Value::Object(out) }
 }
 
-/// What a describer's files looked like when loaded: reloaded on a change.
-type Stamp = (PathBuf, Option<SystemTime>, Option<SystemTime>);
+/// Why a call gave no answer.
+#[derive(Debug, PartialEq)]
+enum Fail {
+    /// Ran past its time, whether or not it then returned: off.
+    Late,
+    /// Threw, or answered something that isn't JSON: just this answer.
+    Threw(String),
+}
 
-fn stamp(name: &str) -> Stamp {
-    let d = dir(name);
-    let modified = |f: &str| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok();
-    let (a, b) = (modified("mod.json"), modified("describe.js"));
-    (d, a, b)
+impl std::fmt::Display for Fail {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Fail::Late => write!(f, "took too long"),
+            Fail::Threw(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+fn threw(e: impl std::fmt::Display) -> Fail {
+    Fail::Threw(e.to_string())
+}
+
+/// One describer's QuickJS runtime, with `describe` loaded. Lives on its
+/// worker thread.
+struct Sandbox {
+    deadline: Arc<Mutex<Option<Instant>>>,
+    // Before the runtime: a context goes first.
+    ctx: Context,
+    rt: Runtime,
+}
+
+impl Sandbox {
+    fn new(name: &str, source: String) -> Result<Sandbox, Fail> {
+        if let Some(why) = refusal(&source) {
+            return Err(Fail::Threw(why));
+        }
+        let rt = Runtime::new().map_err(threw)?;
+        rt.set_memory_limit(MEMORY);
+        rt.set_max_stack_size(JS_STACK);
+        let deadline: Arc<Mutex<Option<Instant>>> = Arc::default();
+        let d = deadline.clone();
+        // Stops JS that runs past its time (between steps; not inside a built-in).
+        rt.set_interrupt_handler(Some(Box::new(move || d.lock().unwrap().is_some_and(|t| Instant::now() > t))));
+        let ctx = Context::full(&rt).map_err(threw)?;
+        let sandbox = Sandbox { deadline, ctx, rt };
+        sandbox.timed(Instant::now() + LOAD_LIMIT, || {
+            sandbox.ctx.with(|ctx| {
+                let module = Module::declare(ctx.clone(), format!("{name}/describe.js"), source).catch(&ctx).map_err(threw)?;
+                let (module, done) = module.eval().catch(&ctx).map_err(threw)?;
+                done.finish::<()>().catch(&ctx).map_err(threw)?;
+                let f: Function = module.get("describe").map_err(|_| threw("describe.js doesn't export a describe function"))?;
+                ctx.globals().set("__describe", f).map_err(threw)
+            })
+        })?;
+        Ok(sandbox)
+    }
+
+    /// Runs `f`, then whatever jobs it left (promises, finalizers), all by
+    /// `until`. Past it is late, whether or not `f` returned.
+    fn timed<T>(&self, until: Instant, f: impl FnOnce() -> Result<T, Fail>) -> Result<T, Fail> {
+        *self.deadline.lock().unwrap() = Some(until);
+        let out = f();
+        while self.rt.is_job_pending() && Instant::now() <= until {
+            let _ = self.rt.execute_pending_job();
+        }
+        let left = self.rt.is_job_pending();
+        *self.deadline.lock().unwrap() = None;
+        if left || Instant::now() > until { Err(Fail::Late) } else { out }
+    }
+
+    /// One item: its cleaned answer, or why not. Due by `until` at the latest.
+    fn call(&self, item: &serde_json::Value, until: Instant) -> Result<serde_json::Value, Fail> {
+        let json = item.to_string();
+        let until = until.min(Instant::now() + CALL_LIMIT);
+        let text = self.timed(until, || {
+            self.ctx.with(|ctx| {
+                let f: Function = ctx.globals().get("__describe").map_err(threw)?;
+                let arg = ctx.json_parse(json).catch(&ctx).map_err(threw)?;
+                let out: quickjs::Value = f.call((arg,)).catch(&ctx).map_err(threw)?;
+                if out.is_null() || out.is_undefined() {
+                    return Ok(None);
+                }
+                let s = ctx.json_stringify(out).catch(&ctx).map_err(threw)?;
+                s.map(|s| s.to_string().map_err(threw)).transpose()
+            })
+        })?;
+        let v = text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Ok(clean(&v, crate::assets::has_icon))
+    }
+}
+
+/// From a describer's thread: loaded (or why not), then answers.
+enum Reply {
+    Loaded(Result<(), Fail>),
+    Answers(Vec<Result<serde_json::Value, Fail>>),
+}
+
+/// Items for a describer, each due by the instant.
+type Job = (Vec<serde_json::Value>, Instant);
+
+/// Marks a thread finished, however it ends.
+struct Alive(Arc<AtomicBool>);
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A describer's thread, as Managr sees it.
+struct Worker {
+    jobs: Sender<Job>,
+    replies: Receiver<Reply>,
+    alive: Arc<AtomicBool>,
+    started: Instant,
+    ready: bool,
+}
+
+impl Worker {
+    fn spawn(name: &str, source: String) -> std::io::Result<Worker> {
+        let (jobs, jobs_rx) = mpsc::channel::<Job>();
+        let (replies_tx, replies) = mpsc::channel();
+        let alive = Arc::new(AtomicBool::new(true));
+        let mark = Alive(alive.clone());
+        let label = name.to_string();
+        std::thread::Builder::new().name(format!("describer {name}")).stack_size(THREAD_STACK).spawn(move || {
+            let _mark = mark;
+            let sandbox = match Sandbox::new(&label, source) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = replies_tx.send(Reply::Loaded(Err(e)));
+                    return;
+                }
+            };
+            if replies_tx.send(Reply::Loaded(Ok(()))).is_err() {
+                return;
+            }
+            // Until Managr lets go of it.
+            while let Ok((items, until)) = jobs_rx.recv() {
+                let mut answers = Vec::with_capacity(items.len());
+                for item in &items {
+                    let a = sandbox.call(item, until);
+                    let late = a == Err(Fail::Late);
+                    answers.push(a);
+                    if late {
+                        break;
+                    }
+                }
+                if replies_tx.send(Reply::Answers(answers)).is_err() {
+                    return;
+                }
+            }
+        })?;
+        Ok(Worker { jobs, replies, alive, started: Instant::now(), ready: false })
+    }
+}
+
+/// What a describer's files looked like when loaded: reloaded on a change.
+type Stamp = (Option<SystemTime>, Option<SystemTime>);
+
+fn stamp(dir: &std::path::Path) -> Stamp {
+    let modified = |f: &str| std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).ok();
+    (modified("mod.json"), modified("describe.js"))
 }
 
 struct Describer {
+    dir: PathBuf,
     stamp: Stamp,
     describes: Vec<String>,
-    /// Its own context, with `describe` loaded; None when it failed to load
-    /// or ran too long (until its files change).
-    ctx: Option<Context>,
+    /// Its thread, while it's on.
+    worker: Option<Worker>,
+    /// Off until its files change: it failed to load or ran late.
+    off: bool,
+    /// The last thread let go of, which may still be running (stuck in a
+    /// built-in): no new one until it ends.
+    left: Option<Arc<AtomicBool>>,
 }
 
+impl Describer {
+    /// Lets go of its thread: it ends when idle, or whenever a stuck call does.
+    fn release(&mut self) {
+        if let Some(w) = self.worker.take() {
+            self.left = Some(w.alive);
+        }
+    }
+
+    fn switch_off(&mut self) {
+        self.release();
+        self.off = true;
+    }
+}
+
+/// A describer to ask: its name, folder and what it describes.
+struct Entry {
+    name: String,
+    dir: PathBuf,
+    describes: Vec<String>,
+    /// Patterns too broad to take, logged.
+    refused: Vec<String>,
+}
+
+#[derive(Default)]
 struct Engine {
     describers: HashMap<String, Describer>,
     /// Problems already logged, so a broken describer logs once.
     logged: HashSet<String>,
-    deadline: Arc<Mutex<Option<Instant>>>,
-    // Last: contexts go before their runtime.
-    rt: Runtime,
 }
 
 impl Engine {
-    fn new() -> Result<Engine, String> {
-        let rt = Runtime::new().map_err(|e| e.to_string())?;
-        rt.set_memory_limit(MEMORY);
-        let deadline: Arc<Mutex<Option<Instant>>> = Arc::default();
-        let d = deadline.clone();
-        // Stops a describer that runs past its time.
-        rt.set_interrupt_handler(Some(Box::new(move || d.lock().unwrap().is_some_and(|t| Instant::now() > t))));
-        Ok(Engine { describers: HashMap::new(), logged: HashSet::new(), deadline, rt })
-    }
-
     fn log(&mut self, name: &str, problem: &str) {
         if self.logged.insert(format!("{name}: {problem}")) {
             eprintln!("managr: describer {name}: {problem}");
         }
     }
 
-    /// Runs `f` with a deadline; says so when it ran out.
-    fn timed<T>(&self, limit: Duration, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-        *self.deadline.lock().unwrap() = Some(Instant::now() + limit);
-        let out = f();
-        let late = self.deadline.lock().unwrap().take().is_some_and(|t| Instant::now() > t);
-        match out {
-            Err(_) if late => Err(format!("took longer than {} ms", limit.as_millis())),
-            out => out,
+    /// Starts (or restarts) a describer's thread when it's new, its files
+    /// changed, or it was let go of while not asked.
+    fn load(&mut self, e: &Entry) {
+        let stamp = stamp(&e.dir);
+        let changed = self.describers.get(&e.name).is_none_or(|d| d.stamp != stamp || d.dir != e.dir);
+        if changed {
+            self.logged.retain(|l| !l.starts_with(&format!("{}: ", e.name)));
+            let left = self.describers.remove(&e.name).and_then(|mut d| {
+                d.release();
+                d.left
+            });
+            if !e.refused.is_empty() {
+                self.log(&e.name, &format!("describes {} too broadly, so not those: name bundle ids (a `*` only after your own prefix, never com.apple.)", e.refused.join(", ")));
+            }
+            // Nothing left to describe: nothing to run.
+            let off = e.describes.is_empty();
+            self.describers.insert(e.name.clone(), Describer { dir: e.dir.clone(), stamp, describes: e.describes.clone(), worker: None, off, left });
         }
-    }
-
-    /// Loads (or reloads) a describer from its folder.
-    fn load(&mut self, name: &str, describes: Vec<String>) {
-        let stamp = stamp(name);
-        if self.describers.get(name).is_some_and(|d| d.stamp == stamp) {
+        let d = self.describers.get_mut(&e.name).unwrap();
+        if d.off || d.worker.is_some() {
             return;
         }
-        self.logged.retain(|l| !l.starts_with(&format!("{name}: ")));
-        let ctx = match self.compile(name, &stamp.0) {
-            Ok(ctx) => Some(ctx),
-            Err(e) => {
-                self.log(name, &e);
-                None
+        if d.left.as_ref().is_some_and(|a| a.load(Ordering::SeqCst)) {
+            d.off = true;
+            self.log(&e.name, "its last call is still running, so it stays off until Managr restarts");
+            return;
+        }
+        d.left = None;
+        let started = std::fs::read_to_string(e.dir.join("describe.js"))
+            .map_err(|err| format!("can't read describe.js: {err}"))
+            .and_then(|source| Worker::spawn(&e.name, source).map_err(|err| format!("can't start: {err}")));
+        match started {
+            Ok(w) => d.worker = Some(w),
+            Err(why) => {
+                d.off = true;
+                self.log(&e.name, &why);
             }
+        }
+    }
+
+    /// Hears from a loading describer, waiting until `until` at most.
+    fn hear_loaded(&mut self, name: &str, until: Instant) {
+        let d = self.describers.get_mut(name).unwrap();
+        let Some(w) = d.worker.as_mut().filter(|w| !w.ready) else { return };
+        let wait = until.saturating_duration_since(Instant::now());
+        let problem = match w.replies.recv_timeout(wait) {
+            Ok(Reply::Loaded(Ok(()))) => {
+                w.ready = true;
+                return;
+            }
+            Ok(Reply::Loaded(Err(Fail::Late))) => format!("took longer than {} ms to load", LOAD_LIMIT.as_millis()),
+            Ok(Reply::Loaded(Err(e))) => e.to_string(),
+            Ok(Reply::Answers(_)) => "answered before it loaded".into(),
+            Err(RecvTimeoutError::Timeout) if w.started.elapsed() <= LOAD_LIMIT + WAIT => return,
+            Err(RecvTimeoutError::Timeout) => format!("didn't load within {} ms, so it was given up on", LOAD_LIMIT.as_millis()),
+            Err(RecvTimeoutError::Disconnected) => "stopped while loading".into(),
         };
-        self.describers.insert(name.to_string(), Describer { stamp, describes, ctx });
+        d.switch_off();
+        self.log(name, &problem);
     }
 
-    fn compile(&self, name: &str, dir: &std::path::Path) -> Result<Context, String> {
-        let source = std::fs::read_to_string(dir.join("describe.js")).map_err(|e| format!("can't read describe.js: {e}"))?;
-        if let Some(why) = refusal(&source) {
-            return Err(why);
+    fn describe(&mut self, order: &[Entry], items: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        let until = Instant::now() + WAIT;
+        // Describers no longer asked let go of their threads (keeping the
+        // note of one that may still run).
+        for (name, d) in self.describers.iter_mut() {
+            if !order.iter().any(|e| &e.name == name) {
+                d.release();
+            }
         }
-        let ctx = Context::full(&self.rt).map_err(|e| e.to_string())?;
-        self.timed(LOAD_LIMIT, || {
-            ctx.with(|ctx| {
-                let module = Module::declare(ctx.clone(), format!("{name}/describe.js"), source).catch(&ctx).map_err(|e| e.to_string())?;
-                let (module, done) = module.eval().catch(&ctx).map_err(|e| e.to_string())?;
-                done.finish::<()>().catch(&ctx).map_err(|e| e.to_string())?;
-                let f: Function = module.get("describe").map_err(|_| "describe.js doesn't export a describe function".to_string())?;
-                ctx.globals().set("__describe", f).map_err(|e| e.to_string())
-            })
-        })?;
-        Ok(ctx)
-    }
-
-    /// One item through one describer: its cleaned answer, or why not.
-    fn call(&self, ctx: &Context, item: &serde_json::Value) -> Result<serde_json::Value, String> {
-        let json = item.to_string();
-        let text = self.timed(CALL_LIMIT, || {
-            ctx.with(|ctx| {
-                let f: Function = ctx.globals().get("__describe").map_err(|e| e.to_string())?;
-                let arg = ctx.json_parse(json).catch(&ctx).map_err(|e| e.to_string())?;
-                let out: quickjs::Value = f.call((arg,)).catch(&ctx).map_err(|e| e.to_string())?;
-                if out.is_null() || out.is_undefined() {
-                    return Ok(None);
-                }
-                let s = ctx.json_stringify(out).catch(&ctx).map_err(|e| e.to_string())?;
-                s.map(|s| s.to_string().map_err(|e| e.to_string())).transpose()
-            })
-        })?;
-        let v = text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Ok(clean(&v, crate::assets::has_icon))
-    }
-
-    fn describe(&mut self, items: &[serde_json::Value]) -> Vec<serde_json::Value> {
-        // Describers in name order, the ones switched on: the first that names an item answers.
-        let order: Vec<(String, Vec<String>)> = names()
-            .into_iter()
-            .filter(|n| is_enabled(n))
-            .map(|n| {
-                let d = describes(&n);
-                (n, d)
-            })
-            .filter(|(n, d)| !d.is_empty() && dir(n).join("describe.js").is_file())
-            .collect();
-        for (name, describes) in &order {
-            self.load(name, describes.clone());
+        for e in order {
+            self.load(e);
         }
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
+        // Most load in a millisecond: heard from within the wait, they answer now.
+        for e in order {
+            self.hear_loaded(&e.name, until);
+        }
+        // Each item to the first describer that names it and is on; null
+        // while it loads.
+        let mut out = vec![serde_json::Value::Null; items.len()];
+        let mut asked: Vec<(&str, Vec<usize>)> = Vec::new();
+        for (i, item) in items.iter().enumerate() {
             let bundle = item.get("bundle").and_then(|b| b.as_str()).unwrap_or_default();
-            let Some(name) = order.iter().map(|(n, _)| n).find(|n| self.describers.get(*n).is_some_and(|d| d.ctx.is_some() && names_item(&d.describes, bundle))) else {
-                out.push(serde_json::Value::Null);
+            let Some(e) = order.iter().find(|e| self.describers.get(&e.name).is_some_and(|d| d.worker.is_some() && names_item(&d.describes, bundle))) else { continue };
+            if !self.describers[&e.name].worker.as_ref().unwrap().ready {
                 continue;
-            };
-            let ctx = self.describers[name].ctx.clone().unwrap();
-            match self.call(&ctx, item) {
-                Ok(v) => out.push(v),
-                Err(e) => {
-                    // Too slow: off until its files change. A throw: just this answer.
-                    if e.starts_with("took longer") {
-                        self.describers.get_mut(name).unwrap().ctx = None;
+            }
+            match asked.iter_mut().find(|(n, _)| *n == e.name) {
+                Some((_, list)) => list.push(i),
+                None => asked.push((&e.name, vec![i])),
+            }
+        }
+        // All at once, each on its own thread, then the answers by `until`.
+        let mut sent = Vec::new();
+        for (name, list) in asked {
+            let d = self.describers.get_mut(name).unwrap();
+            let job = (list.iter().map(|&i| items[i].clone()).collect(), until);
+            if d.worker.as_ref().unwrap().jobs.send(job).is_ok() {
+                sent.push((name, list));
+            } else {
+                d.switch_off();
+                self.log(name, "stopped");
+            }
+        }
+        for (name, list) in sent {
+            let d = self.describers.get_mut(name).unwrap();
+            let w = d.worker.as_ref().unwrap();
+            let problem = match w.replies.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Reply::Answers(answers)) => {
+                    let mut problem = None;
+                    for (i, a) in list.iter().zip(answers) {
+                        match a {
+                            Ok(v) => out[*i] = v,
+                            Err(Fail::Late) => problem = Some(format!("took longer than {} ms, so it's off until it changes", CALL_LIMIT.as_millis())),
+                            Err(e) => self.log(name, &e.to_string()),
+                        }
                     }
-                    self.log(name, &e);
-                    out.push(serde_json::Value::Null);
+                    problem
                 }
+                Ok(Reply::Loaded(_)) => Some("loaded twice".into()),
+                Err(RecvTimeoutError::Timeout) => Some(format!("didn't answer within {} ms, so it was given up on until it changes", WAIT.as_millis())),
+                Err(RecvTimeoutError::Disconnected) => Some("stopped".into()),
+            };
+            if let Some(problem) = problem {
+                self.describers.get_mut(name).unwrap().switch_off();
+                self.log(name, &problem);
             }
         }
         out
     }
 }
 
-thread_local! {
-    static ENGINE: std::cell::RefCell<Option<Engine>> = const { std::cell::RefCell::new(None) };
-}
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 
 /// What describer mods say about menu bar items: one answer per item, in
-/// order, `{ name?, state?, icon? }` or null.
+/// order, `{ name?, state?, icon? }` or null. Waits `WAIT` at most.
 pub fn describe_items(items: &[serde_json::Value]) -> Vec<serde_json::Value> {
-    ENGINE.with_borrow_mut(|engine| {
-        if engine.is_none() {
-            match Engine::new() {
-                Ok(e) => *engine = Some(e),
-                Err(e) => {
-                    eprintln!("managr: describers are off: {e}");
-                    return vec![serde_json::Value::Null; items.len()];
-                }
-            }
-        }
-        engine.as_mut().unwrap().describe(items)
-    })
+    // Describers in name order, the ones switched on: the first that names an item answers.
+    let order: Vec<Entry> = names()
+        .into_iter()
+        .filter(|n| is_enabled(n))
+        .filter_map(|name| {
+            let all = describes_list(&manifest(&name));
+            let dir = dir(&name);
+            (!all.is_empty() && dir.join("describe.js").is_file()).then(|| {
+                let (refused, describes) = all.into_iter().partition(|d| too_broad(d));
+                Entry { name, dir, describes, refused }
+            })
+        })
+        .collect();
+    let mut engine = ENGINE.lock().unwrap_or_else(|p| p.into_inner());
+    engine.get_or_insert_with(Engine::default).describe(&order, items)
 }
 
 #[cfg(test)]
@@ -248,6 +480,20 @@ mod tests {
         assert!(names_item(&d, "com.example.Thing"));
         assert!(!names_item(&d, "com.apple.menuextra.wifi"));
         assert!(!names_item(&d, ""));
+    }
+
+    #[test]
+    fn describers_name_bundle_ids() {
+        for broad in ["*", "**", "*.OneDrive", "com.*", "com.appl*", "com.apple.*", "COM.Apple.menuextra.*", "com.apple*.x", ".*", "com..*", "*com.example.x"] {
+            assert!(too_broad(broad), "{broad}");
+        }
+        for fine in ["com.example.*", "com.microsoft.OneDrive*", "com.apple.menuextra.wifi", "com.example.app"] {
+            assert!(!too_broad(fine), "{fine}");
+        }
+        let m = serde_json::json!({ "describes": ["*", "com.apple.*", "com.example.app"] });
+        assert_eq!(describes_of(&m), vec!["com.example.app".to_string()]);
+        // Even handed straight to names_item, a broad pattern names nothing.
+        assert!(!names_item(&["*".into()], "com.apple.menuextra.wifi"));
     }
 
     #[test]
@@ -269,37 +515,45 @@ mod tests {
         assert_eq!(clean(&serde_json::json!({ "state": long }), icons)["state"].as_str().unwrap().len(), 60);
     }
 
-    // Runs real describe.js sources in the engine (no mods folder needed).
-    fn run(source: &str, item: serde_json::Value) -> Result<serde_json::Value, String> {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = std::env::temp_dir().join(format!("managr-describer-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&tmp).unwrap();
-        std::fs::write(tmp.join("describe.js"), source).unwrap();
-        let engine = Engine::new()?;
-        let ctx = engine.compile("test", &tmp)?;
-        let out = engine.call(&ctx, &item);
-        let _ = std::fs::remove_dir_all(&tmp);
-        out
+    // Runs a real describe.js source in a sandbox of its own, on this thread.
+    fn run(source: &str, item: serde_json::Value) -> Result<serde_json::Value, Fail> {
+        let sandbox = Sandbox::new("test", source.into())?;
+        sandbox.call(&item, Instant::now() + CALL_LIMIT)
+    }
+
+    fn item() -> serde_json::Value {
+        serde_json::json!({ "bundle": "com.microsoft.OneDrive-mac", "title": "OneDrive\nPaused" })
     }
 
     #[test]
     fn a_describer_runs_alone_and_on_time() {
-        let item = serde_json::json!({ "bundle": "com.microsoft.OneDrive-mac", "title": "OneDrive\nPaused" });
         let ok = "export function describe(item) { return { name: item.title.split('\\n')[0], state: 'Paused', icon: 'pause' }; }";
-        assert_eq!(run(ok, item.clone()).unwrap(), serde_json::json!({ "name": "OneDrive", "state": "Paused", "icon": "pause" }));
-        assert_eq!(run("export function describe() { return null; }", item.clone()).unwrap(), serde_json::Value::Null);
+        assert_eq!(run(ok, item()).unwrap(), serde_json::json!({ "name": "OneDrive", "state": "Paused", "icon": "pause" }));
+        assert_eq!(run("export function describe() { return null; }", item()).unwrap(), serde_json::Value::Null);
         // A throw is an error, not a crash.
-        assert!(run("export function describe() { throw new Error('no'); }", item.clone()).unwrap_err().contains("no"));
-        // A loop forever is stopped.
-        let slow = run("export function describe() { for (;;) {} }", item.clone()).unwrap_err();
-        assert!(slow.starts_with("took longer"), "{slow}");
+        assert!(matches!(run("export function describe() { throw new Error('no'); }", item()), Err(Fail::Threw(e)) if e.contains("no")));
+        // A loop forever is stopped, and late.
+        assert_eq!(run("export function describe() { for (;;) {} }", item()), Err(Fail::Late));
         // Top-level code is time-limited too.
-        assert!(run("for (;;) {}\nexport function describe() {}", item.clone()).unwrap_err().starts_with("took longer"));
+        assert_eq!(run("for (;;) {}\nexport function describe() {}", item()).err(), Some(Fail::Late));
+        // Work left behind as jobs runs within the call's time, and counts.
+        assert_eq!(run("export function describe() { Promise.resolve().then(() => { for (;;) {} }); return null; }", item()), Err(Fail::Late));
         // No imports of any kind: managr is refused, anything else has no loader.
-        assert!(run("import { quit } from 'managr';\nexport function describe() {}", item.clone()).is_err());
-        assert!(run("import { x } from './other.js';\nexport function describe() {}", item.clone()).is_err());
-        assert!(run("export function nothing() {}", item).unwrap_err().contains("describe"));
+        assert!(run("import { quit } from 'managr';\nexport function describe() {}", item()).is_err());
+        assert!(run("import { x } from './other.js';\nexport function describe() {}", item()).is_err());
+        assert!(matches!(run("export function nothing() {}", item()), Err(Fail::Threw(e)) if e.contains("describe")));
+        // Each has its own memory limit.
+        assert!(matches!(run("export function describe() { const a = []; for (let i = 0; i < 64; i++) a.push('x'.repeat(1 << 20) + i); return null; }", item()), Err(Fail::Threw(_))));
+        // And its own stack limit.
+        assert!(matches!(run("function f(n) { return f(n + 1) + 1; }\nexport function describe() { f(0); }", item()), Err(Fail::Threw(_))));
+    }
+
+    #[test]
+    fn a_late_answer_is_still_late() {
+        // Returns, but only after its time: no answer.
+        let slow = "export function describe() { const t = Date.now(); while (Date.now() - t < 30) {} return { name: 'x' }; }";
+        let sandbox = Sandbox::new("test", slow.into()).unwrap();
+        assert_eq!(sandbox.call(&item(), Instant::now() + Duration::from_secs(5)), Err(Fail::Late));
     }
 
     #[test]
@@ -309,5 +563,65 @@ mod tests {
         assert_eq!(say("OneDrive\nBacked up and synced"), serde_json::json!({ "name": "OneDrive", "state": "Synced" }));
         assert_eq!(say("OneDrive\nPaused"), serde_json::json!({ "name": "OneDrive", "state": "Paused", "icon": "pause" }));
         assert_eq!(say("OneDrive\nSign in"), serde_json::json!({ "name": "OneDrive", "state": "Needs attention", "icon": "triangle-alert" }));
+    }
+
+    fn folder(tag: &str, source: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("managr-describer-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("describe.js"), source).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_describer_stuck_in_a_builtin_never_holds_up_the_caller() {
+        // Loops in C: the interrupt never fires. Its thread is left behind.
+        let stuck = folder("stuck", "export function describe() { return Array.prototype.lastIndexOf.call({ length: 2 ** 40 }, 1); }");
+        let fine = folder("fine", "export function describe(item) { return { name: item.app }; }");
+        let order = vec![
+            Entry { name: "a-stuck".into(), dir: stuck.clone(), describes: vec!["com.example.stuck".into()], refused: vec![] },
+            Entry { name: "b-fine".into(), dir: fine.clone(), describes: vec!["com.example.fine".into()], refused: vec![] },
+        ];
+        let items = [serde_json::json!({ "bundle": "com.example.stuck", "app": "Stuck" }), serde_json::json!({ "bundle": "com.example.fine", "app": "Fine" })];
+        let mut engine = Engine::default();
+        for round in 0..3 {
+            let t = Instant::now();
+            let out = engine.describe(&order, &items);
+            assert!(t.elapsed() < WAIT + Duration::from_millis(30), "round {round}: {:?}", t.elapsed());
+            assert_eq!(out, vec![serde_json::Value::Null, serde_json::json!({ "name": "Fine" })], "round {round}");
+        }
+        let d = &engine.describers["a-stuck"];
+        assert!(d.off && d.worker.is_none());
+        let left = d.left.clone().unwrap();
+        assert!(left.load(Ordering::SeqCst));
+        // Saved again while its thread is still stuck: it stays off, no second thread.
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(stuck.join("describe.js"), "export function describe() { return { name: 'again' }; }").unwrap();
+        let out = engine.describe(&order, &items);
+        assert_eq!(out[0], serde_json::Value::Null);
+        let d = &engine.describers["a-stuck"];
+        assert!(d.off && d.worker.is_none() && Arc::ptr_eq(d.left.as_ref().unwrap(), &left));
+        let _ = std::fs::remove_dir_all(&stuck);
+        let _ = std::fs::remove_dir_all(&fine);
+    }
+
+    #[test]
+    fn a_describer_that_ran_late_comes_back_when_saved() {
+        let dir = folder("late", "export function describe() { for (;;) {} }");
+        let order = vec![Entry { name: "late".into(), dir: dir.clone(), describes: vec!["com.example.late".into()], refused: vec![] }];
+        let items = [serde_json::json!({ "bundle": "com.example.late", "app": "Late" })];
+        let mut engine = Engine::default();
+        assert_eq!(engine.describe(&order, &items), vec![serde_json::Value::Null]);
+        assert!(engine.describers["late"].off);
+        // Its thread wasn't stuck (the interrupt stopped it), so it ends.
+        let left = engine.describers["late"].left.clone().unwrap();
+        let t = Instant::now();
+        while left.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!left.load(Ordering::SeqCst));
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(dir.join("describe.js"), "export function describe(item) { return { name: item.app }; }").unwrap();
+        assert_eq!(engine.describe(&order, &items), vec![serde_json::json!({ "name": "Late" })]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

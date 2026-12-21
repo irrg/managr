@@ -38,7 +38,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
             })
         })
         // What describer mods say about menu bar items (describers.rs):
-        // pure JS in contexts of their own, so any mod may ask.
+        // pure JS in runtimes of their own, waited on 50 ms at most, so any mod may ask.
         .function("describeItems", |a| {
             let items = match host_to_json(a.value(0)?) {
                 serde_json::Value::Array(list) => list,
