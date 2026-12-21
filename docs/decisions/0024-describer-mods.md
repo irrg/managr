@@ -26,7 +26,10 @@ QuickJS's interrupt fires only between JS steps: a built-in can loop in
 C for hours (`Array.prototype.lastIndexOf.call({ length: 2 ** 40 })`).
 Such a thread can't be stopped, so Managr lets go of it: the describer
 is off, and while that thread still runs it stays off even if saved
-again, so each describer leaves at most one behind.
+again, so each describer leaves at most one behind; with four left
+behind in all (renamed copies included), no describer starts until
+Managr restarts. Describers still loading get 10 ms of the 50 and answer
+null until they've loaded, so a slow one can't use up another's time.
 
 ## Why
 
@@ -55,6 +58,7 @@ with its capabilities and without a time limit.
 - A small QuickJS runtime and a thread per describer that's on (memory
   capped at 8 MB each), and a direct dependency on quickjs-jit, kept at
   herdr-shell's rev.
-- A describer stuck in a built-in keeps a core busy until Managr quits.
+- A describer stuck in a built-in keeps a core busy until Managr quits
+  (four at most). Only a helper process could be stopped outright.
 - `describeItems` blocks its caller up to 50 ms; a describer still
   loading answers null until it has.

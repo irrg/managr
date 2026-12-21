@@ -31,6 +31,17 @@ const LOAD_LIMIT: Duration = Duration::from_millis(200);
 const CALL_LIMIT: Duration = Duration::from_millis(20);
 /// How long describeItems() waits for every describer's answers together.
 const WAIT: Duration = Duration::from_millis(50);
+/// Of that, how long it waits for describers still loading (they answer
+/// null until they have), so a slow one can't eat the others' time.
+const LOAD_WAIT: Duration = Duration::from_millis(10);
+/// Slack between when the calls must end and when the caller stops
+/// waiting: a describer that runs on time is never taken for a stuck one.
+const GRACE: Duration = Duration::from_millis(5);
+/// The largest describe.js Managr reads.
+const MAX_SOURCE: u64 = 256 << 10;
+/// Threads let go of while stuck, across all describers: past this, no new
+/// describer starts until Managr restarts (renaming a stuck one can't leave more).
+const MAX_LEFT: usize = 4;
 /// Each describer's memory.
 const MEMORY: usize = 8 << 20;
 /// Each describer's JS stack, on a thread with room to spare.
@@ -104,6 +115,8 @@ enum Fail {
     Late,
     /// Threw, or answered something that isn't JSON: just this answer.
     Threw(String),
+    /// Not asked: too little of the caller's wait was left.
+    NoTime,
 }
 
 impl std::fmt::Display for Fail {
@@ -111,6 +124,7 @@ impl std::fmt::Display for Fail {
         match self {
             Fail::Late => write!(f, "took too long"),
             Fail::Threw(e) => write!(f, "{e}"),
+            Fail::NoTime => write!(f, "not asked in time"),
         }
     }
 }
@@ -216,7 +230,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(name: &str, source: String) -> std::io::Result<Worker> {
+    fn spawn(name: &str, file: PathBuf) -> std::io::Result<Worker> {
         let (jobs, jobs_rx) = mpsc::channel::<Job>();
         let (replies_tx, replies) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
@@ -224,7 +238,8 @@ impl Worker {
         let label = name.to_string();
         std::thread::Builder::new().name(format!("describer {name}")).stack_size(THREAD_STACK).spawn(move || {
             let _mark = mark;
-            let sandbox = match Sandbox::new(&label, source) {
+            let source = std::fs::read_to_string(&file).map_err(|e| Fail::Threw(format!("can't read describe.js: {e}")));
+            let sandbox = match source.and_then(|source| Sandbox::new(&label, source)) {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = replies_tx.send(Reply::Loaded(Err(e)));
@@ -238,6 +253,11 @@ impl Worker {
             while let Ok((items, until)) = jobs_rx.recv() {
                 let mut answers = Vec::with_capacity(items.len());
                 for item in &items {
+                    // Too little time left for a whole call: no answer this time, no blame.
+                    if until.saturating_duration_since(Instant::now()) < CALL_LIMIT {
+                        answers.push(Err(Fail::NoTime));
+                        continue;
+                    }
                     let a = sandbox.call(item, until);
                     let late = a == Err(Fail::Late);
                     answers.push(a);
@@ -277,15 +297,15 @@ struct Describer {
 
 impl Describer {
     /// Lets go of its thread: it ends when idle, or whenever a stuck call does.
-    fn release(&mut self) {
-        if let Some(w) = self.worker.take() {
-            self.left = Some(w.alive);
-        }
+    fn release(&mut self) -> Option<Arc<AtomicBool>> {
+        let w = self.worker.take()?;
+        self.left = Some(w.alive.clone());
+        Some(w.alive)
     }
 
-    fn switch_off(&mut self) {
-        self.release();
+    fn switch_off(&mut self) -> Option<Arc<AtomicBool>> {
         self.off = true;
+        self.release()
     }
 }
 
@@ -301,6 +321,8 @@ struct Entry {
 #[derive(Default)]
 struct Engine {
     describers: HashMap<String, Describer>,
+    /// Every thread let go of that may still run, whoever's it was.
+    left: Vec<Arc<AtomicBool>>,
     /// Problems already logged, so a broken describer logs once.
     logged: HashSet<String>,
 }
@@ -320,7 +342,7 @@ impl Engine {
         if changed {
             self.logged.retain(|l| !l.starts_with(&format!("{}: ", e.name)));
             let left = self.describers.remove(&e.name).and_then(|mut d| {
-                d.release();
+                self.left.extend(d.release());
                 d.left
             });
             if !e.refused.is_empty() {
@@ -340,9 +362,18 @@ impl Engine {
             return;
         }
         d.left = None;
-        let started = std::fs::read_to_string(e.dir.join("describe.js"))
-            .map_err(|err| format!("can't read describe.js: {err}"))
-            .and_then(|source| Worker::spawn(&e.name, source).map_err(|err| format!("can't start: {err}")));
+        self.left.retain(|a| a.load(Ordering::SeqCst));
+        let file = e.dir.join("describe.js");
+        let started = if self.left.len() >= MAX_LEFT {
+            Err("not started: too many describers are stuck; on again after Managr restarts".to_string())
+        } else {
+            match std::fs::metadata(&file) {
+                Err(err) => Err(format!("can't read describe.js: {err}")),
+                Ok(m) if m.len() > MAX_SOURCE => Err(format!("describe.js is over {} KB", MAX_SOURCE >> 10)),
+                Ok(_) => Worker::spawn(&e.name, file).map_err(|err| format!("can't start: {err}")),
+            }
+        };
+        let d = self.describers.get_mut(&e.name).unwrap();
         match started {
             Ok(w) => d.worker = Some(w),
             Err(why) => {
@@ -356,7 +387,9 @@ impl Engine {
     fn hear_loaded(&mut self, name: &str, until: Instant) {
         let d = self.describers.get_mut(name).unwrap();
         let Some(w) = d.worker.as_mut().filter(|w| !w.ready) else { return };
-        let wait = until.saturating_duration_since(Instant::now());
+        // Past its time to load, it isn't waited on again.
+        let past = w.started.elapsed() > LOAD_LIMIT + WAIT;
+        let wait = if past { Duration::ZERO } else { until.saturating_duration_since(Instant::now()) };
         let problem = match w.replies.recv_timeout(wait) {
             Ok(Reply::Loaded(Ok(()))) => {
                 w.ready = true;
@@ -369,17 +402,21 @@ impl Engine {
             Err(RecvTimeoutError::Timeout) => format!("didn't load within {} ms, so it was given up on", LOAD_LIMIT.as_millis()),
             Err(RecvTimeoutError::Disconnected) => "stopped while loading".into(),
         };
-        d.switch_off();
+        let left = d.switch_off();
+        self.left.extend(left);
         self.log(name, &problem);
     }
 
     fn describe(&mut self, order: &[Entry], items: &[serde_json::Value]) -> Vec<serde_json::Value> {
-        let until = Instant::now() + WAIT;
+        let start = Instant::now();
+        // The caller waits until `until`; calls must end by `due`.
+        let until = start + WAIT;
+        let due = until - GRACE;
         // Describers no longer asked let go of their threads (keeping the
         // note of one that may still run).
         for (name, d) in self.describers.iter_mut() {
             if !order.iter().any(|e| &e.name == name) {
-                d.release();
+                self.left.extend(d.release());
             }
         }
         for e in order {
@@ -387,7 +424,7 @@ impl Engine {
         }
         // Most load in a millisecond: heard from within the wait, they answer now.
         for e in order {
-            self.hear_loaded(&e.name, until);
+            self.hear_loaded(&e.name, start + LOAD_WAIT);
         }
         // Each item to the first describer that names it and is on; null
         // while it loads.
@@ -405,14 +442,19 @@ impl Engine {
             }
         }
         // All at once, each on its own thread, then the answers by `until`.
+        // Too little time left (the loads took it): none asked this time.
+        if due.saturating_duration_since(Instant::now()) < CALL_LIMIT {
+            return out;
+        }
         let mut sent = Vec::new();
         for (name, list) in asked {
             let d = self.describers.get_mut(name).unwrap();
-            let job = (list.iter().map(|&i| items[i].clone()).collect(), until);
+            let job = (list.iter().map(|&i| items[i].clone()).collect(), due);
             if d.worker.as_ref().unwrap().jobs.send(job).is_ok() {
                 sent.push((name, list));
             } else {
-                d.switch_off();
+                let left = d.switch_off();
+                self.left.extend(left);
                 self.log(name, "stopped");
             }
         }
@@ -426,6 +468,7 @@ impl Engine {
                         match a {
                             Ok(v) => out[*i] = v,
                             Err(Fail::Late) => problem = Some(format!("took longer than {} ms, so it's off until it changes", CALL_LIMIT.as_millis())),
+                            Err(Fail::NoTime) => {}
                             Err(e) => self.log(name, &e.to_string()),
                         }
                     }
@@ -436,7 +479,8 @@ impl Engine {
                 Err(RecvTimeoutError::Disconnected) => Some("stopped".into()),
             };
             if let Some(problem) = problem {
-                self.describers.get_mut(name).unwrap().switch_off();
+                let left = self.describers.get_mut(name).unwrap().switch_off();
+                self.left.extend(left);
                 self.log(name, &problem);
             }
         }
@@ -622,6 +666,55 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
         std::fs::write(dir.join("describe.js"), "export function describe(item) { return { name: item.app }; }").unwrap();
         assert_eq!(engine.describe(&order, &items), vec![serde_json::json!({ "name": "Late" })]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_loader_never_costs_another_describer_its_place() {
+        // Legitimate but slow top-level code (under LOAD_LIMIT), first in order.
+        let slow = folder("slowload", "const t = Date.now(); while (Date.now() - t < 60) {}\nexport function describe() { return { name: 'slow' }; }");
+        let fine = folder("fine2", "export function describe(item) { return { name: item.app }; }");
+        let order = vec![
+            Entry { name: "a-slowload".into(), dir: slow.clone(), describes: vec!["com.example.slow".into()], refused: vec![] },
+            Entry { name: "b-fine".into(), dir: fine.clone(), describes: vec!["com.example.fine".into()], refused: vec![] },
+        ];
+        let items = [serde_json::json!({ "bundle": "com.example.slow" }), serde_json::json!({ "bundle": "com.example.fine", "app": "Fine" })];
+        let mut engine = Engine::default();
+        for _ in 0..5 {
+            let t = Instant::now();
+            engine.describe(&order, &items);
+            assert!(t.elapsed() < WAIT + Duration::from_millis(30), "{:?}", t.elapsed());
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(!engine.describers["b-fine"].off && !engine.describers["a-slowload"].off);
+        assert_eq!(engine.describe(&order, &items), vec![serde_json::json!({ "name": "slow" }), serde_json::json!({ "name": "Fine" })]);
+        let _ = std::fs::remove_dir_all(&slow);
+        let _ = std::fs::remove_dir_all(&fine);
+    }
+
+    #[test]
+    fn stuck_threads_are_capped_across_names() {
+        let stuck = folder("stuck-many", "export function describe() { return [].includes.call({ length: 2 ** 40 }, 1); }");
+        let item = [serde_json::json!({ "bundle": "com.example.stuck" })];
+        let mut engine = Engine::default();
+        // The same describer under one name after another, as a rename would.
+        for n in 0..MAX_LEFT + 3 {
+            let order = vec![Entry { name: format!("stuck-{n}"), dir: stuck.clone(), describes: vec!["com.example.stuck".into()], refused: vec![] }];
+            engine.describe(&order, &item);
+            engine.describe(&order, &item);
+        }
+        engine.left.retain(|a| a.load(Ordering::SeqCst));
+        assert_eq!(engine.left.len(), MAX_LEFT);
+        let _ = std::fs::remove_dir_all(&stuck);
+    }
+
+    #[test]
+    fn a_huge_describe_js_isnt_read() {
+        let dir = folder("huge", &format!("// {}\nexport function describe() {{ return {{ name: 'x' }}; }}", "x".repeat(MAX_SOURCE as usize)));
+        let order = vec![Entry { name: "huge".into(), dir: dir.clone(), describes: vec!["com.example.huge".into()], refused: vec![] }];
+        let mut engine = Engine::default();
+        assert_eq!(engine.describe(&order, &[serde_json::json!({ "bundle": "com.example.huge" })]), vec![serde_json::Value::Null]);
+        assert!(engine.describers["huge"].off && engine.describers["huge"].worker.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
