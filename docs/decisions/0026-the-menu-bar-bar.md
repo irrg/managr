@@ -1,7 +1,8 @@
 # 0026. The Menu Bar mod gets a bar of its own, on the menu bar
 
 2026-12-20. Accepted. Changed the same day: the bar moved from under the
-menu bar onto it.
+menu bar onto it. 2026-12-21: a capsule, clear of the privacy indicator's
+corner, with More at its left end.
 
 ## Decision
 
@@ -11,11 +12,15 @@ the main screen's menu bar, over the items macOS draws there (`place`:
 surface at launch (macOS 27, where there are menu bar items), with `bar`
 in its props; the mod shows or hides itself by `place`.
 
-- **Where:** at the menu bar's top, as tall as it, from the left edge of
-  the leftmost item drawn there (`menuBarItems()`, not switched off) to
-  the screen's right edge, so it covers them all, the clock and Control
-  Center too; at least as wide as its own icons, growing left. Its icons
-  sit at its right end. It never covers the front app's menus
+- **Where:** centred in the menu bar's height (24 pt tall in a 33 pt menu
+  bar), from the left edge of the leftmost item drawn there
+  (`menuBarItems()`, not switched off) to 24 pt short of the screen's
+  right edge, so it covers them, the clock and Control Center too, but
+  not the corner where macOS shows its privacy indicator (that dot's
+  window isn't listed while nothing records, so the room is fixed); at
+  least as wide as its own icons, growing left. More sits at its left
+  end, a divider after it, the kept items at its right end. Its window is
+  the capsule, so clicks beside it reach the menu bar. It never covers the front app's menus
   (`appMenus()`, through Accessibility): reaching them, it stops short and
   says so once in Managr's log (`log()`).
 - **Over the menu bar:** its window is one level above the status level
@@ -23,7 +28,8 @@ in its props; the mod shows or hides itself by `place`.
   Managr's other surfaces (25), under menus (101), so an item's own menu
   still opens over it. It joins every space, stays put in Mission Control
   and stays out of window cycling, as every surface does.
-- **Look:** solid in the rail's colors (0013), square, no edge or shadow.
+- **Look:** a capsule, solid in the rail's colors (0013) with its edge, no
+  shadow; 16 pt glyphs 10 pt apart, as macOS draws its items.
 - **With the menu bar:** it hides while the menu bar does (a full-screen
   app's space, or a menu bar that hides itself), read from the window
   server's own menu bar window (`menuBar()`), and comes back with it. A

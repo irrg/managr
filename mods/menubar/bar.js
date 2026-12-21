@@ -5,9 +5,13 @@
 // (test/menubar-bar.test.js).
 
 // How far in from the screen's edge cards stay; the room inside each end
-// of the bar.
+// of the bar (a capsule: its round ends need it).
 export const BAR_MARGIN = 8;
-export const BAR_PAD = 4;
+export const BAR_PAD = 6;
+// The room kept clear at the screen's right end, where macOS shows its
+// privacy indicator (the camera, microphone or screen dot) over the menu
+// bar. Its window isn't listed while nothing records, so a fixed reserve.
+export const CORNER = 24;
 // The room kept clear right of the front app's menus.
 export const MENUS_GAP = 8;
 // The bar's height when the menu bar's isn't known.
@@ -32,12 +36,16 @@ export function barHeight(screen, bar) {
   return h >= 20 && h <= 60 ? Math.round(h) : menuBarHeight(screen);
 }
 
-// Sizes in a bar `height` tall: the glyph (16 in a 24 pt bar, at most 18),
-// a cell's width, and More's (shorter).
+// Sizes on a menu bar `height` tall: the capsule's height (`pill`, 24 in
+// a 33 pt menu bar, 4 pt short of a lower one), the glyph (16 pt, as
+// macOS draws its items; less in a very low bar), a cell's width (10 pt
+// between glyphs, as between macOS's items), More's (narrower) and the
+// divider after it.
 export function barMetrics(height) {
-  const glyph = Math.max(14, Math.min(18, Math.round(height * 0.66)));
-  const cell = glyph + 12;
-  return { height, glyph, cell, more: Math.round(cell * 0.6) };
+  const pill = Math.max(16, Math.min(24, height - 4));
+  const glyph = Math.min(16, pill - 4);
+  const cell = glyph + 10;
+  return { height, pill, glyph, cell, more: glyph + 6, divider: 9 };
 }
 
 // The width of what the bar holds: its cells `widths` wide and the room
@@ -58,19 +66,21 @@ export function itemsLeft(items, screen, height) {
   return xs.length ? Math.min(...xs) : null;
 }
 
-// The bar's frame on the menu bar of `screen` (the main one): `height`
-// tall at the screen's top, its right end at the screen's, reaching left
-// over the items drawn there (`items`) and at least `content` wide; never
-// over the front app's menus (`menus`, from appMenus(), or null): it stops
-// short of them, and `short` says so.
-export function barOnMenuBar({ screen, height, items, menus, content }) {
+// The bar's frame on the menu bar of `screen` (the main one), `height`
+// tall: a capsule `pill` tall centred in it, its right end CORNER short
+// of the screen's (the privacy indicator's room), reaching left over the
+// items drawn there (`items`) and at least `content` wide; never over the
+// front app's menus (`menus`, from appMenus(), or null): it stops short of
+// them, and `short` says so.
+export function barOnMenuBar({ screen, height, pill = height, items, menus, content }) {
   const f = screen.frame;
-  const right = f.x + f.width;
+  const right = f.x + f.width - CORNER;
   const under = itemsLeft(items, screen, height);
   const want = Math.round(Math.min(under ?? right, right - content));
   const floor = menus && menus.width > 0 ? Math.ceil(menus.x + menus.width + MENUS_GAP) : f.x;
   const x = Math.max(want, floor);
-  return { frame: { x, y: f.y, width: right - x, height }, short: want < floor };
+  const y = f.y + Math.round((height - pill) / 2);
+  return { frame: { x, y, width: right - x, height: pill }, short: want < floor };
 }
 
 // A card under a bar icon at `anchor` (screen points): centered on it,

@@ -164,7 +164,7 @@ export default class MenuBar extends View {
     }
     const m = barMetrics(barHeight(main, this.menuBar));
     const content = barWidth(this.barCells(m).map((c) => c.w));
-    const { frame, short } = barOnMenuBar({ screen: main, height: m.height, items: this.items, menus: this.menus, content });
+    const { frame, short } = barOnMenuBar({ screen: main, height: m.height, pill: m.pill, items: this.items, menus: this.menus, content });
     if (short !== this.short) {
       this.short = short;
       if (short) log(`the bar stops short of ${this.menus?.bundle ?? "the front app"}'s menus, at x ${frame.x}: covering every menu bar item would reach them`);
@@ -605,20 +605,22 @@ export default class MenuBar extends View {
     return { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
   }
 
-  // The bar's cells, left to right, each `w` wide (metrics `m`): the kept
-  // items, then More; without Accessibility only the warning; with hiding
-  // waiting on its file, a note after More.
+  // The bar's cells, left to right, each `w` wide (metrics `m`): More, a
+  // divider, then the kept items; without Accessibility only the warning;
+  // with hiding waiting on its file, a note at the end.
   barCells(m) {
     if (needsAccess(this.error)) return [{ key: "access", w: m.cell, alert: true }];
-    const out = split(this.items, settings().keep).kept.map((item) => ({ key: keyOf(item), item, w: m.cell }));
-    out.push({ key: "more", w: m.more });
+    const kept = split(this.items, settings().keep).kept.map((item) => ({ key: keyOf(item), item, w: m.cell }));
+    const out = [{ key: "more", w: m.more }];
+    if (kept.length) out.push({ key: "divider", w: m.divider }, ...kept);
     if (needsFile(this.hiding?.error)) out.push({ key: "access", w: m.cell });
     return out;
   }
 
-  // One of the bar's cells: as tall as the bar inside its edge.
+  // One of the bar's cells: as tall as the capsule.
   barCell(c, m, t) {
-    const box = { w: c.w, h: m.height };
+    const box = { w: c.w, h: m.pill };
+    if (c.key === "divider") return div().id("bar-divider").flex_none().w(c.w).h(box.h).flex().items_center().justify_center().child(div().w(1).h(Math.round(m.glyph * 0.75)).bg(t.border));
     if (c.key === "more") return this.cell("more", svg("icons/ellipsis.svg").size(m.glyph).text_color(t.muted), { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, box, t);
     if (!c.item) {
       const tip = c.alert ? { title: "Menu Bar needs access" } : { title: "Hiding menu bar icons needs one more step", hint: "Preferences › Permissions" };
@@ -632,8 +634,10 @@ export default class MenuBar extends View {
     return this.cell(key, face, this.tip(item), (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), box, t);
   }
 
-  // The bar: solid, in the rail's colors, square and without a shadow on
-  // the menu bar, its items at its right end.
+  // The bar: a capsule centred in the menu bar's height, in the rail's
+  // colors with its edge and no shadow; More at its left end, then the
+  // kept items. The window is the capsule, so clicks beside it reach the
+  // menu bar.
   renderBar(t) {
     const frame = this.barAt;
     if (!this.barShown || !frame) return div().size_full();
@@ -648,10 +652,15 @@ export default class MenuBar extends View {
           .h(frame.height)
           .px(BAR_PAD)
           .items_center()
-          .justify_end()
+          .justify_start()
           .overflow_hidden()
+          .rounded(frame.height / 2)
           .bg(t.rail)
-          .children(this.barCells(m).map((c) => this.barCell(c, m, t))),
+          .border_1()
+          .border_color(t.border)
+          // Room the bar covers beyond what it holds goes after the divider,
+          // so More stays at the left end and the kept items at the right.
+          .children(this.barCells(m).flatMap((c) => (c.key === "divider" ? [this.barCell(c, m, t), div().flex_1()] : [this.barCell(c, m, t)]))),
       );
   }
 

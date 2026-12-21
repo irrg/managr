@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
-import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR } from "../mods/menubar/bar.js";
+import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR, CORNER } from "../mods/menubar/bar.js";
 import { keepsOpen } from "../mods/popover/pop.js";
 
 // A notched laptop's main screen: a 33 pt menu bar, the Dock hidden.
@@ -33,13 +33,16 @@ test("the bar is as tall as the menu bar, or 24 when it takes no room", () => {
   assert.equal(barHeight(screen, { frame: { height: 0 } }), 33);
 });
 
-test("glyphs are 16 pt in a 24 pt bar, never over 18", () => {
-  assert.equal(barMetrics(24).glyph, 16);
-  assert.equal(barMetrics(33).glyph, 18);
-  assert.equal(barMetrics(22).glyph, 15);
-  const m = barMetrics(24);
-  assert.equal(m.cell, 28);
+test("a 24 pt capsule in a 33 pt menu bar, with 16 pt glyphs 10 pt apart", () => {
+  const m = barMetrics(33);
+  assert.equal(m.pill, 24);
+  assert.equal(m.glyph, 16);
+  assert.equal(m.cell - m.glyph, 10);
   assert.ok(m.more < m.cell);
+  // A lower menu bar: the capsule 4 pt short of it, glyphs still 16.
+  assert.equal(barMetrics(24).pill, 20);
+  assert.equal(barMetrics(24).glyph, 16);
+  assert.equal(barMetrics(20).glyph, 12);
 });
 
 test("the bar's content is its cells and the room inside its ends", () => {
@@ -56,27 +59,28 @@ test("the leftmost drawn item counts, not switched-off ones or ones elsewhere", 
 });
 
 test("the bar covers the menu bar from its leftmost item to the screen's edge", () => {
-  const { frame, short } = barOnMenuBar({ screen, height: 33, items: [drawn(1600), drawn(1450)], menus: null, content: 100 });
-  assert.deepEqual(frame, { x: 1450, y: 0, width: 278, height: 33 });
+  const { frame, short } = barOnMenuBar({ screen, height: 33, pill: 24, items: [drawn(1600), drawn(1450)], menus: null, content: 100 });
+  // A capsule centred in the menu bar, ending clear of the privacy indicator's corner.
+  assert.deepEqual(frame, { x: 1450, y: 5, width: 1728 - CORNER - 1450, height: 24 });
   assert.equal(short, false);
 });
 
 test("the bar is at least as wide as what it holds, growing left", () => {
   const a = barOnMenuBar({ screen, height: 33, items: [drawn(1650)], menus: null, content: 100 }).frame;
   const b = barOnMenuBar({ screen, height: 33, items: [drawn(1650)], menus: null, content: 160 }).frame;
-  assert.equal(a.x + a.width, 1728);
-  assert.equal(b.x + b.width, 1728);
-  assert.equal(a.x, 1628);
-  assert.equal(b.x, 1568);
+  assert.equal(a.x + a.width, 1728 - CORNER);
+  assert.equal(b.x + b.width, 1728 - CORNER);
+  assert.equal(a.x, 1628 - CORNER);
+  assert.equal(b.x, 1568 - CORNER);
   // No items drawn: just its content.
-  assert.equal(barOnMenuBar({ screen, height: 33, items: [], menus: null, content: 90 }).frame.x, 1638);
+  assert.equal(barOnMenuBar({ screen, height: 33, items: [], menus: null, content: 90 }).frame.x, 1638 - CORNER);
 });
 
 test("the bar stops short of the front app's menus, and says so", () => {
   const menus = { x: 0, y: 0, width: 700, height: 33, bundle: "com.x" };
   const near = barOnMenuBar({ screen, height: 33, items: [drawn(600)], menus, content: 100 });
   assert.equal(near.frame.x, 700 + MENUS_GAP);
-  assert.equal(near.frame.x + near.frame.width, 1728);
+  assert.equal(near.frame.x + near.frame.width, 1728 - CORNER);
   assert.equal(near.short, true);
   const far = barOnMenuBar({ screen, height: 33, items: [drawn(900)], menus, content: 100 });
   assert.equal(far.frame.x, 900);
@@ -142,7 +146,7 @@ const bar = (opts = {}) =>
 // The bar's window frame as last set.
 const lastFrame = (m) => m.called("setFrame").at(-1)?.[0];
 
-test("the bar shows on the menu bar at the right, as wide as its kept items and More", async () => {
+test("the bar shows on the menu bar at the right: More, a divider, its kept items", async () => {
   const m = await bar();
   await m.advance(33);
   const ids = m.render().ids();
@@ -152,12 +156,16 @@ test("the bar shows on the menu bar at the right, as wide as its kept items and 
   assert.ok(!ids.includes("band-com.b|y"));
   const w = lastFrame(m);
   const metrics = barMetrics(33);
-  const width = barWidth([metrics.cell, metrics.more]);
-  // The window is the bar: on the menu bar, its right end at the screen's.
-  assert.equal(w.x + w.width, 1728);
+  const width = barWidth([metrics.more, metrics.divider, metrics.cell]);
+  // The window is the capsule: centred in the menu bar, its right end
+  // clear of the indicator's corner.
+  assert.equal(w.x + w.width, 1728 - CORNER);
   assert.equal(w.width, width);
-  assert.equal(w.y, 0);
-  assert.equal(w.height, 33);
+  assert.equal(w.y, 5);
+  assert.equal(w.height, 24);
+  // More first, then the divider, then the kept item.
+  const order = ids.filter((i) => ["band-more", "bar-divider", "band-com.a|x"].includes(i));
+  assert.deepEqual(order, ["band-more", "bar-divider", "band-com.a|x"]);
   // Over the menu bar's items.
   assert.ok(m.called("overMenuBar").length > 0);
   assert.ok(m.called("overMenuBar").every(([over]) => over === true));
@@ -215,7 +223,7 @@ test("the bar reaches left over the items drawn in the menu bar", async () => {
   await m.advance(33);
   const w = lastFrame(m);
   assert.equal(w.x, 1400);
-  assert.equal(w.x + w.width, 1728);
+  assert.equal(w.x + w.width, 1728 - CORNER);
   m.unmount();
 });
 
@@ -365,8 +373,8 @@ test("a routed icon in the bar gets the bar's sizes", async () => {
   await m.advance(33);
   const [face] = m.render().findAll((e) => e.kind === "mod" && e.mod === "wifi");
   assert.equal(face.props.place, "menubar");
-  assert.equal(face.props.size, 18);
-  assert.equal(face.props.height, 33);
+  assert.equal(face.props.size, 16);
+  assert.equal(face.props.height, 24);
   assert.equal(face.props.side, "top");
   assert.equal(face.props.wide, false);
   m.unmount();

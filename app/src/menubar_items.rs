@@ -193,6 +193,16 @@ struct Found {
     hidden: bool,
 }
 
+/// An app's item identifier, when it names the item: OneDrive's is its
+/// status text ("OneDrive\nSyncing 3 files"), new with every status, so
+/// one like that (its label, or with spaces or lines) isn't an identity.
+fn identity(ident: Option<String>, title: &str) -> String {
+    match ident {
+        Some(i) if i != title && !i.chars().any(char::is_whitespace) => i,
+        _ => String::new(),
+    }
+}
+
 /// Items with no title of their own: SystemUIServer (the host of older
 /// items) never shows as a name, and a second untitled item of an app
 /// gets a number ("Itsyhome 2"), counted per app (SystemUIServer's items
@@ -276,10 +286,12 @@ fn read() -> Result<Vec<Found>, String> {
                 Found { bundle: ident.clone(), app: system_name(&ident), ident: String::new(), title, frame, extra: pressable, hidden: false }
             } else {
                 let Some((bundle, name)) = app_of(pid) else { continue };
-                let extra = extra_of(&owner);
-                let ident = extra.as_ref().and_then(|e| string(e, "AXIdentifier")).unwrap_or_default();
-                let title = extra.as_ref().and_then(label).unwrap_or_else(|| name.clone());
-                Found { bundle, app: name, ident, title, frame, extra, hidden: false }
+                // No menu extra under it: not a menu bar item (a process's
+                // stand-in slot), so not listed.
+                let Some(extra) = extra_of(&owner) else { continue };
+                let title = label(&extra).unwrap_or_else(|| name.clone());
+                let ident = identity(string(&extra, "AXIdentifier"), &title);
+                Found { bundle, app: name, ident, title, frame, extra: Some(extra), hidden: false }
             };
             // The same item shows in every space's window, and sometimes
             // twice in one (stand-ins): keep one. Apple's items are one
@@ -304,8 +316,13 @@ fn read() -> Result<Vec<Found>, String> {
             let app = AXUIElement::application(pid);
             timeout(&app, READ);
             let Some(extra) = extra_of(&app) else { continue };
-            let ident = string(&extra, "AXIdentifier").unwrap_or_default();
             let title = label(&extra).unwrap_or_else(|| name.clone());
+            let ident = identity(string(&extra, "AXIdentifier"), &title);
+            // One per item: helper processes of the same bundle (several
+            // copies of an app's helper) list it once.
+            if out.iter().any(|f| f.hidden && f.bundle == bundle && f.ident == ident) {
+                continue;
+            }
             out.push(Found { bundle: bundle.clone(), app: name, ident, title, frame: Rect::default(), extra: Some(extra), hidden: true });
         }
     }
@@ -639,6 +656,19 @@ mod tests {
         let titles: Vec<_> = list.iter().map(|f| f.title.as_str()).collect();
         assert_eq!(titles, ["a", "b", "Text Input", "Menu bar item", "Itsyhome", "Itsyhome 2"]);
         assert_eq!(list[2].app, "Text Input");
+    }
+
+    #[test]
+    fn an_identifier_that_is_the_status_text_is_no_identity() {
+        let od = "OneDrive\nSyncing 3 files";
+        assert_eq!(identity(Some(od.into()), od), "");
+        assert_eq!(identity(Some(od.into()), "OneDrive"), "");
+        assert_eq!(identity(Some("Status Item".into()), "Other"), "");
+        assert_eq!(identity(Some("com.x.status".into()), "X"), "com.x.status");
+        assert_eq!(identity(None, "X"), "");
+        // Every status, one id.
+        let k = |t: &str| ("com.microsoft.OneDrive-mac".to_string(), identity(Some(t.into()), t));
+        assert_eq!(ids(&[k("OneDrive\nSyncing")]), ids(&[k("OneDrive\nBacked up and synced")]));
     }
 
     #[test]

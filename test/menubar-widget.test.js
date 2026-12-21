@@ -82,7 +82,7 @@ test("every symbol's icon ships", async () => {
   for (const n of names) assert.ok(existsSync(new URL(`../app/assets/icons/${n}.svg`, import.meta.url)), n);
 });
 
-import { keyOf, routeNames, names, split, setKept, remember, due, bandSize, isKept, ghosts, needsFile } from "../mods/menubar/band.js";
+import { keyOf, routeNames, names, split, setKept, remember, MAX_HELD, due, bandSize, isKept, ghosts, needsFile } from "../mods/menubar/band.js";
 
 const wifi = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi" };
 const bat = { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" };
@@ -126,6 +126,29 @@ test("remember keeps what Managr hid in the menu bar for good", () => {
   const hidden = (i) => i.bundle === wifi.bundle;
   const later = remember(first, [appA, bat], 1000 + 600_000, undefined, hidden);
   assert.deepEqual(later.map((i) => i.id), [appA.id, wifi.id, bat.id]);
+});
+
+// OneDrive, hidden by Managr: its identifier was its status text, so each
+// new status was a new id, and every one stayed listed for good.
+test("remember drops a hidden item the newer read gave a new id", () => {
+  const od = (state) => ({ id: `com.microsoft.OneDrive-mac|OneDrive\n${state}|0`, bundle: "com.microsoft.OneDrive-mac" });
+  const hidden = (i) => i.bundle === "com.microsoft.OneDrive-mac";
+  let list = [];
+  for (let n = 0; n < 20; n++) list = remember(list, [appA, od(`Syncing ${n} files`)], 1000 + n * 2000, undefined, hidden);
+  assert.deepEqual(list.map((i) => i.id), [appA.id, od("Syncing 19 files").id]);
+  // Not shown for a read (the extras bar didn't answer): still listed.
+  const missed = remember(list, [appA], 100_000, undefined, hidden);
+  assert.equal(missed.length, 2);
+});
+
+test("remember holds at most a few dozen items that stopped showing", () => {
+  let list = [];
+  const stay = () => true;
+  for (let n = 0; n < 100; n++) list = remember(list, [{ id: `com.x${n}||0`, bundle: `com.x${n}` }], n, undefined, stay);
+  assert.ok(list.length <= 1 + MAX_HELD, `${list.length}`);
+  // The newest are the ones kept.
+  assert.ok(list.some((i) => i.id === "com.x98||0"));
+  assert.ok(!list.some((i) => i.id === "com.x0||0"));
 });
 
 test("ghosts keep Apple's items only, with no frame", () => {

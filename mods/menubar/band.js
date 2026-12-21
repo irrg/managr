@@ -55,9 +55,21 @@ export const HOLD = 60_000;
 // Managr's own menu bar item: it's Managr, so the band never shows it.
 export const notManagr = (items) => (items ?? []).filter((i) => !String(i?.bundle ?? "").startsWith("dev.irrg.managr"));
 
+// An item the newer read replaced (its bundle came back under an id not
+// listed before: an identifier that changed) is dropped, and at most
+// MAX_HELD missing items are held, the most recently seen.
+export const MAX_HELD = 24;
 export function remember(prev, list, now, hold = HOLD, stay = () => false) {
   const out = (list ?? []).map((i) => ({ ...i, seen: now }));
   const ids = new Set(out.map((i) => i.id));
+  const before = new Set((prev ?? []).map((i) => i.id));
+  // Bundles that came back with an id not listed before.
+  const renewed = new Set(out.filter((i) => !before.has(i.id)).map((i) => i.bundle));
+  const held = (prev ?? [])
+    .filter((old) => !ids.has(old.id) && !renewed.has(old.bundle) && (now - (old.seen ?? 0) < hold || stay(old)))
+    .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0))
+    .slice(0, MAX_HELD);
+  const keep = new Set(held);
   let after = -1;
   for (const old of prev ?? []) {
     const at = out.findIndex((i) => i.id === old.id);
@@ -65,7 +77,7 @@ export function remember(prev, list, now, hold = HOLD, stay = () => false) {
       after = at;
       continue;
     }
-    if (ids.has(old.id) || (now - (old.seen ?? 0) >= hold && !stay(old))) continue;
+    if (!keep.has(old) || ids.has(old.id)) continue;
     out.splice(after + 1, 0, old);
     ids.add(old.id);
     after += 1;
