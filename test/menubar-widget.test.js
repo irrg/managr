@@ -36,7 +36,7 @@ test("Wi-Fi symbols follow bars and state", () => {
   assert.deepEqual(symbol(apple("wifi", "Wi-Fi, connected, 3 bars")), { icon: "wifi", state: "Connected", name: "Wi-Fi" });
   assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 1 bar")).state, "Weak signal");
   assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 2 bars")).icon, "wifi-high");
-  assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 1 bar")).state, "1 bar");
+  assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 1 bar")).state, "Weak signal");
   assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 0 bars")).icon, "wifi-zero");
   assert.equal(symbol(apple("wifi", "Wi-Fi, not connected")).icon, "wifi-off");
 });
