@@ -16,7 +16,9 @@ in its props; the mod shows or hides itself by `place`.
 
 - **Where:** centred in the menu bar's height (24 pt tall in a 33 pt menu
   bar), from the left edge of the leftmost item drawn there
-  (`menuBarItems()`, not switched off) to 2 pt past the right end of the
+  (`menuBarItems()`, not switched off, and `menuBarDrawn()`, which counts
+  what isn't listed: Managr's own item, the System & App Protection
+  Override indicator, items without a menu) to 2 pt past the right end of the
   rightmost one (the clock), never closer than 4 pt to the screen's
   edge, so it covers them, the clock and Control Center too, but not the
   corner right of the clock where macOS shows its privacy indicator (that

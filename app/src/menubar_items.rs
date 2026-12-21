@@ -263,7 +263,7 @@ fn read() -> Result<Vec<Found>, String> {
         timeout(&window, READ);
         let Ok(w) = window.frame() else { continue };
         // The main screen's bar only (a dragged item's window rises above it).
-        if w.origin.y.abs() > 2.0 || w.origin.x < main.origin.x - 1.0 || w.origin.x + w.size.width > main.origin.x + main.size.x + 1.0 {
+        if !on_main_bar((w.origin.x, w.origin.y, w.size.width), (main.origin.x, main.size.x)) {
             continue;
         }
         for slot in children(&window) {
@@ -551,6 +551,47 @@ pub fn app_menus() -> Result<Value, String> {
     Ok(json!({ "x": x, "y": y, "width": w, "height": h, "bundle": bundle }))
 }
 
+/// Everything drawn in the main screen's menu bar's items (every slot,
+/// listed or not: Managr's own item, the System & App Protection Override
+/// indicator, items without a menu extra): `{ x, width }` from the
+/// leftmost's left edge to the rightmost's right end, in points from the
+/// main screen's top left; null when nothing is drawn.
+pub fn drawn() -> Result<Value, String> {
+    if !supported() {
+        return Ok(Value::Null);
+    }
+    check_access()?;
+    let agent = agent_pid().ok_or("MenuBarAgent isn't running")?;
+    let app = AXUIElement::application(agent);
+    timeout(&app, READ);
+    let main = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+    let mut slots: Vec<(f64, f64)> = Vec::new();
+    for window in app.windows().map_err(|e| format!("MenuBarAgent: {e}"))? {
+        timeout(&window, READ);
+        let Ok(w) = window.frame() else { continue };
+        if !on_main_bar((w.origin.x, w.origin.y, w.size.width), (main.origin.x, main.size.x)) {
+            continue;
+        }
+        slots.extend(children(&window).iter().filter_map(|s| s.frame().ok()).map(|f| (f.origin.x, f.size.width)));
+    }
+    Ok(span_of(&slots).map_or(Value::Null, |(x, w)| json!({ "x": x, "width": w })))
+}
+
+/// Whether a MenuBarAgent window at (x, y, width) is the main screen's bar
+/// (at `main`'s x, `main` wide): a dragged item's window rises above it.
+fn on_main_bar(w: (f64, f64, f64), main: (f64, f64)) -> bool {
+    w.1.abs() <= 2.0 && w.0 >= main.0 - 1.0 && w.0 + w.2 <= main.0 + main.1 + 1.0
+}
+
+/// The span (x, width) of slots at (x, width), skipping empty ones; None
+/// without any.
+fn span_of(slots: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let drawn = slots.iter().filter(|(_, w)| *w > 0.0);
+    let left = drawn.clone().map(|(x, _)| *x).reduce(f64::min)?;
+    let right = drawn.map(|(x, w)| x + w).reduce(f64::max)?;
+    Some((left, right - left))
+}
+
 /// The frame around menus (x, y, width, height) on the screen at
 /// (x, y, width), skipping empty ones and any elsewhere; None without any.
 fn menus_extent(frames: &[(f64, f64, f64, f64)], screen: (f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
@@ -625,6 +666,17 @@ pub fn run_entry(id: &str, path: &[usize]) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawn_spans_every_slot() {
+        // Measured on macOS 27.3: the protection indicator and Managr's
+        // item have no menu extra (not listed), left of Control Center.
+        let slots = [(1548.5, 26.0), (1590.5, 117.5), (1471.5, 35.0), (1506.5, 34.0), (1400.0, 0.0)];
+        assert_eq!(span_of(&slots), Some((1471.5, 1708.0 - 1471.5)));
+        assert_eq!(span_of(&[(10.0, 0.0)]), None);
+        assert!(on_main_bar((0.0, 0.0, 1728.0), (0.0, 1728.0)));
+        assert!(!on_main_bar((0.0, 30.0, 1728.0), (0.0, 1728.0)));
+    }
 
     #[test]
     fn ids_count_repeats() {

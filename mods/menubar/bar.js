@@ -84,16 +84,19 @@ export function itemsRight(items, screen, height) {
 // tall: `pill` tall centred in it, its right end 2 pt past the rightmost
 // item drawn there (the clock), at least 4 pt short of the screen's edge
 // (CORNER short when no item is known), reaching left over the
-// items drawn there (`items`) and at least `content` wide; never over the
+// items drawn there (`items`, and `drawn`, from menuBarDrawn(): what
+// menuBarItems() doesn't list, Managr's own item among them, is drawn
+// too) and at least `content` wide; never over the
 // front app's menus (`menus`, from appMenus(), or null): it stops short of
 // them, and `short` says so.
-export function barOnMenuBar({ screen, height, pill = height, items, menus, content }) {
+export function barOnMenuBar({ screen, height, pill = height, items, drawn: span, menus, content }) {
   const f = screen.frame;
+  const all = span && span.width > 0 ? [...(items ?? []), { frame: { x: span.x, y: f.y, width: span.width, height } }] : items;
   // To the clock's right end (so nothing peeks out), never into the
   // corner the privacy indicator uses.
-  const last = itemsRight(items, screen, height);
+  const last = itemsRight(all, screen, height);
   const right = Math.min(f.x + f.width - 4, last != null ? Math.ceil(last) + 2 : f.x + f.width - CORNER);
-  const under = itemsLeft(items, screen, height);
+  const under = itemsLeft(all, screen, height);
   const want = Math.round(Math.min(under ?? right, right - content));
   const floor = menus && menus.width > 0 ? Math.ceil(menus.x + menus.width + MENUS_GAP) : f.x;
   const x = Math.max(want, floor);

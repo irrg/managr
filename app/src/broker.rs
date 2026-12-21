@@ -558,7 +558,7 @@ fn serve(stream: UnixStream, id: &str, managr: i32) {
 fn has_permission(op: &str) -> bool {
     match op {
         "windowImage" => crate::capture::allowed(),
-        "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" | "appMenus" => crate::menubar_items::trusted(),
+        "menuBarItems" | "menuBarDrawn" | "pressItem" | "itemMenu" | "runMenuEntry" | "appMenus" => crate::menubar_items::trusted(),
         _ => true,
     }
 }
@@ -628,6 +628,7 @@ fn handle(r: &Value) -> Result<Value, String> {
         }
         // Menu bar items (macOS 27), through Accessibility.
         "menuBarItems" => crate::menubar_items::items(),
+        "menuBarDrawn" => crate::menubar_items::drawn(),
         "pressItem" => crate::menubar_items::press_item(&s("id")),
         "itemMenu" => crate::menubar_items::item_menu(&s("id")),
         "appMenus" => crate::menubar_items::app_menus(),

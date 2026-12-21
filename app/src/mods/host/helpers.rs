@@ -148,6 +148,8 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         // The menu bar's items (macOS 27), in the mod's helper, which needs
         // Accessibility. Before macOS 27 the list is empty and no helper starts.
         .async_function("menuBarItems", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarItems" }))))
+        // How far what's drawn in the menu bar's items reaches.
+        .async_function("menuBarDrawn", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarDrawn" }))))
         .async_function("pressItem", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "pressItem", "id": a.string(0)? }))))
         .async_function("itemMenu", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "itemMenu", "id": a.string(0)? }))))
         // A line in Managr's log (stderr), under the mod's name: one line,
@@ -245,7 +247,7 @@ fn menu_bar_call(
                 crate::privileged::call(&who, request, None)
             } else if request["op"] == "menuBarItems" {
                 Ok(serde_json::json!([]))
-            } else if request["op"] == "appMenus" {
+            } else if request["op"] == "appMenus" || request["op"] == "menuBarDrawn" {
                 Ok(serde_json::Value::Null)
             } else {
                 Err("menu bar items can be used on macOS 27 and later".to_string())

@@ -246,6 +246,11 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * `menuBar` capability, and Accessibility (Managr's for a built-in mod,
    * its helper's for yours). */
   export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect; hidden: boolean }[]>;
+  /** How far everything drawn in the main screen's menu bar's items
+   * reaches (Managr's own item and ones not listed by menuBarItems()
+   * among them), in points from the main screen's top left; null when
+   * nothing is, or before macOS 27. Needs the `menuBar` capability. */
+  export function menuBarDrawn(): Promise<{ x: number; width: number } | null>;
   /** What Managr hides in the menu bar while the Menu Bar band is in the
    * rail (`hide_in_menu_bar`): ids of apps and Apple's items it switched
    * off, apps that hide their item only after a restart (`restart`), and

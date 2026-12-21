@@ -11,7 +11,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { route, theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems, screens, pointer, setFrame, setVisible, ignoreMouse, overMenuBar, menuBar, appMenus, log } from "managr";
+import { route, theme, props, settings, setSetting, menuBarItems, menuBarDrawn, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems, screens, pointer, setFrame, setVisible, ignoreMouse, overMenuBar, menuBar, appMenus, log } from "managr";
 import { rows, label, fingerprint, symbol, titleParts, bandLine, describable, withDescriptions } from "./entries.js";
 import { keyOf, routeNames, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
 import { placeOf, barHeight, barMetrics, barWidth, barOnMenuBar, cardBelow, tagBelow, pathDown, inside, BAR_PAD, MENU_BAR } from "./bar.js";
@@ -150,6 +150,7 @@ export default class MenuBar extends View {
       if (!on) {
         this.placedFor = null;
         this.menus = null;
+        this.drawn = null;
         this.menusRead = 0;
       }
       cx.notify();
@@ -166,7 +167,7 @@ export default class MenuBar extends View {
     }
     const m = barMetrics(barHeight(main, this.menuBar));
     const content = barWidth(this.barCells(m).map((c) => c.w));
-    const { frame, short } = barOnMenuBar({ screen: main, height: m.height, pill: m.pill, items: this.items, menus: this.menus, content });
+    const { frame, short } = barOnMenuBar({ screen: main, height: m.height, pill: m.pill, items: this.items, drawn: this.drawn, menus: this.menus, content });
     if (short !== this.short) {
       this.short = short;
       if (short) log(`the bar stops short of ${this.menus?.bundle ?? "the front app"}'s menus, at x ${frame.x}: covering every menu bar item would reach them`);
@@ -199,8 +200,15 @@ export default class MenuBar extends View {
     cx.spawn(async (cx) => {
       try {
         const menus = (await appMenus()) ?? null;
-        if (JSON.stringify(menus) !== JSON.stringify(this.menus)) {
+        // All that's drawn in the menu bar's items, Managr's own and
+        // unlisted ones too: the bar reaches over it.
+        let drawn = null;
+        try {
+          drawn = (await menuBarDrawn()) ?? null;
+        } catch {}
+        if (JSON.stringify([menus, drawn]) !== JSON.stringify([this.menus, this.drawn])) {
           this.menus = menus;
+          this.drawn = drawn;
           cx.notify();
         }
       } catch {

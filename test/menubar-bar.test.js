@@ -412,3 +412,25 @@ test("with no screen yet, the bar's window lets clicks through", async () => {
   assert.equal(m.called("setFrame").length, 0);
   m.unmount();
 });
+
+test("the bar reaches over items drawn but not listed (Managr's own, the protection indicator)", () => {
+  // Measured on macOS 27.3, a 1728 pt screen: listed, only Control Center
+  // and the clock; drawn too, Managr's item at 1506.5 and the indicator
+  // at 1471.5. Without them the bar began at Control Center (1549).
+  const items = [{ frame: { x: 1548.5, y: 0, width: 26, height: 33 } }, { frame: { x: 1590.5, y: 0, width: 117.5, height: 33 } }, { hidden: true, frame: { x: 0, y: 0, width: 0, height: 0 } }];
+  const only = barOnMenuBar({ screen, height: 33, pill: 24, items, drawn: null, menus: null, content: 149 }).frame;
+  assert.equal(only.x, 1549);
+  const { frame, short } = barOnMenuBar({ screen, height: 33, pill: 24, items, drawn: { x: 1471.5, width: 1708 - 1471.5 }, menus: null, content: 149 });
+  assert.deepEqual(frame, { x: 1472, y: 5, width: 1710 - 1472, height: 24 });
+  assert.equal(short, false);
+});
+
+test("the bar reaches over Managr's own item, which it doesn't list", async () => {
+  // Managr's item at 1300 is drawn; the band drops it, menuBarDrawn() counts it.
+  const OWN = { id: "dev.irrg.managr|Managr|0", bundle: "dev.irrg.managr", title: "Managr", frame: { x: 1300, y: 0, width: 34, height: 33 } };
+  const m = await bar({ fakes: { menuBarItems: fresh(A, B, OWN, CLOCK), menuBarDrawn: async () => ({ x: 1300, width: 400 }) } });
+  await m.advance(1100);
+  await m.advance(300);
+  assert.equal(lastFrame(m).x, 1300);
+  m.unmount();
+});
