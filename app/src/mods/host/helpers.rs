@@ -150,6 +150,20 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .async_function("menuBarItems", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarItems" }))))
         .async_function("pressItem", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "pressItem", "id": a.string(0)? }))))
         .async_function("itemMenu", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "itemMenu", "id": a.string(0)? }))))
+        // A line in Managr's log (stderr), under the mod's name: one line,
+        // cut to LOG_CHARS, and at most LOG_LINES a minute per mod.
+        .function("log", {
+            let who = name.clone();
+            move |a| {
+                let text = a.string(0)?;
+                if log_allowed(&who.name, std::time::Instant::now()) {
+                    eprintln!("managr: {}: {}", who.name, log_line(text));
+                }
+                Ok(HostValue::Null)
+            }
+        })
+        // The front app's menus in the menu bar: where they end.
+        .async_function("appMenus", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "appMenus" }))))
         // What Managr hides in the menu bar for the band, and why not.
         // Only for a trusted mod that declares menuBarHiding.
         .function("menuBarHiding", {
@@ -183,6 +197,38 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .async_function("runMenuEntry", menu_bar_call(name.clone(), |a| Ok(serde_json::json!({ "op": "runMenuEntry", "id": a.string(0)?, "path": host_to_json(a.value(1)?) }))))
 }
 
+/// The most a mod's log() line keeps, in characters.
+const LOG_CHARS: usize = 300;
+/// How many lines a mod may log a minute; the rest are dropped.
+const LOG_LINES: u32 = 10;
+
+/// A mod's log() text as one line: control characters (new lines among
+/// them) as spaces, cut to LOG_CHARS.
+fn log_line(text: &str) -> String {
+    let mut out: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LOG_CHARS).collect();
+    if text.chars().count() > LOG_CHARS {
+        out.push('…');
+    }
+    out
+}
+
+thread_local! {
+    /// Per mod: when its minute began and how many lines it has logged in it.
+    static LOGGED: std::cell::RefCell<std::collections::HashMap<String, (std::time::Instant, u32)>> = Default::default();
+}
+
+/// Whether `name` may log another line at `now` (LOG_LINES a minute).
+fn log_allowed(name: &str, now: std::time::Instant) -> bool {
+    LOGGED.with_borrow_mut(|m| {
+        let e = m.entry(name.to_string()).or_insert((now, 0));
+        if now.duration_since(e.0) >= std::time::Duration::from_secs(60) {
+            *e = (now, 0);
+        }
+        e.1 += 1;
+        e.1 <= LOG_LINES
+    })
+}
+
 /// A menu bar call: the request built from the arguments, sent to the mod's
 /// helper (or Managr) off the main thread. Before macOS 27, `[]` for the list and an
 /// error for the rest, without starting a helper.
@@ -199,6 +245,8 @@ fn menu_bar_call(
                 crate::privileged::call(&who, request, None)
             } else if request["op"] == "menuBarItems" {
                 Ok(serde_json::json!([]))
+            } else if request["op"] == "appMenus" {
+                Ok(serde_json::Value::Null)
             } else {
                 Err("menu bar items can be used on macOS 27 and later".to_string())
             };
@@ -238,4 +286,27 @@ fn wifi_info(with_name: bool) -> serde_json::Value {
         "ip": crate::network::ipv4_of(&link.interface).map(|a| a.to_string()),
         "router": router.map(|a| a.to_string()),
     })
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn a_log_line_is_one_short_line() {
+        assert_eq!(log_line("a\nb\tc"), "a b c");
+        let long = "x".repeat(LOG_CHARS + 50);
+        let got = log_line(&long);
+        assert_eq!(got.chars().count(), LOG_CHARS + 1);
+        assert!(got.ends_with('…'));
+    }
+
+    #[test]
+    fn a_mod_logs_a_few_lines_a_minute() {
+        let t = std::time::Instant::now();
+        let n = (0..LOG_LINES + 5).filter(|_| log_allowed("chatty-test", t)).count();
+        assert_eq!(n, LOG_LINES as usize);
+        assert!(log_allowed("other-test", t));
+        assert!(log_allowed("chatty-test", t + std::time::Duration::from_secs(61)));
+    }
 }

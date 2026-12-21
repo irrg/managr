@@ -171,7 +171,7 @@ fn main() {
         background::start(wm_started.is_ok(), cx);
         // The rail: a mod in a window of its own, that places itself.
         surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
-        // The Menu Bar mod's bar at the top right (macOS 27 has menu bar
+        // The Menu Bar mod's bar on the menu bar (macOS 27 has menu bar
         // items to show): a mod in a window of its own too, which shows or
         // hides itself by its `place` setting, apart from the rail.
         if menubar_items::supported() {

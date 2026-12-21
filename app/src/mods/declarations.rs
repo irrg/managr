@@ -61,7 +61,7 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** The pointer anywhere on screen, in the same points, and the mouse
    * buttons held down anywhere (bit 1 left, bit 2 right): a pop-up closes
    * itself on a press outside it. */
-  export function pointer(): { x: number; y: number; buttons: number };
+  export function pointer(): { x: number; y: number; buttons: number; synthetic: boolean };
   /** Opens a mod as a pop-up surface (a menu, a popover): over other
    * windows, drawn entirely by that mod, at `frame` until it moves itself.
    * `props` reach its `props()`, with `surface` (its id). Opening one with
@@ -101,6 +101,17 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
   /** While true, clicks pass through this mod's window to what's under it. */
   export function ignoreMouse(through: boolean): null;
+  /** Writes a line to Managr's log, under the mod's name: one line, cut
+   * to 300 characters, at most 10 a minute (the rest are dropped). Say
+   * what's worth knowing once, not on every poll. */
+  export function log(text: string): null;
+  /** Puts this mod's window (a surface) over the menu bar and its items,
+   * still under menus; false puts it back. */
+  export function overMenuBar(over: boolean): null;
+  /** The main screen's menu bar: its frame, and whether it shows (not in
+   * a full-screen app's space, or while it hides itself); null when the
+   * window server lists none. */
+  export function menuBar(): { frame: Rect; shown: boolean } | null;
   export type Rect = { x: number; y: number; width: number; height: number };
   /** Running apps that show in the Dock, in launch order. `icon` is a path
    * for `image()`, rendered for 40 pt (appIcon for other sizes); `active` is the app in front; `helper` marks macOS helpers
@@ -246,6 +257,10 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function restartApp(bundle: string): Promise<boolean>;
   /** Opens a menu bar item as a click would; true if done. */
   export function pressItem(id: string): Promise<boolean>;
+  /** The front app's menus in the main screen's menu bar (Apple, File,
+   * Edit…): the frame around them and the app's bundle id; null when it
+   * has none there. Needs the `menuBar` capability. */
+  export function appMenus(): Promise<{ x: number; y: number; width: number; height: number; bundle: string | null } | null>;
   /** A menu bar item's menu, read without it showing; null when it has
    * none (it opens a popover or window). `index` is what runMenuEntry takes. */
   export function itemMenu(id: string): Promise<MenuEntry[] | null>;

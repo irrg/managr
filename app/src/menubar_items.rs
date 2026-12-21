@@ -11,7 +11,7 @@
 //! Adapted from Chest's MenuBarItems (MIT, see NOTICE).
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use objc2::msg_send;
 use objc2::rc::autoreleasepool;
@@ -50,6 +50,7 @@ unsafe extern "C" {
     fn CGEventGetLocation(event: *mut c_void) -> Point;
     fn CGWarpMouseCursorPosition(at: Point) -> i32;
     fn CFRelease(object: *const c_void);
+    fn AXUIElementGetPid(element: *const c_void, pid: *mut i32) -> i32;
 }
 
 /// Whether this macOS draws the menu bar in MenuBarAgent (27 and later).
@@ -444,9 +445,30 @@ pub fn press_item(id: &str) -> Result<Value, String> {
     Ok(json!(click(at)))
 }
 
+/// Until when (ms since 1970) Managr is clicking a menu bar item for a
+/// mod: surfaces over the menu bar (the Menu Bar mod's bar) let clicks
+/// through meanwhile (`pointer().synthetic`), or the click lands on them.
+static CLICKING_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Whether this process is clicking a menu bar item now (see `CLICKING_UNTIL`).
+pub fn clicking() -> bool {
+    now_ms() < CLICKING_UNTIL.load(Ordering::SeqCst)
+}
+
+/// How long a surface has to hear of a click before it's sent: a couple
+/// of the bar's 33 ms polls.
+const CLICK_NOTICE: u64 = 80;
+
 /// A left click at a point, from the HID state (MenuBarAgent ignores
-/// clicks from other sources). The pointer goes back where it was.
+/// clicks from other sources). The pointer goes back where it was. Said
+/// beforehand (`clicking()`), so a surface over the item lets it through.
 fn click(at: Point) -> bool {
+    CLICKING_UNTIL.store(now_ms() + CLICK_NOTICE + 400, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(CLICK_NOTICE));
     unsafe {
         let here = CGEventCreate(std::ptr::null_mut());
         let back = (!here.is_null()).then(|| CGEventGetLocation(here));
@@ -477,6 +499,50 @@ fn click(at: Point) -> bool {
         }
         done
     }
+}
+
+/// The front app's pid, from Accessibility (the app whose menus show).
+fn front_pid() -> Option<i32> {
+    let sys = AXUIElement::system_wide();
+    timeout(&sys, READ);
+    let app = sys.attribute("AXFocusedApplication").ok().flatten()?;
+    let mut pid = 0;
+    let ok = unsafe { AXUIElementGetPid(CFRetained::as_ptr(&app).as_ptr() as *const c_void, &mut pid) } == 0;
+    (ok && pid > 0).then_some(pid)
+}
+
+/// The front app's menus in the main screen's menu bar (Apple, its name,
+/// File, Edit…): the frame around them, in points from the main screen's
+/// top left, and the app's bundle id; null when it has none there.
+pub fn app_menus() -> Result<Value, String> {
+    if !supported() {
+        return Ok(Value::Null);
+    }
+    check_access()?;
+    let Some(pid) = front_pid() else { return Ok(Value::Null) };
+    let app = AXUIElement::application(pid);
+    timeout(&app, READ);
+    let Some(bar) = children(&app).into_iter().find(|c| c.role().ok().as_deref() == Some("AXMenuBar")) else { return Ok(Value::Null) };
+    let main = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+    let frames: Vec<(f64, f64, f64, f64)> = children(&bar)
+        .iter()
+        .filter_map(|m| m.frame().ok())
+        .map(|f| (f.origin.x, f.origin.y, f.size.width, f.size.height))
+        .collect();
+    let Some((x, y, w, h)) = menus_extent(&frames, (main.origin.x, main.origin.y, main.size.x)) else { return Ok(Value::Null) };
+    let bundle = app_of(pid).map(|(b, _)| b);
+    Ok(json!({ "x": x, "y": y, "width": w, "height": h, "bundle": bundle }))
+}
+
+/// The frame around menus (x, y, width, height) on the screen at
+/// (x, y, width), skipping empty ones and any elsewhere; None without any.
+fn menus_extent(frames: &[(f64, f64, f64, f64)], screen: (f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let (sx, sy, sw) = screen;
+    let on: Vec<_> = frames.iter().filter(|f| f.2 > 0.0 && f.3 > 0.0 && f.0 >= sx - 1.0 && f.0 + f.2 <= sx + sw + 1.0 && (f.1 - sy).abs() <= 2.0).collect();
+    let left = on.iter().map(|f| f.0).reduce(f64::min)?;
+    let right = on.iter().map(|f| f.0 + f.2).reduce(f64::max)?;
+    let height = on.iter().map(|f| f.3).reduce(f64::max)?;
+    Some((left, sy, right - left, height))
 }
 
 /// The menu under an item's extra, if it has one.
@@ -586,6 +652,21 @@ mod tests {
     fn system_names() {
         assert_eq!(system_name("com.apple.menuextra.wifi"), "wifi");
         assert_eq!(system_name(":com.apple.clock:x"), ":com.apple.clock:x");
+    }
+
+    #[test]
+    fn app_menus_span_the_ones_on_the_screen() {
+        let screen = (0.0, 0.0, 1728.0);
+        let got = menus_extent(&[(10.0, 0.0, 30.0, 33.0), (40.0, 0.0, 60.0, 33.0), (0.0, 0.0, 0.0, 0.0), (2000.0, 0.0, 40.0, 24.0)], screen);
+        assert_eq!(got, Some((10.0, 0.0, 90.0, 33.0)));
+        assert_eq!(menus_extent(&[], screen), None);
+        // Off the menu bar (a torn-off menu, say): not counted.
+        assert_eq!(menus_extent(&[(10.0, 300.0, 30.0, 20.0)], screen), None);
+    }
+
+    #[test]
+    fn not_clicking_until_a_click() {
+        assert!(!clicking());
     }
 
     #[test]

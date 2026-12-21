@@ -11,6 +11,20 @@ const IGNORES_CYCLE: usize = 1 << 6; // not in Cmd-` window cycling
 const FULL_SCREEN_AUXILIARY: usize = 1 << 8; // allowed over full-screen apps
 // Above the menu bar's level (24) and other apps' floating panels.
 const STATUS_WINDOW_LEVEL: isize = 25;
+// Over the menu bar and its items (24 and 25), and over Managr's other
+// surfaces; under menus (pop-up menus are 101), so an item's own menu
+// still opens over it.
+const OVER_MENU_BAR_LEVEL: isize = STATUS_WINDOW_LEVEL + 1;
+
+/// Puts a surface over the menu bar (`over`), or back at the level every
+/// surface has.
+pub fn set_over_menu_bar(window: &gpui::Window, over: bool) {
+    let Some(w) = ns_window(window) else { return };
+    let level = if over { OVER_MENU_BAR_LEVEL } else { STATUS_WINDOW_LEVEL };
+    unsafe {
+        let _: () = msg_send![w, setLevel: level];
+    }
+}
 
 pub fn always_on_top(window: &gpui::Window) {
     let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
@@ -399,6 +413,86 @@ pub fn front_window_of(pid: i32) -> Option<u32> {
     }
 }
 
+/// The main screen's menu bar as the window server lists it: its frame (in
+/// points from the main screen's top left) and whether it shows. It
+/// doesn't in a full-screen app's space, or while it hides itself
+/// (Automatically hide and show the menu bar), until it slides down.
+/// None when the window server lists no menu bar at all.
+pub struct MenuBar {
+    pub frame: (f64, f64, f64, f64),
+    pub shown: bool,
+}
+
+/// What `menu_bar` reads of one window: its owner, layer, frame, and
+/// whether it's on screen.
+struct Listed {
+    owner: String,
+    layer: i64,
+    frame: (f64, f64, f64, f64),
+    on_screen: bool,
+}
+
+/// The menu bar among the windows listed (the window server's own, at
+/// the main menu's level, across the top of the main screen `width` wide).
+fn menu_bar_in(list: &[Listed], width: f64) -> Option<MenuBar> {
+    const MAIN_MENU_LEVEL: i64 = 24;
+    let bars = list.iter().filter(|w| {
+        let (x, y, ww, h) = w.frame;
+        w.owner == "Window Server" && w.layer == MAIN_MENU_LEVEL && h > 0.0 && h <= 60.0 && ww >= width / 2.0 && x >= -1.0 && x < width && y <= 1.0
+    });
+    let mut found: Option<MenuBar> = None;
+    for w in bars {
+        // On screen and all the way down (not sliding in or out).
+        let shown = w.on_screen && w.frame.1 >= -1.0;
+        match &mut found {
+            Some(f) if f.shown => {}
+            _ => found = Some(MenuBar { frame: w.frame, shown }),
+        }
+    }
+    found
+}
+
+pub fn menu_bar() -> Option<MenuBar> {
+    const ALL: u32 = 0;
+    let width = screens().into_iter().find(|s| s.main).map_or(0., |s| s.frame.2);
+    let mut list = Vec::new();
+    unsafe {
+        let all = CGWindowListCopyWindowInfo(ALL, 0);
+        if all.is_null() {
+            return None;
+        }
+        let key = |k: &str| objc2_foundation::NSString::from_str(k);
+        let (k_owner, k_layer, k_bounds, k_on) = (key("kCGWindowOwnerName"), key("kCGWindowLayer"), key("kCGWindowBounds"), key("kCGWindowIsOnscreen"));
+        let (kx, ky, kw, kh) = (key("X"), key("Y"), key("Width"), key("Height"));
+        let n: usize = msg_send![all, count];
+        for i in 0..n {
+            let d: *mut AnyObject = msg_send![all, objectAtIndex: i];
+            let layer: *mut AnyObject = msg_send![d, objectForKey: &*k_layer];
+            if layer.is_null() {
+                continue;
+            }
+            let layer: i64 = msg_send![layer, longLongValue];
+            if layer != 24 {
+                continue;
+            }
+            let owner: *mut AnyObject = msg_send![d, objectForKey: &*k_owner];
+            let bounds: *mut AnyObject = msg_send![d, objectForKey: &*k_bounds];
+            if bounds.is_null() {
+                continue;
+            }
+            let num = |k: &objc2_foundation::NSString| -> f64 {
+                let v: *mut AnyObject = msg_send![bounds, objectForKey: k];
+                if v.is_null() { 0. } else { msg_send![v, doubleValue] }
+            };
+            let on: *mut AnyObject = msg_send![d, objectForKey: &*k_on];
+            let on_screen: bool = !on.is_null() && msg_send![on, boolValue];
+            list.push(Listed { owner: ns_text(owner).unwrap_or_default(), layer, frame: (num(&kx), num(&ky), num(&kw), num(&kh)), on_screen });
+        }
+        let _: () = msg_send![all, release];
+    }
+    menu_bar_in(&list, width)
+}
+
 /// Gives this process its own icon in ⌘-Tab and the Dock (a tile,
 /// Preferences): a Lucide glyph on Managr's dark rounded square. Its name
 /// stays the bundle's ("Managr"): ⌘-Tab reads only that. Set once it's a
@@ -547,6 +641,37 @@ pub fn set_visible(window: &gpui::Window, visible: bool) {
     }
 }
 
+
+#[cfg(test)]
+mod menu_bar_tests {
+    use super::*;
+
+    fn w(owner: &str, layer: i64, frame: (f64, f64, f64, f64), on_screen: bool) -> Listed {
+        Listed { owner: owner.into(), layer, frame, on_screen }
+    }
+
+    #[test]
+    fn finds_the_window_servers_menu_bar() {
+        let list = [
+            w("Thaw", 24, (0., 0., 1728., 38.), true),
+            w("Window Server", 24, (0., 0., 1728., 33.), true),
+            w("Window Server", 24, (1728., 0., 1920., 25.), true),
+        ];
+        let bar = menu_bar_in(&list, 1728.).expect("a menu bar");
+        assert!(bar.shown);
+        assert_eq!(bar.frame, (0., 0., 1728., 33.));
+    }
+
+    #[test]
+    fn hidden_off_screen_or_sliding() {
+        assert!(!menu_bar_in(&[w("Window Server", 24, (0., 0., 1728., 33.), false)], 1728.).unwrap().shown);
+        assert!(!menu_bar_in(&[w("Window Server", 24, (0., -20., 1728., 33.), true)], 1728.).unwrap().shown);
+        // Any one shown counts (one per space).
+        let list = [w("Window Server", 24, (0., 0., 1728., 33.), false), w("Window Server", 24, (0., 0., 1728., 33.), true)];
+        assert!(menu_bar_in(&list, 1728.).unwrap().shown);
+        assert!(menu_bar_in(&[w("Window Server", 0, (0., 0., 1728., 33.), true)], 1728.).is_none());
+    }
+}
 
 #[cfg(test)]
 mod keeping {

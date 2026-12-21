@@ -1,7 +1,8 @@
 // Menu Bar: the menu bar's items (macOS 27). It draws a band: the items
 // you keep (`keep`), each a small icon, then a "more" icon with the rest;
-// as a bar of its own at the screen's top right (`place` "bar", a surface
-// Managr opens with `bar` in its props), or in the rail ("rail"). A kept icon shows its menu in a card (or is pressed
+// as a bar of its own on the menu bar, over the items macOS draws there
+// (`place` "bar", a surface Managr opens with `bar` in its props), or in
+// the rail ("rail"). A kept icon shows its menu in a card (or is pressed
 // when it has none); "more" opens the card listing the rest. Its card
 // lists items; an item with a menu shows its entries, and an entry runs
 // without the real menu showing. An item without a menu is pressed.
@@ -10,10 +11,10 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { route, theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems, screens, pointer, setFrame, setVisible, ignoreMouse, surface } from "managr";
+import { route, theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems, screens, pointer, setFrame, setVisible, ignoreMouse, overMenuBar, menuBar, appMenus, log } from "managr";
 import { rows, label, fingerprint, symbol, titleParts, bandLine, describable, withDescriptions } from "./entries.js";
 import { keyOf, routeNames, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
-import { placeOf, menuBarHeight, barMetrics, barWidth, barFrame, barRoom, padded, cardBelow, tagBelow, pathDown, inside, BAR_PAD, MENU_BAR } from "./bar.js";
+import { placeOf, barHeight, barMetrics, barWidth, barOnMenuBar, cardBelow, tagBelow, pathDown, inside, BAR_PAD, MENU_BAR } from "./bar.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
@@ -80,7 +81,7 @@ export default class MenuBar extends View {
         this.items = JSON.parse(localStorage.getItem("ghosts") ?? "[]");
       } catch {}
       if (this.bar) {
-        // Places itself (and lets clicks through around it) often, as the rail does.
+        // Places itself often, as the rail does.
         cx.timer.every(33, (cx) => this.watchBar(cx));
         this.watchBar(cx);
       }
@@ -124,11 +125,21 @@ export default class MenuBar extends View {
     return placeOf(s) === "rail" && !settings("rail").hidden;
   }
 
-  // The bar: shown or hidden by `place`, at the main screen's top right,
-  // as tall as the menu bar and as wide as its cells (growing left);
-  // clicks pass through the room around it.
+  // The bar: shown or hidden by `place` and with the menu bar (not in a
+  // full-screen app's space, or while the menu bar hides itself), on the
+  // main screen's menu bar from its leftmost item to the screen's right
+  // edge (never over the front app's menus). Clicks pass through it while
+  // Managr clicks an item under it.
   watchBar(cx) {
-    const on = this.active();
+    const now = Date.now();
+    // The menu bar's state and the front app's menus, a few times a second.
+    if (now - (this.barRead ?? 0) >= 250) {
+      this.barRead = now;
+      this.menuBar = menuBar() ?? null;
+      if (this.barShown && now - (this.menusRead ?? 0) >= 1000) this.readMenus(cx);
+    }
+    // No menu bar listed at all: shown, as if it were.
+    const on = this.active() && this.menuBar?.shown !== false;
     if (on !== this.barShown) {
       this.barShown = on;
       setVisible(on);
@@ -138,28 +149,70 @@ export default class MenuBar extends View {
     const main = screens().find((x) => x.main);
     // No screen to place it on yet: its window lets every click through.
     if (!main) {
-      if (this.over !== false) {
-        this.over = false;
+      if (this.through !== true) {
+        this.through = true;
         ignoreMouse(true);
       }
       return;
     }
-    const m = barMetrics(menuBarHeight(main));
-    const frame = barFrame(main.visible, barWidth(this.barCells(m).map((c) => c.w)), m.height, shared("rail:frame") ?? null);
+    const m = barMetrics(barHeight(main, this.menuBar));
+    const content = barWidth(this.barCells(m).map((c) => c.w));
+    const { frame, short } = barOnMenuBar({ screen: main, height: m.height, items: this.items, menus: this.menus, content });
+    if (short !== this.short) {
+      this.short = short;
+      if (short) log(`the bar stops short of ${this.menus?.bundle ?? "the front app"}'s menus, at x ${frame.x}: covering every menu bar item would reach them`);
+    }
     const key = JSON.stringify(frame);
     if (key !== this.placedFor) {
       this.placedFor = key;
+      // On the menu bar, over its items (under their menus): set once
+      // placed, since Managr sets every surface's level as it opens.
+      overMenuBar(true);
       this.metrics = m;
       this.barAt = frame;
-      this.room = barRoom();
-      this.window = padded(frame, this.room);
-      setFrame(this.window);
+      this.window = frame;
+      setFrame(frame);
       cx.notify();
     }
-    const over = inside(pointer(), this.barAt);
-    if (over !== this.over) {
-      this.over = over;
-      ignoreMouse(!over);
+    const p = pointer();
+    const through = !inside(p, frame) || Boolean(p.synthetic) || (this.holdUntil ?? 0) > now;
+    if (through !== this.through) {
+      this.through = through;
+      ignoreMouse(through);
+    }
+  }
+
+  // Reads the front app's menus, which the bar never covers.
+  readMenus(cx) {
+    if (this.menusBusy) return;
+    this.menusBusy = true;
+    this.menusRead = Date.now();
+    cx.spawn(async (cx) => {
+      try {
+        const menus = (await appMenus()) ?? null;
+        if (JSON.stringify(menus) !== JSON.stringify(this.menus)) {
+          this.menus = menus;
+          cx.notify();
+        }
+      } catch {
+        // Without Accessibility: the bar's note says so.
+      } finally {
+        this.menusBusy = false;
+      }
+    });
+  }
+
+  // Presses an item under the bar: clicks pass through the bar until it's
+  // done, or the click lands on the bar.
+  async pressUnder(id) {
+    if (!this.bar) return pressItem(id);
+    this.holdUntil = Infinity;
+    this.through = true;
+    ignoreMouse(true);
+    try {
+      return await pressItem(id);
+    } finally {
+      this.holdUntil = Date.now() + 500;
     }
   }
 
@@ -299,7 +352,7 @@ export default class MenuBar extends View {
       try {
         // A card mod for it, or its menu.
         if (routed(item, "menuBarCard") || (await itemMenu(item.id))) this.card(key, { item });
-        else await pressItem(item.id);
+        else await this.pressUnder(item.id);
       } catch (e) {
         this.error = String(e?.message ?? e);
         cx.notify();
@@ -352,7 +405,7 @@ export default class MenuBar extends View {
         } else if (await pressItem(item.id)) {
           this.done();
         } else {
-          this.error = "Couldn't open that. Try clicking it in the menu bar.";
+          this.error = "Couldn't open that. Try again in a moment.";
           cx.notify();
         }
       } catch (e) {
@@ -370,7 +423,7 @@ export default class MenuBar extends View {
         ok = await runMenuEntry(id, path);
       } catch {}
       if (ok) return this.done();
-      this.failed = "Couldn't run that. Try clicking it in the menu bar.";
+      this.failed = "Couldn't run that. Try again in a moment.";
       cx.notify();
     });
   }
@@ -551,7 +604,7 @@ export default class MenuBar extends View {
 
   // One of the bar's cells: as tall as the bar inside its edge.
   barCell(c, m, t) {
-    const box = { w: c.w, h: m.height - 2 };
+    const box = { w: c.w, h: m.height };
     if (c.key === "more") return this.cell("more", svg("icons/ellipsis.svg").size(m.glyph).text_color(t.muted), { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, box, t);
     if (!c.item) {
       const tip = c.alert ? { title: "Menu Bar needs access" } : { title: "Hiding menu bar icons needs one more step", hint: "Preferences › Permissions" };
@@ -565,20 +618,14 @@ export default class MenuBar extends View {
     return this.cell(key, face, this.tip(item), (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), box, t);
   }
 
-  // The bar: solid, in the rail's look (its corners no rounder than half
-  // its height), with room around it for the shadow.
+  // The bar: solid, in the rail's colors, square and without a shadow on
+  // the menu bar, its items at its right end.
   renderBar(t) {
     const frame = this.barAt;
     if (!this.barShown || !frame) return div().size_full();
     const m = this.metrics ?? barMetrics(MENU_BAR);
-    const room = this.room ?? barRoom();
-    const look = surface("rail") ?? { radius: 12, edge: true, shadow: true };
     return div()
       .size_full()
-      .pt(room.top)
-      .pr(room.right)
-      .pb(room.bottom)
-      .pl(room.left)
       .child(
         h_flex()
           .id("bar")
@@ -587,13 +634,9 @@ export default class MenuBar extends View {
           .h(frame.height)
           .px(BAR_PAD)
           .items_center()
+          .justify_end()
           .overflow_hidden()
-          .rounded(Math.min(look.radius ?? 12, Math.floor(frame.height / 2)))
           .bg(t.rail)
-          // The edge takes a point each side; barWidth counts it either way.
-          .border_1()
-          .border_color(look.edge === false ? t.rail : t.border)
-          .when(look.shadow !== false, (el) => el.shadow_lg())
           .children(this.barCells(m).map((c) => this.barCell(c, m, t))),
       );
   }

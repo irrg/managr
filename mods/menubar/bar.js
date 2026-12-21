@@ -1,17 +1,16 @@
-// Pure geometry for the Menu Bar mod's bar: a small bar of its own at the
-// main screen's top right, under the menu bar, as tall as the menu bar and
-// as wide as what it holds, growing left. Tested in Node
+// Pure geometry for the Menu Bar mod's bar: a bar of its own on the main
+// screen's menu bar, over the items macOS draws there, from the leftmost
+// of them to the screen's right edge (at least as wide as what it holds),
+// never over the front app's menus. Tested in Node
 // (test/menubar-bar.test.js).
 
-// Where the bar sits: this far in from the screen's right edge and under
-// the menu bar; this much room inside each end.
+// How far in from the screen's edge cards stay; the room inside each end
+// of the bar.
 export const BAR_MARGIN = 8;
-export const BAR_GAP = 4;
 export const BAR_PAD = 4;
-// Clear room around the bar in its window, for its shadow (as the rail's);
-// clicks pass through it.
-export const BAR_ROOM = 24;
-// The bar's height when the menu bar takes no room (it hides itself).
+// The room kept clear right of the front app's menus.
+export const MENUS_GAP = 8;
+// The bar's height when the menu bar's isn't known.
 export const MENU_BAR = 24;
 
 // Which place the Menu Bar mod's items show in (the `place` setting):
@@ -26,6 +25,13 @@ export function menuBarHeight(screen) {
   return gap >= 20 && gap <= 60 ? Math.round(gap) : MENU_BAR;
 }
 
+// The bar's height on `screen`: the menu bar's own (`bar`, from
+// menuBar()) when it's sensible, else the screen's gap for it.
+export function barHeight(screen, bar) {
+  const h = bar?.frame?.height;
+  return h >= 20 && h <= 60 ? Math.round(h) : menuBarHeight(screen);
+}
+
 // Sizes in a bar `height` tall: the glyph (16 in a 24 pt bar, at most 18),
 // a cell's width, and More's (shorter).
 export function barMetrics(height) {
@@ -34,33 +40,37 @@ export function barMetrics(height) {
   return { height, glyph, cell, more: Math.round(cell * 0.6) };
 }
 
-// The bar's width for cells `widths` wide: theirs, the room inside each
-// end, and its 1 pt edge each side.
+// The width of what the bar holds: its cells `widths` wide and the room
+// inside each end.
 export function barWidth(widths) {
-  return 2 * (BAR_PAD + 1) + (widths ?? []).reduce((sum, w) => sum + w, 0);
+  return 2 * BAR_PAD + (widths ?? []).reduce((sum, w) => sum + w, 0);
 }
 
-// The bar's frame in the main screen's usable area `visible`: its right
-// edge `margin` in from the screen's, its top just under the menu bar.
-// `keepout` is a frame to keep clear of (the rail, shown for good on the
-// right): a bar it would overlap moves left of it.
-export function barFrame(visible, width, height, keepout = null, margin = BAR_MARGIN) {
-  let right = visible.x + visible.width - margin;
-  const y = visible.y + BAR_GAP;
-  const k = keepout;
-  if (k && k.y < y + height && k.y + k.height > y && k.x < right && k.x + k.width > right - width) right = k.x - margin;
-  return { x: Math.round(right - width), y, width, height };
+// The left edge of the leftmost item macOS draws in the menu bar of
+// `screen` (`items` from menuBarItems(); switched-off ones have no frame),
+// or null when none shows there.
+export function itemsLeft(items, screen, height) {
+  const f = screen.frame;
+  const xs = (items ?? [])
+    .filter((i) => !i?.hidden && i?.frame && i.frame.width > 0 && i.frame.height > 0)
+    .filter(({ frame: r }) => r.x >= f.x - 1 && r.x + r.width <= f.x + f.width + 1 && r.y >= f.y - 2 && r.y < f.y + height)
+    .map((i) => i.frame.x);
+  return xs.length ? Math.min(...xs) : null;
 }
 
-// Room around the bar in its window: up to the menu bar above, the margin
-// toward the screen's edge, the shadow's room elsewhere.
-export function barRoom(margin = BAR_MARGIN) {
-  return { top: BAR_GAP, right: Math.min(BAR_ROOM, margin), bottom: BAR_ROOM, left: BAR_ROOM };
-}
-
-// The window holding `frame` with `room` around it.
-export function padded(frame, room) {
-  return { x: frame.x - room.left, y: frame.y - room.top, width: frame.width + room.left + room.right, height: frame.height + room.top + room.bottom };
+// The bar's frame on the menu bar of `screen` (the main one): `height`
+// tall at the screen's top, its right end at the screen's, reaching left
+// over the items drawn there (`items`) and at least `content` wide; never
+// over the front app's menus (`menus`, from appMenus(), or null): it stops
+// short of them, and `short` says so.
+export function barOnMenuBar({ screen, height, items, menus, content }) {
+  const f = screen.frame;
+  const right = f.x + f.width;
+  const under = itemsLeft(items, screen, height);
+  const want = Math.round(Math.min(under ?? right, right - content));
+  const floor = menus && menus.width > 0 ? Math.ceil(menus.x + menus.width + MENUS_GAP) : f.x;
+  const x = Math.max(want, floor);
+  return { frame: { x, y: f.y, width: right - x, height }, short: want < floor };
 }
 
 // A card under a bar icon at `anchor` (screen points): centered on it,

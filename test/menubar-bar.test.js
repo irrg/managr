@@ -1,14 +1,17 @@
 // The Menu Bar mod's bar: its pure geometry (mods/menubar/bar.js), and its
-// view in the harness: placed at the top right, growing left with what it
-// keeps, its cards and tags below it.
+// view in the harness: on the menu bar over the items drawn there, growing
+// left with what it keeps, never over the front app's menus, its cards and
+// tags below it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
-import { placeOf, menuBarHeight, barMetrics, barWidth, barFrame, barRoom, padded, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_GAP, MENU_BAR } from "../mods/menubar/bar.js";
+import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR } from "../mods/menubar/bar.js";
 import { keepsOpen } from "../mods/popover/pop.js";
 
 // A notched laptop's main screen: a 33 pt menu bar, the Dock hidden.
 const screen = { main: true, frame: { x: 0, y: 0, width: 1728, height: 1117 }, visible: { x: 0, y: 33, width: 1728, height: 1084 } };
+// An item drawn in its menu bar at `x`.
+const drawn = (x, width = 30) => ({ id: `d${x}`, bundle: `com.d${x}`, frame: { x, y: 0, width, height: 33 }, hidden: false });
 
 test("place is the bar unless it's the rail", () => {
   assert.equal(placeOf({}), "bar");
@@ -23,6 +26,11 @@ test("the bar is as tall as the menu bar, or 24 when it takes no room", () => {
   assert.equal(menuBarHeight({ ...screen, visible: { ...screen.visible, y: 24 } }), 24);
   assert.equal(menuBarHeight({ ...screen, visible: { ...screen.visible, y: 0 } }), MENU_BAR);
   assert.equal(menuBarHeight(undefined), MENU_BAR);
+  // The menu bar's own height first (it takes no room while it hides itself).
+  const auto = { ...screen, visible: { ...screen.visible, y: 0 } };
+  assert.equal(barHeight(auto, { frame: { x: 0, y: 0, width: 1728, height: 33 }, shown: true }), 33);
+  assert.equal(barHeight(screen, null), 33);
+  assert.equal(barHeight(screen, { frame: { height: 0 } }), 33);
 });
 
 test("glyphs are 16 pt in a 24 pt bar, never over 18", () => {
@@ -34,35 +42,45 @@ test("glyphs are 16 pt in a 24 pt bar, never over 18", () => {
   assert.ok(m.more < m.cell);
 });
 
-test("the bar's width is its cells, its padding and its edge", () => {
-  assert.equal(barWidth([]), 10);
-  assert.equal(barWidth([28, 28, 17]), 83);
+test("the bar's content is its cells and the room inside its ends", () => {
+  assert.equal(barWidth([]), 2 * BAR_PAD);
+  assert.equal(barWidth([28, 28, 17]), 73 + 2 * BAR_PAD);
 });
 
-test("the bar keeps its right edge and grows left", () => {
-  const a = barFrame(screen.visible, 100, 33);
-  const b = barFrame(screen.visible, 160, 33);
-  assert.equal(a.x + a.width, 1728 - BAR_MARGIN);
-  assert.equal(b.x + b.width, 1728 - BAR_MARGIN);
-  assert.ok(b.x < a.x);
-  assert.equal(a.y, 33 + BAR_GAP);
-  assert.equal(a.height, 33);
+test("the leftmost drawn item counts, not switched-off ones or ones elsewhere", () => {
+  const low = drawn(1300);
+  low.frame.y = 400;
+  const items = [drawn(1500), drawn(1400), { ...drawn(900), hidden: true }, { ...drawn(0), frame: { x: 0, y: 0, width: 0, height: 0 } }, drawn(-200), low];
+  assert.equal(itemsLeft(items, screen, 33), 1400);
+  assert.equal(itemsLeft([], screen, 33), null);
 });
 
-test("a rail shown for good on the right pushes the bar left of it", () => {
-  const rail = { x: 1660, y: 38, width: 62, height: 1000 };
-  const f = barFrame(screen.visible, 100, 33, rail);
-  assert.equal(f.x + f.width, 1660 - BAR_MARGIN);
-  // One on the left (or lower down) doesn't.
-  assert.equal(barFrame(screen.visible, 100, 33, { x: 5, y: 38, width: 62, height: 1000 }).x + 100, 1728 - BAR_MARGIN);
-  assert.equal(barFrame(screen.visible, 100, 33, { ...rail, y: 400 }).x + 100, 1728 - BAR_MARGIN);
+test("the bar covers the menu bar from its leftmost item to the screen's edge", () => {
+  const { frame, short } = barOnMenuBar({ screen, height: 33, items: [drawn(1600), drawn(1450)], menus: null, content: 100 });
+  assert.deepEqual(frame, { x: 1450, y: 0, width: 278, height: 33 });
+  assert.equal(short, false);
 });
 
-test("the bar's window stays under the menu bar and off the screen's edge", () => {
-  const f = barFrame(screen.visible, 100, 33);
-  const w = padded(f, barRoom());
-  assert.equal(w.y, 33);
-  assert.equal(w.x + w.width, 1728);
+test("the bar is at least as wide as what it holds, growing left", () => {
+  const a = barOnMenuBar({ screen, height: 33, items: [drawn(1650)], menus: null, content: 100 }).frame;
+  const b = barOnMenuBar({ screen, height: 33, items: [drawn(1650)], menus: null, content: 160 }).frame;
+  assert.equal(a.x + a.width, 1728);
+  assert.equal(b.x + b.width, 1728);
+  assert.equal(a.x, 1628);
+  assert.equal(b.x, 1568);
+  // No items drawn: just its content.
+  assert.equal(barOnMenuBar({ screen, height: 33, items: [], menus: null, content: 90 }).frame.x, 1638);
+});
+
+test("the bar stops short of the front app's menus, and says so", () => {
+  const menus = { x: 0, y: 0, width: 700, height: 33, bundle: "com.x" };
+  const near = barOnMenuBar({ screen, height: 33, items: [drawn(600)], menus, content: 100 });
+  assert.equal(near.frame.x, 700 + MENUS_GAP);
+  assert.equal(near.frame.x + near.frame.width, 1728);
+  assert.equal(near.short, true);
+  const far = barOnMenuBar({ screen, height: 33, items: [drawn(900)], menus, content: 100 });
+  assert.equal(far.frame.x, 900);
+  assert.equal(far.short, false);
 });
 
 test("a card opens under its icon, on the screen, growing down", () => {
@@ -105,6 +123,9 @@ test("a card below its icon stays open on the way down to it", () => {
   assert.ok(!keepsOpen({ x: 1500, y: 400 }, anchor, pop));
 });
 
+// An icon's bounds in the bar's window.
+const iconAt = { x: 29, y: 0, width: 30, height: 33 };
+
 // The bar's view: the Menu Bar mod opened as a surface with `bar`.
 const A = { id: "com.a|x|0", bundle: "com.a", title: "Alpha" };
 const B = { id: "com.b|y|0", bundle: "com.b", title: "Beta" };
@@ -121,7 +142,7 @@ const bar = (opts = {}) =>
 // The bar's window frame as last set.
 const lastFrame = (m) => m.called("setFrame").at(-1)?.[0];
 
-test("the bar shows at the top right, as wide as its kept items and More", async () => {
+test("the bar shows on the menu bar at the right, as wide as its kept items and More", async () => {
   const m = await bar();
   await m.advance(33);
   const ids = m.render().ids();
@@ -132,11 +153,14 @@ test("the bar shows at the top right, as wide as its kept items and More", async
   const w = lastFrame(m);
   const metrics = barMetrics(33);
   const width = barWidth([metrics.cell, metrics.more]);
-  // The window: the bar with room around it, its right end at the screen's.
+  // The window is the bar: on the menu bar, its right end at the screen's.
   assert.equal(w.x + w.width, 1728);
-  assert.equal(w.width, width + barRoom().left + barRoom().right);
-  assert.equal(w.y, 33);
-  assert.equal(w.height, 33 + barRoom().top + barRoom().bottom);
+  assert.equal(w.width, width);
+  assert.equal(w.y, 0);
+  assert.equal(w.height, 33);
+  // Over the menu bar's items.
+  assert.ok(m.called("overMenuBar").length > 0);
+  assert.ok(m.called("overMenuBar").every(([over]) => over === true));
   // Not a band in the rail.
   assert.equal(m.state.shared["band:menubar"], undefined);
   // Its read reaches cards.
@@ -184,19 +208,82 @@ test("the bar doesn't hide with the rail", async () => {
   m.unmount();
 });
 
-test("clicks pass through the room around the bar, not the bar", async () => {
+test("the bar reaches left over the items drawn in the menu bar", async () => {
+  const C = { id: "com.c||0", bundle: "com.c", title: "Gamma", frame: { x: 1400, y: 0, width: 30, height: 33 } };
+  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C) } });
+  await m.advance(33);
+  await m.advance(33);
+  const w = lastFrame(m);
+  assert.equal(w.x, 1400);
+  assert.equal(w.x + w.width, 1728);
+  m.unmount();
+});
+
+test("the bar stops short of the front app's menus and logs it once", async () => {
+  const C = { id: "com.c||0", bundle: "com.c", title: "Gamma", frame: { x: 500, y: 0, width: 30, height: 33 } };
+  const m = await bar({ fakes: { menuBarItems: fresh(A, B, C), appMenus: async () => ({ x: 0, y: 0, width: 600, height: 33, bundle: "com.front" }) } });
+  await m.advance(1100);
+  await m.advance(300);
+  const w = lastFrame(m);
+  assert.equal(w.x, 600 + MENUS_GAP);
+  const logs = m.called("log");
+  assert.equal(logs.length, 1);
+  assert.match(logs[0][0], /com\.front/);
+  m.unmount();
+});
+
+test("the bar hides while the menu bar does, and comes back with it", async () => {
+  let shown = true;
+  const m = await bar({ fakes: { menuBar: () => ({ frame: { x: 0, y: 0, width: 1728, height: 33 }, shown }) } });
+  await m.advance(33);
+  shown = false;
+  await m.advance(300);
+  shown = true;
+  await m.advance(300);
+  assert.deepEqual(m.called("setVisible"), [[true], [false], [true]]);
+  m.unmount();
+});
+
+test("clicks pass through the bar while Managr clicks an item under it", async () => {
+  let p = { x: 1700, y: 10 };
+  let through = null;
+  let atPress = null;
+  const m = await bar({
+    fakes: {
+      pointer: () => p,
+      itemMenu: async () => null,
+      ignoreMouse: (t) => (through = t),
+      pressItem: async () => ((atPress = through), true),
+    },
+  });
+  await m.advance(33);
+  assert.equal(through, false);
+  // Pressed from the bar: through while the press runs, and a moment after.
+  await m.fire("band-com.a|x", "mouse_move", { bounds: iconAt });
+  await m.fire("band-com.a|x", "click");
+  assert.equal(atPress, true);
+  await m.advance(33);
+  assert.equal(through, true);
+  await m.advance(600);
+  assert.equal(through, false);
+  // Managr clicking for another (a card's press, a peek): through too.
+  p = { x: 1700, y: 10, synthetic: true };
+  await m.advance(33);
+  assert.equal(through, true);
+  m.unmount();
+});
+
+test("clicks pass through around the bar, not the bar", async () => {
   let p = { x: 10, y: 500 };
   const m = await bar({ fakes: { pointer: () => p } });
   await m.advance(33);
   assert.deepEqual(m.called("ignoreMouse").at(-1), [true]);
-  p = { x: 1700, y: 50 };
+  p = { x: 1700, y: 10 };
   await m.advance(33);
   assert.deepEqual(m.called("ignoreMouse").at(-1), [false]);
   m.unmount();
 });
 
-// An icon's bounds in the bar's window (its room is 24 at the left, 4 on top).
-const iconAt = { x: 29, y: 5, width: 30, height: 31 };
 
 test("More opens its card under the bar, with the way down to it", async () => {
   const m = await bar();
@@ -267,7 +354,7 @@ test("a routed icon in the bar gets the bar's sizes", async () => {
   const [face] = m.render().findAll((e) => e.kind === "mod" && e.mod === "wifi");
   assert.equal(face.props.place, "menubar");
   assert.equal(face.props.size, 18);
-  assert.equal(face.props.height, 31);
+  assert.equal(face.props.height, 33);
   assert.equal(face.props.side, "top");
   assert.equal(face.props.wide, false);
   m.unmount();

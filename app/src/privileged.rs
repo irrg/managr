@@ -42,7 +42,7 @@ pub fn need(request: &Value) -> Need {
         "tabs" | "focusTab" => Need::Capability(format!("automation:{bundle}")),
         "events" => Need::Capability("calendar".into()),
         "windowImage" => Need::Capability("screenRecording".into()),
-        "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => Need::Capability("menuBar".into()),
+        "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" | "appMenus" => Need::Capability("menuBar".into()),
         "menuBarHiding" => Need::Capability("menuBarHiding".into()),
         "wifiName" => Need::Capability("location".into()),
         // No macOS permission, but your connection's details and traffic.

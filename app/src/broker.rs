@@ -558,7 +558,7 @@ fn serve(stream: UnixStream, id: &str, managr: i32) {
 fn has_permission(op: &str) -> bool {
     match op {
         "windowImage" => crate::capture::allowed(),
-        "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => crate::menubar_items::trusted(),
+        "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" | "appMenus" => crate::menubar_items::trusted(),
         _ => true,
     }
 }
@@ -630,6 +630,7 @@ fn handle(r: &Value) -> Result<Value, String> {
         "menuBarItems" => crate::menubar_items::items(),
         "pressItem" => crate::menubar_items::press_item(&s("id")),
         "itemMenu" => crate::menubar_items::item_menu(&s("id")),
+        "appMenus" => crate::menubar_items::app_menus(),
         "runMenuEntry" => {
             let path: Vec<usize> = r.get("path").and_then(|p| p.as_array()).into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
             crate::menubar_items::run_entry(&s("id"), &path)

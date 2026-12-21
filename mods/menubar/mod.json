@@ -15,7 +15,7 @@
         "rail"
       ],
       "default": "bar",
-      "title": "Where the kept items show: bar, a small bar of their own at the screen's top right, under the menu bar (their own menus open right beside it); rail, a band in the rail, while menubar is in the rail's items"
+      "title": "Where the kept items show: bar, a bar of their own on the menu bar, over the items macOS draws there (their own menus open right under it); rail, a band in the rail, while menubar is in the rail's items"
     },
     "keep": {
       "type": "list",
