@@ -12,6 +12,8 @@ export const BAR_PAD = 6;
 // privacy indicator (the camera, microphone or screen dot) over the menu
 // bar. Its window isn't listed while nothing records, so a fixed reserve.
 export const CORNER = 24;
+// The capsule's edge, inside its width.
+export const BAR_EDGE = 1;
 // The room kept clear right of the front app's menus.
 export const MENUS_GAP = 8;
 // The bar's height when the menu bar's isn't known.
@@ -48,10 +50,10 @@ export function barMetrics(height) {
   return { height, pill, glyph, cell, more: glyph + 6, divider: 9 };
 }
 
-// The width of what the bar holds: its cells `widths` wide and the room
-// inside each end.
+// The width of what the bar holds: its cells `widths` wide, the room
+// inside each end and its edge.
 export function barWidth(widths) {
-  return 2 * BAR_PAD + (widths ?? []).reduce((sum, w) => sum + w, 0);
+  return 2 * (BAR_PAD + BAR_EDGE) + (widths ?? []).reduce((sum, w) => sum + w, 0);
 }
 
 // The left edge of the leftmost item macOS draws in the menu bar of

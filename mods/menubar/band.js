@@ -64,10 +64,11 @@ export function remember(prev, list, now, hold = HOLD, stay = () => false) {
   const ids = new Set(out.map((i) => i.id));
   const before = new Set((prev ?? []).map((i) => i.id));
   // Bundles that came back with an id not listed before.
-  const renewed = new Set(out.filter((i) => !before.has(i.id)).map((i) => i.bundle));
+  const renewed = new Set(out.filter((i) => i.bundle && !before.has(i.id)).map((i) => i.bundle));
+  // What Managr hid first (Apple's, as last seen, have no read time), then the most recently seen.
   const held = (prev ?? [])
-    .filter((old) => !ids.has(old.id) && !renewed.has(old.bundle) && (now - (old.seen ?? 0) < hold || stay(old)))
-    .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0))
+    .filter((old) => !ids.has(old.id) && !(old.bundle && renewed.has(old.bundle)) && (now - (old.seen ?? 0) < hold || stay(old)))
+    .sort((a, b) => Number(stay(b)) - Number(stay(a)) || (b.seen ?? 0) - (a.seen ?? 0))
     .slice(0, MAX_HELD);
   const keep = new Set(held);
   let after = -1;

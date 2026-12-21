@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
-import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR, CORNER } from "../mods/menubar/bar.js";
+import { placeOf, menuBarHeight, barHeight, barMetrics, barWidth, itemsLeft, barOnMenuBar, cardBelow, tagBelow, pathDown, BAR_MARGIN, BAR_PAD, MENUS_GAP, MENU_BAR, CORNER, BAR_EDGE } from "../mods/menubar/bar.js";
 import { keepsOpen } from "../mods/popover/pop.js";
 
 // A notched laptop's main screen: a 33 pt menu bar, the Dock hidden.
@@ -46,8 +46,8 @@ test("a 24 pt capsule in a 33 pt menu bar, with 16 pt glyphs 10 pt apart", () =>
 });
 
 test("the bar's content is its cells and the room inside its ends", () => {
-  assert.equal(barWidth([]), 2 * BAR_PAD);
-  assert.equal(barWidth([28, 28, 17]), 73 + 2 * BAR_PAD);
+  assert.equal(barWidth([]), 2 * (BAR_PAD + BAR_EDGE));
+  assert.equal(barWidth([28, 28, 17]), 73 + 2 * (BAR_PAD + BAR_EDGE));
 });
 
 test("the leftmost drawn item counts, not switched-off ones or ones elsewhere", () => {

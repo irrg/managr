@@ -146,6 +146,14 @@ test("remember holds at most a few dozen items that stopped showing", () => {
   const stay = () => true;
   for (let n = 0; n < 100; n++) list = remember(list, [{ id: `com.x${n}||0`, bundle: `com.x${n}` }], n, undefined, stay);
   assert.ok(list.length <= 1 + MAX_HELD, `${list.length}`);
+  // What Managr hid comes first; then the newest.
+  const ghost = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi", seen: 0 };
+  const others = Array.from({ length: 30 }, (_, n) => ({ id: `com.y${n}||0`, bundle: `com.y${n}`, seen: 5000 }));
+  const kept = remember([ghost, ...others], [], 6000, undefined, (i) => i.bundle === ghost.bundle);
+  assert.ok(kept.some((i) => i.id === ghost.id));
+  // Items with no bundle don't stand for each other.
+  const bare = remember([{ id: "a", bundle: "", seen: 0 }], [{ id: "b", bundle: "" }], 1000);
+  assert.deepEqual(bare.map((i) => i.id), ["a", "b"]);
   // The newest are the ones kept.
   assert.ok(list.some((i) => i.id === "com.x98||0"));
   assert.ok(!list.some((i) => i.id === "com.x0||0"));
