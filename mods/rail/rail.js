@@ -198,12 +198,15 @@ export function endItems(items, frame, icon, side = "left", small = "row") {
 // sit, in points: Robb's eye, against the screen's edge.
 export const LEFT_NUDGE = 2;
 
-// The wide rail (names beside icons, on a side): this wide, its icons
-// always the standard size.
-export const EXPANDED = 240;
-
 // Space between icons, as in the Dock: 2 at the standard size.
 export const gap = (icon) => Math.round(icon / 20);
+
+// The wide rail (names beside icons, on a side): as wide as four spaces in
+// a row, with the narrow rail's room on either side; its icons always the
+// standard size.
+export const WIDE_SPACES = 4;
+export const EXPANDED =
+  WIDE_SPACES * (STANDARD_ICON + gap(STANDARD_ICON)) - gap(STANDARD_ICON) + 2 * Math.round((thickness(STANDARD_ICON) - STANDARD_ICON) / 2);
 
 // Where the rail sits while auto-hidden: slid out past its edge by its
 // thickness and margin, so none of it shows.
