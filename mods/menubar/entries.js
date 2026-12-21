@@ -91,10 +91,17 @@ export function symbol(item, battery = null) {
   return found ? { icon: found[1], state: "", name } : null;
 }
 
+// The time as "7:24 PM", built by hand: the mod runtime's
+// toLocaleTimeString ignores its options and adds seconds.
+export function clockText(now = new Date()) {
+  const h = now.getHours();
+  return `${h % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
 // What a wide band row says beside an icon: the name, then its state, or
 // for the clock the time itself.
 export function bandLine(item, sym, now = new Date()) {
-  if (sym?.icon === "clock") return { name: now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), state: null };
+  if (sym?.icon === "clock") return { name: clockText(now), state: null };
   if (sym) return { name: sym.name, state: sym.state || null };
   return titleParts(item);
 }
