@@ -174,7 +174,8 @@ fn main() {
         // The Menu Bar mod's bar on the menu bar (macOS 27 has menu bar
         // items to show): a mod in a window of its own too, which shows or
         // hides itself by its `place` setting, apart from the rail.
-        if menubar_items::supported() {
+        // Not while the mod is switched off ("enabled": false).
+        if menubar_items::supported() && mods::is_enabled("menubar") {
             let mut props = serde_json::Map::new();
             props.insert("bar".into(), true.into());
             surface::open("menubar".into(), surface::Options { props, ..Default::default() }, surface::next_id(), cx);
