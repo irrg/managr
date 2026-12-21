@@ -122,6 +122,7 @@ A mod declares what it uses that macOS asks permission for. A call that needs a 
 | `calendar` | `events()` | Calendars |
 | `screenRecording` | `windowImage()` | Screen Recording |
 | `menuBar` | `menuBarItems()`, `pressItem()`, `itemMenu()`, `runMenuEntry()` | Accessibility |
+| `location` | `wifiName()` | Location (macOS gives an app the Wi-Fi network's name only with it) |
 | `menuBarHiding` | `menuBarHiding()`, `restartApp()`, and Managr hiding menu bar items for the Menu Bar band (the built-in `menubar` mod only, not a copy) | The menu bar's settings file, allowed in Preferences |
 
 `appleScript()` scripts must name every app they talk to, as `application "Name"` or `application id "bundle id"` (`app` works too; "System Events" is `com.apple.systemevents`), and each must be declared as `automation:<bundle id>`. Managr refuses, before running anything:
@@ -260,6 +261,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `share(key, value)` | `null` | Sets a shared value; `null` clears it. |
 | `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
 | `battery()` | `{ percent, charging, plugged } \| null` | The battery's charge (0 to 100), whether it's charging and whether the Mac is plugged in. `null` on a Mac without a battery. |
+| `wifiName()` | `Promise<string \| null>` | The Wi-Fi network's name. `null` when Location isn't allowed, Wi-Fi isn't connected, or macOS won't say. The first call makes macOS ask for Location (Managr's for a built-in mod, your mod's helper's for yours); that call answers `null`, and later ones the name once allowed. Needs the `location` capability. |
 | `openAccessibilitySettings()` | `null` | Opens System Settings at Privacy & Security › Accessibility, for a mod whose helper needs it. |
 | `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
 | `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
@@ -601,7 +603,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()`, `windowImage()` or the menu bar calls without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. |
+| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()`, `windowImage()` or the menu bar calls without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |

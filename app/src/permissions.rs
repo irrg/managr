@@ -33,7 +33,7 @@ impl Status {
 #[derive(Clone, Debug)]
 pub struct Permission {
     /// What it's known by: accessibility, screenRecording, calendar,
-    /// menuBarFile or automation:<bundle id>.
+    /// location, menuBarFile or automation:<bundle id>.
     pub key: String,
     pub title: String,
     pub why: String,
@@ -193,6 +193,17 @@ pub fn all() -> Vec<Permission> {
             if crate::capture::allowed() { Status::Allowed } else { Status::NotAsked }, "ScreenCapture"),
         permission("calendar", "Calendars", "Managr reads your calendar events to show what's next.", "Without it, no events show.", calendars(), "Calendars"),
     ];
+    // Location, only once asked: Managr asks the first time a mod wants
+    // the Wi-Fi network's name, never ahead.
+    let location = crate::wifi::location();
+    if shows_location(location) {
+        out.push(permission(
+            "location",
+            "Location",
+            "Managr shows your Wi-Fi network's name in the rail. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.",
+            "Without it, the rail shows Connected instead of the network's name.",
+            location, "LocationServices"));
+    }
     if crate::menubar_items::supported() {
         let status = if crate::menubar_hide::access() { Status::Allowed } else { Status::NotAsked };
         out.push(permission(
@@ -220,6 +231,11 @@ pub fn all() -> Vec<Permission> {
         out.push(permission(&format!("automation:{bundle}"), &format!("Control {name}"), &why, &if_not, status, "Automation"));
     }
     out
+}
+
+/// Whether the Location row shows: once macOS has asked.
+fn shows_location(status: Status) -> bool {
+    matches!(status, Status::Allowed | Status::Denied)
 }
 
 /// state.json's list of apps Managr has sent scripts to.
@@ -298,7 +314,16 @@ mod tests {
     }
 
     #[test]
+    fn the_location_row_shows_once_asked() {
+        assert!(shows_location(Status::Allowed));
+        assert!(shows_location(Status::Denied));
+        assert!(!shows_location(Status::NotAsked));
+        assert!(!shows_location(Status::Unknown));
+    }
+
+    #[test]
     fn capabilities_map_to_permissions() {
+        assert!(uses("location", "location"));
         assert!(uses("menuBar", "accessibility"));
         assert!(uses("menuBarHiding", MENU_BAR_FILE));
         assert!(uses("calendar", "calendar"));

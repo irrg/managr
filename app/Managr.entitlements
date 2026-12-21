@@ -2,9 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- What the hardened runtime lets Managr, its tiles and mods' helpers do
      (bundle.sh and helper_app.rs sign with it): Apple Events to other apps,
-     and calendar events. Nothing else: no JIT (QuickJS interprets), no
+     calendar events, and Location (only for the Wi-Fi network's name,
+     which macOS hides without it). Nothing else: no JIT (QuickJS interprets), no
      unsigned libraries. -->
 <plist version="1.0"><dict>
   <key>com.apple.security.automation.apple-events</key><true/>
   <key>com.apple.security.personal-information.calendars</key><true/>
+  <key>com.apple.security.personal-information.location</key><true/>
 </dict></plist>

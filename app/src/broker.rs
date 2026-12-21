@@ -634,6 +634,9 @@ fn handle(r: &Value) -> Result<Value, String> {
             let path: Vec<usize> = r.get("path").and_then(|p| p.as_array()).into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
             crate::menubar_items::run_entry(&s("id"), &path)
         }
+        // The Wi-Fi network's name, or null (needs Location; asked here
+        // the first time).
+        "wifiName" => Ok(crate::wifi::name().map_or(Value::Null, Value::from)),
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),

@@ -41,6 +41,20 @@ test("Wi-Fi symbols follow bars and state", () => {
   assert.equal(symbol(apple("wifi", "Wi-Fi, not connected")).icon, "wifi-off");
 });
 
+test("Wi-Fi's state is the network's name when known", () => {
+  assert.deepEqual(symbol(apple("wifi", "Wi-Fi, connected, 3 bars"), null, "Home"), { icon: "wifi", state: "Home", name: "Wi-Fi" });
+  assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 2 bars"), null, "Home").state, "Home");
+  assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 1 bar"), null, "Home").state, "Home · weak signal");
+  assert.equal(symbol(apple("wifi", "Wi-Fi, connected"), null, "Home").state, "Home");
+  // Off stays Off; unknown stays Connected.
+  assert.equal(symbol(apple("wifi", "Wi-Fi, not connected"), null, "Home").state, "Off");
+  assert.equal(symbol(apple("wifi", "Wi-Fi, connected, 3 bars"), null, null).state, "Connected");
+  assert.equal(symbol(apple("wifi", "Wi-Fi, connected"), null, null).state, "Connected");
+  assert.equal(symbol(apple("wifi", "Wi-Fi"), null, null).state, "");
+  // Only Wi-Fi uses it.
+  assert.equal(symbol(apple("bluetooth", "Bluetooth, on"), null, "Home").state, "On");
+});
+
 test("battery, sound and Bluetooth", () => {
   assert.deepEqual(symbol(apple("battery", "Battery"), { percent: 82, charging: false, plugged: false }), { icon: "battery-full", state: "82%", name: "Battery" });
   assert.equal(symbol(apple("battery", "Battery"), { percent: 50, charging: true, plugged: true }).icon, "battery-charging");
@@ -134,6 +148,11 @@ test("band size along and across the rail", () => {
   assert.deepEqual(bandSize(3, 40, 2, true), { length: 82, across: 82 });
   assert.deepEqual(bandSize(1, 40, 2, true), { length: 40, across: 40 });
   assert.deepEqual(bandSize(0, 40, 2), { length: 0, across: 40 });
+  // More counts half along the rail; wrapped, a line is its longer cell.
+  assert.deepEqual(bandSize([1, 1, 0.5], 40, 2), { length: 104, across: 40 });
+  assert.deepEqual(bandSize([1, 0.5], 40, 2, true), { length: 40, across: 82 });
+  assert.deepEqual(bandSize([1, 1, 0.5], 40, 2, true), { length: 62, across: 82 });
+  assert.deepEqual(bandSize([1, 20 / 28], 28, 0), { length: 48, across: 28 });
 });
 
 test("an item stays kept when the list is read again (new objects, same ids)", () => {

@@ -57,10 +57,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Managr shows today's events from your calendars.</string>
   <key>NSAppleEventsUsageDescription</key><string>Managr reads your browser tabs so you can jump to one from the rail.</string>
+  <!-- Location only for the Wi-Fi network's name (macOS hides it
+       otherwise), asked the first time a mod wants it. -->
+  <key>NSLocationUsageDescription</key><string>Managr shows your Wi-Fi network's name in the rail. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Managr shows your Wi-Fi network's name in the rail. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.</string>
 </dict></plist>
 PLIST
 # The hardened runtime (with library validation), allowing only what
-# Managr.entitlements lists: Apple Events and calendars.
+# Managr.entitlements lists: Apple Events, calendars and Location.
 codesign --force --options runtime --entitlements Managr.entitlements \
   --sign "${MANAGR_SIGN:-futureproof-dev}" --identifier dev.irrg.managr "$app"
 echo "built $PWD/$app"

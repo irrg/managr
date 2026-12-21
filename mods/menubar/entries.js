@@ -40,8 +40,9 @@ export function fingerprint(items) {
 
 // Apple's own items (com.apple.menuextra.<name>): a Lucide icon, a short
 // state and a name, from the item's title ("Wi-Fi, connected, 3 bars").
-// `battery` is battery()'s answer. Null for any other item.
-export function symbol(item, battery = null) {
+// `battery` is battery()'s answer, `network` wifiName()'s. Null for any
+// other item.
+export function symbol(item, battery = null, network = null) {
   const id = String(item?.bundle || item?.id || "");
   if (!id.startsWith("com.apple.menuextra.")) return null;
   const kind = id.slice("com.apple.menuextra.".length).split("|")[0].toLowerCase();
@@ -55,12 +56,15 @@ export function symbol(item, battery = null) {
   const is = (...words) => words.some((w) => kind.includes(w));
   if (is("wifi")) {
     if (/not connected|\boff\b|disconnected/.test(rest)) return { icon: "wifi-off", state: "Off", name };
+    // The network's name when Managr knows it, else just Connected.
+    const joined = network || "Connected";
     const m = /(\d+)\s*bars?/.exec(rest);
-    if (!m) return { icon: "wifi", state: /connected/.test(rest) ? "Connected" : "", name };
+    if (!m) return { icon: "wifi", state: network || /connected/.test(rest) ? joined : "", name };
     const bars = Number(m[1]);
     const icon = bars >= 3 ? "wifi" : bars === 2 ? "wifi-high" : bars === 1 ? "wifi-low" : "wifi-zero";
     // The icon shows the bars; the words say only what it can't.
-    return { icon, state: bars <= 1 ? "Weak signal" : "Connected", name };
+    const weak = network ? `${network} · weak signal` : "Weak signal";
+    return { icon, state: bars <= 1 ? weak : joined, name };
   }
   if (is("battery")) {
     const p = battery?.percent ?? percent(rest);

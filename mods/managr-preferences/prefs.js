@@ -48,9 +48,17 @@ const BROWSERS = [
 ];
 
 // One capability a mod you added declares, in words; `broad` when it's
-// high risk, which Preferences shows in the alert color.
+// high risk, which Preferences shows in the alert color; `sensitive` when
+// it's personal but not risky (shown brighter than the rest).
 export function capabilityLine(c) {
   const why = c.why ?? "no reason given, so Managr refuses it";
+  if (c.name === "location") {
+    return {
+      text: `Location (location): it reads your Wi-Fi network's name, which macOS treats as your location. ${why} Without it, the rail shows Connected instead of the network's name.`,
+      broad: false,
+      sensitive: true,
+    };
+  }
   if (c.name === "automation:*") {
     return { text: `Control any app (automation:*): it can run anything on your Mac. ${why}`, broad: true };
   }

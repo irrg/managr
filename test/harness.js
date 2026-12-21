@@ -71,6 +71,7 @@ function defaults() {
     screens: () => [],
     signals: () => [],
     agents: () => [],
+    wifiName: async () => null,
   };
 }
 

@@ -59,6 +59,8 @@ fn info_plist(title: &str, bundle_id: &str, background: bool) -> String {
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>{name} reads and controls apps it shows (Music, browsers).</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>{name} shows today's events from your calendars.</string>
+  <key>NSLocationUsageDescription</key><string>{name} shows your Wi-Fi network's name. macOS only gives an app the network's name with Location access. It doesn't use or store your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>{name} shows your Wi-Fi network's name. macOS only gives an app the network's name with Location access. It doesn't use or store your location.</string>
 </dict></plist>
 "#,
         name = esc(title)
@@ -149,13 +151,15 @@ mod tests {
         assert!(p.contains("<key>LSBackgroundOnly</key>") && !p.contains("LSUIElement"));
         let p = info_plist("Tile", "dev.irrg.managr.tile.x", false);
         assert!(p.contains("<key>LSUIElement</key>") && !p.contains("LSBackgroundOnly"));
+        assert!(p.contains("<key>NSLocationUsageDescription</key>") && p.contains("<key>NSLocationWhenInUseUsageDescription</key>"));
     }
 
     #[test]
-    fn entitlements_are_only_apple_events_and_calendars() {
+    fn entitlements_are_only_apple_events_calendars_and_location() {
         assert!(ENTITLEMENTS.contains("com.apple.security.automation.apple-events"));
         assert!(ENTITLEMENTS.contains("com.apple.security.personal-information.calendars"));
-        assert_eq!(ENTITLEMENTS.matches("<key>").count(), 2);
+        assert!(ENTITLEMENTS.contains("com.apple.security.personal-information.location"));
+        assert_eq!(ENTITLEMENTS.matches("<key>").count(), 3);
     }
 
     #[test]

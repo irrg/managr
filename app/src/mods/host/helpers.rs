@@ -95,6 +95,21 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 Ok(json_to_host(&list))
             })
         }})
+        // The Wi-Fi network's name, or null. macOS asks for Location the
+        // first time (Managr's for a built-in mod, the helper's for yours).
+        .async_function("wifiName", {
+            let name = name.clone();
+            move |_| {
+            let (tx, rx) = async_channel::bounded(1);
+            let who = name.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(crate::privileged::call(&who, serde_json::json!({ "op": "wifiName" }), None));
+            });
+            Ok(async move {
+                let got = rx.recv().await.map_err(|_| HostError::new("the Wi-Fi read was lost"))?.map_err(HostError::new)?;
+                Ok(json_to_host(&got))
+            })
+        }})
         // The menu bar's items (macOS 27), in the mod's helper, which needs
         // Accessibility. Before macOS 27 the list is empty and no helper starts.
         .async_function("menuBarItems", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarItems" }))))

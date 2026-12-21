@@ -200,6 +200,10 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** The battery's charge (0–100), whether it's charging and whether the
    * Mac is plugged in; null on a Mac without a battery. */
   export function battery(): { percent: number; charging: boolean; plugged: boolean } | null;
+  /** The Wi-Fi network's name; null when Location isn't allowed, Wi-Fi
+   * isn't connected, or macOS won't say. macOS asks for Location the first
+   * time. Needs the "location" capability. */
+  export function wifiName(): Promise<string | null>;
   /** Opens System Settings at Privacy & Security › Accessibility. */
   export function openAccessibilitySettings(): null;
   /** Quits Managr. */

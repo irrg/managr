@@ -74,13 +74,18 @@ export function due(last, now, busy, every = EVERY) {
   return !busy && now - (last ?? 0) >= every;
 }
 
-// The band's length along the rail and its size across it: `n` icons
-// `glyph` square, `gap` apart, in two lines across when wrapped.
-export function bandSize(n, glyph, gap, wrap = false) {
-  const along = wrap ? Math.ceil(n / 2) : n;
+// The band's length along the rail and its size across it: `cells` icons
+// `glyph` square, `gap` apart, in two lines across when wrapped. `cells` is
+// a count, or each cell's length along as a share of `glyph` (More is 0.5);
+// a wrapped line is as long as its longer cell.
+export function bandSize(cells, glyph, gap, wrap = false) {
+  const sizes = typeof cells === "number" ? Array(cells).fill(1) : cells;
+  const lines = [];
+  for (let i = 0; i < sizes.length; i += wrap ? 2 : 1) lines.push(wrap ? Math.max(...sizes.slice(i, i + 2)) : sizes[i]);
+  const along = lines.reduce((sum, l) => sum + l * glyph, 0);
   return {
-    length: Math.max(0, along * glyph + Math.max(0, along - 1) * gap),
-    across: wrap && n > 1 ? 2 * glyph + gap : glyph,
+    length: Math.max(0, along + Math.max(0, lines.length - 1) * gap),
+    across: wrap && sizes.length > 1 ? 2 * glyph + gap : glyph,
   };
 }
 

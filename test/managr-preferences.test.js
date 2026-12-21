@@ -42,4 +42,9 @@ test("automation:* reads as a warning; other capabilities as they are", () => {
   assert.equal(capabilityLine({ name: "automation:com.apple.Music", why: "x" }).broad, false);
   assert.deepEqual(capabilityLine({ name: "calendar", why: "Shows events." }), { text: "calendar: Shows events.", broad: false });
   assert.match(capabilityLine({ name: "calendar" }).text, /refuses/);
+  const where = capabilityLine({ name: "location", why: "Shows the network." });
+  assert.equal(where.broad, false);
+  assert.equal(where.sensitive, true);
+  assert.match(where.text, /Shows the network\./);
+  assert.match(where.text, /Without it, the rail shows Connected instead of the network's name\./);
 });

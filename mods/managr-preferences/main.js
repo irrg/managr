@@ -445,7 +445,7 @@ export default class Preferences extends View {
             .children(
               g.capabilities.map((c) => {
                 const line = capabilityLine(c);
-                return div().text_size(11).text_color(line.broad ? t.alert : t.dim).child(line.text);
+                return div().text_size(11).text_color(line.broad ? t.alert : line.sensitive ? t.fg : t.dim).child(line.text);
               }),
             )
             .when(!g.running, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Not running now: what it's allowed shows once its mod next asks.")))

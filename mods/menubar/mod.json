@@ -2,7 +2,8 @@
   "spec": "0.5",
   "capabilities": [
     {"name": "menuBar", "why": "Menu Bar mod: shows menu bar items in the rail and opens them when you click."},
-    {"name": "menuBarHiding", "why": "Menu Bar mod: hides the menu bar icons it shows in the rail (Hide in Menu Bar)."}
+    {"name": "menuBarHiding", "why": "Menu Bar mod: hides the menu bar icons it shows in the rail (Hide in Menu Bar)."},
+    {"name": "location", "why": "Menu Bar mod: shows your Wi-Fi network's name. Managr doesn't use your location."}
   ],
   "title": "Menu Bar",
   "icon": "panel-top",

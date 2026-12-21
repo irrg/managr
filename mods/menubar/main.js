@@ -6,7 +6,7 @@
 // without the real menu showing. An item without a menu is pressed.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey } from "managr";
+import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey } from "managr";
 import { rows, label, fingerprint, symbol, titleParts, bandLine } from "./entries.js";
 import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
 
@@ -24,6 +24,11 @@ const hiding = () => {
 
 // How long the pointer rests on a band icon before its name shows.
 const HOVER = 150;
+
+// A wide band's row height: room for a 16 pt icon and a line of text.
+const WIDE_ROW = 28;
+// The wide band's More line.
+const MORE_ROW = 20;
 
 export default class MenuBar extends View {
   init(_props, cx) {
@@ -82,6 +87,7 @@ export default class MenuBar extends View {
       this.items = s.items;
       this.error = s.error;
       this.battery = s.battery;
+      this.network = s.network;
       this.hiding = s.hiding;
       cx.notify();
     }
@@ -110,6 +116,8 @@ export default class MenuBar extends View {
       try {
         // The battery, read once per refresh (not while drawing).
         this.battery = battery();
+        // The Wi-Fi network's name, once per refresh too (null without Location).
+        this.network = await wifiName().catch(() => null);
         // What Managr hides in the menu bar (hide_in_menu_bar) stays listed.
         this.hiding = hiding();
         const hidden = new Set(this.hiding.hidden ?? []);
@@ -121,7 +129,7 @@ export default class MenuBar extends View {
           } catch {}
         }
         // The battery's level counts too: its item's title never changes.
-        const now = fingerprint(list) + JSON.stringify(this.battery) + JSON.stringify(this.hiding.restart ?? []) + (props().wide ? new Date().getMinutes() : "");
+        const now = fingerprint(list) + JSON.stringify(this.battery) + (this.network ?? "") + JSON.stringify(this.hiding.restart ?? []) + (props().wide ? new Date().getMinutes() : "");
         // Kept every time, so each item's last-seen time stays fresh.
         this.items = list;
         if (now !== this.seen || this.error || this.hiding.error !== this.hidingError) {
@@ -135,7 +143,7 @@ export default class MenuBar extends View {
         cx.notify();
       } finally {
         this.busy = false;
-        if (this.band) share("menubar-items", { items: this.items, error: this.error, battery: this.battery, hiding: this.hiding, at: Date.now() });
+        if (this.band) share("menubar-items", { items: this.items, error: this.error, battery: this.battery, network: this.network, hiding: this.hiding, at: Date.now() });
       }
     });
   }
@@ -253,9 +261,14 @@ export default class MenuBar extends View {
     return div().id(id).h(28).px(12).mx(4).rounded(6).flex().items_center().gap(8).text_size(13).text_color(t.fg);
   }
 
+  // Apple's item as a symbol, with the facts read at the last refresh.
+  symbol(item) {
+    return symbol(item, item.bundle?.includes("battery") ? this.battery : null, this.network);
+  }
+
   // An item's icon: Apple's as a symbol showing its state, others their app's.
   icon(item, t, size = 14) {
-    const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
+    const sym = this.symbol(item);
     if (sym) return svg(`icons/${sym.icon}.svg`).size(size).text_color(t.fg);
     const big = Math.round((size * 8) / 7);
     const path = item.bundle ? appIcon(item.bundle, big) : null;
@@ -301,11 +314,14 @@ export default class MenuBar extends View {
   }
 
   // One small icon in the band: lit on hover and while its card is open.
+  // `size` is a square's side, or { w, h } (More's short cell).
   cell(key, face, tip, onClick, onRight, size, t) {
+    const { w, h } = typeof size === "number" ? { w: size, h: size } : size;
     return div()
       .id(`band-${key}`)
       .relative()
-      .size(size)
+      .w(w)
+      .h(h)
       .flex_none()
       .flex()
       .items_center()
@@ -313,10 +329,11 @@ export default class MenuBar extends View {
       .child(
         div()
           .absolute()
-          .top(size * 0.1)
-          .left(size * 0.1)
-          .size(size * 0.8)
-          .rounded(size * 0.175)
+          .top(h * 0.1)
+          .left(w * 0.1)
+          .w(w * 0.8)
+          .h(h * 0.8)
+          .rounded(Math.min(w, h) * 0.175)
           .when(this.lit === key, (el) => el.bg(t.tile))
           .hover((st) => st.bg(t.tile)),
       )
@@ -340,62 +357,97 @@ export default class MenuBar extends View {
   // The band in the rail: kept items, then More for the rest.
   // Sized outright (bandSize), so the rail lays it out like its other sets.
   renderBand(t, p) {
-    const glyph = p.width;
-    const g = Math.round(glyph / 20);
+    // Wide, rows of text: a compact row, not an app icon's square.
+    const glyph = p.wide && p.room ? WIDE_ROW : p.width;
+    const g = p.wide && p.room ? 0 : Math.round(glyph / 20);
     const flat = p.side === "bottom";
     const wrap = p.small === "wrap";
-    const k = glyph / 40;
+    const k = p.wide && p.room ? 1 : glyph / 40;
     const sz = Math.round(16 * k);
     const cells = [];
+    // Each cell's length along the rail, as a share of a glyph (bandSize).
+    const sizes = [];
     // Without Accessibility there's nothing to show: only the warning.
     // Hiding not allowed yet is only a note after the items.
     if (needsAccess(this.error)) {
       cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.alert), { title: "Menu Bar needs access" }, () => this.card("access", {}), null, glyph, t));
+      sizes.push(1);
     } else {
       const { kept, rest } = split(this.items, settings().keep);
       for (const item of kept) {
         const key = keyOf(item);
-        const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
+        const sym = this.symbol(item);
         const tip = { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
         const cell = this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t);
         cells.push(p.wide ? this.wideRow(cell, bandLine(item, sym), t) : cell);
+        sizes.push(1);
       }
-      const more = div().relative().size(glyph).flex().items_center().justify_center().child(svg("icons/ellipsis.svg").size(sz).text_color(t.muted));
-      cells.push(this.cell("more", more, { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, glyph, t));
+      // More: short. Wide, a 20 pt line of text; else half a glyph along the rail.
+      if (p.wide && p.room) {
+        cells.push(this.moreRow(t));
+        sizes.push(MORE_ROW / glyph);
+      } else {
+        const short = flat ? { w: glyph / 2, h: glyph } : { w: glyph, h: glyph / 2 };
+        const more = svg("icons/ellipsis.svg").size(sz).text_color(t.muted);
+        cells.push(this.cell("more", more, { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, short, t));
+        sizes.push(0.5);
+      }
       if (needsFile(this.hiding?.error)) {
         cells.push(this.cell("access", svg("icons/triangle-alert.svg").size(sz).text_color(t.muted), { title: "Hiding menu bar icons needs one more step", hint: "Preferences › Permissions" }, () => this.card("access", {}), null, glyph, t));
+        sizes.push(1);
       }
     }
     // Wide: each icon with its name and state beside it, a row per item.
     if (p.wide && p.room) {
-      return v_flex().id("menubar").flex_none().w(p.room).h(bandSize(cells.length, glyph, g).length).gap(g).children(cells);
+      return v_flex().id("menubar").flex_none().w(p.room).h(bandSize(sizes, glyph, g).length).gap(g).children(cells);
     }
-    const size = bandSize(cells.length, glyph, g, wrap);
+    const size = bandSize(sizes, glyph, g, wrap);
     const lines = [];
     if (wrap) for (let i = 0; i < cells.length; i += 2) lines.push((flat ? v_flex() : h_flex()).gap(g).children(cells.slice(i, i + 2)));
     const body = (flat ? h_flex() : v_flex()).id("menubar").flex_none().gap(g).items_start().children(wrap ? lines : cells);
     return flat ? body.w(size.length).h(size.across) : body.h(size.length).w(size.across);
   }
 
+  // The wide band's More: a short line of muted text, all of it clickable.
+  moreRow(t) {
+    return div()
+      .id("band-more")
+      .w_full()
+      .h(MORE_ROW)
+      .flex()
+      .items_center()
+      .px(6)
+      .rounded(4)
+      .text_size(12)
+      .text_color(t.muted)
+      .when(this.lit === "more", (el) => el.bg(t.tile))
+      .hover((st) => st.bg(t.tile))
+      // Where it is, for the card to open beside it.
+      .on_mouse_move((e) => {
+        if (e.bounds) this.at = { ...this.at, more: e.bounds };
+      })
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.card("more", {});
+      })
+      .child("More…");
+  }
+
   // A wide band's row: the icon, then its name and (muted) state.
   wideRow(cell, line, t) {
+    // One line: the name, then its state muted after it.
     return h_flex()
       .w_full()
       .items_center()
-      .gap(Math.round(14))
+      .gap(8)
       .child(cell)
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .child(div().truncate().text_size(15).text_color(t.fg).child(line.name))
-          .when(Boolean(line.state), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(line.state))),
-      );
+      .child(div().min_w(0).flex_none().max_w(110).truncate().text_size(13).text_color(t.fg).child(line.name))
+      .when(Boolean(line.state), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(line.state)));
   }
 
   // The item's name, with Apple's items' state ("82%") muted after it.
   name(item, t, color = t.fg) {
-    const sym = symbol(item, item.bundle?.includes("battery") ? this.battery : null);
+    const sym = this.symbol(item);
     return div()
       .flex_1()
       .min_w(0)

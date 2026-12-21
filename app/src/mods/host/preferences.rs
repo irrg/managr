@@ -166,6 +166,8 @@ fn permissions_now() -> serde_json::Value {
             // fresh start.
             let needs = p.status == crate::permissions::Status::Allowed
                 && p.key != crate::permissions::MENU_BAR_FILE
+                // Location applies at once (asked for in a running Managr).
+                && p.key != "location"
                 && launch.iter().any(|l| l.key == p.key && l.status != p.status);
             // Each mod using it, with what it does with it.
             let users: Vec<serde_json::Value> = built_in
