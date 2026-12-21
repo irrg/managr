@@ -17,6 +17,19 @@
       ],
       "title": "Menu bar items shown in the rail, in order; the rest are under More. Each is an item's bundle id (Apple's are com.apple.menuextra.<name>), or bundle|identifier as the card writes it, with |n added for a second of the same. Right-click a row in the card, or use its pin, to keep or move one"
     },
+    "routes": {
+      "type": "list",
+      "default": [
+        {
+          "match": [
+            "com.apple.menuextra.wifi"
+          ],
+          "icon": "wifi",
+          "card": "wifi"
+        }
+      ],
+      "title": "Mods for menu bar items: { match: item keys or bundle ids, * for any; icon: a mod that draws the item in the band; card: a mod in place of its card, with Open … menu… under it }, first match that names icon (or card) wins; none keeps the band's own"
+    },
     "hide_in_menu_bar": {
       "type": "choice",
       "options": [

@@ -1,5 +1,7 @@
 //! Calls macOS asks permission for (AppleScript, tabs, calendar events,
-//! window pictures, menu bar items, the Wi-Fi network's name), made for a mod. A built-in mod's run
+//! window pictures, menu bar items, the Wi-Fi network's name), made for a mod,
+//! and which capability each call needs (network facts too, which macOS
+//! doesn't guard). A built-in mod's run
 //! in Managr with Managr's permissions; yours run in your mod's helper app
 //! (broker.rs), with its own. Either way the mod must declare what it
 //! uses (`capabilities` in its mod.json), or the call is refused.
@@ -20,7 +22,7 @@ pub struct Caller {
 
 /// Every capability name a mod can declare, besides `automation:<bundle id>`.
 #[cfg(test)]
-pub const NAMES: &[&str] = &["menuBar", "menuBarHiding", "screenRecording", "calendar", "location", "automation:*", "runCode"];
+pub const NAMES: &[&str] = &["menuBar", "menuBarHiding", "screenRecording", "calendar", "location", "network", "automation:*", "runCode"];
 
 /// What a request needs declared: a capability, or (for AppleScript, whose
 /// target can't be known) any automation entry.
@@ -43,6 +45,8 @@ pub fn need(request: &Value) -> Need {
         "menuBarItems" | "pressItem" | "itemMenu" | "runMenuEntry" => Need::Capability("menuBar".into()),
         "menuBarHiding" => Need::Capability("menuBarHiding".into()),
         "wifiName" => Need::Capability("location".into()),
+        // No macOS permission, but your connection's details and traffic.
+        "wifiInfo" | "networkRates" => Need::Capability("network".into()),
         _ => Need::Nothing,
     }
 }
@@ -134,6 +138,10 @@ mod tests {
         assert!(check("m", &[], &json!({ "op": "menuBarItems" })).is_err());
         assert!(check("m", &[], &json!({ "op": "wifiName" })).is_err());
         assert!(check("m", &caps(&["location"]), &json!({ "op": "wifiName" })).is_ok());
+        assert!(check("m", &caps(&["location"]), &json!({ "op": "wifiInfo" })).is_err());
+        assert!(check("m", &caps(&["network"]), &json!({ "op": "wifiInfo" })).is_ok());
+        assert!(check("m", &[], &json!({ "op": "networkRates" })).is_err());
+        assert!(check("m", &caps(&["network"]), &json!({ "op": "networkRates" })).is_ok());
         // Yours need a why; built-ins don't.
         let list = vec![("calendar".to_string(), None), ("menuBar".to_string(), Some("Shows items".to_string()))];
         assert_eq!(declared(false, &list), vec!["menuBar"]);

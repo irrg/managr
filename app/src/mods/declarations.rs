@@ -160,8 +160,10 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Brings a tab from tabs() (and its window) to the front. */
   export function focusTab(bundle: string, tab: { window: number; index: number }): null;
   /** Which mod the routes (`routes` in the rail's or popover's settings)
-   * give an app, by bundle id: a mod name, or null for none. */
-  export function route(bundle: string, place: "rail" | "popover"): string | null;
+   * give an app, by bundle id: a mod name, or null for none. For a menu
+   * bar item ("menuBarIcon", "menuBarCard": the Menu Bar mod's routes),
+   * pass its names: key, id and bundle id. */
+  export function route(bundle: string | string[], place: "rail" | "popover" | "menuBarIcon" | "menuBarCard"): string | null;
   /** Which space each app was last used in (bundle id → space index), so a
    * windowless app can show in that space only. */
   export function lastSpaces(): Record<string, number>;
@@ -204,6 +206,14 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * isn't connected, or macOS won't say. macOS asks for Location the first
    * time. Needs the "location" capability. */
   export function wifiName(): Promise<string | null>;
+  /** The Wi-Fi link, or null when Wi-Fi is off or not joined. `ssid` only
+   * for a built-in mod that also declares "location", once Location is
+   * allowed (this never asks). Needs the "network" capability. */
+  export function wifiInfo(): Promise<{ ssid: string | null; rssi: number; noise: number; channel: number; band: "2.4" | "5" | "6" | null; width: number | null; txRate: number; security: string; interface: string; ip: string | null; router: string | null } | null>;
+  /** Bytes a second sent (up) and received (down) on the primary
+   * interface since the last call (null on the first); null without a
+   * network. Needs the "network" capability. */
+  export function networkRates(): { interface: string; up: number | null; down: number | null } | null;
   /** What describer mods (mod.json `describes`, a describe.js) say about
    * menu bar items: one answer per item, in order, or null where none
    * describes it. `icon` is a Lucide icon Managr ships. */

@@ -82,7 +82,7 @@ test("every symbol's icon ships", async () => {
   for (const n of names) assert.ok(existsSync(new URL(`../app/assets/icons/${n}.svg`, import.meta.url)), n);
 });
 
-import { keyOf, names, split, setKept, remember, due, bandSize, isKept, ghosts, needsFile } from "../mods/menubar/band.js";
+import { keyOf, routeNames, names, split, setKept, remember, due, bandSize, isKept, ghosts, needsFile } from "../mods/menubar/band.js";
 
 const wifi = { id: "com.apple.menuextra.wifi||0", bundle: "com.apple.menuextra.wifi" };
 const bat = { id: "com.apple.menuextra.battery||0", bundle: "com.apple.menuextra.battery" };
@@ -227,4 +227,11 @@ test("descriptions line up with items and a new read replaces old ones", () => {
   assert.deepEqual(withDescriptions([a], ["Up"]).map((i) => i.described), [undefined]);
   assert.notEqual(fingerprint(once), fingerprint([a, b]));
   assert.deepEqual(describable(b), { id: "b|y|0", bundle: "b", app: "", ident: "y", title: "B" });
+});
+
+test("an item's names for routes: key, id, bundle", () => {
+  assert.deepEqual(routeNames({ id: "com.apple.menuextra.wifi|wifi|0", bundle: "com.apple.menuextra.wifi" }), ["com.apple.menuextra.wifi|wifi", "com.apple.menuextra.wifi|wifi|0", "com.apple.menuextra.wifi"]);
+  // A second of the same: its full id is its key.
+  assert.deepEqual(routeNames({ id: "com.x|y|1", bundle: "com.x" }), ["com.x|y|1", "com.x"]);
+  assert.deepEqual(routeNames({}), []);
 });

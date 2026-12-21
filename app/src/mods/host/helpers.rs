@@ -110,6 +110,41 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 Ok(json_to_host(&got))
             })
         }})
+        // The Wi-Fi link's details and its addresses, or null when Wi-Fi
+        // isn't joined. Read in Managr (macOS guards none of it) for any mod
+        // that declares "network". The name only for a built-in mod that
+        // declares "location" too, once Location is allowed: this never asks.
+        .async_function("wifiInfo", {
+            let who = name.clone();
+            move |_| {
+                let declared = network_allowed(&who)?;
+                let with_name = crate::privileged::is_trusted_now(&who) && declared.iter().any(|d| d == "location");
+                let (tx, rx) = async_channel::bounded(1);
+                std::thread::spawn(move || {
+                    let _ = tx.send_blocking(wifi_info(with_name));
+                });
+                Ok(async move {
+                    let got = rx.recv().await.map_err(|_| HostError::new("the Wi-Fi read was lost"))?;
+                    Ok(json_to_host(&got))
+                })
+            }
+        })
+        // Bytes a second up and down on the primary interface, from its
+        // counters: the difference since the last call (kept in Rust).
+        .function("networkRates", {
+            let who = name.clone();
+            move |_| {
+                network_allowed(&who)?;
+                Ok(json_to_host(&match crate::network::rates() {
+                    Some((interface, rates)) => serde_json::json!({
+                        "interface": interface,
+                        "up": rates.map(|r| r.0),
+                        "down": rates.map(|r| r.1),
+                    }),
+                    None => serde_json::Value::Null,
+                }))
+            }
+        })
         // The menu bar's items (macOS 27), in the mod's helper, which needs
         // Accessibility. Before macOS 27 the list is empty and no helper starts.
         .async_function("menuBarItems", menu_bar_call(name.clone(), |_| Ok(serde_json::json!({ "op": "menuBarItems" }))))
@@ -174,4 +209,33 @@ fn menu_bar_call(
             Ok(json_to_host(&got))
         }))
     }
+}
+
+/// What the mod declares, if it may read network facts ("network"); yours
+/// need a why, as for any capability.
+fn network_allowed(who: &crate::privileged::Caller) -> Result<Vec<String>, HostError> {
+    let declared = crate::privileged::declared(crate::privileged::is_trusted_now(who), &crate::mods::capabilities_with_why_in(&who.dir));
+    crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": "wifiInfo" })).map_err(HostError::new)?;
+    Ok(declared)
+}
+
+/// The Wi-Fi link as wifiInfo() answers it: CoreWLAN's details, the
+/// interface's IPv4 address and its router; null when not joined.
+fn wifi_info(with_name: bool) -> serde_json::Value {
+    let Some(link) = crate::wifi::link(with_name) else { return serde_json::Value::Null };
+    let routes = crate::network::routes();
+    let router = crate::network::index_of(&link.interface).and_then(|i| crate::network::router_of(&routes, i));
+    serde_json::json!({
+        "ssid": link.ssid,
+        "rssi": link.rssi,
+        "noise": link.noise,
+        "channel": link.channel,
+        "band": link.band,
+        "width": link.width,
+        "txRate": link.tx_rate,
+        "security": link.security,
+        "interface": link.interface,
+        "ip": crate::network::ipv4_of(&link.interface).map(|a| a.to_string()),
+        "router": router.map(|a| a.to_string()),
+    })
 }

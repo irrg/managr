@@ -4,11 +4,14 @@
 // when it has none); "more" opens the card listing the rest. Its card
 // lists items; an item with a menu shows its entries, and an entry runs
 // without the real menu showing. An item without a menu is pressed.
+// Its `routes` give an item another mod: `icon` draws it in the band,
+// `card` takes its card (with "Open … menu…" under it for the real one).
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems } from "managr";
+import { Mod } from "managr-ui";
+import { route, theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems } from "managr";
 import { rows, label, fingerprint, symbol, titleParts, bandLine, describable, withDescriptions } from "./entries.js";
-import { keyOf, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
+import { keyOf, routeNames, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
@@ -30,6 +33,23 @@ const described = (items) => {
     return [];
   }
 };
+
+// The mod the routes give an item ("menuBarIcon" or "menuBarCard"), or
+// null; never fails.
+const routed = (item, place) => {
+  try {
+    return route(routeNames(item), place) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+// What a routed mod is told about its item.
+const about = (item) => describable(item);
+
+// A routed icon in the wide rail: this much wider than a glyph, for what
+// it draws beside the icon (the Wi-Fi mod's rates).
+const WIDE_EXTRA = 44;
 
 // How long the pointer rests on a band icon before its name shows.
 const HOVER = 150;
@@ -108,7 +128,7 @@ export default class MenuBar extends View {
   picked(cx) {
     const pick = this.pick;
     if (!pick || Date.now() - pick.at > 5000) return;
-    if (pick.item) this.choose(pick.item, cx, !pick.manage);
+    if (pick.item) this.choose(pick.item, cx, !pick.manage, Boolean(pick.manage));
     else {
       this.chosen = null;
       cx.notify();
@@ -136,13 +156,15 @@ export default class MenuBar extends View {
         const seen = remember(notManagr(this.items), notManagr(await menuBarItems()), Date.now(), undefined, (i) => hidden.has(i.bundle));
         // Describer mods' short lines for the items they know (OneDrive's "Synced").
         const list = withDescriptions(seen, described(seen));
+        // The kept items' icon routes, read here (not while drawing).
+        if (this.band) this.icons = Object.fromEntries(split(list, settings().keep).kept.map((i) => [i.id, routed(i, "menuBarIcon")]).filter(([, m]) => m));
         if (this.band) {
           try {
             localStorage.setItem("ghosts", JSON.stringify(ghosts(list)));
           } catch {}
         }
         // The battery's level counts too: its item's title never changes.
-        const now = fingerprint(list) + JSON.stringify(this.battery) + (this.network ?? "") + JSON.stringify(this.hiding.restart ?? []) + (props().wide ? new Date().getMinutes() : "");
+        const now = fingerprint(list) + JSON.stringify(this.battery) + (this.network ?? "") + JSON.stringify(this.hiding.restart ?? []) + (props().wide ? new Date().getMinutes() : "") + JSON.stringify(this.icons ?? {});
         // Kept every time, so each item's last-seen time stays fresh.
         this.items = list;
         if (now !== this.seen || this.error || this.hiding.error !== this.hidingError) {
@@ -213,7 +235,8 @@ export default class MenuBar extends View {
   pressKept(item, key, cx) {
     cx.spawn(async (cx) => {
       try {
-        if (await itemMenu(item.id)) this.card(key, { item });
+        // A card mod for it, or its menu.
+        if (routed(item, "menuBarCard") || (await itemMenu(item.id))) this.card(key, { item });
         else await pressItem(item.id);
       } catch (e) {
         this.error = String(e?.message ?? e);
@@ -244,7 +267,16 @@ export default class MenuBar extends View {
     closeWindow();
   }
 
-  choose(item, cx, press = true) {
+  // An item picked: its card mod (routes), unless `plain`; else its menu,
+  // or pressed when it has none (and `press`).
+  choose(item, cx, press = true, plain = false) {
+    const card = plain ? null : routed(item, "menuBarCard");
+    if (card) {
+      this.chosen = { item, card };
+      this.failed = null;
+      cx.notify();
+      return;
+    }
     cx.spawn(async (cx) => {
       try {
         const menu = await itemMenu(item.id);
@@ -400,7 +432,13 @@ export default class MenuBar extends View {
         const key = keyOf(item);
         const sym = this.symbol(item);
         const tip = { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
-        const cell = this.cell(key, this.icon(item, t, sz), tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), glyph, t);
+        // A routed icon mod draws its face (wide, with room beside it).
+        const mod = this.icons?.[item.id];
+        const box = mod && p.wide && p.room ? { w: glyph + WIDE_EXTRA, h: glyph } : { w: glyph, h: glyph };
+        const face = mod
+          ? Mod(mod, `menubar-icon-${key}`, JSON.stringify({ place: "menubar", size: sz, width: box.w, height: box.h, side: p.side, wide: Boolean(p.wide && p.room), item: about(item) }))
+          : this.icon(item, t, sz);
+        const cell = this.cell(key, face, tip, (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), mod ? box : glyph, t);
         cells.push(p.wide ? this.wideRow(cell, bandLine(item, sym), t) : cell);
         sizes.push(1);
       }
@@ -500,6 +538,33 @@ export default class MenuBar extends View {
       .when(r.submenu, (el) => el.child(div().text_color(t.dim).child(r.open ? "▾" : "▸")));
   }
 
+  // An item's card mod (routes), with a way back to the list and, under
+  // it, the item's own menu (or a press, without one).
+  routedCard({ item, card }, t) {
+    const sym = this.symbol(item);
+    const name = sym ? sym.name : label(item);
+    return v_flex()
+      .py(2)
+      .child(
+        this.row("back", t)
+          .hover((s) => s.bg(t.border))
+          .on_click((_e, cx) => {
+            this.chosen = null;
+            cx.notify();
+          })
+          .child(div().text_color(t.muted).child("‹"))
+          .child(div().flex_1().text_color(t.muted).child("All menu bar items")),
+      )
+      .child(Mod(card, `menubar-card-${keyOf(item)}`, JSON.stringify({ place: "popover", size: "card", width: 276, height: 0, item: about(item) })))
+      .child(div().h(1).mx(12).my(4).bg(t.border))
+      .child(
+        this.row("open-menu", t)
+          .hover((s) => s.bg(t.border))
+          .on_click((_e, cx) => this.choose(item, cx, true, true))
+          .child(div().flex_1().truncate().child(`Open ${name} menu…`)),
+      );
+  }
+
   // Quits an app politely and opens it again, only when asked.
   restart(app, cx) {
     if (this.restarting) return;
@@ -522,6 +587,7 @@ export default class MenuBar extends View {
     const p = props();
     if (p.place === "rail") return this.renderBand(t, p);
     const note = (text) => div().px(16).py(6).text_size(12).text_color(t.dim).child(text);
+    if (this.chosen?.card) return this.routedCard(this.chosen, t);
     if (this.chosen) {
       const { item, menu } = this.chosen;
       return v_flex()

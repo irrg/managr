@@ -34,3 +34,4 @@ Managr is; these say why the code looks like it does.
 | 0022 | [Hardened runtime, checked callers, high-risk capabilities](0022-hardened-runtime-and-high-risk-capabilities.md) | 2026-12-17 |
 | 0023 | [Location only for the Wi-Fi network's name, asked on first use](0023-location-for-the-wifi-name.md) | 2026-12-20 |
 | 0024 | [Describer mods: plain JS, in a bare context of their own](0024-describer-mods.md) | 2026-12-20 |
+| 0025 | [Menu bar items take mods through routes; network facts without a permission](0025-menu-bar-item-routes.md) | 2026-12-20 |

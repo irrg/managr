@@ -59,6 +59,13 @@ export function capabilityLine(c) {
       sensitive: true,
     };
   }
+  if (c.name === "network") {
+    return {
+      text: `Network details (network): it reads your Wi-Fi link (signal, channel, IP address, router) and how fast data moves. macOS doesn't ask for this, and nothing leaves your Mac. ${why}`,
+      broad: false,
+      sensitive: true,
+    };
+  }
   if (c.name === "automation:*") {
     return { text: `Control any app (automation:*): it can run anything on your Mac. ${why}`, broad: true };
   }

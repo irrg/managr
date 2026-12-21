@@ -11,6 +11,12 @@ export function keyOf(item) {
   return m[2] === "0" ? m[1] : id;
 }
 
+// An item's names for its routes (route(names, "menuBarIcon")): its key,
+// its full id and its bundle id.
+export function routeNames(item) {
+  return [...new Set([keyOf(item), String(item?.id ?? ""), String(item?.bundle ?? "")].filter(Boolean))];
+}
+
 // Whether `entry` (from `keep`) names `item`: its key, its full id, or a
 // bare bundle id for the first item of that bundle.
 export function names(entry, item) {

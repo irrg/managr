@@ -40,6 +40,7 @@ mod menubar_access;
 mod privileged;
 mod script_check;
 mod mods;
+mod network;
 mod wifi;
 mod wm;
 mod ui;

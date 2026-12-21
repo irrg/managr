@@ -48,3 +48,10 @@ test("automation:* reads as a warning; other capabilities as they are", () => {
   assert.match(where.text, /Shows the network\./);
   assert.match(where.text, /Without it, the rail shows Connected instead of the network's name\./);
 });
+
+test("network details read as sensitive, not high risk", () => {
+  const line = capabilityLine({ name: "network", why: "Shows Wi-Fi." });
+  assert.equal(line.broad, false);
+  assert.equal(line.sensitive, true);
+  assert.match(line.text, /Shows Wi-Fi\./);
+});

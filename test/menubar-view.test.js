@@ -277,3 +277,61 @@ test("without describers (or when asking fails) titles show as before", async ()
   assert.equal(opts.props.hint, "Backed up and synced");
   m.unmount();
 });
+
+// Routes: Wi-Fi's icon and card are the wifi mod's.
+const W = { id: "com.apple.menuextra.wifi|wifi|0", bundle: "com.apple.menuextra.wifi", title: "Wi-Fi, connected, 3 bars" };
+const wifiRoute = (names, place) => (names.includes("com.apple.menuextra.wifi") && (place === "menuBarIcon" || place === "menuBarCard") ? "wifi" : null);
+
+test("a routed item's face is its icon mod, with its props", async () => {
+  const m = await band({ settings: { menubar: { keep: ["com.apple.menuextra.wifi", "com.a|x"] }, rail: {} }, fakes: { menuBarItems: fresh(W, A), route: wifiRoute } });
+  const el = m.render();
+  const mods = [...el.walk()].filter((e) => e.kind === "mod");
+  assert.equal(mods.length, 1);
+  assert.equal(mods[0].mod, "wifi");
+  assert.equal(mods[0].props.place, "menubar");
+  assert.equal(mods[0].props.item.bundle, "com.apple.menuextra.wifi");
+  assert.equal(mods[0].props.wide, false);
+  assert.ok(el.find("band-com.a|x"));
+  // Routes are asked when reading, not while drawing.
+  const asked = m.called("route").length;
+  m.render();
+  assert.equal(m.called("route").length, asked);
+  // Clicking it opens the card without reading its menu.
+  await m.fire("band-com.apple.menuextra.wifi|wifi", "mouse_move", { bounds });
+  await m.fire("band-com.apple.menuextra.wifi|wifi", "click");
+  assert.equal(m.called("itemMenu").length, 0);
+  assert.equal(m.called("openSurface").at(-1)[0], "popover");
+  m.unmount();
+});
+
+test("a routed card shows its mod, then the real menu on request", async () => {
+  const card = await mount("menubar", {
+    props: { place: "popover" },
+    settings: { menubar: { keep: [] } },
+    shared: { "menubar-pick": { item: W, key: "com.apple.menuextra.wifi", at: 1_000_000 } },
+    fakes: { menuBarItems: fresh(W), route: wifiRoute, itemMenu: async () => null, pressItem: async () => true },
+  });
+  let el = card.render();
+  const mod = [...el.walk()].find((e) => e.kind === "mod");
+  assert.equal(mod.mod, "wifi");
+  assert.equal(mod.props.place, "popover");
+  assert.match(el.text(), /Open Wi-Fi menu…/);
+  // No menu: pressed, and the card closes.
+  await card.fire("open-menu", "click");
+  assert.equal(card.called("pressItem").length, 1);
+  assert.equal(card.called("closeWindow").length, 1);
+  card.unmount();
+});
+
+test("a right-click on a routed item manages it, without its card mod", async () => {
+  const card = await mount("menubar", {
+    props: { place: "popover" },
+    settings: { menubar: { keep: [] } },
+    shared: { "menubar-pick": { item: W, key: "com.apple.menuextra.wifi", manage: true, at: 1_000_000 } },
+    fakes: { menuBarItems: fresh(W), route: wifiRoute, itemMenu: async () => null },
+  });
+  const el = card.render();
+  assert.ok(![...el.walk()].some((e) => e.kind === "mod"));
+  assert.ok(el.find("keep"));
+  card.unmount();
+});
