@@ -484,15 +484,27 @@ pub fn start(mode: Mode, keep: Vec<String>) -> bool {
     true
 }
 
+/// Whether the Menu Bar mod's band shows: as the bar (`place` "bar", the
+/// default) while the mod is switched on, or in the rail (`place` "rail")
+/// while it's in the rail's items and the rail shows.
+pub fn band_shows(place: Option<&str>, enabled: bool, in_rail: bool, rail_hidden: bool) -> bool {
+    match place {
+        Some("rail") => in_rail && !rail_hidden,
+        _ => enabled,
+    }
+}
+
 /// The setting, and the band's kept items, when hiding is wanted now: the
-/// band is in the rail's items, the rail shows, and the setting isn't off.
+/// band shows (the bar, or in the rail), and the setting isn't off.
 pub fn wanted_now() -> (Mode, Vec<String>) {
     if !crate::menubar_items::supported() {
         return (Mode::Off, Vec::new());
     }
     let rail = |k: &str| crate::settings::get("rail", k);
     let in_rail = rail("items").and_then(|v| v.as_array().cloned()).is_some_and(|l| l.iter().any(|i| i.as_str() == Some(MOD)));
-    let hidden = rail("hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+    let rail_hidden = rail("hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+    let place = crate::settings::get(MOD, "place");
+    let shows = band_shows(place.as_ref().and_then(|v| v.as_str()), crate::mods::is_enabled(MOD), in_rail, rail_hidden);
     let mode = match crate::settings::get(MOD, "hide_in_menu_bar").as_ref().and_then(|v| v.as_str()).unwrap_or("all") {
         "off" => Mode::Off,
         "kept" => Mode::Kept,
@@ -504,7 +516,7 @@ pub fn wanted_now() -> (Mode, Vec<String>) {
         .unwrap_or_else(|| ["com.apple.menuextra.battery", "com.apple.menuextra.wifi", "com.apple.menuextra.clock"].map(String::from).to_vec());
     // Only for the built-in menubar mod (not a copy of yours), declaring it.
     let declared = crate::mods::is_trusted(MOD) && crate::mods::capabilities(MOD).iter().any(|c| c == "menuBarHiding");
-    if !in_rail || hidden || !declared { (Mode::Off, keep) } else { (mode, keep) }
+    if !shows || !declared { (Mode::Off, keep) } else { (mode, keep) }
 }
 
 /// For the band: what's hidden and why not, as `menuBarHiding()` gives it.
@@ -1074,6 +1086,18 @@ mod tests {
             peeking: false,
             outer: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn the_band_shows_as_the_bar_or_in_the_rail() {
+        // The bar (the default): while the mod is on, whatever the rail does.
+        assert!(band_shows(None, true, false, true));
+        assert!(band_shows(Some("bar"), true, false, false));
+        assert!(!band_shows(Some("bar"), false, true, false));
+        // In the rail: only in its items, while it shows.
+        assert!(band_shows(Some("rail"), true, true, false));
+        assert!(!band_shows(Some("rail"), true, false, false));
+        assert!(!band_shows(Some("rail"), true, true, true));
     }
 
     #[test]

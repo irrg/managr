@@ -1,6 +1,7 @@
-// Menu Bar: the menu bar's items (macOS 27). In the rail it draws a band:
-// the items you keep (`keep`), each a small icon, then a "more" icon with
-// the rest. A kept icon shows its menu in a card (or is pressed
+// Menu Bar: the menu bar's items (macOS 27). It draws a band: the items
+// you keep (`keep`), each a small icon, then a "more" icon with the rest;
+// as a bar of its own at the screen's top right (`place` "bar", a surface
+// Managr opens with `bar` in its props), or in the rail ("rail"). A kept icon shows its menu in a card (or is pressed
 // when it has none); "more" opens the card listing the rest. Its card
 // lists items; an item with a menu shows its entries, and an entry runs
 // without the real menu showing. An item without a menu is pressed.
@@ -9,9 +10,10 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { route, theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems } from "managr";
+import { route, theme, props, settings, setSetting, menuBarItems, pressItem, itemMenu, runMenuEntry, appIcon, closeWindow, share, shared, battery, wifiName, openAccessibilitySettings, openPreferences, menuBarHiding, restartApp, openSurface, openSurfaceKey, describeItems, screens, pointer, setFrame, setVisible, ignoreMouse, surface } from "managr";
 import { rows, label, fingerprint, symbol, titleParts, bandLine, describable, withDescriptions } from "./entries.js";
 import { keyOf, routeNames, split, setKept, remember, due, bandSize, popFrame, tagFrame, TAG_WIDTH, EVERY, isKept, ghosts, needsFile, notManagr } from "./band.js";
+import { placeOf, menuBarHeight, barMetrics, barWidth, barFrame, barRoom, padded, cardBelow, tagBelow, pathDown, inside, BAR_PAD, MENU_BAR } from "./bar.js";
 
 // The error when Managr (or your copy's helper) lacks Accessibility: "Allow … in Privacy & Security".
 const needsAccess = (error) => Boolean(error) && /Privacy & Security/.test(error);
@@ -69,14 +71,21 @@ export default class MenuBar extends View {
     this.busy = false; // a refresh is running
     this.last = 0; // when the last refresh started
     this.failed = null; // a note when an entry didn't run
-    this.band = props().place === "rail";
+    // The bar: Managr opens this mod in a window of its own at launch.
+    this.bar = props().place === "surface" && Boolean(props().bar);
+    this.band = props().place === "rail" || this.bar;
     if (this.band) {
       // Apple's items Managr hid, as last seen (they're gone from Accessibility).
       try {
         this.items = JSON.parse(localStorage.getItem("ghosts") ?? "[]");
       } catch {}
+      if (this.bar) {
+        // Places itself (and lets clicks through around it) often, as the rail does.
+        cx.timer.every(33, (cx) => this.watchBar(cx));
+        this.watchBar(cx);
+      }
       // Tells the rail this item draws a band: it sizes and handles its own icons.
-      share("band:menubar", true);
+      else share("band:menubar", true);
       cx.timer.every(250, (cx) => this.tickBand(cx));
       this.tickBand(cx);
       return;
@@ -96,15 +105,55 @@ export default class MenuBar extends View {
     });
   }
 
-  // The band: reads while the rail shows; redraws when what it lights changes.
+  // The band: reads while it shows; redraws when what it lights changes.
   tickBand(cx) {
     const lit = shared("lit") === "menubar" ? shared("menubar-pick")?.key ?? null : null;
     if (lit !== this.lit) {
       this.lit = lit;
       cx.notify();
     }
-    if (settings("rail").hidden) return;
+    if (!this.active()) return;
     if (due(this.last, Date.now(), this.busy)) this.refresh(cx);
+  }
+
+  // Whether this copy shows: the bar while `place` is "bar" (and the mod
+  // is on); the rail's band while it's "rail" and the rail shows.
+  active() {
+    const s = settings();
+    if (this.bar) return placeOf(s) === "bar" && s.enabled !== false;
+    return placeOf(s) === "rail" && !settings("rail").hidden;
+  }
+
+  // The bar: shown or hidden by `place`, at the main screen's top right,
+  // as tall as the menu bar and as wide as its cells (growing left);
+  // clicks pass through the room around it.
+  watchBar(cx) {
+    const on = this.active();
+    if (on !== this.barShown) {
+      this.barShown = on;
+      setVisible(on);
+      cx.notify();
+    }
+    if (!on) return;
+    const main = screens().find((x) => x.main);
+    if (!main) return;
+    const m = barMetrics(menuBarHeight(main));
+    const frame = barFrame(main.visible, barWidth(this.barCells(m).map((c) => c.w)), m.height, shared("rail:frame") ?? null);
+    const key = JSON.stringify(frame);
+    if (key !== this.placedFor) {
+      this.placedFor = key;
+      this.metrics = m;
+      this.barAt = frame;
+      this.room = barRoom();
+      this.window = padded(frame, this.room);
+      setFrame(this.window);
+      cx.notify();
+    }
+    const over = inside(pointer(), this.barAt);
+    if (over !== this.over) {
+      this.over = over;
+      ignoreMouse(!over);
+    }
   }
 
   // A card takes the band's last read while it's fresh, instead of its own.
@@ -193,15 +242,16 @@ export default class MenuBar extends View {
     cx.notify();
   }
 
-  // Where a band icon is on screen, from its bounds in the rail's window.
+  // Where a band icon is on screen, from its bounds in the rail's window
+  // (or the bar's).
   anchor(bounds) {
-    const frame = props().frame;
+    const frame = this.bar ? this.window : props().frame;
     if (!bounds || !frame) return null;
     const at = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
     // Wide, the row runs to the rail's edge: the card opens past it, and the
     // pointer crosses the row's text on its way there.
     const p = props();
-    if (p.wide && p.side !== "bottom") {
+    if (!this.bar && p.wide && p.side !== "bottom") {
       const left = p.side === "left";
       const edge = left ? frame.x + frame.width : frame.x;
       return left ? { ...at, width: edge - at.x } : { ...at, x: edge, width: at.x + at.width - edge };
@@ -214,15 +264,20 @@ export default class MenuBar extends View {
     const anchor = this.anchor(this.at?.[key]);
     if (!anchor) return;
     this.pending = null;
-    const side = props().side;
-    const { frame: at, fit } = popFrame(anchor, side);
+    const visible = screens().find((x) => x.main)?.visible;
+    if (this.bar && !visible) return;
+    // Under the bar, the card opens below its icon; by the rail, beside it.
+    const side = this.bar ? "top" : props().side;
+    const { frame: at, fit } = this.bar ? cardBelow(anchor, visible) : popFrame(anchor, side);
     share("menubar-pick", { ...pick, key, at: Date.now() });
     share("lit", "menubar");
-    // The way from the icon to its card (straight off the rail), where the
-    // rail's other icons let the pointer pass without taking over.
+    // The way from the icon to its card (straight off the rail, or down
+    // from the bar), where other icons let the pointer pass without taking
+    // over.
     const far = 100000;
-    const path =
-      side === "bottom"
+    const path = this.bar
+      ? pathDown(anchor, far)
+      : side === "bottom"
         ? { x: anchor.x, y: anchor.y + anchor.height - far, width: anchor.width, height: far }
         : side === "left"
           ? { x: anchor.x, y: anchor.y, width: far, height: anchor.height }
@@ -257,6 +312,8 @@ export default class MenuBar extends View {
       if (this.pending !== key || openSurfaceKey("popover")) return;
       const anchor = this.anchor(bounds);
       if (!anchor) return;
+      // Under the bar: below the icon, right-aligned to it.
+      if (this.bar) return openSurface("tag", { frame: tagBelow(anchor), key: "popover", fit: "start", props: { ...title, anchor, side: "right", width: TAG_WIDTH } });
       const side = props().side;
       openSurface("tag", { frame: tagFrame(anchor, side), key: "popover", fit: side === "bottom" ? "end" : "center", props: { ...title, anchor, side, width: TAG_WIDTH } });
     });
@@ -334,7 +391,7 @@ export default class MenuBar extends View {
     return isKept(this.items, settings().keep, item);
   }
 
-  // A row's pin: keeps the item in the rail, or moves it back to More.
+  // A row's pin: keeps the item in the bar (or the rail), or moves it back to More.
   pin(item, t) {
     const on = this.kept(item);
     return div()
@@ -357,7 +414,7 @@ export default class MenuBar extends View {
     return this.row(`item-${item.id}`, t)
       .hover((s) => s.bg(t.border))
       .on_click((_e, cx) => this.choose(item, cx))
-      // Right-click keeps it in the rail (or moves it to More).
+      // Right-click keeps it in the bar or the rail (or moves it to More).
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         this.keep(item, !this.kept(item), cx);
@@ -431,7 +488,7 @@ export default class MenuBar extends View {
       for (const item of kept) {
         const key = keyOf(item);
         const sym = this.symbol(item);
-        const tip = { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
+        const tip = this.tip(item);
         // A routed icon mod draws its face (wide, with room beside it).
         const mod = this.icons?.[item.id];
         const box = mod && p.wide && p.room ? { w: glyph + WIDE_EXTRA, h: glyph } : { w: glyph, h: glyph };
@@ -466,6 +523,72 @@ export default class MenuBar extends View {
     if (wrap) for (let i = 0; i < cells.length; i += 2) lines.push((flat ? v_flex() : h_flex()).gap(g).children(cells.slice(i, i + 2)));
     const body = (flat ? h_flex() : v_flex()).id("menubar").flex_none().gap(g).items_start().children(wrap ? lines : cells);
     return flat ? body.w(size.length).h(size.across) : body.h(size.length).w(size.across);
+  }
+
+  // What a band icon's hover tag says: the item's name and state.
+  tip(item) {
+    const sym = this.symbol(item);
+    return { title: sym ? sym.name : label(item), hint: (sym ? sym.state : titleParts(item).state) || null };
+  }
+
+  // The bar's cells, left to right, each `w` wide (metrics `m`): the kept
+  // items, then More; without Accessibility only the warning; with hiding
+  // waiting on its file, a note after More.
+  barCells(m) {
+    if (needsAccess(this.error)) return [{ key: "access", w: m.cell, alert: true }];
+    const out = split(this.items, settings().keep).kept.map((item) => ({ key: keyOf(item), item, w: m.cell }));
+    out.push({ key: "more", w: m.more });
+    if (needsFile(this.hiding?.error)) out.push({ key: "access", w: m.cell });
+    return out;
+  }
+
+  // One of the bar's cells: as tall as the bar inside its edge.
+  barCell(c, m, t) {
+    const box = { w: c.w, h: m.height - 2 };
+    if (c.key === "more") return this.cell("more", svg("icons/ellipsis.svg").size(m.glyph).text_color(t.muted), { title: "More menu bar items", hint: null }, () => this.card("more", {}), null, box, t);
+    if (!c.item) {
+      const tip = c.alert ? { title: "Menu Bar needs access" } : { title: "Hiding menu bar icons needs one more step", hint: "Preferences › Permissions" };
+      return this.cell("access", svg("icons/triangle-alert.svg").size(m.glyph).text_color(c.alert ? t.alert : t.muted), tip, () => this.card("access", {}), null, box, t);
+    }
+    const { item, key } = c;
+    const mod = this.icons?.[item.id];
+    const face = mod
+      ? Mod(mod, `menubar-icon-${key}`, JSON.stringify({ place: "menubar", size: m.glyph, width: box.w, height: box.h, side: "top", wide: false, item: about(item) }))
+      : this.icon(item, t, m.glyph);
+    return this.cell(key, face, this.tip(item), (cx) => this.pressKept(item, key, cx), () => this.card(key, { item, manage: true }), box, t);
+  }
+
+  // The bar: solid, in the rail's look (its corners no rounder than half
+  // its height), with room around it for the shadow.
+  renderBar(t) {
+    const frame = this.barAt;
+    if (!this.barShown || !frame) return div().size_full();
+    const m = this.metrics ?? barMetrics(MENU_BAR);
+    const room = this.room ?? barRoom();
+    const look = surface("rail") ?? { radius: 12, edge: true, shadow: true };
+    return div()
+      .size_full()
+      .pt(room.top)
+      .pr(room.right)
+      .pb(room.bottom)
+      .pl(room.left)
+      .child(
+        h_flex()
+          .id("bar")
+          .flex_none()
+          .w(frame.width)
+          .h(frame.height)
+          .px(BAR_PAD)
+          .items_center()
+          .overflow_hidden()
+          .rounded(Math.min(look.radius ?? 12, Math.floor(frame.height / 2)))
+          .bg(t.rail)
+          // The edge takes a point each side; barWidth counts it either way.
+          .border_1()
+          .border_color(look.edge === false ? t.rail : t.border)
+          .when(look.shadow !== false, (el) => el.shadow_lg())
+          .children(this.barCells(m).map((c) => this.barCell(c, m, t))),
+      );
   }
 
   // The wide band's More: a short line of muted text, all of it clickable.
@@ -586,6 +709,7 @@ export default class MenuBar extends View {
     const t = theme();
     const p = props();
     if (p.place === "rail") return this.renderBand(t, p);
+    if (this.bar) return this.renderBar(t);
     const note = (text) => div().px(16).py(6).text_size(12).text_color(t.dim).child(text);
     if (this.chosen?.card) return this.routedCard(this.chosen, t);
     if (this.chosen) {
@@ -609,7 +733,7 @@ export default class MenuBar extends View {
             .hover((s) => s.bg(t.border))
             .on_click((_e, cx) => this.keep(item, !this.kept(item), cx))
             .child(svg(`icons/${this.kept(item) ? "pin-off" : "pin"}.svg`).size(14).text_color(t.muted))
-            .child(div().flex_1().text_color(t.muted).child(this.kept(item) ? "Move to More" : "Keep in the Rail")),
+            .child(div().flex_1().text_color(t.muted).child(this.kept(item) ? "Move to More" : placeOf(settings()) === "rail" ? "Keep in the Rail" : "Keep in the Bar")),
         )
         .child(div().h(1).mx(12).my(4).bg(t.border))
         .when(Boolean(this.failed), (el) => el.child(note(this.failed)))

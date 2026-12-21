@@ -40,6 +40,9 @@ import {
   SIDES,
   STANDARD_ICON,
   popFrame,
+  railItems,
+  bandLines,
+  keepout,
 } from "./rail.js";
 
 // The menu bar's card is open: other icons take over only when rested on.
@@ -100,7 +103,7 @@ export default class Rail extends View {
     const s = settings();
     this.shown = s.autohide ? this.wanted() : true;
     // Items that draw a band (they say so through shared()).
-    const bands = (settings().items ?? ["trash", "preferences"]).filter((n) => typeof n === "string" && shared(`band:${n}`));
+    const bands = railItems(settings().items, settings("menubar").place).filter((n) => shared(`band:${n}`));
     if (bands.join() !== [...(this.bands ?? [])].join()) {
       this.bands = new Set(bands);
       cx.notify();
@@ -183,6 +186,13 @@ export default class Rail extends View {
     if (gapKey !== this.gapsFor) {
       this.gapsFor = gapKey;
       setGaps(gaps.left, gaps.right, gaps.bottom);
+    }
+    // Where the rail is for good, for the Menu Bar mod's bar to keep clear of.
+    const out = keepout(frame, Boolean(s.hidden), Boolean(s.autohide));
+    const outKey = JSON.stringify(out);
+    if (outKey !== this.keepoutFor) {
+      this.keepoutFor = outKey;
+      share("rail:frame", out);
     }
     // The window: the rail with room around it for its shadow.
     const room = roomFor(side, s.margin);
@@ -371,7 +381,8 @@ export default class Rail extends View {
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
     // The small icons' layout (row, wrap or storeys), and their size.
     const glyph = glyphSize(icon, wide);
-    const names = (s.items ?? ["trash", "preferences"]).filter((n) => typeof n === "string" && n);
+    // The Menu Bar mod's band only while its place is the rail.
+    const names = railItems(s.items, settings("menubar").place);
     const small = smallLayout(s.small_icons, icon, wide, side, names.length);
     const ends = endItems(names, this.window, glyph, side, small, wide);
     // A small icon's mod in a compact layout: sized outright, as its lines
@@ -406,9 +417,14 @@ export default class Rail extends View {
     // The items as drawn: in a row, or in twos across the rail (columns on
     // the bottom, rows on a side).
     // A band wraps itself, so it sits between the pairs of the others.
+    // A band's icons run on into the items beside it: a line between them.
+    const banded = (list, isBand) => {
+      const at = new Set(bandLines(list.map(isBand)));
+      return list.flatMap((el, i) => (at.has(i) ? [drawn(`line-band-${i}`), el] : [el]));
+    };
     const items = () => {
       const all = ends.map(item);
-      if (small !== "wrap") return all;
+      if (small !== "wrap") return banded(all, (_el, i) => this.bands.has(ends[i].mod));
       const out = [];
       let run = [];
       const flush = () => {
@@ -420,13 +436,15 @@ export default class Rail extends View {
         );
         run = [];
       };
+      const isBand = [];
       ends.forEach((c, i) => {
         if (!this.bands.has(c.mod)) return run.push(all[i]);
         flush();
         out.push(all[i]);
+        isBand[out.length - 1] = true;
       });
       flush();
-      return out;
+      return banded(out, (_el, i) => Boolean(isBand[i]));
     };
     // Storeys: on top (on the left on a side), the spaces, a short line,
     // then the items; below, a band (the menu bar's), with a thin line

@@ -11,7 +11,7 @@ const fresh = (...list) => async () => list.map((i) => ({ ...i }));
 const band = (opts = {}) =>
   mount("menubar", {
     props: { place: "rail", frame: { x: 0, y: 100 }, side: "left", width: 40 },
-    settings: { menubar: { keep: ["com.a|x"] }, rail: {} },
+    settings: { menubar: { place: "rail", keep: ["com.a|x"] }, rail: {} },
     ...opts,
     fakes: { menuBarItems: fresh(A, B), itemMenu: async () => [{ title: "Open", enabled: true, checked: false, index: 0 }], ...opts.fakes },
   });
@@ -139,7 +139,7 @@ test("an item missing from one read is held, and its seen time stays fresh", asy
 
 test("the band doesn't read while the rail is hidden", async () => {
   let reads = 0;
-  const m = await band({ settings: { menubar: { keep: [] }, rail: { hidden: true } }, fakes: { menuBarItems: async () => (reads++, []) } });
+  const m = await band({ settings: { menubar: { place: "rail", keep: [] }, rail: { hidden: true } }, fakes: { menuBarItems: async () => (reads++, []) } });
   await m.advance(10_000);
   assert.equal(reads, 0);
   m.unmount();
@@ -165,7 +165,7 @@ test("the card can unpin an item after a refresh brings new objects", async () =
   assert.ok(card.render().find(/Move to More/));
   await card.fire("keep", "click");
   assert.deepEqual(card.state.settings.menubar.keep, []);
-  assert.ok(card.render().find(/Keep in the Rail/));
+  assert.ok(card.render().find(/Keep in the Bar/));
   await card.fire("keep", "click");
   assert.deepEqual(card.state.settings.menubar.keep, ["com.a|x"]);
   card.unmount();
@@ -244,7 +244,7 @@ const describing = (answer) => ({
 test("a describer's words show in the band's wide row, its tag and the card", async () => {
   const m = await band({
     props: { place: "rail", frame: { x: 0, y: 100 }, side: "left", width: 40, wide: true, room: 200 },
-    settings: { menubar: { keep: ["com.microsoft.OneDrive-mac|od"] }, rail: {} },
+    settings: { menubar: { place: "rail", keep: ["com.microsoft.OneDrive-mac|od"] }, rail: {} },
     fakes: describing({ name: "OneDrive", state: "Synced" }),
   });
   // Asked with who each item is and its title.
@@ -268,7 +268,7 @@ test("a describer's words show in the band's wide row, its tag and the card", as
 
 test("without describers (or when asking fails) titles show as before", async () => {
   const m = await band({
-    settings: { menubar: { keep: ["com.microsoft.OneDrive-mac|od"] }, rail: {} },
+    settings: { menubar: { place: "rail", keep: ["com.microsoft.OneDrive-mac|od"] }, rail: {} },
     fakes: { menuBarItems: fresh(A, OneDrive), describeItems: () => { throw new Error("no"); } },
   });
   await m.fire("band-com.microsoft.OneDrive-mac|od", "mouse_move", { bounds });
@@ -283,7 +283,7 @@ const W = { id: "com.apple.menuextra.wifi|wifi|0", bundle: "com.apple.menuextra.
 const wifiRoute = (names, place) => (names.includes("com.apple.menuextra.wifi") && (place === "menuBarIcon" || place === "menuBarCard") ? "wifi" : null);
 
 test("a routed item's face is its icon mod, with its props", async () => {
-  const m = await band({ settings: { menubar: { keep: ["com.apple.menuextra.wifi", "com.a|x"] }, rail: {} }, fakes: { menuBarItems: fresh(W, A), route: wifiRoute } });
+  const m = await band({ settings: { menubar: { place: "rail", keep: ["com.apple.menuextra.wifi", "com.a|x"] }, rail: {} }, fakes: { menuBarItems: fresh(W, A), route: wifiRoute } });
   const el = m.render();
   const mods = [...el.walk()].filter((e) => e.kind === "mod");
   assert.equal(mods.length, 1);
@@ -353,7 +353,7 @@ test("Open … menu… shows the item's own menu when it has one", async () => {
 test("the wide rail gives a routed icon room beside it", async () => {
   const m = await band({
     props: { place: "rail", frame: { x: 0, y: 100 }, side: "left", width: 40, wide: true, room: 200 },
-    settings: { menubar: { keep: ["com.apple.menuextra.wifi"] }, rail: {} },
+    settings: { menubar: { place: "rail", keep: ["com.apple.menuextra.wifi"] }, rail: {} },
     fakes: { menuBarItems: fresh(W), route: wifiRoute },
   });
   const mod = [...m.render().walk()].find((e) => e.kind === "mod");
@@ -366,7 +366,7 @@ test("the wide rail gives a routed icon room beside it", async () => {
 test("changed routes reach the band on its next read", async () => {
   let on = false;
   const m = await band({
-    settings: { menubar: { keep: ["com.apple.menuextra.wifi"] }, rail: {} },
+    settings: { menubar: { place: "rail", keep: ["com.apple.menuextra.wifi"] }, rail: {} },
     fakes: { menuBarItems: fresh(W), route: (names, place) => (on ? wifiRoute(names, place) : null) },
   });
   assert.ok(![...m.render().walk()].some((e) => e.kind === "mod"));

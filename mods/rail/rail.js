@@ -316,3 +316,26 @@ export function popFrame(anchor, side = "left") {
   if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
   return { frame: { x: anchor.x + anchor.width + 10, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
 }
+
+// The rail's `items` as drawn: mods' names, with the Menu Bar mod's band
+// only while its `place` is "rail" (as a bar of its own it isn't in the
+// rail; your list stays as it is).
+export function railItems(items, menubarPlace = "bar") {
+  const list = (Array.isArray(items) ? items : ["trash", "preferences"]).filter((n) => typeof n === "string" && n);
+  return menubarPlace === "rail" ? list : list.filter((n) => n !== "menubar");
+}
+
+// Where lines go among the items at the rail's end: before each entry
+// (by index) that follows a band, or that is a band after another entry.
+// `bands` says which entries are bands.
+export function bandLines(bands) {
+  const out = [];
+  for (let i = 1; i < bands.length; i++) if (bands[i] || bands[i - 1]) out.push(i);
+  return out;
+}
+
+// The rail's frame for others to keep clear of (the Menu Bar mod's bar):
+// only while it shows for good (not switched off or hiding itself).
+export function keepout(frame, hidden = false, autohide = false) {
+  return hidden || autohide || !frame ? null : frame;
+}

@@ -420,3 +420,20 @@ test("the spaces section is told the small icons' layout", () => {
   assert.equal(sections(frame, 64, "bottom", false, {}, frame, "wrap").find((c) => c.key === "spaces").props.small, "wrap");
   assert.equal(sections(frame, 40, "left").find((c) => c.key === "spaces").props.small, "row");
 });
+
+test("the rail's items leave out the Menu Bar band unless its place is the rail", async () => {
+  const { railItems, bandLines, keepout } = await import("../mods/rail/rail.js");
+  assert.deepEqual(railItems(["menubar", "trash", 3, ""], "bar"), ["trash"]);
+  assert.deepEqual(railItems(["menubar", "trash"], undefined), ["trash"]);
+  assert.deepEqual(railItems(["menubar", "trash"], "rail"), ["menubar", "trash"]);
+  assert.deepEqual(railItems(undefined, "rail"), ["trash", "preferences"]);
+  // Lines between a band and its neighbors, not between plain items.
+  assert.deepEqual(bandLines([true, false, false]), [1]);
+  assert.deepEqual(bandLines([false, true, false]), [1, 2]);
+  assert.deepEqual(bandLines([false, false]), []);
+  assert.deepEqual(bandLines([true]), []);
+  const f = { x: 1, y: 2, width: 3, height: 4 };
+  assert.equal(keepout(f), f);
+  assert.equal(keepout(f, true), null);
+  assert.equal(keepout(f, false, true), null);
+});

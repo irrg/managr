@@ -171,6 +171,14 @@ fn main() {
         background::start(wm_started.is_ok(), cx);
         // The rail: a mod in a window of its own, that places itself.
         surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
+        // The Menu Bar mod's bar at the top right (macOS 27 has menu bar
+        // items to show): a mod in a window of its own too, which shows or
+        // hides itself by its `place` setting, apart from the rail.
+        if menubar_items::supported() {
+            let mut props = serde_json::Map::new();
+            props.insert("bar".into(), true.into());
+            surface::open("menubar".into(), surface::Options { props, ..Default::default() }, surface::next_id(), cx);
+        }
         // Any other mods in windows of their own (named in MANAGR_SURFACES).
         surface::open_from_env(cx);
     });

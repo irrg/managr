@@ -87,7 +87,7 @@ test("brushing an item on the way to the menu bar's card doesn't take over", asy
 });
 
 test("a band item is drawn as its mod, without a card spot", async () => {
-  const m = await rail({ settings: { rail: { items: ["menubar", "trash"] }, windows: {} }, shared: { "band:menubar": true } });
+  const m = await rail({ settings: { rail: { items: ["menubar", "trash"] }, menubar: { place: "rail" }, windows: {} }, shared: { "band:menubar": true } });
   await m.advance(33);
   const tree = m.render();
   assert.ok(!tree.ids().includes("card-menubar"));
@@ -252,4 +252,36 @@ test("an app's signals show first; × dismisses, a click opens", async () => {
   assert.deepEqual(m.called("openSignal"), [["s", "1"]]);
   assert.equal(m.called("closeWindow").length, 1);
   m.unmount();
+});
+
+test("with the Menu Bar mod's place the bar, the rail leaves its band out", async () => {
+  for (const menubar of [{}, { place: "bar" }]) {
+    const m = await rail({ settings: { rail: { items: ["menubar", "trash"] }, menubar, windows: {} }, shared: { "band:menubar": true } });
+    await m.advance(33);
+    const tree = m.render();
+    assert.equal(tree.findAll((e) => e.kind === "mod" && e.mod === "menubar").length, 0);
+    assert.ok(tree.ids().includes("card-trash"));
+    // Your list stays as it is.
+    assert.deepEqual(m.state.settings.rail.items, ["menubar", "trash"]);
+    m.unmount();
+  }
+});
+
+test("a band in the rail has a line between it and the items after it", async () => {
+  const m = await rail({ settings: { rail: { items: ["menubar", "trash", "preferences"] }, menubar: { place: "rail" }, windows: {} }, shared: { "band:menubar": true } });
+  await m.advance(33);
+  const ids = m.render().ids();
+  assert.ok(ids.includes("line-band-1"));
+  // Not between two plain items.
+  assert.ok(!ids.includes("line-band-2"));
+  m.unmount();
+});
+
+test("the rail tells the bar where it is, only while it shows for good", async () => {
+  const m = await rail();
+  assert.ok(m.state.shared["rail:frame"]);
+  m.unmount();
+  const n = await rail({ settings: { rail: { items: [], autohide: true }, windows: {} } });
+  assert.equal(n.state.shared["rail:frame"], null);
+  n.unmount();
 });
