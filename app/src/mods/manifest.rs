@@ -271,9 +271,11 @@ pub fn surface(name: &str) -> Option<Surface> {
         {
             return *s;
         }
-        // The mod's own surface, then yours from settings.json on top.
+        // The mod's own surface, then yours from settings.json on top
+        // (not in a check, which never reads settings.json).
         let mut m = manifest(name);
-        if let Some(serde_json::Value::Object(mine)) = crate::settings::get(name, "surface") {
+        let mine = if super::checking() { None } else { crate::settings::get(name, "surface") };
+        if let Some(serde_json::Value::Object(mine)) = mine {
             if !m.is_object() {
                 m = serde_json::json!({});
             }
