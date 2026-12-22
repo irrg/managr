@@ -81,11 +81,11 @@ pub fn prompt(dir: &Path, program: &Path) -> String {
 
 Use the managr skill (or run `managr --skill` and follow it), and read AGENTS.md in {mods} before you start.
 
-What it should do: <describe the mod here>
-
 Run `managr check \"{dir}\"` after every edit, and fix what it says until it passes. Then look at it in the running app with `managr shot /tmp/managr-shot.png`. If `managr` isn't found, use {program}.
 
 The mod only gets the capabilities it declares in mod.json, each with a \"why\" that Managr shows me in Preferences › Permissions. Declare only what it needs, and say plainly why.
+
+What the mod should do:
 ",
         dir = dir.display(),
         mods = mods.display(),
@@ -166,5 +166,7 @@ mod tests {
         assert!(p.contains("AGENTS.md in /Users/me/Library/Application Support/Managr/mods"));
         assert!(p.contains("capabilities it declares") && p.contains("Preferences › Permissions"));
         assert!(p.contains("/Applications/Managr.app/Contents/MacOS/managr"));
+        // Typed last in a terminal: the description goes at the very end.
+        assert!(p.ends_with("What the mod should do:\n"));
     }
 }
