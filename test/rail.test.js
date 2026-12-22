@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, resolveSections, railParts, endItems, hiddenFrame, touchesEdge, inside, gap, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED, widePinned, MIN_APP_ROWS } from "../mods/rail/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, resolveSections, railParts, endItems, hiddenFrame, touchesEdge, inside, gap, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize } from "../mods/rail/rail.js";
 import { appsFor, hereFrom, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { current } from "./provider-fixture.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
@@ -34,15 +34,11 @@ test("icon sizes snap to 4 pt steps between 32 and 64", () => {
   assert.equal(thickness(40), 62);
 });
 
-test("the inner edge: icons a step at a time, then wide, and back", () => {
-  assert.deepEqual(resized(40, 8, false, true), { size: 44 });
-  assert.deepEqual(resized(40, -100, false, true), { size: 32 });
-  // Past the largest size by 40: wide (sides only).
-  assert.deepEqual(resized(40, 99 - 62 + 41, false, true), { wide: true });
-  assert.deepEqual(resized(40, 200, false, false), { size: 64 });
-  // Wide: narrow once dragged 40 back in.
-  assert.equal(resized(40, -30, true, true), null);
-  assert.deepEqual(resized(40, -41, true, true), { wide: false });
+test("the inner edge: icons a step at a time, within range", () => {
+  assert.equal(resized(40, 8), 44);
+  assert.equal(resized(40, -100), 32);
+  // Past the largest size: the largest, however far.
+  assert.equal(resized(40, 200), 64);
   assert.equal(outwardBy({ x: 62, y: 0 }, { x: 54, y: 0 }, "right"), 8);
   assert.equal(outwardBy({ x: 0, y: 500 }, { x: 0, y: 492 }, "bottom"), 8);
 });
@@ -70,38 +66,12 @@ test("section lines: pinned grow as theirs moves on, spaces as theirs moves back
   assert.equal(sectionSize(true, 300, 200, 600, 42, 420, 2), null);
 });
 
-test("wide is 240 on a side, and ignored on the bottom", () => {
+test("the rail's thickness is the icon's, and the gap between icons", () => {
   const v = { x: 0, y: 33, width: 1728, height: 1084 };
-  assert.equal(railFrame(v, { wide: true }).width, EXPANDED);
-  assert.equal(railFrame(v, { wide: true, side: "bottom" }).height, 62);
-  assert.equal(railParts(resolveSections(null).sections, null, 40, "left", true)[0].props.width, EXPANDED);
+  assert.equal(railFrame(v).width, 62);
+  assert.equal(railFrame(v, { side: "bottom" }).height, 62);
+  assert.equal(railParts(resolveSections(null).sections, null, 40, "left")[0].props.width, 62);
   assert.equal(gap(40), 2);
-});
-
-test("wide, the rail takes its whole edge whatever its length and position", () => {
-  const v = { x: 0, y: 33, width: 1728, height: 1084 };
-  const full = { x: 5, y: 38, width: EXPANDED, height: 1074 };
-  assert.deepEqual(railFrame(v, { wide: true }), full);
-  assert.deepEqual(railFrame(v, { wide: true, length: 400, position: "end", trim: 30 }), full);
-  assert.equal(railFrame(v, { wide: true, side: "right", length: 400, position: "start" }).height, 1074);
-  // The bottom keeps its length (wide doesn't apply there).
-  assert.equal(railFrame(v, { wide: true, side: "bottom", length: 600 }).width, 600);
-});
-
-test("wide, pinned apps show whole unless this space's apps would lose their rows", () => {
-  // 42 apart, 2 between: 5 pinned are 208, 3 rows of apps 124.
-  assert.equal(MIN_APP_ROWS, 3);
-  assert.equal(widePinned(208, null, 600, 42, 2), null);
-  assert.equal(widePinned(208, 80, 332, 42, 2), null);
-  // Not measured yet: whole.
-  assert.equal(widePinned(208, 80, 0, 42, 2), null);
-  // Too little room: pinned_size, if it leaves the apps their rows.
-  assert.equal(widePinned(208, 82, 300, 42, 2), 82);
-  // Unset, or too big: as many whole rows as leave them (176 → 4 rows, 166).
-  assert.equal(widePinned(208, null, 300, 42, 2), 166);
-  assert.equal(widePinned(208, 500, 300, 42, 2), 166);
-  // At least one row.
-  assert.equal(widePinned(208, null, 100, 42, 2), 40);
 });
 
 test("auto-hide: out past the edge, back when the pointer touches it", () => {
@@ -179,7 +149,7 @@ test("the default rail holds apps (and a provider's mod), then the items at its 
   const got = parts("my-spaces");
   assert.deepEqual(got.map((c) => c.key), ["s0-kept", "line-0-running", "s0-running", "line-1", "s1-my-spaces", "line-2", "s2-items"]);
   assert.equal(got[4].mod, "my-spaces");
-  assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", wide: false, place: "section", holds: "kept", section: 0, apps: ["a.b.c"], claimed: [] });
+  assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", place: "section", holds: "kept", section: 0, apps: ["a.b.c"], claimed: [] });
   assert.equal(got[2].grow, true);
   assert.deepEqual(got[2].props.claimed, ["a.b.c"]);
   // The kept apps' size is pinned_size; unset (or nonsense), it fits.
@@ -336,12 +306,11 @@ test("overflowing apps end on a whole icon", () => {
   assert.equal(cut.y, full.y + 4);
 });
 
-test("spaces and end items stop growing at the standard size, except wide", () => {
+test("spaces and end items stop growing at the standard size", () => {
   assert.equal(glyphSize(56), 40);
   assert.equal(glyphSize(32), 32);
-  assert.equal(glyphSize(56, true), 56);
   const frame = { x: 0, y: 33, width: 87, height: 1000 };
-  const parts = railParts(resolveSections(null, { provider: "my-spaces" }).sections, frame, 56, "left", false, frame);
+  const parts = railParts(resolveSections(null, { provider: "my-spaces" }).sections, frame, 56, "left", frame);
   assert.equal(parts.find((c) => c.key === "s1-my-spaces").props.icon, 40);
   assert.equal(parts.find((c) => c.key === "s0-running").props.icon, 56);
 });
@@ -365,19 +334,15 @@ test("whole-icon trim: edge cases and settling", () => {
 
 import { twoFit, smallLayout, inPairs, SMALL_ICONS } from "../mods/rail/rail.js";
 
-test("two small icons fit across the rail from icon size 56, never wide", () => {
+test("two small icons fit across the rail from icon size 56", () => {
   assert.deepEqual([32, 40, 48, 52, 56, 60, 64].map((i) => twoFit(i)), [false, false, false, false, true, true, true]);
-  assert.equal(twoFit(64, true, "left"), false);
-  // The bottom has no wide rail.
-  assert.equal(twoFit(64, true, "bottom"), true);
 });
 
 test("small_icons: wrap when two fit, else a row; storeys (dropped) and anything else is a row", () => {
   assert.deepEqual(SMALL_ICONS, ["row", "wrap"]);
-  assert.equal(smallLayout("wrap", 64, false, "bottom"), "wrap");
-  assert.equal(smallLayout("wrap", 48, false, "bottom"), "row");
-  assert.equal(smallLayout("storeys", 56, false, "left"), "row");
-  assert.equal(smallLayout("wrap", 64, true, "right"), "row");
+  assert.equal(smallLayout("wrap", 64), "wrap");
+  assert.equal(smallLayout("wrap", 48), "row");
+  assert.equal(smallLayout("storeys", 56), "row");
   assert.equal(smallLayout("bogus", 64), "row");
   assert.equal(smallLayout(undefined, 64), "row");
 });
@@ -390,8 +355,8 @@ test("wrapped small icons go in twos, in order", () => {
 test("a mod section is told the small icons' layout", () => {
   const frame = { x: 0, y: 0, width: 99, height: 600 };
   const secs = resolveSections([{ mod: "my-spaces" }]).sections;
-  assert.equal(railParts(secs, frame, 64, "bottom", false, frame, "wrap")[0].props.small, "wrap");
-  assert.equal(railParts(secs, frame, 40, "left", false, frame, "row")[0].props.small, "row");
+  assert.equal(railParts(secs, frame, 64, "bottom", frame, "wrap")[0].props.small, "wrap");
+  assert.equal(railParts(secs, frame, 40, "left", frame, "row")[0].props.small, "row");
 });
 
 test("switched off: a mod's section goes, as do items that are off", () => {

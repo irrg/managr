@@ -23,18 +23,15 @@ export const thickness = (icon) => Math.round(icon * 1.55);
 // The rail's frame in a screen's visible area, from its settings: on edge
 // `side`, `margin` from the screen's edges, `length` along it (null fills
 // it) at `position` ("start" is the top, or the left on the bottom).
-export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length = null, position = "center", margin = 5, wide = false, trim = 0 } = {}) {
-  const thick = wide && side !== "bottom" ? EXPANDED : thickness(icon);
+export function railFrame(visible, { side = "left", icon = STANDARD_ICON, length = null, position = "center", margin = 5, trim = 0 } = {}) {
+  const thick = thickness(icon);
   const m = Math.max(0, typeof margin === "number" ? margin : 5);
   const bottom = side === "bottom";
   const avail = Math.max(0, (bottom ? visible.width : visible.height) - 2 * m);
-  // Wide on a side, it takes the whole edge: the length, position and trim
-  // don't apply (wideSizes shares out the room).
-  const full = wide && !bottom;
-  const set = !full && typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
+  const set = typeof length === "number" ? Math.max(Math.min(MIN_LENGTH, avail), Math.min(length, avail)) : avail;
   // Shortened so this space's apps end on a whole icon (wholeIconsTrim).
-  const len = full ? avail : Math.max(Math.min(MIN_LENGTH, set), set - (trim > 0 ? trim : 0));
-  const along = m + Math.round(full || position === "start" ? 0 : position === "end" ? avail - len : (avail - len) / 2);
+  const len = Math.max(Math.min(MIN_LENGTH, set), set - (trim > 0 ? trim : 0));
+  const along = m + Math.round(position === "start" ? 0 : position === "end" ? avail - len : (avail - len) / 2);
   if (bottom) return { x: visible.x + along, y: visible.y + visible.height - thick - m, width: len, height: thick };
   if (side === "right") return { x: visible.x + visible.width - thick - m, y: visible.y + along, width: thick, height: len };
   return { x: visible.x + m, y: visible.y + along, width: thick, height: len };
@@ -52,21 +49,12 @@ export function wholeIconsTrim(room, pitch, gap) {
   return over < 0.5 || pitch - over < 0.5 ? 0 : Math.round(over);
 }
 
-// How far the inner edge is dragged past the largest size (or back in)
-// before the rail switches between narrow and wide.
-export const RESIZE_STEP = 40;
-
 // The inner edge (the one facing the screen's middle) dragged `outward`
-// (toward the middle; negative is back) from icon size `start`: the
-// size whose rail reaches that far, a step at a
-// time; narrow on a side (`canWiden`), wide once dragged RESIZE_STEP past
-// the largest size; wide, narrow again once dragged RESIZE_STEP back in.
-// { size } | { wide: true | false } | null (nothing changes).
-export function resized(start, outward, wide, canWiden) {
-  if (wide) return outward < -RESIZE_STEP ? { wide: false } : null;
+// (toward the middle; negative is back) from icon size `start`: the icon
+// size whose rail reaches that far, a step at a time, within range.
+export function resized(start, outward) {
   const reach = thickness(start) + outward;
-  if (canWiden && reach > thickness(MAX_ICON) + RESIZE_STEP) return { wide: true };
-  return { size: snapIcon((reach / thickness(STANDARD_ICON)) * STANDARD_ICON) };
+  return snapIcon((reach / thickness(STANDARD_ICON)) * STANDARD_ICON);
 }
 
 // Toward the screen's middle from the rail's edge, from `from` to `p`.
@@ -106,27 +94,6 @@ export function sectionSize(before, from, start, a, pitch, natural, gap = 0) {
   return size >= natural - gap - 1 ? null : size;
 }
 
-// Rows the running apps keep on the wide rail before the kept apps of
-// their section give up room for them.
-export const MIN_APP_ROWS = 3;
-
-// The running section's kept apps' size on the wide rail: all of them
-// (null) when they and MIN_APP_ROWS of the running apps fit in `shared`
-// (the room the two share, as measured: the rail less the other sections
-// and the lines); else the section's `size` (`set`), or as many whole rows
-// as leave the running apps theirs, at least one. `natural` is all the
-// kept apps' length, `pitch`
-// and `gap` as in sectionSize. Not measured yet (`shared` 0): null.
-export function widePinned(natural, set, shared, pitch, gap = 0) {
-  const keep = MIN_APP_ROWS * pitch - gap;
-  if (!(shared > 0) || natural + keep <= shared) return null;
-  // Whole rows (n take n × pitch − gap) in what this space's apps leave.
-  const rows = Math.max(1, Math.floor((shared - keep + gap) / pitch));
-  const cap = rows * pitch - gap;
-  const size = typeof set === "number" && set > 0 ? Math.min(set, cap) : cap;
-  return size >= natural ? null : size;
-}
-
 // A theme color ("#rrggbb" or "#rrggbbaa") at another opacity.
 export function withAlpha(hex, alpha) {
   const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, "0");
@@ -135,9 +102,9 @@ export function withAlpha(hex, alpha) {
 
 // The size spaces and the items at the end are drawn at: the icon size,
 // but no bigger than the standard (a bigger rail grows its apps, not
-// their glyphs' squares). Wide, the icon size.
-export function glyphSize(icon, wide = false) {
-  return wide ? icon : Math.min(icon, STANDARD_ICON);
+// their glyphs' squares).
+export function glyphSize(icon) {
+  return Math.min(icon, STANDARD_ICON);
 }
 
 // How the small icons (the items, a spaces provider's spaces) are laid
@@ -149,16 +116,15 @@ export const SMALL_ICONS = ["row", "wrap"];
 // between them.
 export const ACROSS_ROOM = 6;
 
-// Whether two small icons fit across the rail's thickness (never wide).
-export function twoFit(icon, wide = false, side = "left") {
-  if (wide && side !== "bottom") return false;
+// Whether two small icons fit across the rail's thickness.
+export function twoFit(icon) {
   return 2 * glyphSize(icon) + ACROSS_ROOM <= thickness(icon);
 }
 
 // The layout in use for `small_icons`: "wrap" when set and two fit
 // across, else "row".
-export function smallLayout(setting, icon, wide = false, side = "left") {
-  return setting === "wrap" && twoFit(icon, wide, side) ? "wrap" : "row";
+export function smallLayout(setting, icon) {
+  return setting === "wrap" && twoFit(icon) ? "wrap" : "row";
 }
 
 // A list in twos: the lines across the rail when wrapped (columns on the
@@ -281,22 +247,21 @@ export function sectionLength(size, manifestLength, icon = STANDARD_ICON) {
 // as the rail's own (`items`). Any other mod gets its length (`length`,
 // sectionLength) or fits (`clips`). Lines say which section they size
 // when dragged (`sizes`): an apps section's kept apps, the line after
-// them (not wide, where the rail shares the room itself). `frame` is the
-// window's (for menus), `rail` the rail's; `lengthOf(mod)` a mod's
-// manifest length.
-export function railParts(sections, frame, icon, side = "left", wide = false, rail = frame, small = "row", lengthOf = () => null) {
-  const base = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
-  const glyph = glyphSize(icon, wide);
+// them. `frame` is the window's (for menus), `rail` the rail's;
+// `lengthOf(mod)` a mod's manifest length.
+export function railParts(sections, frame, icon, side = "left", rail = frame, small = "row", lengthOf = () => null) {
+  const base = { frame, rail, width: thickness(icon), icon, side };
+  const glyph = glyphSize(icon);
   const out = [];
   sections.forEach((s, k) => {
     if (k > 0) {
       const prev = sections[k - 1];
-      out.push({ line: true, key: `line-${k}`, sizes: !wide && prev.kind === "apps" && !prev.running ? prev : null });
+      out.push({ line: true, key: `line-${k}`, sizes: prev.kind === "apps" && !prev.running ? prev : null });
     }
     if (s.kind === "apps") {
       out.push({ mod: "apps", key: `s${k}-kept`, kept: true, section: s, size: s.size, props: { ...base, place: "section", holds: "kept", section: s.index, apps: s.apps, claimed: s.claimed ?? [] } });
       if (s.running) {
-        out.push({ line: true, key: `line-${k}-running`, sizes: wide ? null : s });
+        out.push({ line: true, key: `line-${k}-running`, sizes: s });
         out.push({ mod: "apps", key: `s${k}-running`, grow: true, section: s, props: { ...base, place: "section", holds: "space", section: s.index, claimed: s.claimedAll ?? [] } });
       }
     } else if (s.kind === "items") {
@@ -348,13 +313,6 @@ export const LEFT_NUDGE = 2;
 
 // Space between icons, as in the Dock: 2 at the standard size.
 export const gap = (icon) => Math.round(icon / 20);
-
-// The wide rail (names beside icons, on a side): as wide as four spaces in
-// a row, with the narrow rail's room on either side; its icons always the
-// standard size.
-export const WIDE_SPACES = 4;
-export const EXPANDED =
-  WIDE_SPACES * (STANDARD_ICON + gap(STANDARD_ICON)) - gap(STANDARD_ICON) + 2 * Math.round((thickness(STANDARD_ICON) - STANDARD_ICON) / 2);
 
 // Where the rail sits while auto-hidden: slid out past its edge by its
 // thickness and margin, so none of it shows.

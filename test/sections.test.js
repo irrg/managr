@@ -99,7 +99,7 @@ test("length: a section's size, else the mod's own scaled with the icon size, el
   assert.equal(sectionLength(null, 100, 32), 80);
   assert.equal(sectionLength(null, null, 48), null);
   assert.equal(sectionLength(0, "x", 40), null);
-  const parts = railParts(resolveSections([{ mod: "clock" }, { mod: "other", size: 70 }, { mod: "free" }]).sections, null, 48, "left", false, null, "row", (n) => (n === "clock" ? 40 : null));
+  const parts = railParts(resolveSections([{ mod: "clock" }, { mod: "other", size: 70 }, { mod: "free" }]).sections, null, 48, "left", null, "row", (n) => (n === "clock" ? 40 : null));
   const mods = parts.filter((c) => c.mod);
   assert.deepEqual(mods.map((c) => [c.key, c.length, c.clips]), [["s0-clock", 48, false], ["s1-other", 70, false], ["s2-free", null, true]]);
   // The mod gets its length, and its own props under the rail's.
@@ -111,8 +111,6 @@ test("parts: lines between sections; the line after a kept list sizes it", () =>
   const parts = railParts(resolveSections([{ apps: ["a.b.c"] }, { apps: [], running: true }, { items: ["trash"] }]).sections, null, 40);
   assert.deepEqual(parts.map((c) => c.key), ["s0-kept", "line-1", "s1-kept", "line-1-running", "s1-running", "line-2", "s2-items"]);
   assert.deepEqual(parts.filter((c) => c.line).map((c) => c.sizes?.index ?? null), [0, 1, null]);
-  // Wide, no line drags.
-  assert.ok(railParts(resolveSections([{ apps: [] }, { apps: [], running: true }]).sections, null, 40, "left", true).filter((c) => c.line).every((c) => !c.sizes));
 });
 
 test("a size dragged is saved on its section, as written", () => {

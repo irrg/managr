@@ -275,8 +275,6 @@ export default class Popover extends View {
     // Nothing to show (no windows, nothing wanting you): only the app's
     // name, as a tooltip beside the icon (toward it, in this clear window).
     if (!this.herdr && !c.mod && !this.tabs?.length && !c.list.length && sigs.length === 0) {
-      // The wide rail names it already.
-      if (p.wide) return div();
       return div()
         .w(300)
         .flex()

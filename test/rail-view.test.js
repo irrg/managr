@@ -82,39 +82,31 @@ test("dragging the inner edge saves the icon size on release", async () => {
   const root = m.render();
   await m.fire(root, "window_mouse_move");
   await m.fire(m.render(), "window_mouse_up:left");
-  const saved = m.called("setSetting").filter(([k]) => k === "icon_size" || k === "wide");
+  const saved = m.called("setSetting").filter(([k]) => k === "icon_size");
   assert.ok(saved.length >= 1);
   m.unmount();
 });
 
-test("wide, the rail fills the screen's height, its ends don't drag", async () => {
-  const m = await rail({ settings: { rail: { wide: true, length: 300, position: "start", items: [] }, windows: {} } });
-  const [frame] = m.called("setFrame").at(-1);
-  // The visible height (900) less the margins (5 each), in its shadow's room.
-  assert.equal(m.view.frame.height, 890);
-  assert.equal(m.view.frame.y, 5);
-  assert.ok(frame.height > 890);
-  const ids = m.render().ids();
-  assert.ok(!ids.includes("length-start") && !ids.includes("length-end"));
-  // Narrow, the length applies.
-  const n = await rail({ settings: { rail: { length: 300, items: [] }, windows: {} } });
-  assert.equal(n.view.frame.height, 300);
+test("a wide setting left from before is ignored: the length applies and the ends drag", async () => {
+  const m = await rail({ settings: { rail: { wide: true, length: 300, items: [] }, windows: { pinned: ["com.x.a"] } } });
+  assert.equal(m.view.frame.width, 62);
+  assert.equal(m.view.frame.height, 300);
+  const root = m.render();
+  const ids = root.ids();
+  assert.ok(ids.includes("length-start") && ids.includes("length-end"));
+  // Sections get no wide prop.
+  assert.ok(root.findAll((e) => e.kind === "mod").every((e) => !("wide" in e.props)));
+  // The edge still sizes the icons, and never writes wide.
+  let p = { x: 50, y: 400 };
+  const d = await rail({ settings: { rail: { wide: true, items: [] }, windows: {} }, fakes: { pointer: () => p } });
+  await d.fire("resize", "mouse_down:left");
+  p = { x: 400, y: 400 };
+  await d.fire(d.render(), "window_mouse_move");
+  await d.fire(d.render(), "window_mouse_up:left");
+  assert.ok(d.called("setSetting").some(([k, v]) => k === "icon_size" && v === 64));
+  assert.ok(!d.called("setSetting").some(([k]) => k === "wide"));
   m.unmount();
-  n.unmount();
-});
-
-test("wide, pinned apps show whole until this space's apps would lose their rows", async () => {
-  const pinned = ["a", "b", "c", "d", "e"].map((b) => `com.x.${b}`);
-  const m = await rail({ settings: { rail: { wide: true, pinned_size: 82, items: [] }, windows: { pinned } } });
-  // Five pinned apps are 208; with three rows of this space's (124) in 600, all show.
-  await m.fire("scroll-s0-kept", "size_change", { width: 240, height: 208 });
-  await m.fire("scroll-s0-running", "size_change", { width: 240, height: 392 });
-  assert.equal(m.view.pinnedSize(), null);
-  // In 300, they fall back to pinned_size.
-  await m.fire("scroll-s0-running", "size_change", { width: 240, height: 92 });
-  assert.equal(m.view.pinnedSize(), 82);
-  assert.equal(m.view.trim, 0);
-  m.unmount();
+  d.unmount();
 });
 
 // The popover.
@@ -205,7 +197,7 @@ test("the spaces show while a provider is on, and go when it's switched off", as
 });
 
 test("without a provider the rail is a Dock: no spaces", async () => {
-  const m = await rail({ settings: { rail: { side: "left", wide: true, items: ["trash"] }, windows: {} } });
+  const m = await rail({ settings: { rail: { side: "left", items: ["trash"] }, windows: {} } });
   const root = m.render();
   assert.ok(!modKeys(root).some((k) => /spaces/.test(k)));
   assert.doesNotMatch(root.text(), /engine|space/i);

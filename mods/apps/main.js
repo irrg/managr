@@ -9,8 +9,7 @@
 // right-click for a menu. An app the rail's `routes` give a mod (Music,
 // Calendar) shows that mod in its icon's place. Drawn inside a container,
 // which passes its window's `frame` (to place the menu), `width`, `icon`
-// (the icon size), `side` (the screen edge it's on, for the dot) and
-// `wide` (names beside the icons).
+// (the icon size) and `side` (the screen edge it's on, for the dot).
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
@@ -120,12 +119,9 @@ export default class Apps extends View {
     const drop = shared("app-drop");
     const slot = drag && drop && drop.group === group() ? drop.slot : null;
     const lifted = drag?.bundle ?? null;
-    // The app whose popover or menu is open.
-    const lit = shared("lit");
-    if (slot !== this.drop || lifted !== this.lifted || lit !== this.lit) {
+    if (slot !== this.drop || lifted !== this.lifted) {
       this.drop = slot;
       this.lifted = lifted;
-      this.lit = lit;
       cx.notify();
     }
   }
@@ -174,14 +170,13 @@ export default class Apps extends View {
     cx.timer.after(openSurfaceKey("popover") ? 0 : HOVER, () => {
       if (this.pending !== a.bundle) return;
       const { frame: at, fit } = popFrame(anchor, props().side);
-      // A tile is on screen already: hovering only names it (not when
-      // wide, where its name shows).
+      // A tile is on screen already: hovering only names it.
       if (a.tile) {
-        if (!props().wide) openSurface("tag", { frame: at, key: "popover", fit, props: { title: a.name, anchor, side: props().side, width: at.width } });
+        openSurface("tag", { frame: at, key: "popover", fit, props: { title: a.name, anchor, side: props().side, width: at.width } });
         return;
       }
       share("lit", a.bundle);
-      openSurface("popover", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
+      openSurface("popover", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side } });
     });
   }
 
@@ -190,8 +185,6 @@ export default class Apps extends View {
     return div()
       .id(`slot-${a.bundle}`)
       .flex_none()
-      // Wide, the row spans the rail (else it centers at its own width).
-      .when(Boolean(props().wide) && props().side !== "bottom", (el) => el.w_full())
       .opacity(phase === "open" ? 1 : 0)
       .transition("opacity", MOTION_MS)
       .child(row);
@@ -223,7 +216,6 @@ export default class Apps extends View {
     const size = props().icon ?? 40;
     // What wants you in it (the bus).
     const badge = badgeFor(a.bundle, sigs);
-    const wide = Boolean(props().wide) && props().side !== "bottom";
     // A mod in the icon's place, when the rail's routes give the app one.
     const routed = route(a.bundle, "rail");
     const face = a.tile
@@ -282,20 +274,7 @@ export default class Apps extends View {
       .id(`app-${a.bundle}`)
       .relative()
       .flex_none()
-      .when(!wide, (el) => el.size(size))
-      // Wide, the whole row lights on hover and while its popover is open.
-      .when(wide, (el) =>
-        el
-          .w_full()
-          .h(size)
-          .px(10)
-          .flex()
-          .items_center()
-          .gap(10)
-          .rounded(8)
-          .hover((st) => st.bg(t.tile))
-          .when(this.lit === a.bundle, (el) => el.bg(t.tile)),
-      )
+      .size(size)
       .on_mouse_down("left", () => this.pressed(a))
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -349,7 +328,6 @@ export default class Apps extends View {
           ),
         ),
       )
-      .when(wide, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(13).text_color(a.running ? t.fg : t.muted).child(a.name)))
       .when(a.running, (el) => el.child(dot(dotPlace(props().side, size)).size(4).rounded(2).bg(a.active ? t.fg : t.dim)));
   }
 
@@ -389,7 +367,7 @@ export default class Apps extends View {
     // A row on the bottom rail, a column on the sides; never empty, so an
     // app can be dropped into it.
     const box = flat ? h_flex().h_full().min_w(16) : v_flex().w_full().min_h(16);
-    // Space between icons as in the Dock (2 at 40 pt); rows when wide.
+    // Space between icons as in the Dock (2 at 40 pt).
     return box
       .id(`apps-${holds()}-${section()}`)
       .items_center()

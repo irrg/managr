@@ -134,3 +134,10 @@ stuck is what step 3 still needs.
 - The menu bar manager and a Thaw integration (0.2), the Dock companion
   surface, the world clock, popovers moving to the click, other spaces
   providers.
+- A TabTab-style switcher, as a mod of its own (0031): a summoned list of
+  every window and tab, signals first, with search, built from the same
+  section mods the rail uses. Branch `wide-mode` (ad47c6a) is the head
+  start: the rail's old names-beside-icons layout. It includes a spike on
+  seeing full-screen windows and windows on other Spaces, read-only,
+  through rift-sys's remote token.
+- Raycast-style search from mods: mods offering results to a search.

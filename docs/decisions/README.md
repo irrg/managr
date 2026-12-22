@@ -40,3 +40,4 @@ Managr is; these say why the code looks like it does.
 | 0028 | [Rift is optional: spaces come from a mod that talks to real Rift](0028-rift-is-optional.md) | 2026-12-22 |
 | 0029 | [0.1 ships without spaces; spaces and embedded Rift parked on branch spaces](0029-no-spaces-in-0.1.md) | 2026-12-22 |
 | 0030 | [The rail is a list of sections, each a mod](0030-rail-sections.md) | 2026-12-22 |
+| 0031 | [Wide mode leaves main, parked on branch wide-mode](0031-wide-mode-parked.md) | 2026-12-22 |

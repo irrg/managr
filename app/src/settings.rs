@@ -655,7 +655,6 @@ pub fn migrate() {
         ("rail_length", "length"),
         ("rail_margin", "margin"),
         ("rail_hidden", "hidden"),
-        ("pinned", "wide"),
         ("pinned_size", "pinned_size"),
         ("spaces_size", "spaces_size"),
     ];
@@ -779,7 +778,8 @@ mod cst {
         migrate();
         assert_eq!(get("rail", "side"), Some(Value::from("left")));
         assert_eq!(get("rail", "margin"), Some(Value::from(10)));
-        assert_eq!(get("rail", "wide"), Some(Value::from(true)));
+        // The old "pinned" (names beside icons) is wide mode, gone: not moved.
+        assert_eq!(get("rail", "wide"), None);
         // What isn't the rail's stays in state.json.
         assert_eq!(crate::state::get_strings("order"), ["a"]);
         // Cleared later, the rail's block doesn't come back from state.json.
