@@ -270,7 +270,7 @@ export default class Preferences extends View {
             })
             .child(svg(`icons/${m.icon}.svg`).size(16).text_color(m.enabled ? t.fg : t.dim))
             .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(m.enabled ? t.fg : t.muted).child(m.title))
-            // Managr's own (hosts, the window manager, this) are always on.
+            // Managr's own (hosts, the windows service, this) are always on.
             .when(!m.fixed, (el) =>
               el.child(
                 this.toggle(`switch-${m.name}`, m.enabled, t, () => {

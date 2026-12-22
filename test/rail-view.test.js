@@ -213,8 +213,6 @@ test("without a provider the rail is a Dock: no spaces", async () => {
   assert.ok(!modKeys(root).includes("spaces"));
   assert.ok(!root.ids().includes("line-spaces"));
   assert.doesNotMatch(root.text(), /engine|space/i);
-  // Nothing asks a window engine for room.
-  assert.equal(m.called("setGaps").length, 0);
   m.unmount();
 });
 

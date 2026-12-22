@@ -7,7 +7,7 @@
 //! { "rail": { "side": "right", "margin": 5 }, "calendar": { "refresh": 60 } }
 //! ```
 //!
-//! What Managr only tracks for itself (app order, the last space) stays in
+//! What Managr only tracks for itself (app order, the Dock's saved settings) stays in
 //! state.json.
 
 use std::cell::RefCell;

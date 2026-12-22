@@ -289,7 +289,7 @@ pub fn surface(name: &str) -> Option<Surface> {
 }
 
 
-/// A service: a built-in mod that draws nothing (the window manager), only
+/// A service: a built-in mod that draws nothing (the windows service), only
 /// keeps its settings.
 pub fn is_service(name: &str) -> bool {
     manifest(name).get("service").and_then(|x| x.as_bool()).unwrap_or(false)
