@@ -415,6 +415,12 @@ impl Reader {
             for app in self.apps.values_mut() {
                 app.unreadable = 0;
             }
+            // Apps that failed to follow in the moment before the lock was
+            // noticed: try them now, not after their backoff.
+            for w in self.waiting.values_mut() {
+                w.tries = 0;
+                w.next = now;
+            }
         }
         let trusted = rift_sys::accessibility::ax_is_trusted();
         if self.trusted != Some(trusted) {
