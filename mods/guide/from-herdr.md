@@ -8,7 +8,7 @@ Managr runs mods on herdr's mod runtime, so parts of herdr's own guide hold here
 
 ## In Managr: What mods are written in
 
-Managr runs the same runtime (herdr-shell, at the herdr-app rev pinned in Managr's build), with Managr's own component catalog: it has no `frames`, `spin`, `loop` or `transition`. Managr's data and verbs are the `managr` module, described in `managr.d.ts`, not `herdr.d.ts`. The type files beside this guide in your mods folder (`gpui-kit.d.ts`, `managr.d.ts`) are the truth for Managr.
+Managr runs the same runtime (herdr-shell, at the herdr-app rev pinned in Managr's build), with Managr's own component catalog. The native animations (`frames`, `spin`, `loop`, `transition`, `spring`) are there; an embedded `Mod()` refuses `transition`. Managr's data and verbs are the `managr` module, described in `managr.d.ts`, not `herdr.d.ts`. The type files beside this guide in your mods folder (`gpui-kit.d.ts`, `managr.d.ts`) are the truth for Managr.
 
 ## What mods are written in
 
@@ -39,7 +39,7 @@ Managr doesn't dock mods into layouts: you place a mod with routes or as a rail 
 
 ## In Managr: A mod's code
 
-Import from `"managr"`, not `"herdr"`. Managr has no `exec`, `hc`, `run`, `spaces()`, `window()` or `writeTextFile`: its facts and verbs are in section 4 above and `managr.d.ts`. Mods aren't trusted code in Managr: anything macOS guards needs a capability declared in `mod.json`, each with a `why` (section 2b). herdr's animations (`frames`, `spin`, `loop`, `transition`) aren't in Managr's runtime, so redraw on a timer only as often as what you show changes. The rules about `init`, `render`, `cx`, timers, `cx.spawn` and `theme()` hold; the example is herdr's and won't run in Managr as written.
+Import from `"managr"`, not `"herdr"`. Managr has no `exec`, `hc`, `run`, `spaces()`, `window()` or `writeTextFile`: its facts and verbs are in section 4 above and `managr.d.ts`. Mods aren't trusted code in Managr: anything macOS guards needs a capability declared in `mod.json`, each with a `why` (section 2b). The rules about `init`, `render`, `cx`, timers, `cx.spawn`, native animation and `theme()` hold (without `window()`: a timer can't tell whether it's shown, so poll gently); the example is herdr's and won't run in Managr as written.
 
 ### A mod
 
