@@ -61,18 +61,27 @@ except Managr's menu bar item.
 
 ## 3. Writing mods with an AI agent (herdr's way)
 
-- [ ] On every start, Managr writes `AGENTS.md` (from `mods/README.md`)
+- [x] On every start, Managr writes `AGENTS.md` (from `mods/README.md`)
       and the type files into the mods folder; it never touches
       `AGENTS.local.md`, the person's own notes. A `CLAUDE.md` points at
       `AGENTS.md`. The guide names both homes: settings in
-      `~/.config/managr/`, mods in Application Support.
-- [ ] A mod that fails to load gets `<mod>.error` beside it, cleared when
-      it loads.
-- [ ] `Managr check <folder>`: loads and renders the mod once, checks
-      `mod.json` and capabilities, exits nonzero with the error.
+      `~/.config/managr/`, mods in Application Support. (`mods/folder.rs`;
+      `gpui-kit.d.ts` generated from Managr's own component catalog,
+      `managr.d.ts` from `declarations.rs`; `CLAUDE.md` only when there's
+      none of the person's.)
+- [x] A mod that fails to load gets `<mod>.error` beside it, cleared when
+      it loads. (Also while its view throws drawing. Not yet: a hot reload
+      that fails to compile, which herdr-shell only logs.)
+- [x] `Managr check <folder>`: loads and renders the mod once, checks
+      `mod.json` and capabilities, exits nonzero with the error. (`check.rs`;
+      `checking()` and default-deny stubs keep it from the world; `--place`,
+      `--props`. Every built-in mod passes.)
+- [ ] A `managr` link on PATH (as herdr's `install_cli_link`); until then
+      it's `/Applications/Managr.app/Contents/MacOS/managr`.
 - [ ] `Managr shot [file.png]`: the rail and any open card, as a PNG,
       without Screen Recording.
-- [ ] `Managr --skill`: prints the guide (compiled in, like `herdr-app --skill`).
+- [x] `Managr --skill`: prints the guide (compiled in, like `herdr-app --skill`;
+      `app/src/SKILL.md`).
 - [ ] A `managr` Agent Skill that triggers on rail, mods and Managr and points
       at `Managr --skill`. Managr offers to install it (Preferences or
       onboarding), never quietly.

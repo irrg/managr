@@ -21,7 +21,6 @@ pub struct Caller {
 }
 
 /// Every capability name a mod can declare, besides `automation:<bundle id>`.
-#[cfg(test)]
 pub const NAMES: &[&str] = &["screenRecording", "calendar", "location", "network", "automation:*", "runCode"];
 
 /// What a request needs declared: a capability, or (for AppleScript, whose

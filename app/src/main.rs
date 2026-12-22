@@ -10,6 +10,7 @@ mod broker;
 mod bus;
 mod calendar;
 mod capture;
+mod check;
 mod core;
 mod dock;
 mod dock_hide;
@@ -82,6 +83,18 @@ fn main() {
         broker::run(id, parent.parse().unwrap_or(0));
         return;
     }
+    // `managr check <mod folder>`: loads and renders a mod once, without
+    // Managr running, and exits nonzero with what's wrong (check.rs).
+    if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
+        && verb == "check"
+    {
+        std::process::exit(check::run(rest));
+    }
+    // `managr --skill`: the guide for an agent writing mods (SKILL.md).
+    if std::env::args().nth(1).as_deref() == Some("--skill") {
+        print!("{}", include_str!("SKILL.md"));
+        return;
+    }
     // `managr signal …`: sends to the running Managr's bus, then exits.
     if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
         && verb == "signal"
@@ -93,6 +106,9 @@ fn main() {
     settings::migrate();
     // So did routes (into the rail's and popovers' settings) and switched-off mods.
     mods::migrate();
+    // The mod guide, type files and CLAUDE.md in your mods folder, fresh
+    // from this Managr (mods/folder.rs).
+    mods::write_guide_now();
     // `managr --tabs <bundle id>`: print a browser's tabs and how long reading took.
     let args: Vec<String> = std::env::args().collect();
     // `managr --agents`: print the first agent lists herdr-core gives.

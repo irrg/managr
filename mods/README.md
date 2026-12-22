@@ -42,6 +42,8 @@ Where mods live:
 - **Your mods:** `~/Library/Application Support/Managr/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it: Preferences › Mods › Edit a Copy makes one to work on, and Use Built-in moves it to the Trash.
 - **Built-in mods:** inside the app, at `Managr.app/Contents/Resources/mods/`. Don't edit these.
 
+Your mods folder also holds files Managr rewrites on every start: `AGENTS.md` (this spec), `CLAUDE.md` (pointing at it; only if there's none of your own), `gpui-kit.d.ts` (the elements) and `managr.d.ts` (the `managr` module), for editors and coding agents. Keep your own notes in `AGENTS.local.md`, which Managr never touches. A mod of yours that fails gets a `<name>.error` beside it (section 9).
+
 Mods reload when you save, once they have loaded. A new folder is picked up the next time a place asks for it.
 
 ## 2. `mod.json`
@@ -229,6 +231,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | --- | --- | --- |
 | `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
+| `checking()` | `boolean` | True while `managr check` loads the mod (section 9), false in Managr. Skip side effects with `if (checking()) return;`. During a check, verbs that act on the world do nothing and warn, and `settings()` gives the defaults. |
 | `props()` | `{ place, size, width, height, icon?, app?, name?, title? }` | Where this copy of the mod is, and how big. See below. Call it in `render`: it changes as the rail or window resizes. |
 | `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. Needs `automation:<bundle id>` for every app it names (section 2b). |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. Needs the `calendar` capability. |
@@ -551,7 +554,23 @@ import { shortClock } from "./logic.js";
 
 In Managr's repo, tests live in `test/<mod>-widget.test.js` and run with `npm test`.
 
-To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), or set `"launch": true` and open it as a tile. Managr's log is at `/tmp/managr.log` when it's started with `open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`; load errors appear there and in place of the mod.
+### Checking a mod, and the agent loop
+
+After every change, check the mod:
+
+```sh
+/Applications/Managr.app/Contents/MacOS/managr check ~/Library/Application\ Support/Managr/mods/<name>
+```
+
+It checks `mod.json` by the rules Managr reads it with (known fields only, so a typo is named; types; a Lucide icon Managr ships; capabilities Managr knows, each with a `why`), warns about hard-coded colours, then loads the mod on Managr's runtime and renders it once in a hidden window, without Managr running. It exits 0 with `check passed`, or 1 with each error as file, line and message. A launchable mod is checked as a tile, one with a `length` as a rail section, others as a popover card; `--place rail|section|popover|tile|surface` picks another place, and `--props '<json>'` adds props (the popover host needs `--props '{"name": "Music"}'`).
+
+A check keeps the mod from the world: `checking()` is true, every call that acts (scripts, windows, surfaces, settings, requests) does nothing and prints a warning, reads of Managr's state answer as a fresh Managr's (settings are the defaults, nothing is shared), storage is a throwaway file, and nothing asks macOS for a permission. A check that hasn't finished in 20 seconds fails. It renders only the first frame: later async states, clicks and embedded `Mod()`s don't run (check each embedded mod on its own), so a passing check isn't the same as having seen the mod on screen.
+
+In the running app, a mod in your mods folder that fails to load or throws while drawing gets `<name>.error` in the mods folder, saying why; it goes once the mod loads cleanly.
+
+So the loop, for a person or a coding agent: edit, `managr check`, fix until it passes, then look for `<name>.error` once Managr has picked the change up. `managr --skill` prints this loop as an Agent Skill for coding agents.
+
+To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), place it as a rail section (section 8a), or set `"launch": true` and open it as a tile. Managr's log is at `/tmp/managr.log` when it's started with `open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`; load errors appear there and in place of the mod.
 
 ## 10. A complete example
 
@@ -668,6 +687,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 ## 11. Checklist before you're done
 
+- `managr check <folder>` passes (section 9), and there's no `<name>.error` in your mods folder.
 - `mod.json` has `spec` (`"0.6"`), `title` and `icon`; the folder name is lowercase with dashes.
 - `main.js` default-exports a class extending `View`, with state set in `init`.
 - Every color comes from `theme()`; every size fits `props()`.
@@ -682,7 +702,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. |
+| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). |
 | 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a); `modEnabled()`, and switched-off mods no longer load embedded. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
