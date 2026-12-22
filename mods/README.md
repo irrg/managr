@@ -444,6 +444,7 @@ Until then, keep a mod self-contained: everything it shows comes from its own st
 
 ## 7. Rules that bite
 
+- **The clipboard:** built-in mods may write it (`cx.write_to_clipboard(text)`); a mod you add can't read or write it, and the call throws.
 - **`line_height` is a multiplier.** `.line_height(1.1)`, not `.line_height(14)`; 14 means fourteen times the font size.
 - **No browser APIs.** There's no `document`, no `fetch` you can count on, and no DOM events. `localStorage` exists and survives restarts (values are strings: `JSON.stringify` objects). For anything on the Mac, use `appleScript()` or the `managr` calls.
 - **Times from `events()` are in seconds,** while JavaScript `Date` uses milliseconds: `new Date(e.start * 1000)`.
