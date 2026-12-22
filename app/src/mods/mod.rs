@@ -38,6 +38,7 @@ use crate::palette;
 mod convert;
 mod declarations;
 mod document;
+mod folder;
 mod host;
 mod manifest;
 mod routes;
@@ -46,10 +47,24 @@ mod theme;
 use convert::*;
 use declarations::*;
 pub use document::*;
+pub use folder::*;
 pub use host::*;
 pub use manifest::*;
 pub use routes::*;
 pub use theme::*;
+
+static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True in `Managr check`: the mod is loaded to see that it loads and draws,
+/// so it's told (`checking()`), and host verbs that act on the world do
+/// nothing (mods::host). Set once, before any mod loads; never unset.
+pub fn checking() -> bool {
+    CHECKING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn start_checking() {
+    CHECKING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// The runtime, made once; mods share it.
 pub struct Mods {
@@ -86,8 +101,39 @@ impl Mods {
         if let Some(v) = newer_spec(name) {
             eprintln!("managr: mod {name} is written for spec {v}, newer than this Managr's {}.{}", SPEC.0, SPEC.1);
         }
-        let policy = policy(name, key, cell).map_err(|e| e.to_string())?;
-        self.load_from(key, dir(name), policy, window, cx)
+        let loaded = policy(name, key, cell).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, window, cx));
+        // Yours get `<name>.error` in the mods folder while they fail.
+        match &loaded {
+            Err(e) => report_error(name, Some(e)),
+            Ok(_) => {
+                report_error(name, None);
+                self.watch_render(name, key, cx);
+            }
+        }
+        loaded
+    }
+
+    /// Writes a mod's `.error` when its view throws while drawing, and
+    /// clears it when it draws again, checked each second for as long as
+    /// that copy stays loaded. Only for yours (report_error decides).
+    fn watch_render(&self, name: &str, key: &str, cx: &mut App) {
+        if !is_yours(name) {
+            return;
+        }
+        let Some(root) = self.roots.get(key).map(|r| r.downgrade()) else { return };
+        let name = name.to_string();
+        cx.spawn(async move |cx| {
+            let mut last: Option<String> = None;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let Some(error) = cx.update(|cx| root.upgrade().map(|r| build_error(&r, cx))) else { break };
+                if error != last {
+                    report_error(&name, error.as_deref());
+                    last = error;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Makes a loaded mod fill its host instead of fitting its content.
@@ -172,6 +218,24 @@ impl Mods {
             let _ = runtime.refresh(root, cx);
         }
     }
+}
+
+/// The policy a mod gets in `Managr check`: read its own folder, storage in
+/// a throwaway file (`store`), and the `managr` module as a mod of yours
+/// sees it, with verbs that act on the world inert (`checking()` is set).
+pub fn check_policy(name: &str, dir: &std::path::Path, props: serde_json::Value, store: &std::path::Path) -> Result<Policy, HostError> {
+    let caller = crate::privileged::Caller { name: name.to_string(), trusted: false, dir: dir.to_path_buf() };
+    Policy::new()
+        .with_application(format!("managr.check.{}", name.replace(':', ".")))
+        .with_capabilities(Capabilities::new().read_roots([dir.to_path_buf()]).storage(true))
+        .with_shared_storage_path(store.to_path_buf())
+        .with_host_module(module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(props))))
+}
+
+/// Why a loaded mod's view last failed to draw, if it did.
+fn build_error(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &App) -> Option<String> {
+    let view = root.read(cx).content().clone().downcast::<herdr_shell::ScriptView>().ok()?;
+    view.read(cx).build_error().map(String::from)
 }
 
 /// What a mod may do: read its own folder, keep its own storage, and use

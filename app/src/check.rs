@@ -1,0 +1,188 @@
+//! `Managr check <mod folder> [--place rail|popover|tile|surface] [--props <json>]`: checks a
+//! mod the way Managr would load it, without Managr running. First its
+//! `mod.json` (the rules mods/manifest.rs reads it by) and files, then the
+//! mod itself on herdr's runtime, with the `managr` module, rendered once in
+//! a hidden window. Exits 0 when it passes; else 1 with each error (file,
+//! line where known, message) on stderr. 2 for a wrong command line.
+//!
+//! A check runs the mod's code, so it's kept from the world: `checking()` is
+//! true, every host verb that acts (scripts, windows, surfaces, settings,
+//! requests, helpers) does nothing and warns, reads of Managr's state
+//! answer as a fresh Managr's (settings are the schema's defaults), and the
+//! mod's storage is a throwaway file. Nothing reads or writes settings.json
+//! or state.json, and nothing asks macOS for a permission.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+
+use crate::mods;
+
+const USAGE: &str = "usage: Managr check <mod folder> [--place rail|popover|tile|surface] [--props <json object>]";
+
+/// What `props()` says in each place, as Managr gives it (mods/README.md,
+/// "props() in each place").
+fn props(place: &str, title: &str) -> serde_json::Value {
+    match place {
+        "rail" => serde_json::json!({ "place": "rail", "size": "icon", "width": 40, "height": 40, "icon": { "size": 32, "radius": 7, "inset": 4 } }),
+        "tile" => serde_json::json!({ "place": "tile", "size": "card", "width": 468, "height": 0, "title": title }),
+        "surface" => serde_json::json!({ "place": "surface", "size": "card", "width": 320, "height": 240, "surface": 0 }),
+        _ => serde_json::json!({ "place": "popover", "size": "card", "width": 276, "height": 0 }),
+    }
+}
+
+/// What the command line asks for (after `check`).
+#[derive(Debug, PartialEq)]
+struct Args {
+    folder: PathBuf,
+    /// Empty: a tile for a launchable mod, else a popover.
+    place: String,
+    /// Merged over the place's props (`--props '{"name": "Music"}'`).
+    props: serde_json::Map<String, serde_json::Value>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let (mut folder, mut place, mut props) = (None, None, serde_json::Map::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--place" => match it.next().map(String::as_str) {
+                Some(p @ ("rail" | "popover" | "tile" | "surface")) => place = Some(p.to_string()),
+                _ => return Err("--place takes rail, popover, tile or surface".into()),
+            },
+            "--props" => match it.next().map(|p| serde_json::from_str::<serde_json::Value>(p)) {
+                Some(Ok(serde_json::Value::Object(o))) => props = o,
+                _ => return Err("--props takes a JSON object, such as '{\"name\": \"Music\"}'".into()),
+            },
+            f if !f.starts_with('-') && folder.is_none() => folder = Some(PathBuf::from(f)),
+            other => return Err(format!("unexpected {other:?}")),
+        }
+    }
+    let folder = folder.ok_or("which mod folder?")?;
+    Ok(Args { folder, place: place.unwrap_or_default(), props })
+}
+
+fn fail(folder: &Path, errors: &[String]) -> i32 {
+    for e in errors {
+        eprintln!("{e}");
+    }
+    eprintln!("\ncheck failed: {}", folder.display());
+    1
+}
+
+/// Runs `Managr check …` and returns the exit status (the render step exits
+/// the process itself, from inside GPUI's loop).
+pub fn run(args: &[String]) -> i32 {
+    let Args { folder, place, props: extra } = match parse(args) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Managr check: {e}\n{USAGE}");
+            return 2;
+        }
+    };
+    let Ok(folder) = std::fs::canonicalize(&folder) else {
+        return fail(&folder, &[format!("{}: no such folder", folder.display())]);
+    };
+    if !folder.is_dir() {
+        return fail(&folder, &[format!("{}: not a folder (give the mod's folder, not a file in it)", folder.display())]);
+    }
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // A built-in mod (the repo's or the app's) may declare capabilities
+    // without a why; anywhere else it's one of yours.
+    let builtin = std::fs::canonicalize(mods::builtin_dir()).ok();
+    let yours = !builtin.is_some_and(|b| folder.parent() == Some(b.as_path()));
+    let manifest = match mods::check_files(&folder, yours) {
+        Ok(m) => m,
+        Err(errors) => return fail(&folder, &errors),
+    };
+    for warning in mods::hard_coded_colours(&folder.join("main.js")) {
+        eprintln!("warning: {warning}");
+    }
+    if !folder.join("main.js").is_file() {
+        println!("check passed: {} (mod.json only: it has no main.js; check each mod in its stack on its own)", folder.display());
+        return 0;
+    }
+    let title = manifest.get("title").and_then(|t| t.as_str()).unwrap_or(&name).to_string();
+    let place = if place.is_empty() {
+        if manifest.get("launch").and_then(|l| l.as_bool()) == Some(true) { "tile".to_string() } else { "popover".to_string() }
+    } else {
+        place
+    };
+    let mut props = props(&place, &title);
+    if let Some(p) = props.as_object_mut() {
+        p.extend(extra);
+    }
+    render(folder, name, props)
+}
+
+/// Loads the mod and renders it once in a hidden window, then exits.
+fn render(folder: PathBuf, name: String, props: serde_json::Value) -> ! {
+    mods::start_checking();
+    // The mod's storage, for this check only.
+    let scratch = std::env::temp_dir().join(format!("managr-check-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&scratch);
+    let store = scratch.join("storage.json");
+    gpui_platform::application()
+        // No Dock icon, no menu bar, never frontmost.
+        .with_activation_policy(gpui::ActivationPolicy::Prohibited)
+        .with_assets(crate::assets::Assets)
+        .run(move |cx| {
+            let result = (|| -> Result<(), String> {
+                herdr_shell::init(cx);
+                mods::apply_theme(cx);
+                let runtime = herdr_shell::ShellRuntime::new_with_components(cx, crate::embed::components()).map_err(|e| format!("{e:#}"))?;
+                let policy = mods::check_policy(&name, &folder, props, &store).map_err(|e| e.to_string())?;
+                herdr_shell::policy::set_default(policy);
+                let options = WindowOptions {
+                    show: false,
+                    focus: false,
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(320.), px(240.)), cx))),
+                    ..Default::default()
+                };
+                let window = cx.open_window(options, |_, cx| cx.new(|_| gpui::Empty)).map_err(|e| format!("{e:#}"))?;
+                window
+                    .update(cx, |_, window, cx| runtime.check(&folder, window, cx))
+                    .map_err(|e| format!("{e:#}"))?
+                    .map(drop)
+                    .map_err(|e| format!("{e:#}"))
+            })();
+            let _ = std::fs::remove_dir_all(&scratch);
+            let status = match result {
+                Ok(()) => {
+                    println!("check passed: {}", folder.display());
+                    0
+                }
+                Err(e) => fail(&folder, &[e]),
+            };
+            std::process::exit(status);
+        });
+    unreachable!("the check exits from inside GPUI's loop")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_command_line_takes_a_folder_and_a_place() {
+        assert_eq!(parse(&args(&["m"])).unwrap(), Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default() });
+        assert_eq!(parse(&args(&["m", "--place", "rail"])).unwrap().place, "rail");
+        assert_eq!(parse(&args(&["m", "--props", r#"{"name":"Music"}"#])).unwrap().props["name"], "Music");
+        assert!(parse(&args(&["m", "--props", "[1]"])).is_err());
+        assert!(parse(&args(&[])).is_err());
+        assert!(parse(&args(&["m", "n"])).is_err());
+        assert!(parse(&args(&["m", "--place", "dock"])).is_err());
+        assert!(parse(&args(&["--force"])).is_err());
+    }
+
+    #[test]
+    fn props_match_each_place() {
+        assert_eq!(props("rail", "x")["size"], "icon");
+        assert_eq!(props("tile", "Clock")["title"], "Clock");
+        assert_eq!(props("", "x")["place"], "popover");
+    }
+}

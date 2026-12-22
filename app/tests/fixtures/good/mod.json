@@ -1,0 +1,11 @@
+{
+  "spec": "0.6",
+  "title": "Good",
+  "icon": "timer",
+  "settings": {
+    "label": { "type": "string", "default": "Ready", "title": "What it says" }
+  },
+  "capabilities": [
+    { "name": "automation:com.apple.Music", "why": "Shows what's playing." }
+  ]
+}

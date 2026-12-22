@@ -51,6 +51,10 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
    * attention (today's date, an event about to start); `quiet` is a badge
    * that isn't urgent, and `onAlert` the text on either. */
+  /** True while `Managr check` loads the mod (false in Managr): skip side
+   * effects with `if (checking()) return;`. During a check, verbs that act
+   * on the world do nothing and warn, and settings() gives the defaults. */
+  export function checking(): boolean;
   /** The screens, in points from the main screen's top left: the whole
    * screen and the part the menu bar and Dock leave. The main screen first. */
   export function screens(): { frame: Rect; visible: Rect; main: boolean }[];

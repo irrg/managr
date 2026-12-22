@@ -105,6 +105,11 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
     if let Some(p) = props.as_object_mut() {
         p.entry("place").or_insert("embedded".into());
     }
+    // In `Managr check`, embedded mods aren't loaded: they'd run with the
+    // live module. Check each on its own.
+    if mods::checking() {
+        return div().into_any_element();
+    }
     // Switched off: nothing drawn, and a copy loaded before goes (its timers
     // with it), after this frame. Switched on again, it loads afresh.
     if !allowed(&args.name) {
