@@ -11,14 +11,21 @@ time, in order: they share files. Tick items when they land.
 
 ## 1. Rift becomes optional (0028)
 
-- [ ] In the fork, split Rift's Accessibility layer (`sys`, window
+- [x] In the fork, split Rift's Accessibility layer (`sys`, window
       discovery) into a crate of its own, `rift-sys`; Managr depends on
-      it alone, never on the engine. Nothing of Rift runs.
-- [ ] Managr's own window reader on `rift-sys`: standard windows per app
+      it alone, never on the engine. Nothing of Rift runs. (`crates/rift-sys`:
+      axuielement, observer, accessibility, running apps and launch
+      observation, WindowServerId; `rift-wm` re-exports them. Rift's
+      inventory selection stays in its app actor; the reader has its own.
+      Managr still depends on `rift-wm` too until the strip below.)
+- [x] Managr's own window reader on `rift-sys`: standard windows per app
       (title, frame, window id), live through observers, focus one.
-- [ ] The rail's "here" apps come from a provider, by default the running
+      (`windows.rs`; `windows()`, `raiseWindow()`.)
+- [x] The rail's "here" apps come from a provider, by default the running
       apps with windows. Window cards and last-space-per-app read the
-      provider too.
+      provider too. (`spaces.current`, shared by the spaces mod from
+      embedded Rift for now; cards and the app menu use `spaces()` while
+      Rift answers, the reader when it doesn't.)
 - [ ] Only after Robb has tried real Rift with the Rift mod: strip tiling
       and the embedded Rift: `wm.rs`, the generated
       `rift.toml`, gaps and `setGaps`, the managed switch, the tile rules,
