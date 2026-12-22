@@ -11,15 +11,19 @@ time, in order: they share files. Tick items when they land.
 
 ## 1. Rift becomes optional (0028)
 
-- [ ] Managr's own window reader: standard windows per app (title, frame,
-      window id), focus one. About 200 lines, Accessibility only.
+- [ ] In the fork, split Rift's Accessibility layer (`sys`, window
+      discovery) into a crate of its own, `rift-sys`; Managr depends on
+      it alone, never on the engine. Nothing of Rift runs.
+- [ ] Managr's own window reader on `rift-sys`: standard windows per app
+      (title, frame, window id), live through observers, focus one.
 - [ ] The rail's "here" apps come from a provider, by default the running
       apps with windows. Window cards and last-space-per-app read the
       provider too.
-- [ ] Strip tiling and the embedded Rift: `wm.rs`, the generated
+- [ ] Only after Robb has tried real Rift with the Rift mod: strip tiling
+      and the embedded Rift: `wm.rs`, the generated
       `rift.toml`, gaps and `setGaps`, the managed switch, the tile rules,
-      `rift-wm` and `rift-client` path deps, Rift's recovery helper. Dock
-      badges' Accessibility helper gets its own small wrapper.
+      `rift-wm` and `rift-client` path deps, Rift's recovery helper, the fork's
+      embedding commits. Dock badges move to `rift-sys`.
 - [ ] A `rift` host module, behind a capability: connect to a running
       Rift, query workspaces, switch space, move a window, focus,
       subscribe to events. Fails plainly when Rift isn't running.

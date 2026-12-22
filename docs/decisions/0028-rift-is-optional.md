@@ -6,7 +6,9 @@
 
 Managr stops embedding Rift and stops tiling. It reads windows itself
 (Accessibility: each app's standard windows, their titles, frames and
-window ids; focus one). Without spaces, the rail's "here" apps are the
+window ids, live; focus one), on `rift-sys`: Rift's Accessibility layer,
+split into a crate of its own in our fork. Nothing of Rift's engine is
+linked or runs. Without spaces, the rail's "here" apps are the
 running apps with windows. Spaces come from a Rift mod. It talks over
 Rift's Mach IPC (`git.acsandmann.rift`) to a Rift you install yourself
 (Homebrew), and it publishes the current space and its apps through
@@ -28,11 +30,15 @@ mod keeps the core whole without it, and leaves room for others
 
 - **Keep the fork embedded.** Rebases every few days, and every user
   gets a window manager.
-- **Take Rift's code into Managr.** That is a fork by another name. We
-  take only the window reader's approach (Apache-2.0, credited).
+- **Copy Rift's code into Managr, or write a reader from scratch.** It
+  would miss what Rift's layer already handles (Electron apps, transient
+  window aliases, apps still launching, observers).
+- **Depend on all of `rift-wm`.** Its 51 dependencies for one corner.
 
 ## Costs
 
+- The fork stays, as a crate split plus the floating fix; it needn't
+  track upstream's engine.
 - Spaces need a second install and Rift's own Accessibility permission.
 - Rift's protocol has no version handshake: pin a tested version, and
   read answers defensively.
