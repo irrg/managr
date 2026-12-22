@@ -142,6 +142,12 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
         .function("share", move |a| {
             let key = a.string(0)?.to_owned();
             let value = host_to_json(a.value(1)?);
+            // A mod switched off shares nothing more: its copy can run on
+            // for a frame or so after it unloads, and what it shared then
+            // would outlive it.
+            if !value.is_null() && !is_enabled(&name) {
+                return Ok(HostValue::Null);
+            }
             SHARED_BY.with_borrow_mut(|by| if value.is_null() { by.remove(&key) } else { by.insert(key.clone(), name.clone()) });
             SHARED.with_borrow_mut(|m| if value.is_null() { m.remove(&key) } else { m.insert(key, value) });
             Ok(HostValue::Null)
