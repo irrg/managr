@@ -427,6 +427,177 @@ pub fn capabilities_with_why_in(dir: &std::path::Path) -> Vec<(String, Option<St
     capabilities_with_why(&m)
 }
 
+/// Every field a mod.json may have (mods/README.md section 2; `fixed`,
+/// `host` and `service` are for Managr's own mods).
+pub const FIELDS: &[&str] = &["spec", "title", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "fixed", "host", "service"];
+
+/// The kinds of setting a schema can declare (section 2a).
+pub const SETTING_TYPES: &[&str] = &["boolean", "number", "string", "choice", "list", "object"];
+
+/// What's wrong with a mod.json, by the rules Managr reads it with, each as
+/// a sentence naming the field. Empty when it's fine. `yours`: a mod in
+/// your mods folder, whose capabilities each need a `why`.
+pub fn problems(m: &serde_json::Value, yours: bool) -> Vec<String> {
+    use serde_json::Value;
+    let mut out = Vec::new();
+    let Some(fields) = m.as_object() else {
+        return vec!["mod.json must be an object ({ … })".into()];
+    };
+    for key in fields.keys() {
+        if !FIELDS.contains(&key.as_str()) {
+            out.push(format!("\"{key}\" isn't a mod.json field (fields: {})", FIELDS.join(", ")));
+        }
+    }
+    match m.get("spec") {
+        None => out.push(format!("\"spec\" is missing: add \"spec\": \"{}.{}\"", SPEC.0, SPEC.1)),
+        Some(Value::String(v)) => match parse_spec(v) {
+            None => out.push(format!("\"spec\" is {v:?}: write it as \"{}.{}\"", SPEC.0, SPEC.1)),
+            Some(s) if s > SPEC => out.push(format!("\"spec\" is {v:?}, newer than this Managr's {}.{}", SPEC.0, SPEC.1)),
+            Some(_) => {}
+        },
+        Some(_) => out.push(format!("\"spec\" must be a string, such as \"{}.{}\"", SPEC.0, SPEC.1)),
+    }
+    for key in ["title", "icon"] {
+        match m.get(key) {
+            Some(Value::String(s)) if !s.trim().is_empty() => {}
+            Some(_) => out.push(format!("\"{key}\" must be a non-empty string")),
+            None => out.push(format!("\"{key}\" is missing")),
+        }
+    }
+    if let Some(Value::String(icon)) = m.get("icon")
+        && !icon.trim().is_empty()
+        && !crate::assets::has_icon(icon)
+    {
+        out.push(format!("\"icon\" {icon:?} isn't a Lucide icon Managr ships (names like \"timer\", \"music\", \"calendar\")"));
+    }
+    for key in ["card", "launch", "fixed", "host", "service"] {
+        if m.get(key).is_some_and(|v| !v.is_boolean()) {
+            out.push(format!("\"{key}\" must be true or false"));
+        }
+    }
+    if let Some(t) = m.get("tile") {
+        let ok = |k: &str| t.get(k).and_then(|v| v.as_f64()).is_some_and(|v| v >= 200.);
+        if !t.is_object() || !ok("width") || !ok("height") {
+            out.push("\"tile\" must be { \"width\": …, \"height\": … }, each a number of points, 200 or more".into());
+        }
+    }
+    if let Some(p) = m.get("provides")
+        && !p.as_str().is_some_and(|p| KINDS.contains(&p))
+    {
+        out.push(format!("\"provides\" must be one of: {}", KINDS.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ")));
+    }
+    let strings = |v: &Value| v.as_array().is_some_and(|l| l.iter().all(Value::is_string));
+    if m.get("writes").is_some_and(|w| !strings(w)) {
+        out.push("\"writes\" must be a list of mod names, such as [\"windows\"]".into());
+    }
+    if m.get("stack").is_some() && stack_of(m).is_none_or(|_| !strings(&m["stack"])) {
+        out.push("\"stack\" must be a non-empty list of mod names".into());
+    }
+    if let Some(s) = m.get("surface") {
+        match s.as_object() {
+            None => out.push("\"surface\" must be an object".into()),
+            Some(o) => {
+                for (k, v) in o {
+                    let ok = match k.as_str() {
+                        "glass" | "edge" | "shadow" => v.is_boolean(),
+                        "tint" | "radius" => v.is_number(),
+                        _ => true,
+                    };
+                    if !ok {
+                        out.push(format!("\"surface\".\"{k}\" has the wrong type"));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(s) = m.get("settings") {
+        match s.as_object() {
+            None => out.push("\"settings\" must be an object of settings".into()),
+            Some(o) => {
+                for (key, field) in o {
+                    let at = format!("setting \"{key}\"");
+                    let Some(f) = field.as_object() else {
+                        out.push(format!("{at} must be an object with \"type\", \"default\" and \"title\""));
+                        continue;
+                    };
+                    match f.get("type").and_then(|t| t.as_str()) {
+                        Some(t) if SETTING_TYPES.contains(&t) => {
+                            if t == "choice" && !f.get("options").is_some_and(|o| o.as_array().is_some_and(|l| !l.is_empty())) {
+                                out.push(format!("{at} is a choice: it needs \"options\""));
+                            }
+                        }
+                        _ => out.push(format!("{at} needs a \"type\": one of {}", SETTING_TYPES.join(", "))),
+                    }
+                    if !f.contains_key("default") {
+                        out.push(format!("{at} needs a \"default\" (null is allowed)"));
+                    }
+                    if !f.get("title").and_then(|t| t.as_str()).is_some_and(|t| !t.trim().is_empty()) {
+                        out.push(format!("{at} needs a \"title\" saying what it does"));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(c) = m.get("capabilities") {
+        let Some(list) = c.as_array() else {
+            out.push("\"capabilities\" must be a list".into());
+            return out;
+        };
+        let named: Vec<(String, Option<String>)> = capabilities_with_why(m);
+        if named.len() != list.len() {
+            out.push("each capability must be { \"name\": …, \"why\": … }".into());
+        }
+        for (name, why) in named {
+            let known = crate::privileged::NAMES.contains(&name.as_str()) || name.strip_prefix("automation:").is_some_and(|b| !b.is_empty());
+            if !known {
+                out.push(format!("capability {name:?} isn't one Managr knows ({}, or automation:<bundle id>)", crate::privileged::NAMES.join(", ")));
+            }
+            if yours && why.is_none() {
+                out.push(format!("capability {name:?} needs a \"why\": a sentence saying what the mod does with it (without one, its calls are refused)"));
+            }
+        }
+    }
+    out
+}
+
+/// Checks a mod folder's mod.json and files without running anything:
+/// each problem prefixed with the file it's in (and the line, for JSON that
+/// doesn't read). Returns the manifest when it's fine.
+pub fn check_files(dir: &std::path::Path, yours: bool) -> Result<serde_json::Value, Vec<String>> {
+    let path = dir.join("mod.json");
+    let text = std::fs::read_to_string(&path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let m: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| vec![format!("{}:{}:{}: {e}", path.display(), e.line(), e.column())])?;
+    let mut out: Vec<String> = problems(&m, yours).into_iter().map(|p| format!("{}: {p}", path.display())).collect();
+    let script = dir.join("main.js");
+    let needs_script = stack_of(&m).is_none() && m.get("service").and_then(|s| s.as_bool()) != Some(true);
+    if needs_script && !script.is_file() {
+        out.push(format!("{}: missing (a mod needs a main.js exporting a View, unless it's a \"stack\")", script.display()));
+    }
+    if out.is_empty() { Ok(m) } else { Err(out) }
+}
+
+/// Quoted hex colours in a script (`"#1e1e1e"`): mods take colours from
+/// `theme()`, so light and dark both work. Each as `file:line: …`.
+pub fn hard_coded_colours(path: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let b = line.as_bytes();
+        for (j, &q) in b.iter().enumerate() {
+            if !matches!(q, b'"' | b'\'' | b'`') || b.get(j + 1) != Some(&b'#') {
+                continue;
+            }
+            let hex = b[j + 2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+            if (3..=8).contains(&hex) && b.get(j + 2 + hex) == Some(&q) {
+                out.push(format!("{}:{}: a hard-coded colour; use theme()", path.display(), i + 1));
+                break;
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn may_write(name: &str, block: &str) -> bool {
     manifest(name).get("writes").and_then(|w| w.as_array()).is_some_and(|w| w.iter().any(|b| b.as_str() == Some(block)))
 }
@@ -481,6 +652,87 @@ mod tests {
         assert!(capabilities_of(&serde_json::json!({})).is_empty());
         let m = serde_json::json!({ "capabilities": ["calendar", { "name": "screenRecording", "why": "Shows windows" }, { "name": "x", "why": " " }, { "why": "no name" }] });
         assert_eq!(capabilities_with_why(&m), vec![("calendar".into(), None), ("screenRecording".into(), Some("Shows windows".into())), ("x".into(), None)]);
+    }
+
+    fn good() -> serde_json::Value {
+        serde_json::json!({ "spec": "0.6", "title": "Clock", "icon": "timer" })
+    }
+
+    fn one_problem(m: serde_json::Value, yours: bool, says: &str) {
+        let p = problems(&m, yours);
+        assert!(p.len() == 1 && p[0].contains(says), "{m}: {p:?}");
+    }
+
+    #[test]
+    fn a_plain_mod_json_is_fine() {
+        assert_eq!(problems(&good(), true), Vec::<String>::new());
+        let mut m = good();
+        m["launch"] = true.into();
+        m["tile"] = serde_json::json!({ "width": 300, "height": 400 });
+        m["settings"] = serde_json::json!({ "seconds": { "type": "boolean", "default": false, "title": "Show seconds" } });
+        m["capabilities"] = serde_json::json!([{ "name": "calendar", "why": "Shows your next meeting." }]);
+        assert_eq!(problems(&m, true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn mod_json_problems_name_the_field() {
+        let with = |k: &str, v: serde_json::Value| {
+            let mut m = good();
+            m[k] = v;
+            m
+        };
+        let without = |k: &str| {
+            let mut m = good();
+            m.as_object_mut().unwrap().remove(k);
+            m
+        };
+        one_problem(without("spec"), true, "\"spec\" is missing");
+        one_problem(with("spec", "9.0".into()), true, "newer than");
+        one_problem(with("spec", 0.6.into()), true, "must be a string");
+        one_problem(without("title"), true, "\"title\" is missing");
+        one_problem(with("icon", "not-an-icon-at-all".into()), true, "isn't a Lucide icon");
+        one_problem(with("lauch", true.into()), true, "\"lauch\" isn't a mod.json field");
+        one_problem(with("launch", "yes".into()), true, "\"launch\" must be true or false");
+        one_problem(with("provides", "weather".into()), true, "\"provides\" must be one of");
+        one_problem(with("tile", serde_json::json!({ "width": 10 })), true, "\"tile\"");
+        one_problem(with("stack", serde_json::json!([])), true, "\"stack\"");
+        one_problem(with("writes", "windows".into()), true, "\"writes\"");
+        one_problem(with("settings", serde_json::json!({ "n": { "type": "number", "title": "N" } })), true, "needs a \"default\"");
+        one_problem(with("settings", serde_json::json!({ "n": { "type": "choice", "default": "a", "title": "N" } })), true, "needs \"options\"");
+        one_problem(with("settings", serde_json::json!({ "n": { "type": "colour", "default": 1, "title": "N" } })), true, "needs a \"type\"");
+        one_problem(with("capabilities", serde_json::json!("calendar")), true, "must be a list");
+        one_problem(with("capabilities", serde_json::json!([{ "name": "teleport", "why": "x" }])), true, "isn't one Managr knows");
+    }
+
+    #[test]
+    fn your_capabilities_need_a_why() {
+        let mut m = good();
+        m["capabilities"] = serde_json::json!(["calendar"]);
+        one_problem(m.clone(), true, "needs a \"why\"");
+        // Built in: a bare string is accepted.
+        assert_eq!(problems(&m, false), Vec::<String>::new());
+        m["capabilities"] = serde_json::json!([{ "name": "automation:com.apple.Music", "why": " " }]);
+        one_problem(m, true, "needs a \"why\"");
+    }
+
+    #[test]
+    fn every_built_in_mod_json_passes() {
+        for entry in std::fs::read_dir(builtin_dir()).unwrap().flatten() {
+            let dir = entry.path();
+            if dir.join("mod.json").is_file() {
+                check_files(&dir, false).unwrap_or_else(|p| panic!("{p:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn hard_coded_colours_are_found() {
+        let d = std::env::temp_dir().join(format!("managr-colours-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("main.js");
+        std::fs::write(&f, "const a = theme().fg;\nconst b = \"#1e1e1e\";\n// #fff in a comment\n").unwrap();
+        let found = hard_coded_colours(&f);
+        assert!(found.len() == 1 && found[0].ends_with("main.js:2: a hard-coded colour; use theme()"), "{found:?}");
     }
 
     #[test]
