@@ -190,3 +190,26 @@ test("nothing written when nothing changed", () => {
   assert.deepEqual(keptWrites(DEFAULT, keptLists(DEFAULT)), []);
   assert.deepEqual(keptWrites(SET, keptLists(SET)), []);
 });
+
+import { liveKeep, keptExactly } from "../mods/apps/apps.js";
+
+test("live lists: a section's list and claims as saved, like the rail's", () => {
+  const { sections } = resolveSections(RAW);
+  const apps = sections.filter((s) => s.kind === "apps");
+  assert.deepEqual(liveKeep(SET, 0, "kept"), { apps: apps[0].apps, claimed: apps[0].claimed });
+  assert.deepEqual(liveKeep(SET, 2, "kept"), { apps: apps[1].apps, claimed: apps[1].claimed });
+  assert.deepEqual(liveKeep(SET, 2, "space").claimed, apps[1].claimedAll);
+  assert.equal(liveKeep(SET, 1, "kept"), null);
+  assert.deepEqual(liveKeep(DEFAULT, 0, "space"), { apps: [], claimed: ["p.one", "p.two"] });
+  // Only an exact id is taken out by a drag out (the ghost says Remove).
+  assert.equal(keptExactly(SET, 0, "A.ONE"), true);
+  assert.equal(keptExactly(SET, 0, "com.adobe.Photoshop"), false);
+});
+
+test("a junk entry in one list doesn't make another section's write rewrite it", () => {
+  const raw = [{ apps: ["a.b.c", "", 3] }, { apps: ["d.e.f"] }];
+  const src = keptSource(raw, []);
+  const lists = keptLists(src);
+  lists[1] = ["d.e.f", "x.y.z"];
+  assert.deepEqual(keptWrites(src, lists)[0].value[0], raw[0]);
+});

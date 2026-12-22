@@ -58,6 +58,8 @@ thread_local! {
     static CACHE: RefCell<Option<(Option<SystemTime>, Map<String, Value>)>> = const { RefCell::new(None) };
     /// What's wrong with the file as last read, if anything.
     static PROBLEM: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// What the log last said the rail won't use.
+    static SAID: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn modified() -> Option<SystemTime> {
@@ -88,11 +90,16 @@ fn all() -> Map<String, Value> {
             eprintln!("managr: {p}");
         }
         // What the rail won't use as written, said once per change.
-        if let Some(Value::Object(rail)) = map.get("rail")
-            && let Some(p) = block_problem("rail", rail)
-        {
-            eprintln!("managr: settings.json: rail: {p}");
-        }
+        // (Not again for the same words: a size dragged writes often.)
+        let said = map.get("rail").and_then(|r| r.as_object()).and_then(|r| block_problem("rail", r));
+        SAID.with_borrow_mut(|last| {
+            if let Some(p) = &said
+                && last.as_ref() != Some(p)
+            {
+                eprintln!("managr: settings.json: rail: {p}");
+            }
+            *last = said;
+        });
         PROBLEM.with_borrow_mut(|slot| *slot = problem);
         *cache = Some((stamp, map.clone()));
         map
@@ -570,13 +577,14 @@ pub fn block_problem(name: &str, block: &Map<String, Value>) -> Option<String> {
                 o.get("running") == Some(&Value::Bool(true)) || o.get("props").and_then(|p| p.get("running")) == Some(&Value::Bool(true))
             }
             Some(Value::String(m)) if !m.is_empty() => false,
-            Some(_) => {
+            Some(Value::String(_)) => {
                 problems.push(format!("section {} isn't {{ apps }}, {{ items }} or {{ mod }}: left out", i + 1));
                 continue;
             }
-            None if o.contains_key("apps") || o.get("running") == Some(&Value::Bool(true)) => o.get("running") == Some(&Value::Bool(true)),
-            None if o.contains_key("items") => false,
-            None => {
+            // A `mod` that isn't a name counts as none, as the rail reads it.
+            _ if o.contains_key("apps") || o.get("running") == Some(&Value::Bool(true)) => o.get("running") == Some(&Value::Bool(true)),
+            _ if o.contains_key("items") => false,
+            _ => {
                 problems.push(format!("section {} isn't {{ apps }}, {{ items }} or {{ mod }}: left out", i + 1));
                 continue;
             }
@@ -789,6 +797,9 @@ mod cst {
         assert!(block_problem("rail", &block(r#"{ "sections": 3 }"#)).unwrap().contains("isn't a list"));
         let ok = r#"{ "sections": [{ "apps": ["a.b.c"], "running": true }, { "items": ["trash"] }, { "mod": "calendar", "size": 40 }] }"#;
         assert_eq!(block_problem("rail", &block(ok)), None);
+        // A `mod` that isn't a name is read past, as the rail does.
+        assert_eq!(block_problem("rail", &block(r#"{ "sections": [{ "apps": [], "mod": null }] }"#)), None);
+        assert!(block_problem("rail", &block(r#"{ "sections": [{ "mod": "" }] }"#)).is_some());
         let two = r#"{ "sections": [{ "apps": [], "running": true }, { "mod": "apps", "props": { "running": true } }, { "nope": 1 }, 5] }"#;
         let p = block_problem("rail", &block(two)).unwrap();
         assert!(p.contains("section 2: only the first"), "{p}");

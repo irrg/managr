@@ -15,7 +15,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick, keptSource, keptWrites, dropPlan, keepItem } from "./apps.js";
+import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick, keptSource, keptWrites, dropPlan, keepItem, liveKeep, keptExactly } from "./apps.js";
 
 // What's here: the space a spaces provider shares, else every app with a
 // window (see hereFrom).
@@ -91,7 +91,7 @@ export default class Apps extends View {
   // A press on an app: a drag once it moves a few points.
   pressed(a) {
     const p = pointer();
-    this.press = { bundle: a.bundle, name: a.name, icon: a.icon, kept: holds() === "kept", from: group(), x: p.x, y: p.y, dragging: false };
+    this.press = { bundle: a.bundle, name: a.name, icon: a.icon, kept: holds() === "kept" && keptExactly(source(), section(), a.bundle), from: group(), x: p.x, y: p.y, dragging: false };
   }
 
   dragTick(cx) {
@@ -355,10 +355,13 @@ export default class Apps extends View {
 
   render() {
     const t = theme();
-    // The kept list (the windows mod's pinned apps without one: the
-    // default rail), and what other sections claim.
+    // The kept list (the windows mod's pinned apps without sections: the
+    // default rail), and what other sections claim: read from the settings
+    // as they are now, so a drop or Keep in Rail shows at once, not when
+    // the rail next draws. Its props as it last drew are the fallback.
     const pinned = settings("windows").pinned ?? [];
-    const keep = { apps: Array.isArray(props().apps) ? props().apps : pinned, claimed: Array.isArray(props().claimed) ? props().claimed : holds() === "kept" ? [] : pinned };
+    const live = typeof props().section === "number" ? liveKeep(source(), section(), holds()) : null;
+    const keep = live ?? { apps: Array.isArray(props().apps) ? props().apps : pinned, claimed: Array.isArray(props().claimed) ? props().claimed : holds() === "kept" ? [] : pinned };
     const where = { here: here(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;

@@ -346,3 +346,14 @@ test("view: the app menu's Remove from Rail writes the section's list", async ()
   assert.deepEqual(m.called("setSetting"), [["sections", [{ apps: [] }], "rail"]]);
   m.unmount();
 });
+
+test("view: an apps section shows its list as saved now, not as the rail last drew it", async () => {
+  // The rail drew it with an empty list; Code was just kept in section 0.
+  const m = await appsIn({ holds: "kept", section: 0, apps: [], claimed: [] }, [{ apps: ["com.microsoft.VSCode"] }, { apps: [], running: true }]);
+  assert.ok(m.render().ids().includes("app-com.microsoft.VSCode"));
+  m.unmount();
+  // And the running apps leave it out at once.
+  const r = await appsIn({ holds: "space", section: 1, claimed: [] }, [{ apps: ["com.microsoft.VSCode"] }, { apps: [], running: true }]);
+  assert.ok(!r.render().ids().includes("app-com.microsoft.VSCode"));
+  r.unmount();
+});

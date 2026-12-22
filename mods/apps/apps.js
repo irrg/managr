@@ -295,7 +295,7 @@ export function keptLists(source) {
   if (!source.sections) return [[...source.pinned]];
   return source.sections.map((e) => {
     const l = keptOf(e);
-    return l ? l.filter((p) => typeof p === "string") : null;
+    return l ? l.filter((p) => typeof p === "string" && p) : null;
   });
 }
 
@@ -333,7 +333,8 @@ export function keptWrites(source, lists) {
   if (!source.sections) return same(lists[0], source.pinned) ? [] : [{ block: "windows", key: "pinned", value: lists[0] }];
   let changed = false;
   const value = source.sections.map((e, i) => {
-    const before = keptOf(e);
+    const raw = keptOf(e);
+    const before = raw && raw.filter((p) => typeof p === "string" && p);
     if (!before || !lists[i] || same(before, lists[i])) return e;
     changed = true;
     return withKept(e, lists[i]);
@@ -371,6 +372,26 @@ export function dropPlan(source, drag, drop) {
     if (firstClaimer(off, bundle) < 0) return { lists: off, order: true };
   }
   return { lists, order: true };
+}
+
+// What section `section`'s apps mod holding `holds` shows, read from
+// `source` as it is now: { apps, claimed } (its list and the earlier
+// sections' patterns, for "kept"; every section's, for the running apps),
+// or null when that section isn't apps. As the rail's resolveSections
+// passes them, without waiting for the rail to draw again.
+export function liveKeep(source, section, holds) {
+  const lists = keptLists(source);
+  if (!lists[section]) return null;
+  const all = lists.flatMap((l) => l ?? []);
+  if (holds === "kept") return { apps: lists[section], claimed: lists.slice(0, section).flatMap((l) => l ?? []) };
+  return { apps: [], claimed: all };
+}
+
+// Whether `bundle` is in section `section`'s list by its exact id (what
+// dragging it out or Remove from Rail takes away).
+export function keptExactly(source, section, bundle) {
+  const list = keptLists(source)[section];
+  return Boolean(list?.some((p) => !isGlob(p) && matches(p, bundle)));
 }
 
 // The app menu's Keep in Rail or Remove from Rail for an app in section
