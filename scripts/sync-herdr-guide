@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// Copies the parts of herdr-app's mod guide that hold for Managr, verbatim,
+// at the rev app/Cargo.toml pins, into mods/guide/from-herdr.md, and records
+// the rev and hashes in mods/guide/from-herdr.json. Run it after moving the
+// herdr-app rev; `npm test` fails until you do. (scripts/herdr-guide.js)
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT, OUT, RECORD, SOURCE, pinnedRev, readSource, render, sha256 } from "./herdr-guide.js";
+
+try {
+  const rev = pinnedRev(readFileSync(join(ROOT, "app/Cargo.toml"), "utf8"));
+  const md = readSource(rev);
+  const out = render(md, rev);
+  writeFileSync(OUT, out);
+  writeFileSync(RECORD, JSON.stringify({ rev, source: SOURCE, sourceSha256: sha256(md), sha256: sha256(out) }, null, 2) + "\n");
+  console.log(`mods/guide/from-herdr.md: herdr-app ${rev.slice(0, 7)}`);
+} catch (e) {
+  console.error(`sync-herdr-guide: ${e.message}`);
+  process.exit(1);
+}

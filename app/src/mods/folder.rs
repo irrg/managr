@@ -1,7 +1,8 @@
 //! What Managr writes into your mods folder
 //! (`~/Library/Application Support/Managr/mods/`), for you and for an agent
 //! writing mods there: `<name>.error` beside a mod of yours that failed to
-//! load or whose view threw, and on every start the mod guide (`AGENTS.md`),
+//! load or whose view threw, and on every start the mod guide (`AGENTS.md`:
+//! `mods/README.md`, then `mods/guide/from-herdr.md`),
 //! a `CLAUDE.md` pointing at it, and the type files for editors.
 //!
 //! Every write stays inside the folder: file names are plain (no `/`, never
@@ -28,7 +29,7 @@ const AGENTS_HEADER: &str = "<!-- Written by Managr on every start, from the mod
 
 /// Writes `text` to `dir/file` whole, or not at all, without following a
 /// link at either name.
-pub(super) fn write_in(dir: &Path, file: &str, text: &str) -> Result<(), String> {
+pub fn write_in(dir: &Path, file: &str, text: &str) -> Result<(), String> {
     plain_name(file)?;
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -122,6 +123,9 @@ pub fn report_error(name: &str, error: Option<&str>) {
 pub struct Guide<'a> {
     /// The mod spec (`mods/README.md`).
     pub spec: &'a str,
+    /// The parts of herdr's guide true for Managr, under Managr's notes
+    /// (`mods/guide/from-herdr.md`, from scripts/sync-herdr-guide).
+    pub herdr: &'a str,
     /// herdr's element types (`gpui-kit.d.ts`), for the pinned runtime.
     pub elements: &'a str,
     /// The `managr` module's types.
@@ -133,7 +137,8 @@ pub struct Guide<'a> {
 /// Managr's own. `AGENTS.local.md` is never touched.
 pub fn write_guide(dir: &Path, guide: &Guide) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    write_in(dir, "AGENTS.md", &format!("{AGENTS_HEADER}{}", guide.spec))?;
+    let herdr = if guide.herdr.is_empty() { String::new() } else { format!("\n{}", guide.herdr) };
+    write_in(dir, "AGENTS.md", &format!("{AGENTS_HEADER}{}{herdr}", guide.spec))?;
     write_in(dir, "gpui-kit.d.ts", guide.elements)?;
     write_in(dir, "managr.d.ts", guide.managr)?;
     if claude_md_is_managrs(&dir.join("CLAUDE.md")) {
@@ -152,8 +157,8 @@ fn claude_md_is_managrs(path: &Path) -> bool {
     }
 }
 
-/// The guide as this Managr has it: the bundled spec, the element types for
-/// its runtime and its own module's.
+/// The guide as this Managr has it: the bundled spec and herdr's parts, the
+/// element types for its runtime and its own module's.
 pub fn write_guide_now() {
     let readme = builtin_dir().join("README.md");
     let spec = match std::fs::read_to_string(&readme) {
@@ -163,8 +168,13 @@ pub fn write_guide_now() {
             return;
         }
     };
+    let from_herdr = builtin_dir().join("guide/from-herdr.md");
+    let herdr = std::fs::read_to_string(&from_herdr).unwrap_or_else(|e| {
+        eprintln!("managr: the mod guide goes without herdr's parts ({}: {e})", from_herdr.display());
+        String::new()
+    });
     let elements = herdr_shell::type_declarations(&crate::embed::components());
-    let guide = Guide { spec: &spec, elements: &elements, managr: DECLARATIONS };
+    let guide = Guide { spec: &spec, herdr: &herdr, elements: &elements, managr: DECLARATIONS };
     if let Err(e) = write_guide(&user_dir(), &guide) {
         eprintln!("managr: {e}");
     }
@@ -182,7 +192,7 @@ mod tests {
     }
 
     fn guide() -> Guide<'static> {
-        Guide { spec: "# Writing a Managr mod\n", elements: "// elements\n", managr: "declare module \"managr\" {}\n" }
+        Guide { spec: "# Writing a Managr mod\n", herdr: "# From herdr's guide\n", elements: "// elements\n", managr: "declare module \"managr\" {}\n" }
     }
 
     #[test]
@@ -238,7 +248,7 @@ mod tests {
         let agents = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
         assert!(agents.contains("rewritten") || agents.contains("on every start"));
         assert!(agents.contains("AGENTS.local.md"));
-        assert!(agents.ends_with("# Writing a Managr mod\n"));
+        assert!(agents.ends_with("# Writing a Managr mod\n\n# From herdr's guide\n"));
         assert_eq!(std::fs::read_to_string(d.join("gpui-kit.d.ts")).unwrap(), "// elements\n");
         assert!(d.join("managr.d.ts").is_file());
         let claude = std::fs::read_to_string(d.join("CLAUDE.md")).unwrap();
@@ -246,6 +256,23 @@ mod tests {
         // Written again on the next start: still Managr's, so rewritten.
         write_guide(&d, &guide()).unwrap();
         assert!(std::fs::read_to_string(d.join("CLAUDE.md")).unwrap().starts_with(CLAUDE_MARK));
+    }
+
+    #[test]
+    fn the_guide_is_the_spec_then_herdrs_parts() {
+        let d = temp("parts");
+        // As shipped: the repo's spec and herdr's parts, in that order.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
+        let spec = std::fs::read_to_string(root.join("README.md")).unwrap();
+        let herdr = std::fs::read_to_string(root.join("guide/from-herdr.md")).unwrap();
+        write_guide(&d, &Guide { spec: &spec, herdr: &herdr, elements: "", managr: "" }).unwrap();
+        let agents = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
+        let (at_spec, at_herdr) = (agents.find("# Writing a Managr mod").unwrap(), agents.find("# From herdr's guide").unwrap());
+        assert!(at_spec < at_herdr);
+        assert!(agents.ends_with(&herdr));
+        // Without herdr's parts, just the spec.
+        write_guide(&d, &Guide { spec: &spec, herdr: "", elements: "", managr: "" }).unwrap();
+        assert!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap().ends_with(&spec));
     }
 
     #[test]
