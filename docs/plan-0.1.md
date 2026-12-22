@@ -1,7 +1,7 @@
 # Managr 0.1
 
 What 0.1 has to be: something another person can install, use every day
-without spaces or a window manager, and extend with mods written by an
+without spaces or a window manager (0029), and extend with mods written by an
 AI agent. It is also the demo for proposing mod hooks to Thaw (the menu
 bar manager waits on branch `menubar-manager`, 0027).
 
@@ -9,48 +9,39 @@ Each step is a subagent's whole loop: implement, `npm test`, `bundle.sh`,
 relaunch, check the logs, commit, then a separate reviewer. One at a
 time, in order: they share files. Tick items when they land.
 
-## 1. Rift becomes optional (0028)
+## 1. A Dock-only rail, with sections of mods (0028, 0029)
+
+0.1 ships without spaces (0029): the embedded Rift, the spaces mod and
+tiling wait on branch `spaces`. The rail shows that mods live inside mods,
+so that adding Rift in 0.2 means only placing a mod in the rail.
 
 - [x] In the fork, split Rift's Accessibility layer (`sys`, window
       discovery) into a crate of its own, `rift-sys`; Managr depends on
       it alone, never on the engine. Nothing of Rift runs. (`crates/rift-sys`:
       axuielement, observer, accessibility, running apps and launch
-      observation, WindowServerId; `rift-wm` re-exports them. Rift's
-      inventory selection stays in its app actor; the reader has its own.
-      Managr still depends on `rift-wm` too until the strip below.)
+      observation, WindowServerId.)
 - [x] Managr's own window reader on `rift-sys`: standard windows per app
       (title, frame, window id), live through observers, focus one.
       (`windows.rs`; `windows()`, `raiseWindow()`.)
-- [x] The rail's "here" apps come from a provider, by default the running
-      apps with windows. Window cards and last-space-per-app read the
-      provider too. (`spaces.current`, shared by the spaces mod from
-      embedded Rift for now; cards and the app menu use `spaces()` while
-      Rift answers, the reader when it doesn't; since, the provider's
-      `spaces.current` only.)
-- [x] A spaces provider contract: `"provides": "spaces"`, `provider()`,
-      `request("spaces", verb, args)` handed to the provider's
-      `nextRequest()`; only it shares `spaces.*`. The spaces mod is the
-      provider; the rail, apps, cards and the app menu ask it, and the
-      engine's calls are its alone. With no provider on, the rail is a Dock
-      and nothing shows spaces: no strip, menu items, window notes, menu bar
-      spaces, or space settings in Preferences (`needs`). (0.1 ships without
-      spaces.)
-- [ ] Only after Robb has tried real Rift with the Rift mod: strip tiling
-      and the embedded Rift: `wm.rs`, the generated
-      `rift.toml`, gaps and `setGaps`, the managed switch, the tile rules,
-      `rift-wm` and `rift-client` path deps, Rift's recovery helper, the fork's
-      embedding commits. Dock badges move to `rift-sys`.
-- [ ] A `rift` host module, behind a capability: connect to a running
-      Rift, query workspaces, switch space, move a window, focus,
-      subscribe to events. Fails plainly when Rift isn't running.
-- [ ] The Rift mod: the spaces strip as a rail item, plus a launchable
-      panel; publishes the current space through `share()`. Its README
-      gives the rift.toml settings to use.
-- [ ] Later, when Robb says: an upstream PR draft for the 70% floating
-      shrink (8cca4a8, dc6f1fa), shown to Robb first, never posted without
-      asking.
-- [ ] Docs: CLAUDE.md, the mod spec, README's permissions (Accessibility
-      is for reading windows and Dock badges, no longer a window manager).
+- [x] A spaces provider contract, kept as the hook for 0.2: `"provides":
+      "spaces"`, `provider()`, `request("spaces", verb, args)` handed to the
+      provider's `nextRequest()`; only it shares `spaces.*`; `needs` hides
+      settings without one. With no provider on, the rail is a Dock and
+      nothing shows spaces.
+- [x] Strip spaces, tiling and the embedded Rift from main (0029): `wm.rs`,
+      Rift's recovery helper, the spaces mod, `rift.toml` generation, gaps
+      and `setGaps`, the managed switch, tile rules, last space per app,
+      the engine's verbs, `windowEngineStatus`, the `windows` mod's
+      `spaces` and `all_spaces`, the `rift-wm` and `rift-client`
+      dependencies. Dock badges read through `rift-sys`.
+- [x] Docs: CLAUDE.md, the mod spec, README (Accessibility is for reading
+      windows and Dock badges, not a window manager), NOTICE.
+- [ ] User-defined sections: a section is any mod, embedded with props
+      (`Mod()`), listed in the rail's settings in order. An apps list is
+      the `apps` mod with a filter (pinned, here, running, or bundle ids);
+      items are mods; a future Rift spaces strip is just another mod in a
+      section. The rail itself needs no change for it: no section is
+      special, and the built-in sections become the default list.
 
 ## 2. Mods that are apps of their own
 
@@ -63,7 +54,7 @@ except Managr's menu bar item.
 - [ ] `managr://open/<mod>` for Shortcuts and launchers.
 - [ ] Pin a mod's app in the rail like any app: running dot, ⌘-Tab, its
       own icon; Preferences › Mods › Pin to Rail.
-- [ ] Retire Desk; the Rift panel and the Wi-Fi panel are the examples.
+- [ ] Retire Desk; the Wi-Fi panel is the example (the Rift panel, in 0.2).
 
 ## 3. Writing mods with an AI agent (herdr's way)
 
@@ -89,6 +80,10 @@ except Managr's menu bar item.
       Managr's `.d.ts` is generated from `declarations.rs`.
 - [ ] Preferences › Mods › New Mod with AI…: makes the folder and copies
       a starter prompt; says the mod gets only what it declares.
+- [ ] The mod spec documents embedding as a first-class thing a mod you
+      add can do: the `Mod()` call, the props passed to the embedded mod,
+      and the rule that a switched-off mod doesn't load (it draws nothing
+      and its shared values clear).
 
 ## 4. The Wi-Fi panel, written with step 3's tools only
 
@@ -124,6 +119,15 @@ stuck is what step 3 still needs.
 
 ## Not in 0.1
 
-The menu bar manager and a Thaw integration (0.2), the Dock companion
-surface, the world clock, popovers moving to the click, other spaces
-providers.
+- Spaces (0.2, 0029; the old work is on branch `spaces`): a `rift` host
+  module behind a capability (connect to a running Rift over its Mach
+  IPC, query workspaces, switch space, move a window, focus, subscribe to
+  events; fails plainly when Rift isn't running), and the Rift mod, a
+  spaces provider placed in a rail section: the spaces strip, plus a
+  launchable panel, publishing the current space through `share()`. Its
+  README gives the rift.toml settings to use.
+- The upstream PR draft for Rift's 70% floating shrink (8cca4a8, dc6f1fa),
+  when Robb says: shown to Robb first, never posted without asking.
+- The menu bar manager and a Thaw integration (0.2), the Dock companion
+  surface, the world clock, popovers moving to the click, other spaces
+  providers.

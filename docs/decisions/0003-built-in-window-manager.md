@@ -1,6 +1,6 @@
 # 0003. The window manager is built in: an embedded Rift fork
 
-2026-12-10. Accepted.
+2026-12-10. Accepted. Parked by 0029: the embedded Rift is on branch `spaces`; Managr only reads windows (0028).
 
 ## Decision
 

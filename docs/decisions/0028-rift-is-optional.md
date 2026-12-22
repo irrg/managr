@@ -1,6 +1,6 @@
 # 0028. Rift is optional: spaces come from a mod that talks to real Rift
 
-2026-12-22. Accepted. Replaces the embedded engine of 0018; its floating fix stays in the fork for now.
+2026-12-22. Accepted. Replaces the embedded engine of 0018; its floating fix stays in the fork for now. Narrowed by 0029: 0.1 ships no spaces provider; the window reader and the provider contract stay, and the Rift mod waits for 0.2.
 
 ## Decision
 
