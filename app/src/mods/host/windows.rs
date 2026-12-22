@@ -179,6 +179,12 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let name = a.string(0)?;
             Ok(HostValue::Str(title(name).unwrap_or_else(|| name.to_string())))
         })
+        // A mod's length along the rail as a section (its mod.json's
+        // `length`, in points at the standard icon size), or null.
+        .function("modLength", |a| {
+            let len = manifest(a.string(0)?).get("length").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v > 0.);
+            Ok(len.map_or(HostValue::Null, HostValue::from))
+        })
         .function("openSurfaceKey", |a| Ok(crate::surface::open_under(a.string(0)?).map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("hasIcon", |a| Ok(HostValue::Bool(crate::assets::has_icon(a.string(0)?))))
         .function("moveWindow", |_| {

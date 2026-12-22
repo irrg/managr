@@ -1,5 +1,10 @@
-// Apps: an app container. `props().holds` says what it
-// holds ("pinned", "unpinned" or "running"; see apps.js). Icons with a dot
+// Apps: an app container, a section of the rail (or part of one).
+// `props().holds` says what it holds: "kept" (a section's kept list,
+// `apps`, less what earlier sections `claimed`) or "space" (the running
+// apps no section claims); see apps.js. `section` is the section's index
+// in the rail's `sections` (0 for the default rail, whose list is the
+// windows mod's `pinned`): dragging and Keep in Rail write that list.
+// Icons with a dot
 // (running; brighter in front) and signal badges; click to switch,
 // right-click for a menu. An app the rail's `routes` give a mod (Music,
 // Calendar) shows that mod in its icon's place. Drawn inside a container,
@@ -10,11 +15,20 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick } from "./apps.js";
+import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick, keptSource, keptWrites, dropPlan, keepItem } from "./apps.js";
 
 // What's here: the space a spaces provider shares, else every app with a
 // window (see hereFrom).
 const here = () => hereFrom(shared(SPACE_KEY), windows() ?? []);
+
+// What this copy holds ("pinned", the old name, is "kept"), its section,
+// and its group: the gap a drag opens is in one group at a time.
+const holds = () => (props().holds === "pinned" ? "kept" : props().holds ?? "space");
+const section = () => (typeof props().section === "number" ? props().section : 0);
+const group = () => `${section()}:${holds()}`;
+
+// Where the kept lists live, as written now (see keptSource).
+const source = () => keptSource(settings("rail").sections, settings("windows").pinned);
 
 // How long the pointer rests on an icon before its popover opens. Once a
 // popover is open, moving to another icon switches at once.
@@ -77,7 +91,7 @@ export default class Apps extends View {
   // A press on an app: a drag once it moves a few points.
   pressed(a) {
     const p = pointer();
-    this.press = { bundle: a.bundle, name: a.name, icon: a.icon, pinned: props().holds === "pinned", from: props().holds, x: p.x, y: p.y, dragging: false };
+    this.press = { bundle: a.bundle, name: a.name, icon: a.icon, kept: holds() === "kept", from: group(), x: p.x, y: p.y, dragging: false };
   }
 
   dragTick(cx) {
@@ -91,19 +105,20 @@ export default class Apps extends View {
       } else if (!d.dragging && Math.hypot(p.x - d.x, p.y - d.y) > 4) {
         d.dragging = true;
         this.pending = null;
-        share("app-drag", { bundle: d.bundle, pinned: d.pinned, from: d.from, out: false });
+        // `pinned` for the drag ghost: it says Remove once a kept app is out.
+        share("app-drag", { bundle: d.bundle, pinned: d.kept, holds: holds(), section: section(), from: d.from, out: false });
         const size = props().icon ?? 40;
         openSurface("drag-ghost", { frame: { x: p.x - size / 2, y: p.y - size / 2, width: 80, height: size + 24 }, key: "drag", props: { icon: d.icon, iconSize: size } });
       } else if (d.dragging) {
         const drag = shared("app-drag");
-        const out = d.pinned && draggedOut(props().rail ?? props().frame, props().side, p);
+        const out = d.kept && draggedOut(props().rail ?? props().frame, props().side, p);
         if (drag && drag.out !== out) share("app-drag", { ...drag, out });
       }
     }
     // This group's gap and the app lifted out of it, as the drag stands.
     const drag = shared("app-drag");
     const drop = shared("app-drop");
-    const slot = drag && drop && drop.holds === props().holds ? drop.slot : null;
+    const slot = drag && drop && drop.group === group() ? drop.slot : null;
     const lifted = drag?.bundle ?? null;
     // The app whose popover or menu is open.
     const lit = shared("lit");
@@ -115,8 +130,9 @@ export default class Apps extends View {
     }
   }
 
-  // Let go: dropped in a group's gap, or out of the rail (a pinned app is
-  // removed), or anywhere else (it goes back).
+  // Let go: dropped in a group's gap (a kept list, or the running apps),
+  // or out of the rail (a kept app leaves its list), or anywhere else (it
+  // goes back). See dropPlan.
   finish() {
     const drag = shared("app-drag");
     // A gap counts only if the button came up over the rail: let go
@@ -130,21 +146,11 @@ export default class Apps extends View {
     share("app-drop", null);
     this.dropped = Date.now();
     if (!drag) return;
-    const w = settings("windows");
-    const pinned = w.pinned ?? [];
-    const bundle = drag.bundle;
-    if (!drop) {
-      if (drag.out && drag.pinned) setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
-      return;
-    }
-    // Pinning a tile isn't defined: it goes back to its place.
-    if (drop.holds === "pinned") {
-      if (!bundle.startsWith("tile:")) setSetting("pinned", inserted(pinned, bundle, drop.slot), "windows");
-    }
-    else {
-      if (drag.pinned) setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
-      setAppOrder(reordered(appOrder(), drop.shown ?? [], bundle, drop.slot));
-    }
+    const src = source();
+    const plan = dropPlan(src, drag, drop);
+    if (!plan) return;
+    for (const w of keptWrites(src, plan.lists)) setSetting(w.key, w.value, w.block);
+    if (plan.order) setAppOrder(reordered(appOrder(), drop.shown ?? [], drag.bundle, drop.slot));
   }
 
   // The pointer over this group mid-drag: which gap it's nearest.
@@ -157,7 +163,7 @@ export default class Apps extends View {
     const shown = list.filter((a) => a.bundle !== drag.bundle).map((a) => a.bundle);
     const slot = dropSlot(offset, size + Math.round(size / 20), shown.length);
     const drop = shared("app-drop");
-    if (drop?.holds !== props().holds || drop.slot !== slot) share("app-drop", { holds: props().holds, slot, shown });
+    if (drop?.group !== group() || drop.slot !== slot) share("app-drop", { group: group(), section: section(), holds: holds(), slot, shown });
   }
 
   hover(a, bounds, frame, cx) {
@@ -202,8 +208,8 @@ export default class Apps extends View {
   click(a) {
     // A tile: its window comes forward.
     if (a.tile) return raiseWindow(a.window.id);
-    const pinned = (settings("windows").pinned ?? []).includes(a.bundle);
-    const plan = clickPlan(a.bundle, here().list, pinned, windows() ?? []);
+    // A kept app's window elsewhere is brought here, as the Dock's are.
+    const plan = clickPlan(a.bundle, here().list, holds() === "kept", windows() ?? []);
     if (plan.open) activateApp(plan.open);
     else if (plan.raise) raiseWindow(plan.raise.id);
     else if (plan.bring != null) {
@@ -314,7 +320,9 @@ export default class Apps extends View {
         const { frame: at, fit } = menuFrame(anchor, props().side);
         share("lit", a.bundle);
         const tile = a.tile ? { pid: a.window.pid, title: a.name } : null;
-        openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, tile, at, fit } });
+        // Keep in Rail or Remove from Rail acts on this section's list.
+        const keep = keepItem(source(), section(), holds(), a.bundle);
+        openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, tile, keep, at, fit } });
       })
       .child(
         box.when(Boolean(badge), (el) =>
@@ -347,19 +355,22 @@ export default class Apps extends View {
 
   render() {
     const t = theme();
+    // The kept list (the windows mod's pinned apps without one: the
+    // default rail), and what other sections claim.
     const pinned = settings("windows").pinned ?? [];
+    const keep = { apps: Array.isArray(props().apps) ? props().apps : pinned, claimed: Array.isArray(props().claimed) ? props().claimed : holds() === "kept" ? [] : pinned };
     const where = { here: here(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;
-    const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, [], (b) => appIcon(b, size), where).map((a) => ({
+    const list = appsFor(holds(), JSON.parse(this.running), keep, [], (b) => appIcon(b, size), where).map((a) => ({
       ...a,
       name: a.tile || a.running ? a.name : this.nameOf(a.bundle),
       // A tile's icon is its mod's (a Lucide name); an app's, drawn at
       // the icon size (null: it has none).
       icon: a.tile ? a.icon : appIcon(a.bundle, size),
     }));
-    // This space's apps keep the order they were dragged into.
-    const ordered = props().holds === "space" ? sortByOrder(list, appOrder()) : list;
+    // The running apps keep the order they were dragged into.
+    const ordered = holds() === "space" ? sortByOrder(list, appOrder()) : list;
     const sigs = JSON.parse(this.signals);
     const flat = props().side === "bottom";
     // The app being dragged leaves its place, and a gap opens where it would
@@ -368,7 +379,7 @@ export default class Apps extends View {
     // Apps new to this space fade in as spaces switch (not mid-drag, where
     // the gap does the moving).
     const rows =
-      props().holds === "space" && !this.lifted && this.drop === null
+      holds() === "space" && !this.lifted && this.drop === null
         ? inMotion(this.motion, shown).map(({ app, phase }) => this.slot(this.app(app, t, sigs), app, phase))
         : shown.map((a) => this.app(a, t, sigs));
     if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
@@ -377,13 +388,13 @@ export default class Apps extends View {
     const box = flat ? h_flex().h_full().min_w(16) : v_flex().w_full().min_h(16);
     // Space between icons as in the Dock (2 at 40 pt); rows when wide.
     return box
-      .id(`apps-${props().holds}`)
+      .id(`apps-${holds()}-${section()}`)
       .items_center()
       .gap(Math.round(size / 20))
       .on_mouse_move((e) => this.over(e, ordered))
       .on_hover((h) => {
         const drop = shared("app-drop");
-        if (!h && drop?.holds === props().holds) share("app-drop", null);
+        if (!h && drop?.group === group()) share("app-drop", null);
       })
       .children(rows);
   }

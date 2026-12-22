@@ -87,6 +87,12 @@ fn all() -> Map<String, Value> {
         if let Some(p) = &problem {
             eprintln!("managr: {p}");
         }
+        // What the rail won't use as written, said once per change.
+        if let Some(Value::Object(rail)) = map.get("rail")
+            && let Some(p) = block_problem("rail", rail)
+        {
+            eprintln!("managr: settings.json: rail: {p}");
+        }
         PROBLEM.with_borrow_mut(|slot| *slot = problem);
         *cache = Some((stamp, map.clone()));
         map
@@ -538,6 +544,56 @@ fn layout_at(v: &Value, depth: usize, annotate: bool, top: bool) -> String {
     format!("{open}\n{}\n{close}{shut}", lines.join("\n"))
 }
 
+/// What a mod won't use in its block as written, in words, or None. Only
+/// the rail's `sections` is checked: entries that aren't a section form,
+/// and every section with `"running": true` after the first (they show
+/// their own apps only). As the rail's mod reads them (mods/rail/rail.js,
+/// resolveSections).
+pub fn block_problem(name: &str, block: &Map<String, Value>) -> Option<String> {
+    if name != "rail" {
+        return None;
+    }
+    let sections = match block.get("sections") {
+        None | Some(Value::Null) => return None,
+        Some(Value::Array(list)) => list,
+        Some(_) => return Some("sections isn't a list: the default rail shows.".into()),
+    };
+    let mut problems = Vec::new();
+    let mut running = false;
+    for (i, entry) in sections.iter().enumerate() {
+        let Some(o) = entry.as_object() else {
+            problems.push(format!("section {} isn't {{ apps }}, {{ items }} or {{ mod }}: left out", i + 1));
+            continue;
+        };
+        let wants_running = match o.get("mod") {
+            Some(Value::String(m)) if m == "apps" => {
+                o.get("running") == Some(&Value::Bool(true)) || o.get("props").and_then(|p| p.get("running")) == Some(&Value::Bool(true))
+            }
+            Some(Value::String(m)) if !m.is_empty() => false,
+            Some(_) => {
+                problems.push(format!("section {} isn't {{ apps }}, {{ items }} or {{ mod }}: left out", i + 1));
+                continue;
+            }
+            None if o.contains_key("apps") || o.get("running") == Some(&Value::Bool(true)) => o.get("running") == Some(&Value::Bool(true)),
+            None if o.contains_key("items") => false,
+            None => {
+                problems.push(format!("section {} isn't {{ apps }}, {{ items }} or {{ mod }}: left out", i + 1));
+                continue;
+            }
+        };
+        if wants_running {
+            if running {
+                problems.push(format!(
+                    "section {}: only the first section with \"running\": true takes in running apps; this one shows its own apps only",
+                    i + 1
+                ));
+            }
+            running = true;
+        }
+    }
+    (!problems.is_empty()).then(|| format!("{}.", problems.join("; ")))
+}
+
 /// A mod's settings with its defaults filled in: its `mod.json` schema's
 /// defaults, then what you set.
 pub fn values(name: &str, schema: &Value) -> Map<String, Value> {
@@ -723,6 +779,20 @@ mod cst {
         migrate();
         assert_eq!(get("rail", "side"), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rail_sections_say_what_they_leave_out() {
+        let block = |t: &str| parse(t).unwrap();
+        assert_eq!(block_problem("rail", &block(r#"{ "side": "left" }"#)), None);
+        assert_eq!(block_problem("calendar", &block(r#"{ "sections": 3 }"#)), None);
+        assert!(block_problem("rail", &block(r#"{ "sections": 3 }"#)).unwrap().contains("isn't a list"));
+        let ok = r#"{ "sections": [{ "apps": ["a.b.c"], "running": true }, { "items": ["trash"] }, { "mod": "calendar", "size": 40 }] }"#;
+        assert_eq!(block_problem("rail", &block(ok)), None);
+        let two = r#"{ "sections": [{ "apps": [], "running": true }, { "mod": "apps", "props": { "running": true } }, { "nope": 1 }, 5] }"#;
+        let p = block_problem("rail", &block(two)).unwrap();
+        assert!(p.contains("section 2: only the first"), "{p}");
+        assert!(p.contains("section 3 isn't") && p.contains("section 4 isn't"), "{p}");
     }
 
     #[test]

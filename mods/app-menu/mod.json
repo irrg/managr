@@ -2,5 +2,5 @@
   "spec": "0.6",
   "title": "App menu",
   "icon": "menu",
-  "writes": ["windows"]
+  "writes": ["windows", "rail"]
 }

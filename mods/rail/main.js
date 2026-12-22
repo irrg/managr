@@ -1,17 +1,19 @@
 // Rail: a container mod at the edge of the screen, with its settings
 // (side, length, position, margin, icon_size, wide, hidden, autohide,
-// items, small_icons). A surface, all JS: Managr opens it at launch and gives the
-// window (clear, over other windows, on every space) and the facts and
-// verbs; this mod places itself on an edge of the main screen, draws its
-// panel (the `rail` surface: radius, edge, shadow), changes its icon size
-// when its inner edge is dragged, and shows pinned apps, the apps here,
-// a spaces provider's mod (only while one is on: without one, and in 0.1
-// none ships, it's a Dock) and, at its end, the mods `items` names. It draws nothing of
-// theirs.
+// sections, small_icons). A surface, all JS: Managr opens it at launch and
+// gives the window (clear, over other windows, on every space) and the
+// facts and verbs; this mod places itself on an edge of the main screen,
+// draws its panel (the `rail` surface: radius, edge, shadow), changes its
+// icon size when its inner edge is dragged, and shows its sections in
+// order, lines between: each a mod embedded in it (the apps mod for apps,
+// small item mods, or any mod; see rail.js). Without `sections`, the
+// default from the settings before them: the pinned apps and the running
+// ones, then `items` (a spaces provider's mod between, while one is on).
+// It draws nothing of theirs.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, openSurface, openSurfaceKey, shared, share, surface, ignoreMouse, modEnabled, provider } from "managr";
+import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, openSurface, openSurfaceKey, shared, share, surface, ignoreMouse, modEnabled, modLength, provider } from "managr";
 import {
   railFrame,
   resized,
@@ -22,8 +24,9 @@ import {
   thickness,
   gap,
   withAlpha,
-  sections,
-  endItems,
+  resolveSections,
+  railParts,
+  withSize,
   hiddenFrame,
   slideFrame,
   slideStep,
@@ -36,7 +39,6 @@ import {
   LEFT_NUDGE,
   glyphSize,
   smallLayout,
-  switchedOn,
   inPairs,
   SIDES,
   STANDARD_ICON,
@@ -68,11 +70,12 @@ export default class Rail extends View {
     this.visible = true;
     this.place();
     // Each second: the screens (a resolution, the Dock) and the settings.
-    this.onKey = JSON.stringify(this.switchedOn());
+    this.onKey = JSON.stringify(this.resolved().sections);
     cx.timer.every(1000, (cx) => {
       if (!this.drag) this.icon = snapIcon(settings().icon_size);
-      // A mod switched on or off (a spaces provider, an item): drawn again.
-      const on = JSON.stringify(this.switchedOn());
+      // A mod switched on or off (a section's, an item, a spaces
+      // provider): drawn again.
+      const on = JSON.stringify(this.resolved().sections);
       const changed = on !== this.onKey;
       this.onKey = on;
       if (this.place() || changed) cx.notify();
@@ -125,11 +128,22 @@ export default class Rail extends View {
     return Date.now() - this.awaySince < AWAY;
   }
 
-  // The spaces provider (null: none on, no spaces) and the items whose
-  // mods are switched on: a switched-off mod isn't drawn (nor loaded)
-  // anywhere.
-  switchedOn() {
-    return switchedOn(settings().items ?? ["trash", "preferences"], modEnabled, provider("spaces"));
+  // The sections, from the settings (see resolveSections): a switched-off
+  // mod isn't drawn (nor loaded) anywhere.
+  resolved() {
+    const s = settings();
+    return resolveSections(s.sections, {
+      pinned: settings("windows").pinned ?? [],
+      items: s.items ?? ["trash", "preferences"],
+      pinnedSize: s.pinned_size,
+      provider: provider("spaces"),
+      on: modEnabled,
+    });
+  }
+
+  // The running section (null: none), which takes what's left.
+  runningSection() {
+    return this.resolved().sections.find((x) => x.kind === "apps" && x.running) ?? null;
   }
 
   // The icon size in use: always the standard size when wide.
@@ -191,16 +205,18 @@ export default class Rail extends View {
     if (this.place()) cx.notify();
   }
 
-  // The pinned apps' size: `pinned_size`, or on the wide rail all of them
-  // when this space's apps keep a few rows (widePinned).
+  // The running section's kept apps' size: its `size`, or on the wide
+  // rail all of them when the running apps keep a few rows (widePinned).
   pinnedSize() {
-    if (!this.wide()) return settings().pinned_size;
+    const run = this.runningSection();
+    if (!run) return null;
+    if (!this.wide()) return run.size;
     const icon = this.iconSize();
     const pitch = icon + gap(icon);
     // Natural size until both are measured, so it doesn't shrink for a frame.
     if (this.pinnedLen == null || this.spaceLen == null) return null;
     const shared = this.pinnedLen + this.spaceLen;
-    return widePinned(pitch * this.rows(true) - gap(icon), settings().pinned_size, shared, pitch, gap(icon));
+    return widePinned(pitch * this.rows(run) - gap(icon), run.size, shared, pitch, gap(icon));
   }
 
   // The room the pinned apps and this space's apps share changed: drawn
@@ -239,15 +255,10 @@ export default class Rail extends View {
     this.drag = { kind, from: p, at: this.along(p), icon: this.icon, ...extra };
   }
 
-  // Rows in a section (`pinned`: pinned apps; else the provider's
-  // spaces), for its size when it fits them.
-  rows(pinned) {
-    if (!pinned) {
-      const current = shared("spaces.current");
-      const spaced = Boolean(provider("spaces")) && Array.isArray(current?.spaces);
-      return Math.max(1, spaced ? current.spaces.length : 0);
-    }
-    return Math.max(1, (settings("windows").pinned ?? []).length);
+  // Rows in an apps section's kept list, for its size when it fits them
+  // (a pattern counts as one).
+  rows(section) {
+    return Math.max(1, section?.apps?.length ?? 0);
   }
 
   // The pointer moved with a drag on: the icon size (or wide), the length,
@@ -283,16 +294,18 @@ export default class Rail extends View {
       if (length === undefined || length === (s.length ?? null)) return;
       setSetting("length", length);
     } else {
-      const key = d.pinned ? "pinned_size" : "spaces_size";
-      // Spaces are drawn at the glyph size, apps at the icon size.
-      const step = d.pinned ? icon : glyphSize(icon, this.wide());
-      const pitch = step + gap(step);
-      const natural = pitch * this.rows(d.pinned);
-      const start = Math.min(typeof s[key] === "number" ? s[key] : natural, natural);
+      // An apps section's kept apps, by the line after them: whole icons.
+      const sec = this.resolved().sections.find((x) => x.kind === "apps" && x.index === d.index);
+      if (!sec) return;
+      const natural = pitch * this.rows(sec);
+      const now = sec.size ?? null;
+      const start = Math.min(typeof now === "number" ? now : natural, natural);
       d.start ??= start;
-      const size = sectionSize(d.pinned, d.at, d.start, this.along(p), pitch, natural, gap(step));
-      if (size === (s[key] ?? null)) return;
-      setSetting(key, size);
+      const size = sectionSize(true, d.at, d.start, this.along(p), pitch, natural, gap(icon));
+      if (size === now) return;
+      // Without `sections`, the default's size stays `pinned_size`.
+      if (d.source === "pinned") setSetting("pinned_size", size);
+      else if (Array.isArray(s.sections)) setSetting("sections", withSize(s.sections, d.index, size));
     }
     this.place();
     cx.notify();
@@ -315,17 +328,17 @@ export default class Rail extends View {
     const wide = this.wide();
     const thick = this.frame ? (flat ? this.frame.height : this.frame.width) : thickness(icon);
     const line = withAlpha(t.fg, 0.15);
+    const resolved = this.resolved();
     // Lines between the sections, inset.
     const drawn = (key) => (flat ? div().h(thick - 16).w(1).mx(6) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
-    // The lines after the pinned apps and before the spaces drag to size
-    // those sections (a wider target than the line itself).
-    const divider = (key) => {
-      // Only the pinned apps' line sizes its section (spaces always show
-      // whole), and not on the wide rail (it sizes its sections itself).
-      if (key !== "line-pinned" || wide) return drawn(key);
+    // A line after an apps section's kept apps drags to size them (a wider
+    // target than the line itself); not on the wide rail, which sizes its
+    // sections itself.
+    const divider = (c) => {
+      if (!c.sizes || wide) return drawn(c.key);
       const target = flat ? div().h_full().self_stretch().cursor_ew_resize() : div().w_full().cursor_ns_resize();
       return target
-        .id(`drag-${key}`)
+        .id(`drag-${c.key}`)
         .flex_none()
         .flex()
         .items_center()
@@ -335,9 +348,9 @@ export default class Rail extends View {
         .hover((st) => st.bg(withAlpha(t.fg, 0.12)))
         .on_mouse_down("left", (_e, cx) => {
           cx.stop_propagation();
-          this.press("section", { pinned: key === "line-pinned" });
+          this.press("section", { index: c.sizes.index, source: resolved.source });
         })
-        .child(drawn(key));
+        .child(drawn(c.key));
     };
     const mod = (c) => {
       const el = Mod(c.mod, c.key, JSON.stringify(c.props)).flex_none();
@@ -345,27 +358,24 @@ export default class Rail extends View {
       // the rail's height, not at its top.
       return flat ? div().h_full().flex_none().flex().items_center().child(el) : el.w_full();
     };
-    const draw = (c) => (c.line ? divider(c.key) : mod(c));
-    // The small icons' layout (row, wrap or storeys), and their size.
+    // The small icons' layout (row or wrap), and their size.
     const glyph = glyphSize(icon, wide);
-    const on = this.switchedOn();
-    const ends = endItems(on.items, this.window, glyph, side);
-    const small = smallLayout(s.small_icons, icon, wide, side, ends.length, on.spaces);
-    // A small icon's mod in a compact layout: sized outright, as its lines
-    // across the rail have no size of their own.
+    const small = smallLayout(s.small_icons, icon, wide, side);
+    // A small icon's mod when wrapped: sized outright, as its lines across
+    // the rail have no size of their own.
     const bare = (c) =>
       Mod(c.mod, c.key, JSON.stringify(c.props))
         .flex_none()
         .when(flat, (el) => el.h(glyph))
         .when(!flat, (el) => el.w(glyph));
-    // An item at the rail's end: hovering (or clicking) opens its card.
-    // Items that act on a click themselves (Trash opens the Trash) stop it.
+    // An item: hovering (or clicking) opens its card. Items that act on a
+    // click themselves (Trash opens the Trash) stop it.
     const item = (c) =>
       div()
         .id(`card-${c.mod}`)
         .flex_none()
         // The app icon's shape lights on hover and while its card is open.
-        .rounded(Math.round(glyphSize(icon, wide) * 0.175))
+        .rounded(Math.round(glyph * 0.175))
         .hover((st) => st.bg(t.tile))
         .when(this.lit === c.mod, (el) => el.bg(t.tile))
         .on_mouse_move((e, cx) => this.card(c.mod, e.bounds, false, cx))
@@ -376,30 +386,55 @@ export default class Rail extends View {
         .on_click((_e, cx) => this.card(c.mod, this.itemAt?.[c.mod], true, cx))
         .child(small === "row" ? mod(c) : bare(c));
     const gapOf = gap(glyph);
-    // The items as drawn: in a row, or in twos across the rail (columns on
-    // the bottom, rows on a side).
-    const items = () => {
-      const all = ends.map(item);
+    // An items section as drawn: in a row, in twos across the rail (columns
+    // on the bottom, rows on a side), or wide, in a row across it.
+    const itemsOf = (c) => {
+      const all = c.items.map(item);
+      if (wide) return [h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(all)];
       if (small !== "wrap") return all;
       return flat
         ? [h_flex().flex_none().items_start().gap(gapOf).children(inPairs(all).map((two) => v_flex().gap(gapOf).children(two)))]
         : [v_flex().flex_none().w(2 * glyph + gapOf).gap(gapOf).children(inPairs(all).map((two) => h_flex().gap(gapOf).children(two)))];
     };
-    // Storeys: the spaces and the items side by side across the rail (the
-    // spaces on top on the bottom, on the left on a side), a thin line
-    // between; as long as the longer set.
-    const storeys = (spacesSection) => {
-      const storey = () => (flat ? h_flex().h(glyph) : v_flex().w(glyph)).flex_none().gap(gapOf);
-      const between = (flat ? div().h(1).w_full() : div().w(1).self_stretch()).flex_none().bg(line);
-      return (flat ? v_flex() : h_flex())
-        .id("storeys")
-        .flex_none()
-        .items_start()
-        .gap(1)
-        .child(storey().child(bare(spacesSection)))
-        .child(between)
-        .child(storey().children(ends.map(item)));
+    // A section's scroll box: down a side, across the bottom.
+    const scroller = (key) => (flat ? h_flex().id(`scroll-${key}`).overflow_x_scroll().h_full().min_w(0) : v_flex().id(`scroll-${key}`).overflow_y_scroll().w_full().min_h(0)).items_center();
+    const along = (el, n) => (flat ? el.w(n) : el.h(n));
+    const upTo = (el, n) => (flat ? el.max_w(n) : el.max_h(n));
+    // With no running section, nothing takes what's left: the sections
+    // fit, and give way (scrolling) when the rail is too short for them.
+    const hasRunning = resolved.sections.some((x) => x.kind === "apps" && x.running);
+    const fits = (el) => (hasRunning ? el.flex_shrink_0() : el);
+    // The running section's kept apps' size (widePinned when wide).
+    this.pinnedDrawn = this.pinnedSize();
+    // Each section scrolls on its own; items scroll only when sized.
+    const part = (c) => {
+      if (c.line) return divider(c);
+      // Items sized: a scroll box, up to their size.
+      if (c.items) return fits(upTo(scroller(c.key), c.size)).children(itemsOf(c));
+      if (c.clips) return mod(c);
+      const box = scroller(c.key).child(mod(c));
+      // The running apps: measured, so the rail ends them on a whole icon.
+      if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
+      // A mod's own length.
+      if (c.length) return along(box, c.length).flex_none();
+      if (c.kept && c.section.running) {
+        // The running section's kept apps: measured too, for the room they
+        // share with the running ones on the wide rail.
+        const el = box.on_size_change((size, cx) => {
+          this.pinnedLen = flat ? size.width : size.height;
+          if (this.wide()) this.shared(cx);
+        });
+        return this.pinnedDrawn ? along(el, this.pinnedDrawn).flex_none() : el.flex_shrink_0();
+      }
+      // Other kept apps fit, up to their size.
+      return fits(c.size ? upTo(box, c.size) : box);
     };
+    const parts = [];
+    for (const c of railParts(resolved.sections, this.window, icon, side, wide, this.frame, small, (name) => modLength(name))) {
+      // Unsized items sit in the rail itself, as before: never scrolling.
+      if (c.items && !c.size) parts.push(...itemsOf(c));
+      else parts.push(part(c));
+    }
     // The inner edge (facing the screen's middle): press, then follow the
     // pointer anywhere on screen: the icons grow a step at a time, and on a
     // side, past the largest size the rail goes wide (and back in, narrow).
@@ -409,12 +444,12 @@ export default class Rail extends View {
     // Sized outright, not by insets alone: the pointer's resize arrow
     // didn't show over strips sized by their insets.
     const across = this.frame ? this.frame.width : thick;
-    const along = this.frame ? this.frame.height : 0;
+    const alongLen = this.frame ? this.frame.height : 0;
     const strip = (len) => Math.max(0, len - 2 * curve);
     let handle = div().id("resize").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
     handle = flat
       ? handle.top(0).left(curve).w(strip(across)).h(6).cursor_ns_resize()
-      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).h(strip(along)).w(6).cursor_ew_resize();
+      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).h(strip(alongLen)).w(6).cursor_ew_resize();
     handle = handle.on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
       this.press("edge");
@@ -426,37 +461,13 @@ export default class Rail extends View {
       // Lit while the pointer is on it, as the inner edge is.
       let el = div().id(atEnd ? "length-end" : "length-start").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
       el = flat
-        ? (atEnd ? el.right(0) : el.left(0)).top(curve).h(strip(along)).w(6).cursor_ew_resize()
+        ? (atEnd ? el.right(0) : el.left(0)).top(curve).h(strip(alongLen)).w(6).cursor_ew_resize()
         : (atEnd ? el.bottom(0) : el.top(0)).left(curve).w(strip(across)).h(6).cursor_ns_resize();
       return el.on_mouse_down("left", (_e, cx) => {
         cx.stop_propagation();
         this.press("length", { end: atEnd });
       });
     };
-    // Pinned apps, this space's apps and the spaces each scroll on their
-    // own (down a side, across the bottom); the items at the end never do.
-    const section = (c) => {
-      if (c.clips) return mod(c);
-      const box = (flat ? h_flex().id(`scroll-${c.key}`).overflow_x_scroll().h_full().min_w(0) : v_flex().id(`scroll-${c.key}`).overflow_y_scroll().w_full().min_h(0))
-        .items_center()
-        .child(mod(c));
-      // This space's apps: measured, so the rail ends them on a whole icon.
-      if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
-      // The pinned apps: measured too, for the room they share with them.
-      const el =
-        c.key === "pinned"
-          ? box.on_size_change((size, cx) => {
-              this.pinnedLen = flat ? size.width : size.height;
-              if (this.wide()) this.shared(cx);
-            })
-          : box;
-      return c.size ? (flat ? el.w(c.size) : el.h(c.size)).flex_none() : el.flex_shrink_0();
-    };
-    // Storeys put the items beside the spaces, in the spaces' place.
-    this.pinnedDrawn = this.pinnedSize();
-    const parts = sections(this.window, icon, side, wide, { pinned: this.pinnedDrawn }, this.frame, small, on.spaces).map((c) =>
-      c.line ? divider(c.key) : c.key === "spaces" && small === "storeys" ? storeys(c) : section(c),
-    );
     // A little room at the start, more at the
     // end; half the rail's spare thickness at each end on the bottom.
     const pad = Math.round((thick - icon) / 2);
@@ -467,10 +478,7 @@ export default class Rail extends View {
       .when(side === "left" && !wide, (el) => el.pl(2 * LEFT_NUDGE))
       .items_center()
       .gap(Math.round(icon / 20))
-      .children(parts)
-      .when(ends.length > 0 && small !== "storeys", (el) =>
-        el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(items())),
-      );
+      .children(parts);
     // The `rail` surface's look, without glass:
     // a solid fill, rounded, the palette's border for its edge, a soft
     // shadow (tint is how much color lies over glass: none here).

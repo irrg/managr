@@ -72,11 +72,44 @@
       "default": false,
       "title": "Hide the rail until the pointer touches its edge"
     },
+    "sections": {
+      "type": "list",
+      "default": null,
+      "title": "The rail's sections, in order, lines between; each is a mod embedded in the rail. { apps: bundle ids or patterns like com.adobe.*, running: true to also take in every running app with a window no section keeps (one section only), name, size }: kept apps, shown running or not. { items: mod names, size }: small items such as trash. { mod: a mod's name, props: what it gets, size }: any mod. An app shows once, in the first section that keeps it. size is the most a section takes along the rail, in pt (for a mod, its length; else the mod's own); the running section takes what's left. name labels the section (not shown yet). Unset (null), the rail is built from windows.pinned, pinned_size and items, which sections supersedes. Edit this list here or in settings.json",
+      "example": [
+        {
+          "apps": [
+            "com.apple.iCal",
+            "com.apple.finder"
+          ],
+          "name": "Everyday",
+          "size": 160
+        },
+        {
+          "apps": [
+            "com.adobe.*"
+          ],
+          "running": true,
+          "name": "Work"
+        },
+        {
+          "mod": "calendar",
+          "props": {},
+          "size": 40
+        },
+        {
+          "items": [
+            "trash",
+            "preferences"
+          ]
+        }
+      ]
+    },
     "pinned_size": {
       "type": "number",
       "default": null,
       "unit": "pt",
-      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them. Wide, it applies only when showing them all would leave the apps after them fewer than three rows",
+      "title": "Superseded by sections (a section's size). Without sections: the size of the pinned apps' part along the rail. Unset (null), it fits them. Wide, it applies only when showing them all would leave the apps after them fewer than three rows",
       "example": 160
     },
     "items": {
@@ -85,17 +118,16 @@
         "trash",
         "preferences"
       ],
-      "title": "Mods at the rail's end, in order, for things that aren't apps. Default: Trash, then Preferences"
+      "title": "Superseded by sections (an { items } section). Without sections: mods at the rail's end, in order, for things that aren't apps. Default: Trash, then Preferences"
     },
     "small_icons": {
       "type": "choice",
       "options": [
         "row",
-        "wrap",
-        "storeys"
+        "wrap"
       ],
       "default": "row",
-      "title": "How the small icons at the rail's end lie when the rail is thick enough for two across (icon size 56 and up, not wide): row, along the rail; wrap, in twos across the rail; storeys, two sets side by side across the rail (with only one set, a row)"
+      "title": "How the small icons (items) lie when the rail is thick enough for two across (icon size 56 and up, not wide): row, along the rail; wrap, in twos across the rail. Any other value is a row"
     },
     "routes": {
       "type": "list",

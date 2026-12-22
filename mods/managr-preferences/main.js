@@ -53,13 +53,17 @@ export default class Preferences extends View {
       // more typing.
       this.force = false;
       // Back to the file's text (a load, after a save, or edits undone):
-      // a "Saved" note stays, an error goes.
+      // a "Saved" note stays, an error goes (but what the mod won't use as
+      // saved, which checkSettings says of the file's text too).
       if (this.editor.value() === this.loaded) {
-        if (this.note?.error) this.note = null;
+        if (this.note?.error) {
+          const kept = checkSettings(this.loaded, this.editing);
+          this.note = kept ? { error: kept } : null;
+        }
         cx.notify();
         return;
       }
-      const problem = checkSettings(this.editor.value());
+      const problem = checkSettings(this.editor.value(), this.editing);
       this.note = problem ? { error: problem } : null;
       cx.notify();
     });
@@ -132,7 +136,7 @@ export default class Preferences extends View {
     this.loadedAt = settingsChanged();
     this.editing = name;
     this.force = false;
-    const problem = checkSettings(text);
+    const problem = checkSettings(text, name ?? this.editing);
     this.note = problem ? { error: problem } : null;
   }
 
@@ -153,7 +157,9 @@ export default class Preferences extends View {
     this.editor.set_value(this.loaded);
     this.loadedAt = settingsChanged();
     delete this.drafts[this.editing];
-    this.note = { saved: true };
+    // Saved, but said if the mod won't use some of it (the rail's sections).
+    const unused = checkSettings(this.loaded, this.editing);
+    this.note = unused ? { error: unused } : { saved: true };
   }
 
   revert() {

@@ -1,16 +1,5 @@
 // Pure logic for the app container, testable in Node.
 
-// The apps a container shows, by what it holds:
-// - "pinned": the pinned bundles, in order, running or not
-// - "space": the apps here (`where.here`, from hereFrom()): with a spaces
-//   provider, those with windows here and running ones with no windows
-//   anywhere; without one (0.1 ships none), every running app with a
-//   window. Never pinned ones
-// - "unpinned": running apps that aren't pinned
-// - "running": every running app
-// Helpers (no Dock icon) never show. Each gets the Dock's badge for it,
-// matched by name as the Dock titles its items. `where` is { here
-// (hereFrom()), tileOf }, needed for "space".
 // Managr's own bundle id: its windows are tiles, not an app.
 export const MANAGR = "dev.irrg.managr";
 
@@ -53,20 +42,65 @@ export function hereKey(here) {
   return JSON.stringify([here.spaces, here.index, here.apps, here.elsewhere, here.windows.map((w) => [w.id, w.bundle, w.focused, w.bundle === MANAGR ? w.title : null])]);
 }
 
-export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
+// Bundle id patterns, as in routes: ignoring case, `*` any run of
+// characters ("com.adobe.*"). A pattern without `*` is an exact id.
+export const isGlob = (pattern) => typeof pattern === "string" && pattern.includes("*");
+export function matches(pattern, bundle) {
+  if (typeof pattern !== "string" || typeof bundle !== "string" || !pattern) return false;
+  const p = pattern.toLowerCase();
+  const b = bundle.toLowerCase();
+  if (!p.includes("*")) return p === b;
+  const escape = (x) => x.replace(/[.+?^$()|[\]{}\\]/g, (c) => `\\${c}`);
+  const re = new RegExp(`^${p.split("*").map(escape).join(".*")}$`);
+  return re.test(b);
+}
+export const claimedBy = (patterns, bundle) => (Array.isArray(patterns) ? patterns : []).some((p) => matches(p, bundle));
+
+// The apps a container shows, by what it holds:
+// - "kept" (or "pinned"): a section's kept list (`keep.apps`), in order:
+//   an exact id shows whether running or not, a pattern ("com.adobe.*")
+//   every running app it matches. An app an earlier section claims
+//   (`keep.claimed`, their lists' patterns) or an exact id further on in
+//   this list claims isn't shown here; each shows once
+// - "space": the apps here (`where.here`, from hereFrom()): with a spaces
+//   provider, those with windows here and running ones with no windows
+//   anywhere; without one (0.1 ships none), every running app with a
+//   window. Never one a kept list claims (`keep.claimed`: every list's)
+// - "unpinned": running apps no list claims
+// - "running": every running app
+// `keep` may be a plain list: the kept list for "kept", the claimed
+// patterns otherwise.
+export function appsFor(holds, running, keep, badges, iconOf, where = {}) {
   const shown = running.filter((a) => !a.helper && a.bundle !== MANAGR);
-  const byBundle = new Map(shown.map((a) => [a.bundle, a]));
+  const byBundle = new Map(shown.map((a) => [a.bundle.toLowerCase(), a]));
   const absent = (b) => ({ bundle: b, name: b.split(".").pop(), icon: iconOf(b), running: false, active: false, hidden: false });
+  const kept = holds === "kept" || holds === "pinned";
+  const list0 = Array.isArray(keep) ? (kept ? keep : []) : (keep?.apps ?? []);
+  const claimed = Array.isArray(keep) ? (kept ? [] : keep) : (keep?.claimed ?? []);
   let list;
-  if (holds === "pinned") {
-    list = pinned.map((b) => byBundle.get(b) ?? absent(b));
+  if (kept) {
+    const entries = (Array.isArray(list0) ? list0 : []).filter((p) => typeof p === "string" && p);
+    const exact = entries.filter((p) => !isGlob(p));
+    const seen = new Set();
+    list = [];
+    const add = (a) => {
+      const k = a.bundle.toLowerCase();
+      if (seen.has(k) || claimedBy(claimed, a.bundle)) return;
+      seen.add(k);
+      list.push(a);
+    };
+    for (const p of entries) {
+      if (!isGlob(p)) add(byBundle.get(p.toLowerCase()) ?? absent(p));
+      // A pattern: the running apps it matches that no exact id in this
+      // list places.
+      else for (const a of shown) if (matches(p, a.bundle) && !claimedBy(exact, a.bundle)) add(a);
+    }
   } else if (holds === "space") {
-    const above = new Set(pinned);
     const here = where.here ?? hereFrom(null, []);
     const seen = new Set();
     list = [];
     const add = (a) => {
-      if (!a || above.has(a.bundle) || seen.has(a.bundle)) return;
+      if (!a || claimedBy(claimed, a.bundle) || seen.has(a.bundle)) return;
       seen.add(a.bundle);
       list.push(a);
     };
@@ -78,18 +112,17 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
         if (tile) add({ tile: true, bundle: `tile:${tile.name}`, name: tile.title, icon: tile.icon, window: w, running: true, active: Boolean(w.focused) });
         continue;
       }
-      if (w.bundle) add(byBundle.get(w.bundle));
+      if (w.bundle) add(byBundle.get(w.bundle.toLowerCase()));
     }
     // Apps whose windows the reader hasn't seen (yet).
-    for (const b of here.apps) add(byBundle.get(b));
+    for (const b of here.apps) add(byBundle.get(String(b).toLowerCase()));
     // With spaces, apps with no windows anywhere show on every space.
     if (here.spaces) {
       const withWindows = new Set([...here.apps, ...here.elsewhere]);
       for (const a of shown) if (!withWindows.has(a.bundle)) add(a);
     }
   } else if (holds === "unpinned") {
-    const set = new Set(pinned);
-    list = shown.filter((a) => !set.has(a.bundle));
+    list = shown.filter((a) => !claimedBy(claimed, a.bundle));
   } else {
     list = shown;
   }
@@ -224,6 +257,143 @@ export function reordered(order, shown, bundle, index) {
   const front = shown.filter((b) => b !== bundle);
   front.splice(Math.min(index, front.length), 0, bundle);
   return [...front, ...order.filter((b) => !front.includes(b))];
+}
+
+// Sections' kept lists, and what dragging and Keep in Rail write.
+//
+// `source` is where the lists live: { sections, pinned }. `sections` is
+// the rail's `sections` setting as written, when it's set (sectionsSet);
+// null without it, and then the windows mod's `pinned` is section 0's
+// list (the default rail, built from the old settings). Lists are by the
+// section's index in `sections`; null for a section that isn't apps.
+
+// Whether the rail's `sections` setting is in use: a list with something
+// in it. As mods/rail/rail.js decides (test/sections.test.js checks).
+export const sectionsSet = (raw) => Array.isArray(raw) && raw.length > 0;
+
+// The source from the two settings, as read.
+export function keptSource(rawSections, pinned) {
+  return { sections: sectionsSet(rawSections) ? rawSections : null, pinned: Array.isArray(pinned) ? pinned : [] };
+}
+
+// A section's kept list as written: `{ apps }` (with or without
+// `running`), or `{ mod: "apps", props: { apps } }`; null for any other.
+export function keptOf(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  if (typeof entry.mod === "string") return entry.mod === "apps" ? (Array.isArray(entry.props?.apps) ? entry.props.apps : []) : null;
+  if ("apps" in entry || entry.running === true) return Array.isArray(entry.apps) ? entry.apps : [];
+  return null;
+}
+
+// The entry with its kept list replaced, in the shape it was written in.
+export function withKept(entry, list) {
+  if (typeof entry.mod === "string") return { ...entry, props: { ...(entry.props ?? {}), apps: list } };
+  return { ...entry, apps: list };
+}
+
+export function keptLists(source) {
+  if (!source.sections) return [[...source.pinned]];
+  return source.sections.map((e) => {
+    const l = keptOf(e);
+    return l ? l.filter((p) => typeof p === "string") : null;
+  });
+}
+
+// The first section whose list claims `bundle` (an exact id or a
+// pattern), or -1: where it shows.
+export function firstClaimer(lists, bundle) {
+  return lists.findIndex((l) => Array.isArray(l) && claimedBy(l, bundle));
+}
+
+// The list without `bundle`'s exact entries (a pattern stays).
+export const removed = (list, bundle) => list.filter((p) => isGlob(p) || !matches(p, bundle));
+
+// The list with `bundle` dropped at gap `slot` among the apps shown
+// (`shown`, the dragged one left out): before the entry that places the
+// app now in that gap (its exact id, else the pattern that matches it),
+// or last.
+export function placeAt(list, bundle, slot, shown) {
+  const rest = removed(list, bundle);
+  if (!Array.isArray(shown)) return inserted(rest, bundle, slot);
+  const others = shown.filter((b) => !matches(b, bundle));
+  const at = others[slot];
+  if (at !== undefined) {
+    let i = rest.findIndex((p) => !isGlob(p) && matches(p, at));
+    if (i < 0) i = rest.findIndex((p) => isGlob(p) && matches(p, at));
+    if (i >= 0) return [...rest.slice(0, i), bundle, ...rest.slice(i)];
+  }
+  return [...rest, bundle];
+}
+
+// The settings writes that take `source` to `lists`: [{ block, key,
+// value }], none when nothing changed. Sections keep the shape they were
+// written in, and only their lists change.
+export function keptWrites(source, lists) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (!source.sections) return same(lists[0], source.pinned) ? [] : [{ block: "windows", key: "pinned", value: lists[0] }];
+  let changed = false;
+  const value = source.sections.map((e, i) => {
+    const before = keptOf(e);
+    if (!before || !lists[i] || same(before, lists[i])) return e;
+    changed = true;
+    return withKept(e, lists[i]);
+  });
+  return changed ? [{ block: "rail", key: "sections", value }] : [];
+}
+
+// What letting go of a dragged app does: { lists, order } (the new kept
+// lists, and whether the running apps' order is saved), or null when it
+// goes back. `drag` is { bundle, section, holds, out }; `drop` (null when
+// let go off the rail) { section, holds, slot, shown }. Into a kept list:
+// moved there, out of the one it came from (its exact id; a pattern still
+// claiming it from an earlier section sends it back). Into the running
+// apps: out of its list, unless a pattern still claims it; their order
+// saved. Out past the rail's inner edge: out of its list.
+export function dropPlan(source, drag, drop) {
+  const bundle = drag.bundle;
+  const lists = keptLists(source).map((l) => (l ? [...l] : l));
+  const from = drag.holds === "kept" ? drag.section : null;
+  if (!drop) {
+    if (!drag.out || from == null || !lists[from]) return null;
+    lists[from] = removed(lists[from], bundle);
+    return { lists, order: false };
+  }
+  // A tile can't be kept: it only reorders among the running apps.
+  if (bundle.startsWith("tile:")) return drop.holds === "kept" ? null : { lists, order: true };
+  if (drop.holds === "kept") {
+    if (!lists[drop.section]) return null;
+    if (from != null && lists[from]) lists[from] = removed(lists[from], bundle);
+    lists[drop.section] = placeAt(lists[drop.section], bundle, drop.slot, drop.shown);
+    return firstClaimer(lists, bundle) === drop.section ? { lists, order: false } : null;
+  }
+  if (from != null && lists[from]) {
+    const off = lists.map((l, i) => (i === from ? removed(l, bundle) : l));
+    if (firstClaimer(off, bundle) < 0) return { lists: off, order: true };
+  }
+  return { lists, order: true };
+}
+
+// The app menu's Keep in Rail or Remove from Rail for an app in section
+// `section`'s kept apps (`holds` "kept") or its running ones ("space"):
+// { id: "keep" | "remove", edit: { block, key, value } }, or null (a
+// tile, or an app kept by a pattern, which only editing it changes).
+export function keepItem(source, section, holds, bundle) {
+  if (typeof bundle !== "string" || bundle.startsWith("tile:")) return null;
+  const lists = keptLists(source);
+  const list = lists[section];
+  if (!list) return null;
+  let id;
+  let next;
+  if (holds === "kept") {
+    if (!list.some((p) => !isGlob(p) && matches(p, bundle))) return null;
+    id = "remove";
+    next = removed(list, bundle);
+  } else {
+    id = "keep";
+    next = [...removed(list, bundle), bundle];
+  }
+  const [edit] = keptWrites(source, lists.map((l, i) => (i === section ? next : l)));
+  return edit ? { id, edit } : null;
 }
 
 // Apps in the saved order; ones not in it keep theirs, after.

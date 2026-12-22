@@ -1,17 +1,20 @@
 // Pure logic for the app menu, testable in Node.
 
 // What the menu offers for an app: its windows (click to bring one
-// forward), Open when it isn't running, Pin or Unpin, Show as Tile (when it
-// has a mod of its own), Show in Finder, then Hide and Quit while it runs.
+// forward), Open when it isn't running, Keep in Rail or Remove from Rail
+// (`app.keep`, from the apps mod: which the app's section offers, and the
+// setting it writes; none for an app kept by a pattern), Show as Tile
+// (when it has a mod of its own), Show in Finder, then Hide and Quit while
+// it runs.
 // With a spaces provider (a mod you add; none ships with 0.1), its windows
 // come from the provider and those on other spaces say which. `state` is
 // { spaces (the provider's, each { index, name, active, windows }; empty
-// without one), pinned, tile (its own mod, or null), windows (Managr's own
+// without one), tile (its own mod, or null), windows (Managr's own
 // reader's, used without spaces) }.
 export function menuItems(app, state) {
   // A tile (Managr's own window): only Close.
   if (app.tile) return [{ id: "close-tile", title: "Close" }];
-  const { spaces = [], pinned = [], tile = null, windows = [] } = state;
+  const { spaces = [], tile = null, windows = [] } = state;
   const { bundle, name, running } = app;
   const nameOf = (i) => spaces.find((s) => s.index === i)?.name || `Space ${i + 1}`;
   const items = [];
@@ -28,7 +31,8 @@ export function menuItems(app, state) {
     }
   }
   if (!running) items.push({ id: "open", title: `Open ${name}` });
-  items.push(pinned.includes(bundle) ? { id: "unpin", title: "Unpin Application" } : { id: "pin", title: "Pin Application" });
+  const keep = app.keep;
+  if (keep?.edit && (keep.id === "keep" || keep.id === "remove")) items.push({ id: keep.id, title: keep.id === "keep" ? "Keep in Rail" : "Remove from Rail" });
   if (tile) items.push({ id: "tile", title: "Show as Tile" });
   items.push({ id: "reveal", title: "Show in Finder" });
   if (running) {
@@ -38,14 +42,12 @@ export function menuItems(app, state) {
   return items;
 }
 
-// What a pin or unpin does to the windows mod's settings: { set: { pinned } }
-// when the list changes, else { set: {} }.
-export function menuEffect(id, bundle, state) {
-  const { pinned = [] } = state;
-  const out = { set: {} };
-  if (id === "pin" && !pinned.includes(bundle)) out.set.pinned = [...pinned, bundle];
-  else if (id === "unpin" && pinned.includes(bundle)) out.set.pinned = pinned.filter((b) => b !== bundle);
-  return out;
+// What Keep in Rail or Remove from Rail writes: the edit the apps mod
+// worked out for the app's section ({ block, key, value }), or null.
+export function menuEffect(id, keep) {
+  if (!keep?.edit || keep.id !== id) return null;
+  const { block, key, value } = keep.edit;
+  return typeof block === "string" && typeof key === "string" ? { block, key, value } : null;
 }
 
 // The spaces provider's spaces, from what it shares under "spaces.current"

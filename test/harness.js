@@ -89,8 +89,10 @@ export async function mount(mod, { props = {}, settings = {}, shared = {}, fakes
     ...defaults(),
     props: () => state.props,
     settings: (name) => state.settings[name ?? mod] ?? {},
-    setSetting: (key, value) => {
-      state.settings[mod] = { ...state.settings[mod], [key]: value };
+    // Into another mod's block when given one (`writes`).
+    setSetting: (key, value, block) => {
+      const name = typeof block === "string" ? block : mod;
+      state.settings[name] = { ...state.settings[name], [key]: value };
     },
     shared: (key) => state.shared[key],
     share: (key, value) => {

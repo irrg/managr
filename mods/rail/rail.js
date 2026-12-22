@@ -93,27 +93,29 @@ export function draggedLength(position, end, a, start, len, avail, pitch) {
 }
 
 // A section's size with its line dragged from `from` to `a` (along the
-// rail), the section `start` long then: the pinned apps (`pinned`) grow as
-// their line moves on, the spaces as theirs moves back. Whole icons only
+// rail), the section `start` long then: a section before its line
+// (`before`) grows as the line moves on, one after it as it moves back.
+// Whole icons only
 // (`pitch` apart, `gap` between: n of them take n × pitch − gap), at least
 // one; all of them (`natural`) or more is null: it fits.
-export function sectionSize(pinned, from, start, a, pitch, natural, gap = 0) {
-  const want = pinned ? start + (a - from) : start - (a - from);
+export function sectionSize(before, from, start, a, pitch, natural, gap = 0) {
+  const want = before ? start + (a - from) : start - (a - from);
   if (want >= natural - 1) return null;
   const rows = Math.max(1, Math.round((want + gap) / pitch));
   const size = rows * pitch - gap;
   return size >= natural - gap - 1 ? null : size;
 }
 
-// Rows this space's apps keep on the wide rail before the pinned apps give
-// up room for them.
+// Rows the running apps keep on the wide rail before the kept apps of
+// their section give up room for them.
 export const MIN_APP_ROWS = 3;
 
-// The pinned apps' size on the wide rail: all of them (null) when they and
-// MIN_APP_ROWS of this space's apps fit in `shared` (the room the two share,
-// as measured: the rail less the spaces, the items and the lines); else
-// `pinned_size` (`set`), or as many whole rows as leave this space's apps
-// theirs, at least one. `natural` is all the pinned apps' length, `pitch`
+// The running section's kept apps' size on the wide rail: all of them
+// (null) when they and MIN_APP_ROWS of the running apps fit in `shared`
+// (the room the two share, as measured: the rail less the other sections
+// and the lines); else the section's `size` (`set`), or as many whole rows
+// as leave the running apps theirs, at least one. `natural` is all the
+// kept apps' length, `pitch`
 // and `gap` as in sectionSize. Not measured yet (`shared` 0): null.
 export function widePinned(natural, set, shared, pitch, gap = 0) {
   const keep = MIN_APP_ROWS * pitch - gap;
@@ -131,13 +133,6 @@ export function withAlpha(hex, alpha) {
   return hex.slice(0, 7) + a;
 }
 
-// What the rail holds, top down (left to
-// right on the bottom): pinned apps, the apps here, and (only while a spaces
-// provider is on) its mod, with lines between. Each is a mod with a stable
-// key and the props it gets (where the window is, and the rail in it; its thickness, the icon
-// size, the edge, wide), and scrolls on its own: `size` is its length along
-// the rail (`pinned_size`; null fits it), and this space's
-// apps take what's left (`grow`).
 // The size spaces and the items at the end are drawn at: the icon size,
 // but no bigger than the standard (a bigger rail grows its apps, not
 // their glyphs' squares). Wide, the icon size.
@@ -145,14 +140,13 @@ export function glyphSize(icon, wide = false) {
   return wide ? icon : Math.min(icon, STANDARD_ICON);
 }
 
-// How the small icons (the spaces, the items at the end) are laid out:
-// "row" along the rail as before; "wrap" folds each set onto two lines
-// across the rail; "storeys" puts the spaces and the items side by side
-// across it, one set per line.
-export const SMALL_ICONS = ["row", "wrap", "storeys"];
+// How the small icons (the items, a spaces provider's spaces) are laid
+// out: "row" along the rail; "wrap" folds each set onto two lines across
+// the rail. Anything else (the old "storeys" among them) is a row.
+export const SMALL_ICONS = ["row", "wrap"];
 
 // Room left over when two small icons sit across the rail: the gap
-// between them and a thin line between storeys.
+// between them.
 export const ACROSS_ROOM = 6;
 
 // Whether two small icons fit across the rail's thickness (never wide).
@@ -161,13 +155,10 @@ export function twoFit(icon, wide = false, side = "left") {
   return 2 * glyphSize(icon) + ACROSS_ROOM <= thickness(icon);
 }
 
-// The layout in use for `small_icons`: "row" when two don't fit, and
-// when storeys would have only one set (no items, or no spaces: no
-// spaces provider on). Wrap folds whichever sets there are.
-export function smallLayout(setting, icon, wide = false, side = "left", items = 1, spaces = true) {
-  const mode = SMALL_ICONS.includes(setting) ? setting : "row";
-  if (mode === "row" || !twoFit(icon, wide, side)) return "row";
-  return mode === "storeys" && (items === 0 || !spaces) ? "row" : mode;
+// The layout in use for `small_icons`: "wrap" when set and two fit
+// across, else "row".
+export function smallLayout(setting, icon, wide = false, side = "left") {
+  return setting === "wrap" && twoFit(icon, wide, side) ? "wrap" : "row";
 }
 
 // A list in twos: the lines across the rail when wrapped (columns on the
@@ -178,35 +169,153 @@ export function inPairs(list) {
   return out;
 }
 
-// `spaces` is the spaces provider's mod (a mod you add: none ships), drawn
-// after the apps; null (no provider on), no spaces and no line before
-// them: the rail is a Dock.
-export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row", spaces = null) {
-  const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
-  const size = (v) => (typeof v === "number" && v > 0 ? v : null);
-  return [
-    { mod: "apps", key: "pinned", props: { ...props, holds: "pinned" }, size: size(sizes.pinned) },
-    { line: true, key: "line-pinned" },
-    { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
-    ...(typeof spaces === "string" && spaces
-      ? [
-          { line: true, key: "line-spaces" },
-          // The spaces always show whole (their swipe switches spaces, so
-          // they can't scroll): no size, no scroll box.
-          { mod: spaces, key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
-        ]
-      : []),
-  ];
+// Sections: the rail is the `sections` setting, in order, each a mod
+// embedded in it (decision 0030). The forms an entry takes:
+// - { apps: [bundle ids or patterns], running?, name?, size? }: the apps
+//   mod with this kept list (exact ids shown running or not, patterns
+//   their running apps); `running: true` also takes in every running app
+//   with a window no section claims, after a line
+// - { items: [mod names], name?, size? }: small item mods (Trash)
+// - { mod, props?, name?, size? }: any mod, embedded with props; the
+//   other two are short for it ({ mod: "apps", props: { apps, running } })
+// Without `sections` (or with an empty list), the default from the
+// settings before it: the pinned apps with the running ones, then
+// `items` (and, while a spaces provider is on, its mod between).
+
+// Whether `sections` is in use: a list with something in it. As
+// mods/apps/apps.js decides (test/sections.test.js checks).
+export const sectionsSet = (raw) => Array.isArray(raw) && raw.length > 0;
+
+const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
+const positive = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+
+// One entry as the rail reads it: { kind: "apps", apps, running } |
+// { kind: "items", items } | { kind: "mod", mod, props }, each with
+// `name` and `size` (null unset); null for anything else.
+export function readSection(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : null;
+  const size = positive(entry.size);
+  if (typeof entry.mod === "string") {
+    if (!entry.mod) return null;
+    const props = entry.props && typeof entry.props === "object" && !Array.isArray(entry.props) ? entry.props : {};
+    if (entry.mod === "apps") return { kind: "apps", apps: strings(props.apps), running: props.running === true || entry.running === true, name, size };
+    return { kind: "mod", mod: entry.mod, props, name, size };
+  }
+  if ("apps" in entry || entry.running === true) return { kind: "apps", apps: strings(entry.apps), running: entry.running === true, name, size };
+  if ("items" in entry) return { kind: "items", items: strings(entry.items), name, size };
+  return null;
 }
 
-// The rail's mods that are switched on (`on` answers for a name, as
-// modEnabled does): the spaces provider's mod (`provider`, as
-// provider("spaces") answers; null: no spaces), and the items left at the
-// end.
-export function switchedOn(items, on, provider = null) {
+// The rail's sections from its settings: { sections, problems, source }.
+// `raw` is `sections` as written; `pinned` (the windows mod's), `items`
+// and `pinnedSize` build the default without it (`source` "pinned": the
+// pinned apps' list and size stay where they were; else "sections").
+// `provider` is the spaces provider's mod (null: none on), placed in the
+// default only. `on` answers whether a mod is switched on (modEnabled):
+// a switched-off mod's section goes, as do items that are off. Each
+// section keeps `index` (its place in `raw`, null in the default but for
+// the apps, 0) and, for apps, `claimed` (the patterns earlier sections
+// keep: an app shows once, in the first that claims it) and `claimedAll`
+// (every section's, which the running apps leave out). Only the first
+// section with `running` takes them in; `problems` says so of the rest,
+// and of entries left out.
+export function resolveSections(raw, { pinned = [], items = ["trash", "preferences"], pinnedSize = null, provider = null, on = () => true } = {}) {
+  const problems = [];
+  let list;
+  let source;
+  if (sectionsSet(raw)) {
+    source = "sections";
+    list = [];
+    raw.forEach((e, index) => {
+      const s = readSection(e);
+      if (s) list.push({ ...s, index });
+      else problems.push(`section ${index + 1} isn't { apps }, { items } or { mod }: left out`);
+    });
+  } else {
+    if (raw != null && !Array.isArray(raw)) problems.push("sections isn't a list: the default rail shows");
+    source = "pinned";
+    list = [{ kind: "apps", index: 0, apps: strings(pinned), running: true, name: null, size: positive(pinnedSize) }];
+    if (typeof provider === "string" && provider) list.push({ kind: "mod", index: null, mod: provider, props: {}, name: null, size: null });
+    list.push({ kind: "items", index: null, items: strings(items), name: null, size: null });
+  }
+  let running = false;
+  for (const s of list) {
+    if (s.kind !== "apps" || !s.running) continue;
+    if (running) {
+      s.running = false;
+      problems.push(`section ${s.index + 1}: only the first section with "running": true takes in running apps; this one shows its own apps only`);
+    }
+    running = true;
+  }
   const yes = (name) => on(name) !== false;
-  const spaces = typeof provider === "string" && provider && yes(provider) ? provider : null;
-  return { spaces, items: (Array.isArray(items) ? items : []).filter((name) => typeof name === "string" && name && yes(name)) };
+  const seenItems = new Set();
+  list = list
+    .map((s) => (s.kind === "items" ? { ...s, items: s.items.filter((n) => yes(n) && !seenItems.has(n) && seenItems.add(n)) } : s))
+    .filter((s) => (s.kind === "mod" ? yes(s.mod) : s.kind === "items" ? s.items.length > 0 : true));
+  const all = list.filter((s) => s.kind === "apps").flatMap((s) => s.apps);
+  const before = [];
+  for (const s of list) {
+    if (s.kind !== "apps") continue;
+    s.claimed = [...before];
+    s.claimedAll = all;
+    before.push(...s.apps);
+  }
+  return { sections: list, problems, source };
+}
+
+// A mod section's length along the rail: its `size` (points, as set), else
+// the mod's own `length` (its mod.json's, in points at the standard icon
+// size, scaled with the icon size in use: 1.2 times at 48), else null: it
+// fits what the mod draws.
+export function sectionLength(size, manifestLength, icon = STANDARD_ICON) {
+  if (positive(size)) return size;
+  const own = positive(manifestLength);
+  return own ? Math.round((own * icon) / STANDARD_ICON) : null;
+}
+
+// What the rail draws for its sections, in order, top down (left to
+// right on the bottom): lines between sections, and each section's parts, each with a stable key. An apps section is the
+// apps mod with its kept list; the running one a second apps mod after a
+// line inside it, taking what's left (`grow`). Items are small mods drawn
+// as the rail's own (`items`). Any other mod gets its length (`length`,
+// sectionLength) or fits (`clips`). Lines say which section they size
+// when dragged (`sizes`): an apps section's kept apps, the line after
+// them (not wide, where the rail shares the room itself). `frame` is the
+// window's (for menus), `rail` the rail's; `lengthOf(mod)` a mod's
+// manifest length.
+export function railParts(sections, frame, icon, side = "left", wide = false, rail = frame, small = "row", lengthOf = () => null) {
+  const base = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
+  const glyph = glyphSize(icon, wide);
+  const out = [];
+  sections.forEach((s, k) => {
+    if (k > 0) {
+      const prev = sections[k - 1];
+      out.push({ line: true, key: `line-${k}`, sizes: !wide && prev.kind === "apps" && !prev.running ? prev : null });
+    }
+    if (s.kind === "apps") {
+      out.push({ mod: "apps", key: `s${k}-kept`, kept: true, section: s, size: s.size, props: { ...base, place: "section", holds: "kept", section: s.index, apps: s.apps, claimed: s.claimed ?? [] } });
+      if (s.running) {
+        out.push({ line: true, key: `line-${k}-running`, sizes: wide ? null : s });
+        out.push({ mod: "apps", key: `s${k}-running`, grow: true, section: s, props: { ...base, place: "section", holds: "space", section: s.index, claimed: s.claimedAll ?? [] } });
+      }
+    } else if (s.kind === "items") {
+      out.push({ items: endItems(s.items, frame, glyph, side), key: `s${k}-items`, size: s.size, section: s });
+    } else {
+      const length = sectionLength(s.size, lengthOf(s.mod), icon);
+      out.push({ mod: s.mod, key: `s${k}-${s.mod}`, section: s, length, clips: length == null, props: { ...s.props, ...base, icon: glyph, place: "section", small, length } });
+    }
+  });
+  return out;
+}
+
+// A section's `size` set (null clears it) in `sections` as written.
+export function withSize(raw, index, size) {
+  return raw.map((e, i) => {
+    if (i !== index || !e || typeof e !== "object") return e;
+    const { size: _old, ...rest } = e;
+    return size == null ? rest : { ...rest, size };
+  });
 }
 
 // The `items` setting (mods' names, for the rail's end) as mods drawn in

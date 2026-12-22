@@ -18,7 +18,6 @@ import {
   windows,
   raiseWindow,
   request,
-  settings,
   setSetting,
   route,
   openTile,
@@ -48,13 +47,12 @@ export default class AppMenu extends View {
   }
 
   // What the menu works from: the spaces provider's spaces (none without
-  // one), the pinned apps and Managr's own window reader.
+  // one) and Managr's own window reader.
   state() {
     // Its own mod (Music, Calendar) can be a tile; the window picture can't.
     const own = route(props().bundle, "popover");
     return {
       spaces: spacesFrom(shared(SPACE_KEY)),
-      pinned: settings("windows").pinned ?? [],
       tile: own && own !== "window" ? own : null,
       windows: windows() ?? [],
     };
@@ -73,8 +71,8 @@ export default class AppMenu extends View {
     else if (id === "close-tile" && props().tile) closeTile(props().tile.pid);
     else if (id === "tile" && state.tile) openTile(state.tile);
     else {
-      const { set } = menuEffect(id, bundle, state);
-      for (const [key, value] of Object.entries(set)) setSetting(key, value, "windows");
+      const edit = menuEffect(id, props().keep);
+      if (edit) setSetting(edit.key, edit.value, edit.block);
     }
     closeWindow();
   }

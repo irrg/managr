@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
 import { current } from "./provider-fixture.js";
-import { SPACE_KEY } from "../mods/apps/apps.js";
+import { SPACE_KEY, keepItem, keptSource } from "../mods/apps/apps.js";
 
 const win = (id, bundle, extra = {}) => ({ id, pid: id * 10, bundle, app: bundle.split(".").pop(), title: `w${id}`, frame: { x: 0, y: 0, width: 800, height: 600 }, minimized: false, focused: false, ...extra });
 // Managr's reader: two Code windows.
@@ -48,28 +48,29 @@ test("view: a window card with a provider names the other space and asks it", as
 
 const menu = (opts = {}) =>
   mount("app-menu", {
-    props: { bundle: "com.microsoft.VSCode", name: "Code", running: true, width: 220 },
+    // The apps mod works out Keep in Rail for the running section (0).
+    props: { bundle: "com.microsoft.VSCode", name: "Code", running: true, width: 220, keep: keepItem(keptSource(null, []), 0, "space", "com.microsoft.VSCode") },
     settings: { windows: { pinned: [] } },
     ...opts,
     fakes: { windows: () => WINDOWS, route: () => null, screens: () => [], ...opts.fakes },
   });
 
-test("view: the app menu without a provider: no space items, Pin pins to the rail", async () => {
+test("view: the app menu without a provider: no space items, Keep in Rail keeps it", async () => {
   const m = await menu();
   const root = m.render();
   assert.doesNotMatch(root.text(), /space|Move to/i);
-  await m.fire("pin", "click");
+  await m.fire("keep", "click");
   assert.deepEqual(m.called("setSetting"), [["pinned", ["com.microsoft.VSCode"], "windows"]]);
   assert.equal(m.called("request").length, 0);
   m.unmount();
 });
 
-test("view: the app menu with a provider names the other space, and pins to the rail only", async () => {
+test("view: the app menu with a provider names the other space, and keeps to the rail only", async () => {
   const m = await menu({ shared: withSpaces(), fakes: providerOn });
   const root = m.render();
   assert.match(root.text(), /Web/);
   assert.doesNotMatch(root.text(), /Show on All Spaces|Move to/);
-  await m.fire("pin", "click");
+  await m.fire("keep", "click");
   assert.deepEqual(m.called("setSetting"), [["pinned", ["com.microsoft.VSCode"], "windows"]]);
   assert.equal(m.called("request").length, 0);
   m.unmount();

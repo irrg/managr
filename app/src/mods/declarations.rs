@@ -16,8 +16,10 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * wrong. Given `loaded` (the text the editor started from), it refuses
    * when the block has changed since, rather than overwrite that change. */
   export function saveModSettings(name: string, text: string, loaded?: string): string | null;
-  /** What's wrong with settings text, or null when it reads. */
-  export function checkSettings(text: string): string | null;
+  /** What's wrong with settings text, or null when it reads. Given the
+   * mod whose block it is, what that mod won't use as written too (the
+   * rail's `sections`). */
+  export function checkSettings(text: string, name?: string): string | null;
   /** When settings.json last changed (ms), to notice edits made elsewhere. */
   export function settingsChanged(): number;
   /** Why settings.json can't be read, if it can't. */
@@ -82,6 +84,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function modEnabled(name: string): boolean;
   /** A mod's title (its mod.json's), or its name. */
   export function modTitle(name: string): string;
+  /** A mod's length along the rail as a section: its mod.json's `length`
+   * (points at the standard icon size), or null when it has none. */
+  export function modLength(name: string): number | null;
   /** The mod open as a surface under `key` (openSurface's), or null. */
   export function openSurfaceKey(key: string): string | null;
   /** Closes a surface by id (one that's already closed is fine). */

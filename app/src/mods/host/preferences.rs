@@ -79,7 +79,10 @@ pub(super) fn register(m: HostModule) -> HostModule {
         })
         .function("checkSettings", |a| {
             Ok(match crate::settings::parse(a.string(0)?) {
-                Ok(_) => HostValue::Null,
+                Ok(block) => match a.string(1) {
+                    Ok(name) => crate::settings::block_problem(name, &block).map_or(HostValue::Null, HostValue::Str),
+                    Err(_) => HostValue::Null,
+                },
                 Err(e) => HostValue::Str(e),
             })
         })

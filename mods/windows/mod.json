@@ -8,7 +8,7 @@
     "pinned": {
       "type": "list",
       "default": [],
-      "title": "Apps pinned to the rail, by bundle id, in order: shown whether or not they're running. Default: none",
+      "title": "Superseded by the rail's sections (an { apps } section's list). Without them: apps pinned to the rail, by bundle id, in order, shown whether or not they're running. Default: none",
       "example": [
         "com.apple.MobileSMS",
         "com.apple.Music"
