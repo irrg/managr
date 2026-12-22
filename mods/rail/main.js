@@ -365,6 +365,8 @@ export default class Rail extends View {
         .id(`card-${c.mod}`)
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
+          // Its card doesn't open over the menu.
+          this.pendingItem = null;
           this.sectionMenuAt(pos, true);
         })
         .flex_none()
@@ -402,7 +404,8 @@ export default class Rail extends View {
       if (c.line) return divider(c);
       // Items sized: a scroll box, up to their size.
       if (c.items) return menuOn(fits(upTo(scroller(c.key), c.size)), c.pos, true).children(itemsOf(c));
-      if (c.clips) return mod(c);
+      // A mod as long as it draws: in a box of its own for the menu.
+      if (c.clips) return menuOn((flat ? mod(c) : div().w_full().flex_none().child(mod(c))).id(`clip-${c.key}`), c.pos, true);
       const box = menuOn(scroller(c.key), c.pos, true).child(mod(c));
       // The running apps: measured, so the rail ends them on a whole icon.
       if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));

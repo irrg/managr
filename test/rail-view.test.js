@@ -498,3 +498,20 @@ test("view: dragging an app over the empty section's zone makes it the drop; let
   assert.deepEqual(from.called("setSetting"), [["sections", [{ apps: ["com.microsoft.VSCode"] }, { apps: [], running: true }], "rail"]]);
   from.unmount();
 });
+
+test("right-click on an item cancels its pending card; a mod section that fits what it draws has the menu too", async () => {
+  const sections = [{ apps: [], running: true }, { mod: "free" }, { items: ["trash"] }];
+  const m = await rail({ settings: { rail: { sections }, windows: {} } });
+  await m.fire("card-trash", "mouse_move", { bounds });
+  await m.fire("card-trash", "mouse_down:right");
+  await m.advance(500);
+  assert.equal(m.called("openSurface").filter(([n]) => n === "popover").length, 0);
+  assert.equal(menuOpened(m).props.section.remove, null);
+  m.unmount();
+  const c = await rail({ settings: { rail: { sections }, windows: {} } });
+  await c.fire("clip-s1-free", "mouse_down:right");
+  const { section } = menuOpened(c).props;
+  assert.deepEqual(section.add.value, [sections[0], sections[1], { apps: [] }, sections[2]]);
+  assert.equal(section.remove, null);
+  c.unmount();
+});
