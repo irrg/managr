@@ -6,11 +6,12 @@
 // has a mod of its own), a move to each other space (which pins it there;
 // not the space it's pinned to), Show in Finder, then Hide and Quit while
 // it runs. `state` is { spaces (the window engine's), defs (the windows
-// mod's spaces), pinned, allSpaces, tile (its own mod, or null) }.
+// mod's spaces), pinned, allSpaces, tile (its own mod, or null), windows
+// (Managr's own reader's, used while the engine shows no spaces) }.
 export function menuItems(app, state) {
   // A tile (Managr's own window): only Close.
   if (app.tile) return [{ id: "close-tile", title: "Close" }];
-  const { spaces = [], defs = [], pinned = [], allSpaces = [], tile = null } = state;
+  const { spaces = [], defs = [], pinned = [], allSpaces = [], tile = null, windows = [] } = state;
   const { bundle, name, running } = app;
   const nameOf = (i) => defs[i]?.name ?? spaces.find((s) => s.index === i)?.name ?? `Space ${i + 1}`;
   const items = [];
@@ -18,6 +19,12 @@ export function menuItems(app, state) {
     for (const w of s.windows) {
       if (w.bundle_id !== bundle) continue;
       items.push({ id: `window:${s.index}:${w.id.pid}:${w.id.idx}`, title: w.title?.trim() || "Untitled", detail: s.is_active ? null : nameOf(s.index), window: w, space: s.index });
+    }
+  }
+  if (!spaces.length) {
+    for (const w of windows) {
+      if (w.bundle !== bundle) continue;
+      items.push({ id: `window:${w.id}`, title: w.title?.trim() || "Untitled", detail: w.minimized ? "Minimized" : null, window: w, space: null });
     }
   }
   if (!running) items.push({ id: "open", title: `Open ${name}` });

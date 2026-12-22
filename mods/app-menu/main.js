@@ -16,6 +16,8 @@ import {
   quitApp,
   revealApp,
   spaces,
+  windows,
+  raiseWindow,
   moveWindowToSpace,
   focusWindow,
   switchSpace,
@@ -60,13 +62,15 @@ export default class AppMenu extends View {
       pinned: w.pinned ?? [],
       allSpaces: w.all_spaces ?? [],
       tile: own && own !== "window" ? own : null,
+      windows: windows() ?? [],
     };
   }
 
   run(item, state) {
     const { bundle } = props();
     const id = item.id;
-    if (item.window) {
+    if (item.window && item.space == null) raiseWindow(item.window.id);
+    else if (item.window) {
       const active = state.spaces.find((s) => s.is_active);
       if (active && item.space !== active.index) switchSpace(item.space);
       focusWindow(item.window);

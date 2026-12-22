@@ -93,7 +93,8 @@ test("the hint: tabs once read, else windows", () => {
 });
 
 import { agentHint, agentLook } from "../mods/popover/pop.js";
-import { herdrBadge, initials, appsFor as appsFor2 } from "../mods/apps/apps.js";
+import { herdrBadge, initials, appsFor as appsFor2, hereFrom } from "../mods/apps/apps.js";
+import { current } from "../mods/spaces/current.js";
 
 test("Herdr: its hint, each agent's look, and its badge", () => {
   const list = [
@@ -117,10 +118,12 @@ test("initials for an app with no icon", () => {
 });
 
 test("tiles here are listed among this space's apps; Managr itself isn't", () => {
-  const spaces = [{ index: 0, is_active: true, windows: [{ bundle_id: "dev.irrg.managr", title: "Managr · Desk", is_focused: true, id: { pid: 9, idx: 1 } }] }];
+  const spaces = [{ index: 0, is_active: true, windows: [{ bundle_id: "dev.irrg.managr", title: "Managr · Desk", is_focused: true, id: { pid: 9, idx: 1 }, window_server_id: 5 }] }];
+  // The same window, as Managr's own reader has it.
+  const read = [{ id: 5, pid: 9, bundle: "dev.irrg.managr", app: "Managr", title: "Managr · Desk", focused: true, minimized: false }];
   const running = [{ name: "Managr", bundle: "dev.irrg.managr", helper: false }];
   const tileOf = (t) => (t === "Managr · Desk" ? { name: "desk", title: "Desk", icon: "layout" } : null);
-  const got = appsFor2("space", running, [], [], (b) => b, { spaces, tileOf });
+  const got = appsFor2("space", running, [], [], (b) => b, { here: hereFrom(current(spaces, 0), read, 0), tileOf });
   assert.deepEqual(got.map((a) => [a.bundle, a.name, a.tile, a.active]), [["tile:desk", "Desk", true, true]]);
   assert.deepEqual(appsFor2("running", running, [], [], (b) => b), []);
 });

@@ -6,11 +6,14 @@
 // `props().icon` (the icon size): a column on a side, a row on the bottom,
 // rows of four when `wide`; with `props().small` "wrap", two across the
 // rail (columns of two on the bottom, rows of two on a side). Always every space: it never clips or scrolls.
+// It's also the rail's spaces provider: it shares the space shown under
+// `spaces.current` (current.js), so the rail's "here" apps are that space's.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, spaces, switchSpace, managed, setManaged, settings, hasIcon, openSurface } from "managr";
+import { theme, props, spaces, switchSpace, managed, setManaged, settings, hasIcon, openSurface, share } from "managr";
 import { Swipe, target, spaceTag, tagFrame, TAG_WIDTH } from "./swipe.js";
 import { inPairs } from "./layout.js";
+import { current, shouldShare, SPACE_KEY } from "./current.js";
 
 // How long the pointer rests on a space before its tag shows.
 const HOVER = 150;
@@ -30,6 +33,11 @@ export default class Spaces extends View {
     this.pending = null;
     this.spaces = JSON.stringify(spaceList());
     this.manage();
+    // The space shown, for the rail's "here": soon after a switch, and
+    // again each second while nothing changes.
+    this.shared = null;
+    this.provide();
+    cx.timer.every(50, () => this.provide());
     cx.timer.every(250, (cx) => {
       this.manage();
       const now = JSON.stringify(spaceList());
@@ -38,6 +46,14 @@ export default class Spaces extends View {
         cx.notify();
       }
     });
+  }
+
+  provide() {
+    const now = Date.now();
+    const next = current(spaces() ?? [], now);
+    if (!shouldShare(this.shared, next, now)) return;
+    this.shared = next;
+    share(SPACE_KEY, next);
   }
 
   // Showing spaces means using them, and switching does nothing visible

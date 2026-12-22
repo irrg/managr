@@ -3,17 +3,55 @@
 // The apps a container shows, by what it holds:
 // - "pinned": the pinned bundles, in order, running or not; then apps shown
 //   on every space (`all_spaces`) while they run
-// - "space": this space's apps: those pinned to it (running or not), those
-//   with windows here, and running ones with no windows that were last used
-//   here (`lastSpaces`); never ones shown above
+// - "space": the apps here (`where.here`, from hereFrom()): with a spaces
+//   provider, those pinned to this space (running or not), those with
+//   windows here, and running ones with no windows that were last used here
+//   (`lastSpaces`); without one, every running app with a window. Never
+//   ones shown above
 // - "unpinned": running apps that aren't pinned
 // - "running": every running app
 // Helpers (no Dock icon) never show. Each gets the Dock's badge for it,
-// matched by name as the Dock titles its items. `where` is { spaces (the
-// window engine's), spaceApps (the windows mod's spaces' apps), allSpaces,
-// lastSpaces }, needed for "pinned" and "space".
+// matched by name as the Dock titles its items. `where` is { here
+// (hereFrom()), spaceApps (the windows mod's spaces' apps), allSpaces,
+// lastSpaces, tileOf }, needed for "pinned" and "space".
 // Managr's own bundle id: its windows are tiles, not an app.
 export const MANAGR = "dev.irrg.managr";
+
+// The "here" provider. A mod that knows spaces (the spaces mod, today from
+// the window engine) shares the space shown under SPACE_KEY: { index,
+// name, apps (bundle ids with windows there, in order), windows (their
+// window server ids), elsewhere (bundle ids with windows only on other
+// spaces), at (Date.now() when shared) }, at least every second while it
+// runs. A value older than STALE_MS is ignored (its mod was switched off).
+export const SPACE_KEY = "spaces.current";
+export const STALE_MS = 3000;
+
+// What's here, from that shared value (`current`) and Managr's own window
+// reader (`windows`, windows()): { spaces (whether a provider said), index,
+// apps (bundle ids, in order), windows (reader windows here, in order),
+// elsewhere }. Without a provider: every app with a standard window.
+export function hereFrom(current, windows = [], now = Date.now()) {
+  const fresh = current != null && typeof current.index === "number" && !(typeof current.at === "number" && now - current.at > STALE_MS);
+  if (fresh) {
+    const byId = new Map(windows.map((w) => [w.id, w]));
+    return {
+      spaces: true,
+      index: current.index,
+      apps: current.apps ?? [],
+      windows: (current.windows ?? []).map((id) => byId.get(id)).filter(Boolean),
+      elsewhere: current.elsewhere ?? [],
+    };
+  }
+  const apps = [];
+  for (const w of windows) if (w.bundle && !apps.includes(w.bundle)) apps.push(w.bundle);
+  return { spaces: false, index: 0, apps, windows, elsewhere: [] };
+}
+
+// What redraws "here": the space, its apps, and its windows' focus and
+// titles (a tile's name is its title).
+export function hereKey(here) {
+  return JSON.stringify([here.spaces, here.index, here.apps, here.elsewhere, here.windows.map((w) => [w.id, w.bundle, w.focused, w.bundle === MANAGR ? w.title : null])]);
+}
 
 export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
   const shown = running.filter((a) => !a.helper && a.bundle !== MANAGR);
@@ -25,9 +63,8 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
     list = [...pinned.map((b) => byBundle.get(b) ?? absent(b)), ...allSpaces.map((b) => byBundle.get(b))];
   } else if (holds === "space") {
     const above = new Set([...pinned, ...(where.allSpaces ?? [])]);
-    const spaces = where.spaces ?? [];
-    const active = spaces.find((s) => s.is_active);
-    const index = active?.index ?? 0;
+    const here = where.here ?? hereFrom(null, []);
+    const index = here.index;
     const seen = new Set();
     list = [];
     const add = (a) => {
@@ -35,20 +72,26 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
       seen.add(a.bundle);
       list.push(a);
     };
-    for (const b of (where.spaceApps ?? [])[index] ?? []) add(byBundle.get(b) ?? absent(b));
-    for (const w of active?.windows ?? []) {
+    // Apps pinned to a space, and where windowless ones were last used,
+    // mean something only with spaces.
+    if (here.spaces) for (const b of (where.spaceApps ?? [])[index] ?? []) add(byBundle.get(b) ?? absent(b));
+    for (const w of here.windows) {
       // Managr's own windows here are tiles, listed among the apps
       // (`tileOf` names their mod).
-      if (w.bundle_id === MANAGR) {
+      if (w.bundle === MANAGR) {
         const tile = where.tileOf?.(w.title);
-        if (tile) add({ tile: true, bundle: `tile:${tile.name}`, name: tile.title, icon: tile.icon, window: w, running: true, active: w.is_focused });
+        if (tile) add({ tile: true, bundle: `tile:${tile.name}`, name: tile.title, icon: tile.icon, window: w, running: true, active: Boolean(w.focused) });
         continue;
       }
-      if (w.bundle_id) add(byBundle.get(w.bundle_id));
+      if (w.bundle) add(byBundle.get(w.bundle));
     }
-    const withWindows = new Set(spaces.flatMap((s) => s.windows.map((w) => w.bundle_id)));
-    const last = where.lastSpaces ?? {};
-    for (const a of shown) if (!withWindows.has(a.bundle) && (last[a.bundle] ?? index) === index) add(a);
+    // Apps whose windows the reader hasn't seen (yet).
+    for (const b of here.apps) add(byBundle.get(b));
+    if (here.spaces) {
+      const withWindows = new Set([...here.apps, ...here.elsewhere]);
+      const last = where.lastSpaces ?? {};
+      for (const a of shown) if (!withWindows.has(a.bundle) && (last[a.bundle] ?? index) === index) add(a);
+    }
   } else if (holds === "unpinned") {
     const set = new Set(pinned);
     list = shown.filter((a) => !set.has(a.bundle));
@@ -76,7 +119,15 @@ export function menuFrame(anchor, side = "left") {
 // here, an unpinned one's space is switched to; with no window, the app
 // opens (or reopens, which opens a window). Steps: { focus: window,
 // switchTo?: index } | { bring: window, to: index } | { open: bundle }.
-export function clickPlan(bundle, spaces = [], pinned = false) {
+// Without the window engine's spaces, from Managr's own reader (`windows`):
+// its focused window, else one not minimized, else any, is raised
+// ({ raise: window }).
+export function clickPlan(bundle, spaces = [], pinned = false, windows = []) {
+  if (!spaces.length) {
+    const mine = windows.filter((w) => w.bundle === bundle);
+    const w = mine.find((x) => x.focused) ?? mine.find((x) => !x.minimized) ?? mine[0];
+    return w ? { raise: w } : { open: bundle };
+  }
   const active = spaces.find((s) => s.is_active);
   const mine = (w) => w.bundle_id === bundle;
   const here = active?.windows.find(mine);

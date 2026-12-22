@@ -1,8 +1,35 @@
 // Pure logic for the popover, testable in Node.
 
-// An app's windows on every space, from spaces().
-export function appWindows(bundle, spaces = []) {
+// An app's windows on every space, from spaces(); without the window
+// engine's spaces, from Managr's own reader (`windows`, windows()), in the
+// same shape (no `id` or `space`; `pid` instead).
+export function appWindows(bundle, spaces = [], windows = []) {
+  if (!spaces.length) return windows.filter((w) => w.bundle === bundle).map(fromReader);
   return spaces.flatMap((s) => s.windows.map((w) => ({ ...w, space: s.index }))).filter((w) => w.bundle_id === bundle);
+}
+
+// A window from windows() as spaces() has them.
+export function fromReader(w) {
+  return {
+    window_server_id: w.id,
+    pid: w.pid,
+    title: w.title,
+    bundle_id: w.bundle,
+    app_name: w.app,
+    is_focused: Boolean(w.focused),
+    minimized: Boolean(w.minimized),
+    frame: { origin: { x: w.frame?.x ?? 0, y: w.frame?.y ?? 0 }, size: { width: w.frame?.width ?? 0, height: w.frame?.height ?? 0 } },
+    space: null,
+  };
+}
+
+// How to bring a window forward: through the window engine for one of its
+// windows (it has an `id`), else Managr's reader by its window server id.
+// { engine: window } | { raise: id } | null.
+export function focusPlan(w) {
+  if (w?.id?.pid != null) return { engine: w };
+  const id = w?.window_server_id ?? (typeof w?.id === "number" ? w.id : null);
+  return id == null ? null : { raise: id };
 }
 
 // Whether `w` is its app's front window: by the window server's front

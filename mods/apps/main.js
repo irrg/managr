@@ -8,9 +8,13 @@
 // `wide` (names beside the icons).
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, activateApp, settings, openSurface, spaces, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
+import { theme, props, apps, appIcon, activateApp, settings, openSurface, spaces, windows, raiseWindow, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick } from "./apps.js";
+import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick } from "./apps.js";
+
+// What's here: the space a spaces mod shares, else every app with a
+// window (see hereFrom).
+const here = () => hereFrom(shared(SPACE_KEY), windows() ?? []);
 
 // How long the pointer rests on an icon before its popover opens. Once a
 // popover is open, moving to another icon switches at once.
@@ -37,8 +41,8 @@ export default class Apps extends View {
         this.herdr = ag;
         cx.notify();
       }
-      // Which space shows, and which apps have windows where.
-      const where = JSON.stringify((spaces() ?? []).map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
+      // What's here (which space shows, which apps have windows where).
+      const where = hereKey(here());
       if (now !== this.running || sig !== this.signals || where !== this.where) {
         this.running = now;
         this.signals = sig;
@@ -57,14 +61,12 @@ export default class Apps extends View {
     cx.timer.every(33, (cx) => {
       tick += 1;
       this.dragTick(cx);
-      // A new space shows within a tenth of a second, not on the next
-      // second's check.
+      // A new space (or a window opening here) shows within a tenth of a
+      // second, not on the next second's check.
       if (tick % 3 === 0) {
-        const all = spaces() ?? [];
-        const active = all.find((s) => s.is_active)?.index ?? null;
-        if (active !== this.active) {
-          this.active = active;
-          this.where = JSON.stringify(all.map((s) => [s.is_active, s.windows.map((w) => w.bundle_id)]));
+        const where = hereKey(here());
+        if (where !== this.where) {
+          this.where = where;
           cx.notify();
         }
       }
@@ -202,10 +204,11 @@ export default class Apps extends View {
   // A click (see clickPlan).
   click(a) {
     // A tile: its window comes forward.
-    if (a.tile) return focusWindow(a.window);
+    if (a.tile) return raiseWindow(a.window.id);
     const pinned = (settings("windows").pinned ?? []).includes(a.bundle);
-    const plan = clickPlan(a.bundle, spaces() ?? [], pinned);
+    const plan = clickPlan(a.bundle, spaces() ?? [], pinned, windows() ?? []);
     if (plan.open) activateApp(plan.open);
+    else if (plan.raise) raiseWindow(plan.raise.id);
     else if (plan.bring) {
       moveWindowToSpace(plan.bring.window_server_id, plan.to);
       focusWindow(plan.bring);
@@ -316,7 +319,7 @@ export default class Apps extends View {
         // tile's menu offers Close.
         const { frame: at, fit } = menuFrame(anchor, props().side);
         share("lit", a.bundle);
-        const tile = a.tile ? { pid: a.window.id.pid, title: a.name } : null;
+        const tile = a.tile ? { pid: a.window.pid, title: a.name } : null;
         openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, tile, at, fit } });
       })
       .child(
@@ -352,7 +355,7 @@ export default class Apps extends View {
     const t = theme();
     const w = settings("windows");
     const pinned = w.pinned ?? [];
-    const where = { spaces: spaces() ?? [], spaceApps: (w.spaces ?? []).map((s) => s.apps ?? []), allSpaces: w.all_spaces ?? [], lastSpaces: lastSpaces(), tileOf };
+    const where = { here: here(), spaceApps: (w.spaces ?? []).map((s) => s.apps ?? []), allSpaces: w.all_spaces ?? [], lastSpaces: lastSpaces(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;
     const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, [], (b) => appIcon(b, size), where).map((a) => ({

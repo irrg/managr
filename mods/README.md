@@ -269,6 +269,8 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `activateApp(bundle)` | `null` | Brings an app forward, opening it if needed. |
 | `hideApp(bundle)`, `quitApp(bundle)`, `revealApp(bundle)` | `null` | Hides an app, quits it, or shows it in the Finder. |
 | `frontWindow(pid)` | `number \| null` | The window server id of an app's front window, or `null` when it has none on screen. |
+| `windows()` | `[{ id, pid, bundle, app, title, frame, minimized, focused }]` | Every regular app's standard windows, read by Managr itself through Accessibility, with no window engine: apps in launch order, each app's windows front to back. `id` is the window server id (what `windowImage()` and `raiseWindow()` take, and `window_server_id` in `spaces()`); `frame` in screen points; `focused` is the front app's main window. Kept live as windows open, close, move, retitle and minimize. Only the current macOS Space's windows; empty without Accessibility, and in tiles. |
+| `raiseWindow(id)` | `boolean` | Brings a window from `windows()` forward (unminimized, raised) and its app to the front; `false` when no window has that id. |
 | `appOrder()` | `string[]` | The order apps were dragged into, as bundle ids. Apps not in it go after. |
 | `setAppOrder(order)` | `null` | Saves that order. |
 | `lastSpaces()` | `{ [bundle]: index }` | The space each app was last used in. |
@@ -281,7 +283,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `setManaged(on)` | `null` | Turns managing windows on or off. |
 | `switchSpace(index)` | `null` | Shows a space. |
 | `moveWindowToSpace(windowServerId, index)` | `null` | Moves a window to a space, staying where you are. |
-| `focusWindow(window)` | `null` | Brings a window from `spaces()` forward. |
+| `focusWindow(window)` | `null` | Brings a window from `spaces()` forward, through the window engine. For one from `windows()`, use `raiseWindow()`. |
 | `setGaps(left, right, bottom)` | `null` | How far the window engine keeps windows from the screen's edges, in points (room for a rail). Applies at once. |
 | `tileOf(windowTitle)` | `{ name, title, icon } \| null` | The mod a tile window shows, by the window's title. |
 | `closeTile(pid)` | `null` | Closes a tile by its process id. |
@@ -387,7 +389,24 @@ Without `surface`, your mod has no box of its own and draws straight onto its ho
 
 The rail and popovers are mods too: `rail` and `popover` in the mods folder, with `"host": true` (places other mods go; always on). The rail reads its own surface with `surface("rail")` and draws it. To change how the rail looks, override its `surface` in `settings.json`. In a popover's card, a mod whose `surface` asks for a box gets one: the popover frames it with that radius, edge and shadow.
 
-The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods read them with `settings("windows")`; a mod that lists `"windows"` in `writes` may change them. The window engine's live state comes from `spaces()` and the calls in section 4a.
+The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods read them with `settings("windows")`; a mod that lists `"windows"` in `writes` may change them. The window engine's live state comes from `spaces()` and the calls in section 4a; Managr's own view of windows, without the engine, from `windows()`.
+
+### Spaces providers: what's "here"
+
+The rail's "here" apps (the apps container holding `"space"`) come from a provider. A mod that knows spaces shares the space shown under the key `spaces.current`:
+
+```js
+share("spaces.current", {
+  index: 0,                 // the space shown
+  name: "Main",
+  apps: ["com.apple.Safari"],  // bundle ids with windows there, in window order
+  windows: [12345],         // their window server ids (windows()'s `id`)
+  elsewhere: ["com.apple.Music"], // bundle ids with windows only on other spaces
+  at: Date.now(),           // when shared
+});
+```
+
+Share it again at least every second while your mod runs (with a fresh `at`), and soon after the space changes. Readers ignore a value more than 3 seconds old, so switching your mod off falls back by itself; share `null` when you know there's no space. With a provider, "here" is that space: apps pinned to it, its windows' apps, and windowless apps last used there (`lastSpaces()`, which Managr notes from the same value). Without one, "here" is every running app with a standard window (`windows()`). The built-in `spaces` mod is the provider today, from the window engine's `spaces()`; window cards and the app menu use `spaces()` while the engine answers, and `windows()` when it doesn't.
 
 ### Coming: talking to your host
 
@@ -595,7 +614,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability. |
+| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a). |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |

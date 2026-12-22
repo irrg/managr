@@ -6,11 +6,21 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, spaces, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
-import { appWindows, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
+import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, spaces, windows, raiseWindow, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
+import { appWindows, fromReader, focusPlan, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
+
+// Brings a window forward (see focusPlan).
+function focus(w) {
+  const plan = focusPlan(w);
+  if (plan?.engine) focusWindow(plan.engine);
+  else if (plan) raiseWindow(plan.raise);
+}
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
+
+// Managr's own window reader's windows.
+const windowList = () => windows() ?? [];
 
 // Closes this window, and the row it lit stops being lit.
 function closeWindow() {
@@ -24,7 +34,7 @@ export default class Popover extends View {
     const p = props();
     // A rail item (Trash, Preferences): its own card, drawn by its mod.
     // Else an app's.
-    const windows = p.item ? [] : appWindows(p.bundle, spaces() ?? []);
+    const windows = p.item ? [] : appWindows(p.bundle, spaces() ?? [], windowList());
     // Herdr, with agents or terminals: them, and its Asks panel.
     this.herdr = !p.item && p.name?.toLowerCase() === "herdr" && agents().length > 0;
     this.content = p.item
@@ -87,7 +97,7 @@ export default class Popover extends View {
       .hover((s) => s.bg(t.tile))
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        focusWindow(w);
+        focus(w);
         closeWindow();
       })
       .gap(8)
@@ -128,8 +138,10 @@ export default class Popover extends View {
   // Clicking the title does what clicking the icon does: the app's window
   // here, else the app.
   openApp() {
-    const here = (spaces() ?? []).find((s) => s.is_active)?.windows.find((w) => w.bundle_id === props().bundle);
-    if (here) focusWindow(here);
+    const all = spaces() ?? [];
+    const mine = all.length ? null : windowList().filter((w) => w.bundle === props().bundle);
+    const here = all.length ? all.find((s) => s.is_active)?.windows.find((w) => w.bundle_id === props().bundle) : mine.find((w) => w.focused) ?? mine.find((w) => !w.minimized) ?? mine[0];
+    if (here) focus(all.length ? here : fromReader(here));
     else activateApp(props().bundle);
     closeWindow();
   }
@@ -233,7 +245,7 @@ export default class Popover extends View {
 
   // The app's front window, from the window server (by its pid).
   front(list) {
-    const pid = list.find((w) => w.id?.pid != null)?.id.pid;
+    const pid = list.map((w) => w.id?.pid ?? w.pid).find((p) => p != null);
     return pid == null ? null : frontWindow(pid);
   }
 
@@ -241,7 +253,7 @@ export default class Popover extends View {
   listed(list) {
     const here = (spaces() ?? []).find((s) => s.is_active)?.index;
     const names = settings("windows").spaces ?? [];
-    return list.map((w) => ({ ...w, elsewhere: w.space === here ? null : names[w.space]?.name ?? `Space ${w.space + 1}` }));
+    return list.map((w) => ({ ...w, elsewhere: w.space == null || w.space === here ? null : names[w.space]?.name ?? `Space ${w.space + 1}` }));
   }
 
   // Rows, at most MAX_ROWS, then how many more.

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED, widePinned, MIN_APP_ROWS } from "../mods/rail/rail.js";
-import { appsFor, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
+import { appsFor, hereFrom, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
+import { current } from "../mods/spaces/current.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
 test("the frame follows the rail's settings", () => {
@@ -288,7 +289,8 @@ test("pinned: then running apps shown on all spaces", () => {
 
 test("space: pinned to it, windows here, windowless ones last used here", () => {
   const where = {
-    spaces: SPACES,
+    // The spaces mod's provider, from the window engine's spaces.
+    here: hereFrom(current(SPACES, 1000), [], 1000),
     spaceApps: [[], ["com.apple.iCal"]],
     allSpaces: ["com.tinyspeck.slackmacgap"],
     lastSpaces: { "com.apple.Notes": 1, "com.apple.mail": 0 },
