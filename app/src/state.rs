@@ -83,12 +83,6 @@ pub fn try_set(key: &str, value: Value) -> Result<(), String> {
     set_at(&path(), key, value)
 }
 
-/// Whether state.json reads as it is (not missing parts, not from its
-/// last good copy).
-pub fn healthy() -> bool {
-    parse_at(&path()).is_ok()
-}
-
 pub fn get_strings(key: &str) -> Vec<String> {
     read().get(key).and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
 }
@@ -101,7 +95,7 @@ fn set_at(path: &std::path::Path, key: &str, value: impl Into<Value>) -> Result<
     let value = value.into();
     locked(path, || {
         // A file that doesn't parse isn't written over: it may hold saves
-        // (the Dock's, the menu bar's) that a fresh file would lose.
+        // (the Dock's) that a fresh file would lose.
         let mut state = match parse_at(path) {
             Ok(s) => s,
             Err(e) => {
@@ -133,6 +127,19 @@ mod tests {
         assert_eq!(m.get("pinned"), Some(&Value::Bool(false)));
         std::fs::write(&path, "garbage").unwrap();
         assert!(parse_at(&path).is_err());
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(backup(&path));
+    }
+
+    #[test]
+    fn keys_nothing_reads_any_more_still_load_and_stay() {
+        // An older Managr's saves (the menu bar's originals, say): read
+        // past, and kept when another key is saved.
+        let path = std::env::temp_dir().join(format!("managr-state-old-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"menubar_saved":{"x":1},"managed":true}"#).unwrap();
+        assert_eq!(read_at(&path).get("managed"), Some(&Value::Bool(true)));
+        let _ = set_at(&path, "pinned", false);
+        assert!(parse_at(&path).unwrap().contains_key("menubar_saved"));
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(backup(&path));
     }

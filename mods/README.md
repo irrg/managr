@@ -30,7 +30,7 @@ A mod is a folder:
 ```
 my-mod/
   mod.json      required: what the mod is
-  main.js       required: the view (not for a stack, or a describer: section 12)
+  main.js       required: the view (not for a stack)
   logic.js      optional: pure functions, testable in Node
 ```
 
@@ -67,7 +67,6 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `settings` | no | What the user can change, with defaults. See section 2a. |
 | `capabilities` | for some calls | What the mod uses that macOS asks permission for. See section 2b. |
 | `writes` | no | Other mods' settings blocks this mod may change with `setSetting(key, value, block)`, such as `["windows"]`. |
-| `describes` | no | Makes this mod a describer of menu bar items: their bundle ids, such as `["com.microsoft.OneDrive-mac"]` (`*` as in routes). See section 12. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 
 ## 2a. Settings
@@ -122,10 +121,8 @@ A mod declares what it uses that macOS asks permission for, and network facts (w
 | `runCode` | `appleScript()` scripts that hand an app code to run (see below) | None of its own |
 | `calendar` | `events()` | Calendars |
 | `screenRecording` | `windowImage()` | Screen Recording |
-| `menuBar` | `menuBarItems()`, `menuBarDrawn()`, `pressItem()`, `itemMenu()`, `runMenuEntry()`, `appMenus()` | Accessibility |
 | `location` | `wifiName()` | Location (macOS gives an app the Wi-Fi network's name only with it) |
 | `network` | `wifiInfo()`, `networkRates()` | None (Preferences shows it as sensitive: your IP address, router and traffic) |
-| `menuBarHiding` | `menuBarHiding()`, `restartApp()`, and Managr hiding menu bar items for the Menu Bar mod's bar or band (the built-in `menubar` mod only, not a copy) | The menu bar's settings file, allowed in Preferences |
 
 `appleScript()` scripts must name every app they talk to, as `application "Name"` or `application id "bundle id"` (`app` works too; "System Events" is `com.apple.systemevents`), and each must be declared as `automation:<bundle id>`. Managr refuses, before running anything:
 
@@ -250,27 +247,21 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | Call | Returns | Notes |
 | --- | --- | --- |
 | `screens()` | `[{ frame, visible, main }]` | Each screen, the main one first: the whole screen and the part the menu bar and Dock leave. Rects are `{ x, y, width, height }`. |
-| `pointer()` | `{ x, y, buttons, synthetic }` | Where the pointer is on screen, and the buttons held anywhere (bit 1 left, bit 2 right). A pop-up closes itself on a press outside it. `synthetic` is `true` while Managr clicks a menu bar item for a mod (`pressItem()`): a surface over the menu bar lets clicks through meanwhile, or the click lands on it. |
+| `pointer()` | `{ x, y, buttons }` | Where the pointer is on screen, and the buttons held anywhere (bit 1 left, bit 2 right). A pop-up closes itself on a press outside it. |
 | `openSurface(mod, { frame?, props?, key?, fit? })` | `number` | Opens a mod as a pop-up surface over other windows, at `frame`. `props` reach its `props()`, with `surface` (its id). A `key` replaces the surface open under it. `fit` sizes the window to what the mod draws: `"start"` (or `true`) keeps its top, `"end"` its bottom, `"center"` its middle. Returns its id. |
 | `openSurfaceKey(key)` | `string \| null` | The mod open as a surface under `key`, or `null`. |
 | `closeSurface(id)` | `null` | Closes a surface. One already closed is fine. |
 | `setFrame(rect)` | `null` | In a surface: moves and sizes its window. |
 | `setVisible(visible)` | `null` | In a surface: shows or hides its window. Hidden, it keeps running. |
 | `ignoreMouse(through)` | `null` | In a surface: while `true`, clicks pass through its window to what's under it. |
-| `overMenuBar(over)` | `null` | In a surface: `true` puts its window over the menu bar and its items (still under menus, so an item's own menu opens over it); `false` puts it back. |
-| `menuBar()` | `{ frame, shown } \| null` | The main screen's menu bar as the window server has it: its frame, and whether it shows (it doesn't in a full-screen app's space, or while it hides itself until it slides down). `null` when none is listed. |
-| `log(text)` | `null` | A line in Managr's log under your mod's name: one line, at most 300 characters, and at most 10 lines a minute (the rest are dropped). Say what's worth knowing once, not on every poll. |
 | `surface(mod)` | `{ radius, edge, shadow, … } \| null` | A mod's box: its `mod.json` `surface` with the user's overrides, or `null` when it declares none. |
 | `modTitle(name)` | `string` | A mod's title, or its name. |
 | `shared(key)` | any | A value any mod can read (`null` if unset), kept in memory while Managr runs. |
 | `share(key, value)` | `null` | Sets a shared value; `null` clears it. |
-| `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. For a menu bar item, `place` is `"menuBarIcon"` or `"menuBarCard"` and `bundle` a list of its names (key, id, bundle id): the Menu Bar mod's routes (section 8). |
-| `battery()` | `{ percent, charging, plugged } \| null` | The battery's charge (0 to 100), whether it's charging and whether the Mac is plugged in. `null` on a Mac without a battery. |
+| `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
 | `wifiName()` | `Promise<string \| null>` | The Wi-Fi network's name. `null` when Location isn't allowed, Wi-Fi isn't connected, or macOS won't say. The first call makes macOS ask for Location (Managr's for a built-in mod, your mod's helper's for yours); that call answers `null`, and later ones the name once allowed. Needs the `location` capability. |
 | `wifiInfo()` | `Promise<{ ssid, rssi, noise, channel, band, width, txRate, security, interface, ip, router } \| null>` | The Wi-Fi link, or `null` when Wi-Fi is off or not joined. `rssi` and `noise` in dBm, `band` `"2.4"`, `"5"` or `"6"` (GHz), `width` the channel's width in MHz, `txRate` the link speed in Mbps, `security` in words ("WPA2 Personal"), `ip` the interface's IPv4 address and `router` its default route's router (both `null` when there's none). `ssid` is the network's name only for a built-in mod that also declares `location`, once Location is allowed; it never asks (use `wifiName()` for that), and is `null` otherwise. IPv4 only: on a network without an IPv4 default route, `router` is `null`. There's no public IP address: finding it means asking a server outside your Mac. Needs the `network` capability. |
 | `networkRates()` | `{ interface, up, down } \| null` | Bytes a second sent (`up`) and received (`down`) on the primary interface (the default route's), from its counters, since the last call by any mod; `up` and `down` are `null` on the first call and right after the interface changes. Calls under half a second apart get the last answer again. `null` without a network (or without an IPv4 default route). Call it from a timer, not while drawing. Needs the `network` capability. |
-| `describeItems(items)` | `[{ name?, state?, icon? } \| null]` | What describer mods (section 12) say about menu bar items, one answer per item in order: `items` are `{ id, bundle, app, ident, title }` from `menuBarItems()`. The Menu Bar mod uses it; any mod may. |
-| `openAccessibilitySettings()` | `null` | Opens System Settings at Privacy & Security › Accessibility, for a mod whose helper needs it. |
 | `hasIcon(name)` | `boolean` | Whether Managr ships that Lucide icon. |
 | `apps()` | `[{ name, bundle, icon, active, hidden, helper }]` | Running apps that show in the Dock, in launch order. `icon` is a path for `image()`; `helper` marks macOS helpers most surfaces leave out. |
 | `appIcon(bundle, size?)` | `string \| null` | An app's icon, running or not, as a path for `image()`, rendered for `size` points (40 unless given). |
@@ -284,14 +275,6 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `dockBadges()` | `Promise<[{ name, badge }]>` | The badges the Dock shows, by the Dock item's title. |
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
-| `menuBarItems()` | `Promise<[{ id, app, bundle, title, frame }]>` | The items in the main screen's menu bar, left to right; macOS 27 and later (`[]` before). `id` stays the same while the item does. Needs the `menuBar` capability, and Accessibility (Managr's for a built-in mod, your mod's helper's for yours; System & App Protection Override on macOS 27.3); until then it fails saying so. |
-| `menuBarDrawn()` | `Promise<{ x, width } \| null>` | How far everything drawn in the main screen's menu bar's items reaches, from the leftmost's left edge to the rightmost's right end: every item drawn there, those `menuBarItems()` doesn't list among them (Managr's own, items without a menu such as the System & App Protection Override indicator). `null` when nothing is, or before macOS 27. Needs the `menuBar` capability. The Menu Bar mod's bar covers it. |
-| `menuBarHiding()` | `{ hidden, restart, error }` | What Managr hides in the menu bar for the Menu Bar mod's bar or band (`hide_in_menu_bar`): `hidden` holds the bundle ids and Apple's item ids it switched off; `error` says why it can't (the menu bar's settings file isn't allowed yet in Preferences › Permissions). Items hidden this way come from `menuBarItems()` with `hidden: true` and no frame while their app still offers them. `restart` lists `{ bundle, name }` for apps Managr switched off whose item is still drawn after two passes: they hide it only after they restart. |
-| `restartApp(bundle)` | `Promise<boolean>` | Quits an app on `menuBarHiding()`'s `restart` list politely and opens it again once it has quit (up to 10 s). If it didn't quit (it asked to save, say), it's left alone and the promise fails saying so. Other apps are refused. Needs the `menuBarHiding` capability. |
-| `pressItem(id)` | `Promise<boolean>` | Opens an item as a click would. |
-| `itemMenu(id)` | `Promise<[{ title, enabled, checked, index, children? }] \| null>` | An item's menu, read without it showing; `null` when it opens a popover or window. A separator has an empty title. |
-| `appMenus()` | `Promise<{ x, y, width, height, bundle } \| null>` | The front app's menus in the main screen's menu bar (Apple, its name, File, Edit…): the frame around them and the app's bundle id; `null` when it has none there. The Menu Bar mod's bar never covers them. |
-| `runMenuEntry(id, path)` | `Promise<boolean>` | Runs an entry by its `index`es, down through submenus (`[2, 0]`), without the menu showing. |
 | `spaces()` | `[{ index, name, is_active, window_count, windows }] \| null` | The window engine's spaces and their windows, in order. `null` while it isn't answering. |
 | `windowEngineStatus()` | `string \| null` | Why the window engine isn't answering, while it isn't. |
 | `managed()` | `boolean` | Whether the window engine is managing windows now (⌥Z toggles it). |
@@ -314,7 +297,7 @@ Preferences (the `managr-preferences` mod) also gets calls for editing other mod
 | --- | --- | --- | --- |
 | `rail` | `"icon"` | The icon's box, 40 × 40 at the standard icon size (the user can make it 32 to 64; the wide rail shows the app's name beside it, not the mod) | `icon` (the app icon's shape, below); `app` (bundle id), `name` (app name), none for rail items |
 | `popover` | `"card"` | 276 × 0. **0 height means: take the height your content needs.** | `app`, `name` when it's about an app; `window` (`{ id, title, … }`) when it's about one of its windows |
-| `surface` | `"card"` | The window's size, as the mod sets it (`setFrame`) | `surface` (its id) and whatever its opener passed: `bar: true` for the Menu Bar mod's bar, which Managr opens |
+| `surface` | `"card"` | The window's size, as the mod sets it (`setFrame`) | `surface` (its id) and whatever its opener passed |
 | `tile` | `"card"` (or `"titlebar"` for the title bar mod) | While the tile first opens: 468 × 0, and the window fits your content. After that: the window's real size. | `title` (the tile's title) |
 
 ### Drawing as an app icon
@@ -453,29 +436,6 @@ Routes decide which mod an app gets in each place. They're settings of the place
 - Your `routes` replace the defaults (in the host's `mod.json`) as a whole, so copy the defaults you want to keep.
 - A mod switched off (`"enabled": false` in its block, or its switch in Preferences) is skipped; the app falls through to the next route.
 
-### Menu bar items
-
-The Menu Bar mod shows the menu bar items you keep (`keep`) and More (⋯) for the rest, where its `place` setting says: `"bar"` (the default), a bar of its own on the main screen's menu bar, over the items macOS draws there: a rounded rectangle centred in the menu bar's height, ⋯ at its left end, reaching from the leftmost of them to just past the right end of the rightmost (the clock), so it covers them all (the corner right of the clock, where macOS shows its privacy indicator, stays clear), at least as wide as its icons (it grows left as you keep more), never over the front app's menus (it stops short of them, and says so in Managr's log), and it hides while the menu bar does (a full-screen app's space, or a menu bar that hides itself); or `"rail"`, a band in the rail, while `menubar` is in the rail's `items`. The bar is a surface of its own, apart from the rail: it shows while the rail is hidden, and with `place` `"bar"` the rail leaves `menubar` out of its items (your list stays as it is). Hovering an icon in the bar shows its name below it; a click opens its card below the bar (or presses the item under the bar, which opens its own menu right under it), a right-click the card for keeping or moving it, and ⋯ the card with the rest.
-
-Its `routes` (in the `menubar` block) give a menu bar item a mod of its own: `icon` draws the item in the band or the bar, `card` takes its card. Each route's `match` names items by key (`bundle|identifier`, as the card writes them), full id or bundle id, with `*` as above. As for apps, the first route that matches and names that kind (`icon` or `card`) wins, `"none"` keeps the band's own, and a switched-off mod falls through.
-
-```json
-{
-  "menubar": {
-    "routes": [
-      { "match": ["com.apple.menuextra.wifi"], "icon": "wifi", "card": "wifi" }
-    ]
-  }
-}
-```
-
-- **`icon`:** drawn in the item's cell in the band or the bar, and as the wide rail's icon in its row (with 44 points more beside it there). `props()` is `{ place: "menubar", item, size, width, height, side, wide }`: `item` is `{ id, bundle, app, ident, title }`, `size` the band's icon size, `width` × `height` the cell, `side` the rail's edge (`"top"` in the bar). The band still draws the row's name and state (describers apply), handles hover and clicks, and lights the cell.
-- **`card`:** shown in place of the item's card, with `props()` `{ place: "popover", size: "card", width: 276, height: 0, item }`. Under it the Menu Bar mod adds "Open <name> menu…", which shows the item's own menu (or presses the item when it has none). A right-click on the item still shows the card for keeping or moving it.
-- A routed mod learns its item's title (and app and bundle id) without declaring `menuBar`: routes are yours to set, so route items only to mods you trust with what their titles say.
-- An embedded mod may stay loaded while hidden (it's unloaded when its window closes): read only while drawn (the built-in `wifi` mod notes when it last drew, and stops reading when a redraw it asked for doesn't come).
-
-That's the default: the built-in `wifi` mod for Wi-Fi.
-
 ### Rail items
 
 Some mods don't belong to an app: Trash, Preferences. They go at the rail's end, after the spaces, listed in the rail's `items` setting:
@@ -485,8 +445,6 @@ Some mods don't belong to an app: Trash, Preferences. They go at the rail's end,
 ```
 
 That's the default. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. Items never scroll.
-
-An item can draw a **band**, several small icons in a row along the rail, as Menu Bar does with the menu bar items you keep. It calls `share("band:<its name>", true)`, draws its icons at `props().width` each (one icon's size), sized outright, and handles their hover and clicks itself (opening its own card with `openSurface("popover", …)`). The rail then doesn't light it or open its card. `props().small` is the rail's small-icon layout (`"row"`, `"wrap"` or `"storeys"`): in `"wrap"`, a band folds itself into two lines across the rail.
 
 Tiles don't need a route: a mod with `"launch": true` is opened from Managr's menu bar item (Open Desk).
 
@@ -633,40 +591,11 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 - Empty and error states say what to do, in sentence case.
 - Pure logic sits in its own file, with a Node test if it's in Managr's repo.
 
-## 12. Describer mods
-
-A describer turns an app's menu bar item into a better short line for the Menu Bar band and its card. OneDrive's item is titled "OneDrive\nBacked up and synced"; the built-in `onedrive-status` mod makes that "OneDrive", "Synced". A describer is two files and no view:
-
-```
-onedrive-status/
-  mod.json      { "spec": "0.5", "title": "OneDrive status", "icon": "cloud",
-                  "describes": ["com.microsoft.OneDrive-mac"] }
-  describe.js   export function describe(item) { … }
-```
-
-```js
-// describe.js
-export function describe(item) {
-  const status = String(item.title).split("\n").slice(1).join(" ").toLowerCase();
-  if (/paused/.test(status)) return { name: "OneDrive", state: "Paused", icon: "pause" };
-  if (/backed up|up to date/.test(status)) return { name: "OneDrive", state: "Synced" };
-  return null;
-}
-```
-
-- `item` is `{ id, bundle, app, ident, title }`: the item's id, its app's bundle id and name, the item's identifier within the app, and its title as the menu bar has it (lines split by `\n`).
-- `describe(item)` answers `{ name?, state?, icon? }`, or `null` to leave the item as it is. `name` replaces the item's name; `state` its state (`""` shows none; leave it out to keep the title's); `icon` is a Lucide icon Managr ships, drawn in place of the app's icon. Text is cut at 60 characters; an icon Managr doesn't ship is dropped.
-- `describe.js` is plain JavaScript, one file of 256 KB at most: no imports. Importing `managr` is refused, and nothing else resolves. It runs alone in a QuickJS runtime of its own (8 MB of memory), with no access to files, apps or the network, so it needs no capabilities.
-- It must answer fast: a call longer than 20 ms (promises it leaves count) is stopped, and the describer is off until you save it again, even if it answered in the end. One that throws only loses that answer. Both are logged, once. One stuck in a built-in that can't be stopped stays off until Managr restarts.
-- `describes` names bundle ids. `*` matches any run of characters, but only after your own vendor's prefix (`com.example.*`): a bare `*`, `com.*`, `*.OneDrive` and any glob over `com.apple.` are refused and logged.
-- The first describer (by mod name) whose `describes` names the item's bundle id answers. Yours override a built-in by name, like any mod (Preferences › Mods › Edit a Copy), and a describer switched off in Preferences isn't asked.
-- Describers reload when `describe.js` or `mod.json` changes. Keep `describe` pure, and test it in Node.
-
 ## Changes
 
 | Version | Changes |
 | --- | --- |
-| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()`, `windowImage()` or the menu bar calls without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; describer mods (`describes` and `describe.js`, section 12) and `describeItems()`; menu bar item routes (`routes` in the `menubar` block, `icon` and `card`; `route()` takes `"menuBarIcon"` and `"menuBarCard"` and a list of names), `wifiInfo()`, `networkRates()` and the `network` capability; the Menu Bar mod's bar (its `place` setting), where a routed icon's `side` is `"top"`; `overMenuBar()`, `menuBar()`, `appMenus()`, `menuBarDrawn()`, `log()` and `pointer().synthetic`. |
+| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |

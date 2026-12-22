@@ -1,9 +1,0 @@
-{
-  "spec": "0.5",
-  "capabilities": [
-    {"name": "network", "why": "Wi-Fi mod: shows your Wi-Fi signal, channel, link speed, IP address, router and how fast data is moving. Nothing leaves your Mac."},
-    {"name": "location", "why": "Wi-Fi mod: shows your Wi-Fi network's name in its card, once Location is allowed. It never asks, and Managr doesn't use your location."}
-  ],
-  "title": "Wi-Fi",
-  "icon": "wifi"
-}

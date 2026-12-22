@@ -108,24 +108,12 @@ fn private_dir(path: &std::path::Path) -> Result<(), String> {
 /// Managr, else over Managr's socket (a built-in mod in a tile).
 pub fn call_managr(mod_name: &str, mut request: Value, timeout: Option<Duration>) -> Result<Value, String> {
     if IN_MANAGR.load(Ordering::SeqCst) {
-        return handle_in_managr(&request);
+        return handle(&request);
     }
     // Managr checks which mod asks, and what it may do, itself.
     request["mod"] = Value::from(mod_name);
     let stream = UnixStream::connect(managr_socket()).map_err(|_| "Managr isn't running".to_string())?;
     exchange(stream, &request, timeout).map_err(|e| if e.is_empty() { "Managr gave no answer".into() } else { e })
-}
-
-/// What Managr does beyond a helper: show the Open panel for the menu
-/// bar's settings file (menubar_access.rs).
-fn handle_in_managr(r: &Value) -> Result<Value, String> {
-    match r.get("op").and_then(|o| o.as_str()) {
-        Some("allowMenuBarFile") => {
-            crate::menubar_access::ask();
-            Ok(Value::Null)
-        }
-        _ => handle(r),
-    }
 }
 
 /// In Managr: answers built-in mods' tiles on Managr's socket. Only a
@@ -165,7 +153,7 @@ pub fn serve_managr() {
                 let Ok(mut writer) = stream.try_clone() else { return };
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     // Managr never leaves over a refusal.
-                    let (answer, _) = answer(&line, |r| for_tile(&tile, r, &peer::DECLARED).and_then(|()| handle_in_managr(r)), |_| true);
+                    let (answer, _) = answer(&line, |r| for_tile(&tile, r, &peer::DECLARED).and_then(|()| handle(r)), |_| true);
                     if writeln!(writer, "{answer}").is_err() {
                         return;
                     }
@@ -190,9 +178,6 @@ fn for_tile(tile: &str, r: &Value, declared_by: &dyn Fn(&str) -> Option<Vec<Stri
         return Err(format!("the {tile} tile can't ask for {name:?}"));
     }
     let declared = declared_by(name).ok_or_else(|| format!("{name} isn't a built-in mod: it uses its own helper"))?;
-    if r.get("op").and_then(|o| o.as_str()) == Some("allowMenuBarFile") && name != crate::mods::PREFERENCES {
-        return Err("only Preferences can ask for the menu bar's file".into());
-    }
     crate::privileged::check(name, &declared, r)
 }
 
@@ -558,7 +543,6 @@ fn serve(stream: UnixStream, id: &str, managr: i32) {
 fn has_permission(op: &str) -> bool {
     match op {
         "windowImage" => crate::capture::allowed(),
-        "menuBarItems" | "menuBarDrawn" | "pressItem" | "itemMenu" | "runMenuEntry" | "appMenus" => crate::menubar_items::trusted(),
         _ => true,
     }
 }
@@ -571,7 +555,7 @@ fn answer(line: &str, handle: impl Fn(&Value) -> Result<Value, String>, allowed:
             Ok(v) => (json!({ "ok": v }), false),
             Err(e) => {
                 // Refused for want of a permission (Screen Recording for a
-                // window picture, Accessibility for the menu bar): macOS
+                // window picture): macOS
                 // applies it only when an app starts, so this one leaves
                 // and the next request starts one that has it.
                 let refused = !allowed(request.get("op").and_then(|o| o.as_str()).unwrap_or_default());
@@ -626,16 +610,6 @@ fn handle(r: &Value) -> Result<Value, String> {
             std::fs::write(&file, &png).map_err(|e| e.to_string())?;
             Ok(Value::from(file.to_string_lossy().into_owned()))
         }
-        // Menu bar items (macOS 27), through Accessibility.
-        "menuBarItems" => crate::menubar_items::items(),
-        "menuBarDrawn" => crate::menubar_items::drawn(),
-        "pressItem" => crate::menubar_items::press_item(&s("id")),
-        "itemMenu" => crate::menubar_items::item_menu(&s("id")),
-        "appMenus" => crate::menubar_items::app_menus(),
-        "runMenuEntry" => {
-            let path: Vec<usize> = r.get("path").and_then(|p| p.as_array()).into_iter().flatten().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
-            crate::menubar_items::run_entry(&s("id"), &path)
-        }
         // The Wi-Fi network's name, or null (needs Location; asked here
         // the first time).
         "wifiName" => Ok(crate::wifi::name().map_or(Value::Null, Value::from)),
@@ -680,8 +654,6 @@ mod tests {
         assert!(for_tile("..-x", &json!({ "op": "permissions", "mod": "../x" }), &declared).is_err());
         // Undeclared: checked here, whatever the tile checked.
         assert!(for_tile("music", &json!({ "op": "events", "mod": "music" }), &declared).is_err());
-        assert!(for_tile("music", &json!({ "op": "allowMenuBarFile", "mod": "music" }), &declared).is_err());
-        assert!(for_tile("managr-preferences", &json!({ "op": "allowMenuBarFile", "mod": "managr-preferences" }), &declared).is_ok());
     }
 
     #[test]
@@ -743,16 +715,15 @@ mod tests {
     fn answers_to_lines() {
         let fail = |_: &Value| -> Result<Value, String> { Err("no".into()) };
         let ok = |_: &Value| -> Result<Value, String> { Ok(json!(1)) };
-        let lacks = |op: &str| op != "windowImage" && op != "itemMenu";
+        let lacks = |op: &str| op != "windowImage";
         let (a, exit) = answer("not json", ok, |_| true);
         assert!(a["error"].is_string() && !exit);
         assert_eq!(answer("{}", ok, |_| true), (json!({ "ok": 1 }), false));
         assert_eq!(answer(r#"{"op":"tabs"}"#, fail, lacks), (json!({ "error": "no" }), false));
         // Refused for want of a permission: the helper leaves.
         assert_eq!(answer(r#"{"op":"windowImage"}"#, fail, lacks), (json!({ "error": "no" }), true));
-        assert!(answer(r#"{"op":"itemMenu"}"#, fail, lacks).1);
         assert!(!answer(r#"{"op":"windowImage"}"#, fail, |_| true).1);
         // A permission's lack doesn't matter when the op worked.
-        assert!(!answer(r#"{"op":"itemMenu"}"#, ok, lacks).1);
+        assert!(!answer(r#"{"op":"windowImage"}"#, ok, lacks).1);
     }
 }

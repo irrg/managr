@@ -15,10 +15,9 @@ test("a permission's look follows its status", () => {
   assert.equal(statusLook("unknown").icon, null);
 });
 
-test("a permission's button: Managr's Open panel or System Settings, none once allowed", () => {
-  assert.equal(permissionAction({ status: "allowed", action: "allow" }), null);
-  assert.deepEqual(permissionAction({ status: "not_asked", action: "allow" }), { kind: "allow", label: "Allow…" });
-  assert.deepEqual(permissionAction({ status: "denied", action: "settings" }), { kind: "settings", label: "Open Settings" });
+test("a permission's button opens System Settings, none once allowed", () => {
+  assert.equal(permissionAction({ status: "allowed" }), null);
+  assert.deepEqual(permissionAction({ status: "denied" }), { kind: "settings", label: "Open Settings" });
 });
 
 test("who uses a permission, in words", () => {
@@ -46,7 +45,7 @@ test("automation:* reads as a warning; other capabilities as they are", () => {
   assert.equal(where.broad, false);
   assert.equal(where.sensitive, true);
   assert.match(where.text, /Shows the network\./);
-  assert.match(where.text, /Without it, the rail shows Connected instead of the network's name\./);
+  assert.match(where.text, /Without it, the mod can't show the network's name\./);
 });
 
 test("network details read as sensitive, not high risk", () => {

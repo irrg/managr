@@ -58,9 +58,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSCalendarsFullAccessUsageDescription</key><string>Managr shows today's events from your calendars.</string>
   <key>NSAppleEventsUsageDescription</key><string>Managr reads your browser tabs so you can jump to one from the rail.</string>
   <!-- Location only for the Wi-Fi network's name (macOS hides it
-       otherwise), asked the first time a mod wants it. -->
-  <key>NSLocationUsageDescription</key><string>Managr shows your Wi-Fi network's name in the rail. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.</string>
-  <key>NSLocationWhenInUseUsageDescription</key><string>Managr shows your Wi-Fi network's name in the rail. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.</string>
+       otherwise), asked the first time a mod calls wifiName(). -->
+  <key>NSLocationUsageDescription</key><string>Managr reads your Wi-Fi network's name for mods that show it. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Managr reads your Wi-Fi network's name for mods that show it. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.</string>
 </dict></plist>
 PLIST
 # The hardened runtime (with library validation), allowing only what

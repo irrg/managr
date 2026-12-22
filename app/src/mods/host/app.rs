@@ -30,27 +30,6 @@ pub(super) fn register(m: HostModule) -> HostModule {
             request(Request::OpenTile(a.string(0)?.to_owned()));
             Ok(HostValue::Null)
         })
-        // The battery's charge, or null on a Mac without one.
-        .function("battery", |_| {
-            Ok(match crate::battery::read() {
-                Some(b) => HostObject::new().field("percent", b.percent).field("charging", b.charging).field("plugged", b.plugged).into(),
-                None => HostValue::Null,
-            })
-        })
-        // What describer mods say about menu bar items (describers.rs):
-        // pure JS in runtimes of their own, waited on 50 ms at most, so any mod may ask.
-        .function("describeItems", |a| {
-            let items = match host_to_json(a.value(0)?) {
-                serde_json::Value::Array(list) => list,
-                _ => return Err(HostError::new("describeItems takes a list of items")),
-            };
-            Ok(json_to_host(&serde_json::Value::Array(describe_items(&items))))
-        })
-        // Only opens the pane; any mod may.
-        .function("openAccessibilitySettings", |_| {
-            crate::permissions::open_settings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
-            Ok(HostValue::Null)
-        })
         .function("quit", |_| {
             request(Request::Quit);
             Ok(HostValue::Null)

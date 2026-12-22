@@ -14,20 +14,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
         })
         .function("pointer", |_| {
             let (x, y, buttons) = crate::pin::pointer();
-            // While Managr clicks a menu bar item for a mod, surfaces over
-            // the menu bar let it through.
-            let synthetic = crate::menubar_items::clicking();
-            Ok(HostObject::new().field("x", x).field("y", y).field("buttons", buttons as f64).field("synthetic", synthetic).into())
-        })
-        .function("menuBar", |_| {
-            Ok(match crate::pin::menu_bar() {
-                Some(b) => {
-                    let (x, y, w, h) = b.frame;
-                    let frame = HostObject::new().field("x", x).field("y", y).field("width", w).field("height", h);
-                    HostObject::new().field("frame", frame).field("shown", b.shown).into()
-                }
-                None => HostValue::Null,
-            })
+            Ok(HostObject::new().field("x", x).field("y", y).field("buttons", buttons as f64).into())
         })
         .function("openSurface", |a| {
             let name = a.string(0)?.to_owned();
@@ -102,11 +89,6 @@ pub(super) fn register(m: HostModule) -> HostModule {
         .function("setVisible", |a| {
             let on = a.boolean(0)?;
             herdr_shell::with_current(|window, _| crate::pin::set_visible(window, on));
-            Ok(HostValue::Null)
-        })
-        .function("overMenuBar", |a| {
-            let over = a.boolean(0)?;
-            herdr_shell::with_current(|window, _| crate::pin::set_over_menu_bar(window, over));
             Ok(HostValue::Null)
         })
         .function("ignoreMouse", |a| {

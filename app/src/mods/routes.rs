@@ -142,38 +142,9 @@ pub fn migrate() {
 }
 
 /// The mod for an app in a place, by its bundle id: apps are always named
-/// by bundle id in settings (names are ambiguous and localized). Several
-/// names: any of them.
-pub fn for_app(names: &[&str], place: Place) -> Option<String> {
-    pick(&routes(), names, place)
-}
-
-/// A menu bar item's mod for `kind` ("icon": its face in the Menu Bar
-/// band; "card": its card), from `routes` (the menubar block's: `{ match,
-/// icon?, card? }`): the first route that matches any of the item's
-/// names and names that kind, skipping switched-off mods. None for none
-/// ("none", or no route), which leaves the item as the band draws it.
-pub fn pick_item(routes: &[serde_json::Value], names: &[&str], kind: &str, enabled: impl Fn(&str) -> bool) -> Option<String> {
-    let chosen = routes.iter().find_map(|r| {
-        let m = r.get(kind)?.as_str()?;
-        if m != "none" && !enabled(m) {
-            return None;
-        }
-        let matches: Vec<&str> = match r.get("match")? {
-            serde_json::Value::String(one) => vec![one.as_str()],
-            v => v.as_array()?.iter().filter_map(|x| x.as_str()).collect(),
-        };
-        matches.iter().any(|p| names.iter().any(|n| glob(p, n))).then_some(m)
-    })?;
-    (chosen != "none").then(|| chosen.to_string())
-}
-
-/// The Menu Bar mod's route for an item, by its names (key, id, bundle id).
-pub fn for_item(names: &[&str], kind: &str) -> Option<String> {
-    let schema = manifest("menubar").get("settings").cloned().unwrap_or_default();
-    let values = crate::settings::values("menubar", &schema);
-    let list = values.get("routes").and_then(|r| r.as_array()).cloned().unwrap_or_default();
-    pick_item(&list, names, kind, is_enabled)
+/// by bundle id in settings (names are ambiguous and localized).
+pub fn for_app(bundle: &str, place: Place) -> Option<String> {
+    pick(&routes(), &[bundle], place)
 }
 
 #[cfg(test)]
@@ -202,14 +173,14 @@ mod tests {
                 { "match": ["*"], "mod": "window" }
             ] } }"#,
         );
-        assert_eq!(for_app(&["com.apple.Music"], Place::Popover).as_deref(), Some("music"));
-        assert_eq!(for_app(&["com.example.app"], Place::Popover), None);
-        assert_eq!(for_app(&["com.other.app"], Place::Popover).as_deref(), Some("window"));
+        assert_eq!(for_app("com.apple.Music", Place::Popover).as_deref(), Some("music"));
+        assert_eq!(for_app("com.example.app", Place::Popover), None);
+        assert_eq!(for_app("com.other.app", Place::Popover).as_deref(), Some("window"));
         crate::settings::set("music", "enabled", serde_json::Value::Bool(false));
-        assert_eq!(for_app(&["com.apple.Music"], Place::Popover).as_deref(), Some("window"));
+        assert_eq!(for_app("com.apple.Music", Place::Popover).as_deref(), Some("window"));
         // Routes that aren't a list: no routes, so no mod.
         std::fs::write(&file, r#"{ "popover": { "routes": "music" } }"#).unwrap();
-        assert_eq!(for_app(&["com.apple.Music"], Place::Popover), None);
+        assert_eq!(for_app("com.apple.Music", Place::Popover), None);
         let _ = std::fs::remove_file(file);
     }
 
@@ -252,31 +223,6 @@ mod tests {
         // Parts in order.
         assert!(glob("com.*.Browser*", "com.brave.Browser.beta"));
         assert!(!glob("com.*.Browser*", "com.Browser"));
-    }
-
-    #[test]
-    fn menu_bar_items_route_by_any_name() {
-        let routes: Vec<serde_json::Value> = serde_json::from_str(
-            r#"[
-                {"match": ["com.apple.menuextra.wifi"], "icon": "wifi", "card": "wifi"},
-                {"match": "com.example.app|status", "card": "off-mod"},
-                {"match": ["com.example.*"], "icon": "none"},
-                {"match": ["*"], "card": "any"}
-            ]"#,
-        )
-        .unwrap();
-        let on = |m: &str| m != "off-mod";
-        let wifi = ["com.apple.menuextra.wifi", "com.apple.menuextra.wifi|wifi|0", "com.apple.menuextra.wifi"];
-        assert_eq!(pick_item(&routes, &wifi, "icon", on).as_deref(), Some("wifi"));
-        assert_eq!(pick_item(&routes, &wifi, "card", on).as_deref(), Some("wifi"));
-        // By its key; a switched-off mod falls through to the next route.
-        let ex = ["com.example.app|status", "com.example.app|status|0", "com.example.app"];
-        assert_eq!(pick_item(&routes, &ex, "card", on).as_deref(), Some("any"));
-        assert_eq!(pick_item(&routes, &ex, "card", |_| true).as_deref(), Some("off-mod"));
-        // "none" wins over the routes below it.
-        assert_eq!(pick_item(&routes, &ex, "icon", on), None);
-        assert_eq!(pick_item(&routes, &["org.other"], "icon", on), None);
-        assert_eq!(pick_item(&[], &wifi, "icon", on), None);
     }
 
     #[test]

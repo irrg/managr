@@ -33,7 +33,7 @@ impl Status {
 #[derive(Clone, Debug)]
 pub struct Permission {
     /// What it's known by: accessibility, screenRecording, calendar,
-    /// location, menuBarFile or automation:<bundle id>.
+    /// location or automation:<bundle id>.
     pub key: String,
     pub title: String,
     pub why: String,
@@ -41,8 +41,6 @@ pub struct Permission {
     pub if_not: String,
     pub status: Status,
     pub settings_url: String,
-    /// "allow" (Managr's Open panel) or "settings" (System Settings).
-    pub action: String,
 }
 
 impl Status {
@@ -85,7 +83,7 @@ pub fn decided() -> Vec<serde_json::Value> {
 pub fn publish(launch: bool) {
     let list: Vec<serde_json::Value> = all()
         .into_iter()
-        .map(|p| serde_json::json!({ "key": p.key, "title": p.title, "why": p.why, "if_not": p.if_not, "status": p.status.key(), "settings_url": p.settings_url, "action": p.action }))
+        .map(|p| serde_json::json!({ "key": p.key, "title": p.title, "why": p.why, "if_not": p.if_not, "status": p.status.key(), "settings_url": p.settings_url }))
         .collect();
     let _ = std::fs::create_dir_all(crate::mods::support());
     let _ = crate::settings::write_atomic(&file(launch), &serde_json::Value::Array(list).to_string());
@@ -104,7 +102,6 @@ pub fn published(launch: bool) -> Vec<Permission> {
             if_not: s(v, "if_not"),
             status: Status::from_key(&s(v, "status")),
             settings_url: s(v, "settings_url"),
-            action: s(v, "action"),
         })
         .collect()
 }
@@ -168,12 +165,8 @@ fn app_name(bundle: &str) -> Option<String> {
 const PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_";
 
 fn permission(key: &str, title: &str, why: &str, if_not: &str, status: Status, pane: &str) -> Permission {
-    let action = if key == MENU_BAR_FILE { "allow" } else { "settings" };
-    Permission { key: key.into(), title: title.into(), why: why.into(), if_not: if_not.into(), status, settings_url: format!("{PANE}{pane}"), action: action.into() }
+    Permission { key: key.into(), title: title.into(), why: why.into(), if_not: if_not.into(), status, settings_url: format!("{PANE}{pane}") }
 }
-
-/// The menu bar's settings file, chosen in Managr's Open panel.
-pub const MENU_BAR_FILE: &str = "menuBarFile";
 
 /// Every permission Managr uses, checked now: its own and its built-in
 /// mods'.
@@ -182,7 +175,7 @@ pub fn all() -> Vec<Permission> {
         permission(
             "accessibility",
             "Accessibility",
-            "Managr arranges your windows, switches spaces and reads the menu bar.",
+            "Managr arranges your windows, switches spaces and reads the Dock's badges.",
             "Without it, spaces and the window engine don't work.",
             if unsafe { AXIsProcessTrusted() } { Status::Allowed } else { Status::Denied }, "Accessibility"),
         permission(
@@ -200,18 +193,9 @@ pub fn all() -> Vec<Permission> {
         out.push(permission(
             "location",
             "Location",
-            "Managr shows your Wi-Fi network's name in the rail. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.",
-            "Without it, the rail shows Connected instead of the network's name.",
+            "Managr reads your Wi-Fi network's name for mods that show it. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.",
+            "Without it, mods can't show the network's name.",
             location, "LocationServices"));
-    }
-    if crate::menubar_items::supported() {
-        let status = if crate::menubar_hide::access() { Status::Allowed } else { Status::NotAsked };
-        out.push(permission(
-            MENU_BAR_FILE,
-            "Menu bar items file",
-            "Lets Managr hide menu bar icons it already shows in the rail. It only changes the Allow in the Menu Bar switches, and puts them back when you turn this off or quit.",
-            "Without it, the icons show in both places.",
-            status, "AllFiles"));
     }
     // Automation, for each installed app a built-in mod declares and Managr
     // has asked about.
@@ -280,8 +264,6 @@ pub fn automation_targets(capabilities: &[String]) -> Vec<String> {
 /// Whether a capability uses the permission `key`.
 pub fn uses(capability: &str, key: &str) -> bool {
     match capability {
-        "menuBar" => key == "accessibility",
-        "menuBarHiding" => key == MENU_BAR_FILE,
         "automation:*" => key.starts_with("automation:"),
         c => c == key,
     }
@@ -324,8 +306,6 @@ mod tests {
     #[test]
     fn capabilities_map_to_permissions() {
         assert!(uses("location", "location"));
-        assert!(uses("menuBar", "accessibility"));
-        assert!(uses("menuBarHiding", MENU_BAR_FILE));
         assert!(uses("calendar", "calendar"));
         assert!(uses("automation:*", "automation:com.apple.Music"));
         assert!(uses("automation:com.apple.Music", "automation:com.apple.Music"));

@@ -18,11 +18,11 @@ export function statusLook(status) {
 // The empty answer before Managr's first: nothing to list.
 export const NO_PERMISSIONS = { managr: [], helpers: [], unused: [] };
 
-// What a permission's button does, or null when it's allowed: Managr's
-// Open panel ("allow") or its System Settings page ("settings").
+// A permission's button (its System Settings page), or null when it's
+// allowed.
 export function permissionAction(p) {
   if (p.status === "allowed") return null;
-  return p.action === "allow" ? { kind: "allow", label: "Allow…" } : { kind: "settings", label: "Open Settings" };
+  return { kind: "settings", label: "Open Settings" };
 }
 
 // Who uses a permission and for what, one line each: the mod's own
@@ -54,7 +54,7 @@ export function capabilityLine(c) {
   const why = c.why ?? "no reason given, so Managr refuses it";
   if (c.name === "location") {
     return {
-      text: `Location (location): it reads your Wi-Fi network's name, which macOS treats as your location. ${why} Without it, the rail shows Connected instead of the network's name.`,
+      text: `Location (location): it reads your Wi-Fi network's name, which macOS treats as your location. ${why} Without it, the mod can't show the network's name.`,
       broad: false,
       sensitive: true,
     };

@@ -29,19 +29,15 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   /** Shows your copy of a mod, or the mods folder, in Finder. */
   export function revealMod(name?: string): null;
   /** Managr's permissions, each with the built-in mods using it (from
-   * their `capabilities`; `action` "allow" is Managr's Open panel,
-   * "settings" System Settings; `needsRelaunch` when a change waits on a
-   * fresh start); the helpers of mods you added (what macOS has decided
+   * their `capabilities`; `needsRelaunch` when a change waits on a fresh
+   * start); the helpers of mods you added (what macOS has decided
    * for each; `running` false: not asked right now); and helper apps no
    * mod of yours uses any more. */
   export function permissions(): Promise<{
-    managr: { key: string; title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; action: "allow" | "settings"; needsRelaunch: boolean; ifNot: string; mods: { title: string; why: string | null }[] }[];
+    managr: { key: string; title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch: boolean; ifNot: string; mods: { title: string; why: string | null }[] }[];
     helpers: { app: string; mod: string; title: string; capabilities: { name: string; why: string | null }[]; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string }[] }[];
     unused: string[];
   }>;
-  /** Shows Managr's Open panel for the menu bar's settings file, so it can
-   * hide menu bar items. */
-  export function allowMenuBarFile(): null;
   /** Opens a System Settings page (a permission's `settingsUrl`). */
   export function openSystemSettings(url: string): null;
   /** Starts Managr afresh (permissions it reads only at launch). */
@@ -61,7 +57,7 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** The pointer anywhere on screen, in the same points, and the mouse
    * buttons held down anywhere (bit 1 left, bit 2 right): a pop-up closes
    * itself on a press outside it. */
-  export function pointer(): { x: number; y: number; buttons: number; synthetic: boolean };
+  export function pointer(): { x: number; y: number; buttons: number };
   /** Opens a mod as a pop-up surface (a menu, a popover): over other
    * windows, drawn entirely by that mod, at `frame` until it moves itself.
    * `props` reach its `props()`, with `surface` (its id). Opening one with
@@ -101,17 +97,6 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
   /** While true, clicks pass through this mod's window to what's under it. */
   export function ignoreMouse(through: boolean): null;
-  /** Writes a line to Managr's log, under the mod's name: one line, cut
-   * to 300 characters, at most 10 a minute (the rest are dropped). Say
-   * what's worth knowing once, not on every poll. */
-  export function log(text: string): null;
-  /** Puts this mod's window (a surface) over the menu bar and its items,
-   * still under menus; false puts it back. */
-  export function overMenuBar(over: boolean): null;
-  /** The main screen's menu bar: its frame, and whether it shows (not in
-   * a full-screen app's space, or while it hides itself); null when the
-   * window server lists none. */
-  export function menuBar(): { frame: Rect; shown: boolean } | null;
   export type Rect = { x: number; y: number; width: number; height: number };
   /** Running apps that show in the Dock, in launch order. `icon` is a path
    * for `image()`, rendered for 40 pt (appIcon for other sizes); `active` is the app in front; `helper` marks macOS helpers
@@ -171,10 +156,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Brings a tab from tabs() (and its window) to the front. */
   export function focusTab(bundle: string, tab: { window: number; index: number }): null;
   /** Which mod the routes (`routes` in the rail's or popover's settings)
-   * give an app, by bundle id: a mod name, or null for none. For a menu
-   * bar item ("menuBarIcon", "menuBarCard": the Menu Bar mod's routes),
-   * pass its names: key, id and bundle id. */
-  export function route(bundle: string | string[], place: "rail" | "popover" | "menuBarIcon" | "menuBarCard"): string | null;
+   * give an app, by bundle id: a mod name, or null for none. */
+  export function route(bundle: string, place: "rail" | "popover"): string | null;
   /** Which space each app was last used in (bundle id → space index), so a
    * windowless app can show in that space only. */
   export function lastSpaces(): Record<string, number>;
@@ -210,9 +193,6 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function tiles(): Array<{ name: string; title: string }>;
   /** Opens a mod (by folder name) as a tile in the current space. */
   export function openTile(name: string): null;
-  /** The battery's charge (0–100), whether it's charging and whether the
-   * Mac is plugged in; null on a Mac without a battery. */
-  export function battery(): { percent: number; charging: boolean; plugged: boolean } | null;
   /** The Wi-Fi network's name; null when Location isn't allowed, Wi-Fi
    * isn't connected, or macOS won't say. macOS asks for Location the first
    * time. Needs the "location" capability. */
@@ -225,12 +205,6 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * interface since the last call (null on the first); null without a
    * network. Needs the "network" capability. */
   export function networkRates(): { interface: string; up: number | null; down: number | null } | null;
-  /** What describer mods (mod.json `describes`, a describe.js) say about
-   * menu bar items: one answer per item, in order, or null where none
-   * describes it. `icon` is a Lucide icon Managr ships. */
-  export function describeItems(items: { id?: string; bundle: string; app?: string; ident?: string; title?: string }[]): ({ name?: string; state?: string; icon?: string } | null)[];
-  /** Opens System Settings at Privacy & Security › Accessibility. */
-  export function openAccessibilitySettings(): null;
   /** Quits Managr. */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most
@@ -240,38 +214,6 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function openSignal(source: string, id: string): null;
   /** Hides a signal until its sender sends it again with a newer `updated`. */
   export function dismissSignal(source: string, id: string): null;
-  /** The items in the main screen's menu bar, left to right (macOS 27
-   * and later; [] before). `id` stays the same while the item does;
-   * `frame` is in points from the main screen's top left. Needs the
-   * `menuBar` capability, and Accessibility (Managr's for a built-in mod,
-   * its helper's for yours). */
-  export function menuBarItems(): Promise<{ id: string; app: string; bundle: string; title: string; frame: Rect; hidden: boolean }[]>;
-  /** How far everything drawn in the main screen's menu bar's items
-   * reaches (Managr's own item and ones not listed by menuBarItems()
-   * among them), in points from the main screen's top left; null when
-   * nothing is, or before macOS 27. Needs the `menuBar` capability. */
-  export function menuBarDrawn(): Promise<{ x: number; width: number } | null>;
-  /** What Managr hides in the menu bar while the Menu Bar band is in the
-   * rail (`hide_in_menu_bar`): ids of apps and Apple's items it switched
-   * off, apps that hide their item only after a restart (`restart`), and
-   * why it can't (the menu bar's file not allowed yet), if it can't. */
-  export function menuBarHiding(): { hidden: string[]; restart: { bundle: string; name: string }[]; error?: string | null };
-  /** Quits an app on menuBarHiding()'s `restart` list politely and opens
-   * it again once it has quit (up to 10 s). Fails, leaving the app alone,
-   * when it didn't quit. Needs the `menuBarHiding` capability. */
-  export function restartApp(bundle: string): Promise<boolean>;
-  /** Opens a menu bar item as a click would; true if done. */
-  export function pressItem(id: string): Promise<boolean>;
-  /** The front app's menus in the main screen's menu bar (Apple, File,
-   * Edit…): the frame around them and the app's bundle id; null when it
-   * has none there. Needs the `menuBar` capability. */
-  export function appMenus(): Promise<{ x: number; y: number; width: number; height: number; bundle: string | null } | null>;
-  /** A menu bar item's menu, read without it showing; null when it has
-   * none (it opens a popover or window). `index` is what runMenuEntry takes. */
-  export function itemMenu(id: string): Promise<MenuEntry[] | null>;
-  export type MenuEntry = { title: string; enabled: boolean; checked: boolean; index: number; children?: MenuEntry[] };
-  /** Runs an entry of an item's menu by its indexes (submenus down); true if done. */
-  export function runMenuEntry(id: string, path: number[]): Promise<boolean>;
   /** Calendar events overlapping [from, to), in seconds since 1970, all-day
    * ones first. macOS asks once before Managr may read calendars. */
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;

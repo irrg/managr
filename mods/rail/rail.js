@@ -196,7 +196,7 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
 // Items get what the spec promises rail mods (size "icon" and the app
 // icon's shape, as the apps mod's routedProps gives), plus the rail's
 // frame and side.
-export function endItems(items, frame, icon, side = "left", small = "row", wide = false) {
+export function endItems(items, frame, icon, side = "left") {
   return (Array.isArray(items) ? items : [])
     .filter((name) => typeof name === "string" && name)
     .map((name) => ({
@@ -211,11 +211,6 @@ export function endItems(items, frame, icon, side = "left", small = "row", wide 
         icon: { size: icon * 0.8, radius: icon * 0.175, inset: icon * 0.1 },
         frame,
         side,
-        // The small icons' layout, for an item drawing a band of them.
-        small,
-        // Wide: a band may use the rail's width for names (`room` points).
-        wide: Boolean(wide) && side !== "bottom",
-        room: wide && side !== "bottom" ? EXPANDED - 2 * Math.round((thickness(STANDARD_ICON) - STANDARD_ICON) / 2) : null,
       },
     }));
 }
@@ -315,27 +310,4 @@ export function popFrame(anchor, side = "left") {
   if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
   if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
   return { frame: { x: anchor.x + anchor.width + 10, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
-}
-
-// The rail's `items` as drawn: mods' names, with the Menu Bar mod's band
-// only while its `place` is "rail" (as a bar of its own it isn't in the
-// rail; your list stays as it is).
-export function railItems(items, menubarPlace = "bar") {
-  const list = (Array.isArray(items) ? items : ["trash", "preferences"]).filter((n) => typeof n === "string" && n);
-  return menubarPlace === "rail" ? list : list.filter((n) => n !== "menubar");
-}
-
-// Where lines go among the items at the rail's end: before each entry
-// (by index) that follows a band, or that is a band after another entry.
-// `bands` says which entries are bands.
-export function bandLines(bands) {
-  const out = [];
-  for (let i = 1; i < bands.length; i++) if (bands[i] || bands[i - 1]) out.push(i);
-  return out;
-}
-
-// The rail's frame for others to keep clear of (the Menu Bar mod's bar):
-// only while it shows for good (not switched off or hiding itself).
-export function keepout(frame, hidden = false, autohide = false) {
-  return hidden || autohide || !frame ? null : frame;
 }

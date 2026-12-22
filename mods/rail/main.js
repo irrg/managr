@@ -40,29 +40,7 @@ import {
   SIDES,
   STANDARD_ICON,
   popFrame,
-  railItems,
-  bandLines,
-  keepout,
 } from "./rail.js";
-
-// The menu bar's card is open: other icons take over only when rested on.
-function menuCardOpen() {
-  const aim = shared("aim");
-  return Boolean(aim) && openSurfaceKey("popover") === aim.mod;
-}
-const over = (r) => {
-  const p = pointer();
-  return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
-};
-
-// On the way to the menu bar's open card: other icons let the pointer pass.
-function passing() {
-  const aim = shared("aim");
-  if (!aim || openSurfaceKey("popover") !== aim.mod) return false;
-  const p = pointer();
-  const r = aim.path;
-  return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
-}
 
 // How long the pointer rests on an item before its card opens.
 const HOVER = 150;
@@ -87,7 +65,6 @@ export default class Rail extends View {
     this.reveal = this.shown ? 1 : 0;
     this.awaySince = null;
     this.visible = true;
-    this.bands = new Set();
     this.place();
     // Each second: the screens (a resolution, the Dock) and the settings.
     cx.timer.every(1000, (cx) => {
@@ -102,12 +79,6 @@ export default class Rail extends View {
   watch(cx) {
     const s = settings();
     this.shown = s.autohide ? this.wanted() : true;
-    // Items that draw a band (they say so through shared()).
-    const bands = railItems(settings().items, settings("menubar").place).filter((n) => shared(`band:${n}`));
-    if (bands.join() !== [...(this.bands ?? [])].join()) {
-      this.bands = new Set(bands);
-      cx.notify();
-    }
     // The item whose card is open stays lit.
     const lit = shared("lit");
     if (lit !== this.lit) {
@@ -187,13 +158,6 @@ export default class Rail extends View {
       this.gapsFor = gapKey;
       setGaps(gaps.left, gaps.right, gaps.bottom);
     }
-    // Where the rail is for good, for the Menu Bar mod's bar to keep clear of.
-    const out = keepout(frame, Boolean(s.hidden), Boolean(s.autohide));
-    const outKey = JSON.stringify(out);
-    if (outKey !== this.keepoutFor) {
-      this.keepoutFor = outKey;
-      share("rail:frame", out);
-    }
     // The window: the rail with room around it for its shadow.
     const room = roomFor(side, s.margin);
     const key = JSON.stringify([at, room]);
@@ -244,21 +208,17 @@ export default class Rail extends View {
   card(name, bounds, now, cx) {
     if (!bounds || !this.window) return;
     this.itemAt = { ...this.itemAt, [name]: bounds };
-    if (!now && passing()) return;
     if (!now && this.pendingItem === name) return;
     this.pendingItem = name;
     const anchor = { x: this.window.x + bounds.x, y: this.window.y + bounds.y, width: bounds.width, height: bounds.height };
     const side = this.side();
     const open = () => {
       if (this.pendingItem !== name) return;
-      // Passing over it on the way to the menu bar's card doesn't count.
-      if (!now && menuCardOpen() && !over(anchor)) return;
       const { frame: at, fit } = popFrame(anchor, side);
       share("lit", name);
-      share("aim", null); // another card: no path to the menu bar's
       openSurface("popover", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
     };
-    if (now || (openSurfaceKey("popover") && !menuCardOpen())) open();
+    if (now || openSurfaceKey("popover")) open();
     else cx.timer.after(HOVER, open);
   }
 
@@ -381,10 +341,8 @@ export default class Rail extends View {
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
     // The small icons' layout (row, wrap or storeys), and their size.
     const glyph = glyphSize(icon, wide);
-    // The Menu Bar mod's band only while its place is the rail.
-    const names = railItems(s.items, settings("menubar").place);
-    const small = smallLayout(s.small_icons, icon, wide, side, names.length);
-    const ends = endItems(names, this.window, glyph, side, small, wide);
+    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyph, side);
+    const small = smallLayout(s.small_icons, icon, wide, side, ends.length);
     // A small icon's mod in a compact layout: sized outright, as its lines
     // across the rail have no size of their own.
     const bare = (c) =>
@@ -394,12 +352,8 @@ export default class Rail extends View {
         .when(!flat, (el) => el.w(glyph));
     // An item at the rail's end: hovering (or clicking) opens its card.
     // Items that act on a click themselves (Trash opens the Trash) stop it.
-    // A band (an item drawing several icons, as the menu bar's) handles
-    // its own icons' hover and clicks, and is as long as it draws.
     const item = (c) =>
-      this.bands.has(c.mod)
-        ? (small === "row" ? mod(c) : Mod(c.mod, c.key, JSON.stringify(c.props)).flex_none())
-        : div()
+      div()
         .id(`card-${c.mod}`)
         .flex_none()
         // The app icon's shape lights on hover and while its card is open.
@@ -416,58 +370,27 @@ export default class Rail extends View {
     const gapOf = gap(glyph);
     // The items as drawn: in a row, or in twos across the rail (columns on
     // the bottom, rows on a side).
-    // A band wraps itself, so it sits between the pairs of the others.
-    // A band's icons run on into the items beside it: a line between them.
-    const banded = (list, isBand) => {
-      const at = new Set(bandLines(list.map(isBand)));
-      return list.flatMap((el, i) => (at.has(i) ? [drawn(`line-band-${i}`), el] : [el]));
-    };
     const items = () => {
       const all = ends.map(item);
-      if (small !== "wrap") return banded(all, (_el, i) => this.bands.has(ends[i].mod));
-      const out = [];
-      let run = [];
-      const flush = () => {
-        if (!run.length) return;
-        out.push(
-          flat
-            ? h_flex().flex_none().items_start().gap(gapOf).children(inPairs(run).map((two) => v_flex().gap(gapOf).children(two)))
-            : v_flex().flex_none().w(2 * glyph + gapOf).gap(gapOf).children(inPairs(run).map((two) => h_flex().gap(gapOf).children(two))),
-        );
-        run = [];
-      };
-      const isBand = [];
-      ends.forEach((c, i) => {
-        if (!this.bands.has(c.mod)) return run.push(all[i]);
-        flush();
-        out.push(all[i]);
-        isBand[out.length - 1] = true;
-      });
-      flush();
-      return banded(out, (_el, i) => Boolean(isBand[i]));
+      if (small !== "wrap") return all;
+      return flat
+        ? [h_flex().flex_none().items_start().gap(gapOf).children(inPairs(all).map((two) => v_flex().gap(gapOf).children(two)))]
+        : [v_flex().flex_none().w(2 * glyph + gapOf).gap(gapOf).children(inPairs(all).map((two) => h_flex().gap(gapOf).children(two)))];
     };
-    // Storeys: on top (on the left on a side), the spaces, a short line,
-    // then the items; below, a band (the menu bar's), with a thin line
-    // between storeys. As long as the longer storey.
+    // Storeys: the spaces and the items side by side across the rail (the
+    // spaces on top on the bottom, on the left on a side), a thin line
+    // between; as long as the longer set.
     const storeys = (spacesSection) => {
-      const storey = () => (flat ? h_flex().h(glyph).items_center() : v_flex().w(glyph).items_center()).flex_none().gap(gapOf);
-      const plain = ends.filter((c) => !this.bands.has(c.mod));
-      const banded = ends.filter((c) => this.bands.has(c.mod));
-      // Between the spaces and the items: across the storey, inset a little.
-      const short = (flat ? div().w(1).h(glyph - 8) : div().h(1).w(glyph - 8)).flex_none().bg(line);
-      const top = storey()
-        .child(bare(spacesSection))
-        .when(plain.length > 0, (el) => el.child(short).children(plain.map(item)));
-      if (!banded.length) return top;
+      const storey = () => (flat ? h_flex().h(glyph) : v_flex().w(glyph)).flex_none().gap(gapOf);
       const between = (flat ? div().h(1).w_full() : div().w(1).self_stretch()).flex_none().bg(line);
       return (flat ? v_flex() : h_flex())
         .id("storeys")
         .flex_none()
         .items_start()
         .gap(1)
-        .child(top)
+        .child(storey().child(bare(spacesSection)))
         .child(between)
-        .child(storey().children(banded.map(item)));
+        .child(storey().children(ends.map(item)));
     };
     // The inner edge (facing the screen's middle): press, then follow the
     // pointer anywhere on screen: the icons grow a step at a time, and on a

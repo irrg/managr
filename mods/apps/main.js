@@ -176,7 +176,6 @@ export default class Apps extends View {
         return;
       }
       share("lit", a.bundle);
-      share("aim", null); // another card: no path to the menu bar's
       openSurface("popover", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side, wide: Boolean(props().wide) } });
     });
   }

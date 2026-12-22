@@ -41,16 +41,13 @@ export function popRect(at, size, fit, visible = null) {
 }
 
 // Whether the pointer keeps the popover open: over the icon, over the
-// popover, or crossing the gap between them (whichever side it's on:
-// beside, above or below).
+// popover, or crossing the gap between them (whichever side it's on).
 export function keepsOpen(p, anchor, pop) {
   const inside = (r) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
   let bridge = null;
   if (pop.x >= anchor.x + anchor.width) bridge = { x: anchor.x + anchor.width, y: anchor.y, width: pop.x - anchor.x - anchor.width, height: anchor.height };
   else if (pop.x + pop.width <= anchor.x) bridge = { x: pop.x + pop.width, y: anchor.y, width: anchor.x - pop.x - pop.width, height: anchor.height };
   else if (pop.y + pop.height <= anchor.y) bridge = { x: anchor.x, y: pop.y + pop.height, width: anchor.width, height: anchor.y - pop.y - pop.height };
-  // Below it (the Menu Bar mod's bar): straight down from the icon.
-  else if (pop.y >= anchor.y + anchor.height) bridge = { x: anchor.x, y: anchor.y + anchor.height, width: anchor.width, height: pop.y - anchor.y - anchor.height };
   return inside(anchor) || inside(pop) || (bridge !== null && inside(bridge));
 }
 

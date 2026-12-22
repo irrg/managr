@@ -444,8 +444,8 @@ mod tests {
         let m = serde_json::json!({ "capabilities": ["calendar", 3, "automation:com.apple.Music"] });
         assert_eq!(capabilities_of(&m), vec!["calendar".to_string(), "automation:com.apple.Music".into()]);
         assert!(capabilities_of(&serde_json::json!({})).is_empty());
-        let m = serde_json::json!({ "capabilities": ["calendar", { "name": "menuBar", "why": "Shows items" }, { "name": "x", "why": " " }, { "why": "no name" }] });
-        assert_eq!(capabilities_with_why(&m), vec![("calendar".into(), None), ("menuBar".into(), Some("Shows items".into())), ("x".into(), None)]);
+        let m = serde_json::json!({ "capabilities": ["calendar", { "name": "screenRecording", "why": "Shows windows" }, { "name": "x", "why": " " }, { "why": "no name" }] });
+        assert_eq!(capabilities_with_why(&m), vec![("calendar".into(), None), ("screenRecording".into(), Some("Shows windows".into())), ("x".into(), None)]);
     }
 
     #[test]

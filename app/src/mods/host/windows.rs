@@ -157,25 +157,13 @@ pub(super) fn register(m: HostModule) -> HostModule {
             Ok(HostValue::Null)
         })
         // Which mod the routes (the rail's or popover's `routes` setting)
-        // give an app, skipping switched-off mods; null for none. For a menu
-        // bar item (the Menu Bar mod's `routes`), any of its names: its
-        // key, id or bundle id.
+        // give an app, skipping switched-off mods; null for none.
         .function("route", |a| {
-            let names: Vec<String> = match a.value(0)? {
-                HostValue::Str(s) => vec![s.clone()],
-                v => match host_to_json(v) {
-                    serde_json::Value::Array(list) => list.into_iter().filter_map(|x| x.as_str().map(String::from)).collect(),
-                    _ => return Err(HostError::new("route: a bundle id, or a list of names")),
-                },
+            let place = match a.string(1)? {
+                "rail" => Place::Rail,
+                "popover" => Place::Popover,
+                other => return Err(HostError::new(format!("route: no place {other:?} (rail or popover)"))),
             };
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let chosen = match a.string(1)? {
-                "rail" => for_app(&names, Place::Rail),
-                "popover" => for_app(&names, Place::Popover),
-                "menuBarIcon" => for_item(&names, "icon"),
-                "menuBarCard" => for_item(&names, "card"),
-                other => return Err(HostError::new(format!("route: no place {other:?} (rail, popover, menuBarIcon or menuBarCard)"))),
-            };
-            Ok(chosen.map(HostValue::Str).unwrap_or(HostValue::Null))
+            Ok(for_app(a.string(0)?, place).map(HostValue::Str).unwrap_or(HostValue::Null))
         })
 }

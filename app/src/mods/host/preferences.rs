@@ -37,10 +37,6 @@ pub(super) fn register(m: HostModule) -> HostModule {
                     if let Some(stack) = stack(name) {
                         notes.push(format!("Made of {}", stack.join(", ")));
                     }
-                    let described = describes(name);
-                    if !described.is_empty() {
-                        notes.push(format!("Describes menu bar items: {}", described.iter().map(|b| app_words(b)).collect::<Vec<_>>().join(", ")));
-                    }
                     notes.extend(placements(name));
                     serde_json::json!({
                         "name": name,
@@ -121,16 +117,6 @@ pub(super) fn register(m: HostModule) -> HostModule {
                 Ok(json_to_host(&all))
             })
         })
-        // Shows Managr's Open panel for the menu bar's settings file (in
-        // Managr, which keeps the access).
-        .function("allowMenuBarFile", |_| {
-            std::thread::spawn(|| {
-                if let Err(e) = crate::broker::call_managr(crate::mods::PREFERENCES, serde_json::json!({ "op": "allowMenuBarFile" }), Some(std::time::Duration::from_secs(5))) {
-                    eprintln!("managr: cannot ask Managr for the Open panel: {e}");
-                }
-            });
-            Ok(HostValue::Null)
-        })
         .function("openSystemSettings", |a| {
             let url = a.string(0)?;
             if url.starts_with("x-apple.systempreferences:") {
@@ -169,7 +155,6 @@ fn permissions_now() -> serde_json::Value {
             // Allowed since Managr started: it only picks that up on a
             // fresh start.
             let needs = p.status == crate::permissions::Status::Allowed
-                && p.key != crate::permissions::MENU_BAR_FILE
                 // Location applies at once (asked for in a running Managr).
                 && p.key != "location"
                 && launch.iter().any(|l| l.key == p.key && l.status != p.status);
@@ -183,7 +168,7 @@ fn permissions_now() -> serde_json::Value {
                 .collect();
             serde_json::json!({
                 "key": p.key, "title": p.title, "why": p.why, "ifNot": p.if_not, "status": p.status.key(), "label": p.status.label(),
-                "settingsUrl": p.settings_url, "action": p.action, "needsRelaunch": needs, "mods": users,
+                "settingsUrl": p.settings_url, "needsRelaunch": needs, "mods": users,
             })
         })
         .collect();

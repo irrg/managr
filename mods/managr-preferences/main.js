@@ -24,7 +24,6 @@ import {
   permissions,
   openSystemSettings,
   relaunchManagr,
-  allowMenuBarFile,
   deleteHelper,
 } from "managr";
 import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
@@ -370,7 +369,7 @@ export default class Preferences extends View {
   }
 
   // One permission: what it's for, who uses it, its status, and a button
-  // to allow it (Managr's Open panel or System Settings).
+  // to allow it in System Settings.
   permissionRow(p, t, id) {
     const look = statusLook(p.status);
     const color = look.tone === "bad" ? t.alert : look.tone === "good" ? t.fg : t.muted;
@@ -399,7 +398,7 @@ export default class Preferences extends View {
           .child(div().text_size(12).font_weight(500).text_color(color).child(p.label)),
       )
       .when(Boolean(action), (el) =>
-        el.child(this.button(`open-${id}`, action.label, t, () => (action.kind === "allow" ? allowMenuBarFile() : openSystemSettings(p.settingsUrl)))),
+        el.child(this.button(`open-${id}`, action.label, t, () => openSystemSettings(p.settingsUrl))),
       );
   }
 

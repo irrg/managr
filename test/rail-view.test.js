@@ -1,14 +1,11 @@
 // Views in the harness: the rail's item cards, the spaces' tags and the
-// popover's closing grace, and the path to the menu bar's card that they
-// let the pointer pass along.
+// popover's closing grace.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
 
 const screen = { main: true, visible: { x: 0, y: 0, width: 1440, height: 900 } };
 const bounds = { x: 6, y: 700, width: 40, height: 40 };
-// The menu bar's card is open, with its path straight off the rail at y 900–940.
-const aimed = { aim: { mod: "popover", path: { x: 0, y: 900, width: 100000, height: 40 } } };
 const popoverOpen = (k) => (k === "popover" ? "popover" : null);
 
 const rail = (opts = {}) =>
@@ -27,8 +24,8 @@ test("the rail draws a card spot for each item", async () => {
   m.unmount();
 });
 
-test("resting on an item opens its card, lit, with no path", async () => {
-  const m = await rail({ shared: { ...aimed } });
+test("resting on an item opens its card, lit", async () => {
+  const m = await rail();
   await m.fire("card-trash", "mouse_move", { bounds });
   assert.equal(m.called("openSurface").length, 0);
   await m.advance(150);
@@ -36,7 +33,6 @@ test("resting on an item opens its card, lit, with no path", async () => {
   assert.equal(name, "popover");
   assert.equal(opts.props.item, "trash");
   assert.equal(m.state.shared.lit, "trash");
-  assert.equal(m.state.shared.aim, null);
   m.unmount();
 });
 
@@ -56,44 +52,18 @@ test("with a card open, another item's opens at once", async () => {
   m.unmount();
 });
 
-test("on the path to the menu bar's card, items let the pointer pass", async () => {
-  const m = await rail({ shared: { ...aimed }, fakes: { openSurfaceKey: popoverOpen, pointer: () => ({ x: 20, y: 920 }) } });
-  await m.fire("card-trash", "mouse_move", { bounds });
-  await m.advance(500);
-  assert.equal(m.called("openSurface").length, 0);
-  // A click still opens it, where the pointer last rested.
-  await m.fire("card-trash", "click");
-  assert.equal(m.called("openSurface")[0][1].props.item, "trash");
+test("storeys: the spaces and the items side by side across a thick rail", async () => {
+  const m = await rail({ settings: { rail: { icon_size: 64, small_icons: "storeys", items: ["trash", "preferences"] }, windows: {} } });
+  const ids = m.render().ids();
+  assert.ok(ids.includes("storeys"));
+  assert.ok(ids.includes("card-trash") && ids.includes("card-preferences"));
+  // The items aren't at the rail's end as well.
+  assert.ok(!ids.includes("line-items"));
   m.unmount();
-});
-
-test("off the path, items take over the menu bar's card once rested on", async () => {
-  const m = await rail({ shared: { ...aimed }, fakes: { openSurfaceKey: popoverOpen, pointer: () => ({ x: 20, y: 720 }) } });
-  await m.fire("card-trash", "mouse_move", { bounds });
-  assert.equal(m.called("openSurface").length, 0);
-  await m.advance(500);
-  assert.equal(m.called("openSurface").length, 1);
-  m.unmount();
-});
-
-test("brushing an item on the way to the menu bar's card doesn't take over", async () => {
-  let p = { x: 20, y: 720 };
-  const m = await rail({ shared: { ...aimed }, fakes: { openSurfaceKey: popoverOpen, pointer: () => p } });
-  await m.fire("card-trash", "mouse_move", { bounds });
-  p = { x: 300, y: 300 }; // gone on, into the card
-  await m.advance(500);
-  assert.equal(m.called("openSurface").length, 0);
-  m.unmount();
-});
-
-test("a band item is drawn as its mod, without a card spot", async () => {
-  const m = await rail({ settings: { rail: { items: ["menubar", "trash"] }, menubar: { place: "rail" }, windows: {} }, shared: { "band:menubar": true } });
-  await m.advance(33);
-  const tree = m.render();
-  assert.ok(!tree.ids().includes("card-menubar"));
-  assert.ok(tree.ids().includes("card-trash"));
-  assert.ok(tree.findAll((e) => e.kind === "mod" && e.mod === "menubar").length === 1);
-  m.unmount();
+  // Too thin for two across: a row, the items at the end.
+  const n = await rail({ settings: { rail: { icon_size: 40, small_icons: "storeys", items: ["trash"] }, windows: {} } });
+  assert.ok(!n.render().ids().includes("storeys"));
+  n.unmount();
 });
 
 test("the lit item follows shared('lit')", async () => {
@@ -180,22 +150,6 @@ test("resting on a space shows its tag; a click switches", async () => {
   m.unmount();
 });
 
-test("a space's tag waits on the path to the menu bar's card", async () => {
-  const m = await spaces({ shared: { ...aimed }, fakes: { openSurfaceKey: popoverOpen, pointer: () => ({ x: 20, y: 920 }) } });
-  await m.fire("space-1", "mouse_move", { bounds });
-  await m.advance(500);
-  assert.equal(m.called("openSurface").length, 0);
-  m.unmount();
-});
-
-test("a space's tag waits only while the menu bar's card is the open one", async () => {
-  const m = await spaces({ shared: { ...aimed }, fakes: { openSurfaceKey: () => "calendar", pointer: () => ({ x: 20, y: 920 }) } });
-  await m.fire("space-1", "mouse_move", { bounds });
-  await m.advance(150);
-  assert.equal(m.called("openSurface").length, 1);
-  m.unmount();
-});
-
 // The popover.
 const popover = (pointerAt, opts = {}) =>
   mount("popover", {
@@ -254,34 +208,3 @@ test("an app's signals show first; × dismisses, a click opens", async () => {
   m.unmount();
 });
 
-test("with the Menu Bar mod's place the bar, the rail leaves its band out", async () => {
-  for (const menubar of [{}, { place: "bar" }]) {
-    const m = await rail({ settings: { rail: { items: ["menubar", "trash"] }, menubar, windows: {} }, shared: { "band:menubar": true } });
-    await m.advance(33);
-    const tree = m.render();
-    assert.equal(tree.findAll((e) => e.kind === "mod" && e.mod === "menubar").length, 0);
-    assert.ok(tree.ids().includes("card-trash"));
-    // Your list stays as it is.
-    assert.deepEqual(m.state.settings.rail.items, ["menubar", "trash"]);
-    m.unmount();
-  }
-});
-
-test("a band in the rail has a line between it and the items after it", async () => {
-  const m = await rail({ settings: { rail: { items: ["menubar", "trash", "preferences"] }, menubar: { place: "rail" }, windows: {} }, shared: { "band:menubar": true } });
-  await m.advance(33);
-  const ids = m.render().ids();
-  assert.ok(ids.includes("line-band-1"));
-  // Not between two plain items.
-  assert.ok(!ids.includes("line-band-2"));
-  m.unmount();
-});
-
-test("the rail tells the bar where it is, only while it shows for good", async () => {
-  const m = await rail();
-  assert.ok(m.state.shared["rail:frame"]);
-  m.unmount();
-  const n = await rail({ settings: { rail: { items: [], autohide: true }, windows: {} } });
-  assert.equal(n.state.shared["rail:frame"], null);
-  n.unmount();
-});

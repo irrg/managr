@@ -7,7 +7,6 @@
 mod agents;
 mod assets;
 mod background;
-mod battery;
 mod broker;
 mod bus;
 mod calendar;
@@ -34,9 +33,6 @@ mod state;
 mod settings;
 mod tabs;
 mod menubar;
-mod menubar_items;
-mod menubar_hide;
-mod menubar_access;
 mod privileged;
 mod script_check;
 mod mods;
@@ -142,8 +138,6 @@ fn main() {
     bus::serve();
     // Built-in mods' calls from tiles, made with Managr's permissions.
     broker::serve_managr();
-    // The menu bar's settings file, through the bookmark saved when you chose it.
-    menubar_access::restore();
     dock::probe();
     // An accessory app: no Dock icon, not in ⌘-Tab (GPUI would make it a
     // regular one as launch finishes). Tiles and Preferences, their own
@@ -171,15 +165,6 @@ fn main() {
         background::start(wm_started.is_ok(), cx);
         // The rail: a mod in a window of its own, that places itself.
         surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
-        // The Menu Bar mod's bar on the menu bar (macOS 27 has menu bar
-        // items to show): a mod in a window of its own too, which shows or
-        // hides itself by its `place` setting, apart from the rail.
-        // Not while the mod is switched off ("enabled": false).
-        if menubar_items::supported() && mods::is_enabled("menubar") {
-            let mut props = serde_json::Map::new();
-            props.insert("bar".into(), true.into());
-            surface::open("menubar".into(), surface::Options { props, ..Default::default() }, surface::next_id(), cx);
-        }
         // Any other mods in windows of their own (named in MANAGR_SURFACES).
         surface::open_from_env(cx);
     });
