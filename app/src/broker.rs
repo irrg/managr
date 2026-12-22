@@ -343,6 +343,20 @@ mod peer {
         Ok(())
     }
 
+    /// The rule, apart from macOS, for `managr shot` and the like: Managr's
+    /// own program (its identifier, an app outside Application Support's
+    /// folder `support`, so no tile or mod helper), signed like Managr.
+    pub(super) fn cli_verdict(c: &Caller, support: &std::path::Path) -> Result<(), String> {
+        if c.id != "dev.irrg.managr" {
+            return Err(format!("{} isn't Managr ({})", c.path.display(), c.id));
+        }
+        let canonical = c.path.canonicalize().map_err(|e| e.to_string())?;
+        if canonical.extension().is_none_or(|e| e != "app") || canonical.starts_with(support) {
+            return Err(format!("{} isn't Managr's app", c.path.display()));
+        }
+        signed_like_managr(c)
+    }
+
     /// The rule, apart from macOS: an app right in `tiles`, signed like
     /// Managr, as a tile helper.
     pub(super) fn verdict(c: &Caller, tiles: &std::path::Path) -> Result<String, String> {
@@ -375,6 +389,15 @@ mod peer {
             t => Err(format!("the {t} tile isn't this helper's mod's")),
         }
     }
+}
+
+/// Ok when the process on the other end of `stream` is Managr's own
+/// program (the `managr` command, run from Managr.app, signed like this
+/// Managr): no other process, tile or mod helper.
+pub fn caller_is_managr(stream: &UnixStream) -> Result<(), String> {
+    let c = peer::caller(stream)?;
+    let support = crate::mods::support().canonicalize().map_err(|e| e.to_string())?;
+    peer::cli_verdict(&c, &support)
 }
 
 /// Every mod helper app made so far: (its mod's id, its name).
@@ -697,6 +720,27 @@ mod tests {
         assert!(!ok(c(support.join("brokers/x.app"), "dev.irrg.managr", b"me", true)));
         assert!(ok(c(tiles.join("music.app"), "dev.irrg.managr.tile.music", b"me", true)));
         assert!(!ok(c(tiles.join("calendar.app"), "dev.irrg.managr.tile.calendar", b"me", true)));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn only_managrs_own_program_may_ask_for_a_shot() {
+        let tmp = std::env::temp_dir().join(format!("managr-cli-peer-{}", std::process::id()));
+        for d in ["Support/Tiles/music.app", "Support/brokers/x.app", "Applications/Managr.app", "bin"] {
+            std::fs::create_dir_all(tmp.join(d)).unwrap();
+        }
+        let support = tmp.join("Support").canonicalize().unwrap();
+        let c = |path: std::path::PathBuf, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path, id: id.into(), pid: 7, leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
+        let managr = tmp.join("Applications/Managr.app");
+        assert!(peer::cli_verdict(&c(managr.clone(), "dev.irrg.managr", b"me", true), &support).is_ok());
+        assert!(peer::cli_verdict(&c(managr.clone(), "dev.irrg.managr", b"other", true), &support).is_err());
+        assert!(peer::cli_verdict(&c(managr.clone(), "dev.irrg.managr", b"me", false), &support).is_err());
+        assert!(peer::cli_verdict(&c(managr, "com.example.other", b"me", true), &support).is_err());
+        // A tile or a mod's helper, even with Managr's identifier: no.
+        assert!(peer::cli_verdict(&c(support.join("Tiles/music.app"), "dev.irrg.managr.tile.music", b"me", true), &support).is_err());
+        assert!(peer::cli_verdict(&c(support.join("brokers/x.app"), "dev.irrg.managr", b"me", true), &support).is_err());
+        // A loose program, not an app.
+        assert!(peer::cli_verdict(&c(tmp.join("bin"), "dev.irrg.managr", b"me", true), &support).is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

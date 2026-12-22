@@ -8,7 +8,8 @@
 //! `{"op":"put","signal":{…}}`, `{"op":"done","source":…,"id":…}`,
 //! `{"op":"dismiss","source":…,"id":…}`, `{"op":"list"}`, and
 //! `{"op":"watch"}`, which then streams every change. `managr signal`
-//! sends them from a shell. Live signals and dismissals are kept in
+//! sends them from a shell. `{"op":"shot"}` answers `managr shot`, and only
+//! it (shot.rs). Live signals and dismissals are kept in
 //! `~/.config/managr/signals.json`, so a relaunch keeps them.
 
 use std::collections::BTreeMap;
@@ -317,6 +318,15 @@ fn connection(stream: UnixStream) {
                     json!({ "ok": true, "signals": live() })
                 }
                 Err(e) => json!({ "error": e.to_string() }),
+            },
+            // A picture of Managr's windows: only for Managr's own program
+            // (`managr shot`), since what Managr draws is yours to see.
+            Ok(msg) if msg.get("op").and_then(Value::as_str) == Some("shot") => match crate::broker::caller_is_managr(&out) {
+                Ok(()) => crate::shot::ask(&msg),
+                Err(e) => {
+                    eprintln!("managr: refused a shot: {e}");
+                    json!({ "error": format!("only the managr command may ask for a shot ({e})") })
+                }
             },
             Ok(msg) => send(&msg),
             Err(e) => json!({ "error": format!("not JSON: {e}") }),

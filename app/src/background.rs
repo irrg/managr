@@ -28,6 +28,8 @@ struct Seen {
 
 /// Starts it all, once, at launch.
 pub fn start(cx: &mut App) {
+    // `managr shot`: pictures of Managr's windows, asked for over the bus.
+    crate::shot::serve(cx);
     // Managr's permissions as they are at its start, for Preferences.
     std::thread::spawn(|| crate::permissions::publish(true));
     // The menu bar item, made once launch has finished: made earlier, macOS

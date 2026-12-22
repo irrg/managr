@@ -38,8 +38,20 @@ mod network;
 mod wifi;
 mod windows;
 mod ui;
+mod shot;
 
 use gpui::App;
+
+/// What `managr help` prints.
+const USAGE: &str = "Managr: signal management for macOS.
+
+usage:
+  managr                       start Managr (open /Applications/Managr.app instead)
+  managr check <mod folder>    check a mod: load and render it once (--place, --props)
+  managr shot [file.png]       save a PNG of what the running Managr draws (--mod <name>)
+  managr signal put|done|ls    send signals to the running Managr
+  managr --skill               the guide for a coding agent writing mods
+  managr help                  this";
 
 /// Managr was called marmot, then Sidestep: move their folders over once.
 fn move_old_config() {
@@ -93,6 +105,18 @@ fn main() {
     // `managr --skill`: the guide for an agent writing mods (SKILL.md).
     if std::env::args().nth(1).as_deref() == Some("--skill") {
         print!("{}", include_str!("SKILL.md"));
+        return;
+    }
+    // `managr shot [file.png] [--mod <name>]`: a PNG of what the running
+    // Managr draws (shot.rs).
+    if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
+        && verb == "shot"
+    {
+        std::process::exit(shot::command(rest));
+    }
+    // `managr help`: what the command does.
+    if matches!(std::env::args().nth(1).as_deref(), Some("help" | "--help" | "-h")) {
+        println!("{USAGE}");
         return;
     }
     // `managr signal …`: sends to the running Managr's bus, then exits.

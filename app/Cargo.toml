@@ -8,7 +8,10 @@ description = "Signal management for macOS: what your apps want, not just which 
 
 [dependencies]
 # The same GPUI build herdr-app uses. runtime_shaders: no Xcode Metal compiler needed.
-gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["render-to-image"] }
+# render-to-image: `managr shot` draws Managr's own windows to an image (no
+# screen capture, so no Screen Recording permission).
+gpui_macos = { package = "gpui-pre-macos", version = "=0.3.14", features = ["render-to-image"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "runtime_shaders"] }
 anyhow = "1"
 async-channel = "2"
@@ -32,6 +35,9 @@ rust-embed = { version = "8", features = ["include-exclude"] }
 # everywhere at once, and check the build against herdr-app's lockfile.
 herdr-shell = { git = "https://github.com/herdrdev/herdr-app", rev = "68723d07aba8ce0413e67e716d6a81e73c5e4e39" }
 gpui-base = { git = "https://github.com/herdrdev/herdr-app", rev = "68723d07aba8ce0413e67e716d6a81e73c5e4e39" }
+# `managr shot`: the PNG, and carrying it over the bus socket.
+image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 
 # herdr-shell is built against herdr-app's patched crates; use the same ones.

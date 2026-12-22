@@ -173,6 +173,14 @@ pub fn open_under(key: &str) -> Option<String> {
     OPEN.with_borrow(|open| open.values().find(|o| o.key.as_deref() == Some(key)).map(|o| o.name.clone()))
 }
 
+/// Every open surface (the rail and any pop-ups), oldest first: its id,
+/// its mod and its window.
+pub fn windows() -> Vec<(u64, String, AnyWindowHandle)> {
+    let mut list: Vec<(u64, String, AnyWindowHandle)> = OPEN.with_borrow(|open| open.iter().map(|(id, o)| (*id, o.name.clone(), o.handle)).collect());
+    list.sort_by_key(|(id, _, _)| *id);
+    list
+}
+
 /// Forgets the surface in a window that's closing by itself (its mod
 /// called closeWindow()).
 pub fn forget_window(window_id: u64) {

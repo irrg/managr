@@ -336,6 +336,16 @@ pub fn resize_keeping(win: NativeWindow, width: f64, height: f64, keep: crate::s
     }
 }
 
+/// Whether a window is on screen and not see-through (a pop-up waiting
+/// to fit, or one ordered out, isn't).
+pub fn is_shown(win: NativeWindow) -> bool {
+    unsafe {
+        let visible: bool = msg_send![win.0, isVisible];
+        let alpha: f64 = msg_send![win.0, alphaValue];
+        visible && alpha > 0.01
+    }
+}
+
 /// Shows or hides a window by its opacity (it stays on screen, drawing):
 /// a pop-up is hidden until it has fitted what it draws.
 pub fn set_opaque(win: NativeWindow, shown: bool) {
