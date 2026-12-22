@@ -179,9 +179,12 @@ pub fn provides(name: &str) -> Option<String> {
 }
 
 /// The switched-on mod providing `kind`, or None: with more than one on,
-/// the first by name.
+/// a built-in one (not your copy) first, then the first by name. A mod of
+/// yours takes over only once the built-in one is switched off.
 pub fn provider(kind: &str) -> Option<String> {
-    first_provider(kind, names().into_iter().map(|n| {
+    let mut list: Vec<(bool, String)> = names().into_iter().map(|n| (!is_trusted(&n), n)).collect();
+    list.sort();
+    first_provider(kind, list.into_iter().map(|(_, n)| {
         let p = provides(&n);
         let on = p.is_some() && is_enabled(&n);
         (n, p, on)

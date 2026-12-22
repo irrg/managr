@@ -25,6 +25,8 @@ test("steps: what each verb asks of the engine", () => {
   // Here: just focus; elsewhere: its space first.
   assert.deepEqual(steps("focus", { window: 1 }, ENGINE), [{ focus: ENGINE[0].windows[0] }]);
   assert.deepEqual(steps("focus", { window: 3 }, ENGINE), [{ switch: 1 }, { focus: ENGINE[1].windows[0] }]);
+  // Bring: moved here and focused, never switching back to where it was.
+  assert.deepEqual(steps("bring", { window: 3, index: 0 }, ENGINE), [{ move: 3, to: 0 }, { focus: ENGINE[1].windows[0] }]);
   // Unknown verbs, windows or bad arguments: nothing.
   assert.deepEqual(steps("focus", { window: 99 }, ENGINE), []);
   assert.deepEqual(steps("explode", {}, ENGINE), []);
@@ -135,5 +137,16 @@ test("view: clicking an app with a provider asks it to focus the window here", a
   await m.fire("app-com.microsoft.VSCode", "click");
   assert.deepEqual(m.called("request"), [["spaces", "focus", { window: 1 }]]);
   assert.equal(m.called("raiseWindow").length, 0);
+  m.unmount();
+});
+
+test("view: clicking a pinned app whose window is elsewhere brings it in one request", async () => {
+  const m = await apps({ props: { holds: "pinned", icon: 40, side: "left" }, shared: withSpaces(), settings: { windows: { pinned: ["com.microsoft.VSCode"] } }, fakes: { ...providerOn } });
+  // Only Code's window on "Web": the one here closed.
+  const away = current([{ ...ENGINE[0], windows: [] }, ENGINE[1]], 1_000_000);
+  m.state.shared[SPACE_KEY] = away;
+  m.render();
+  await m.fire("app-com.microsoft.VSCode", "click");
+  assert.deepEqual(m.called("request"), [["spaces", "bring", { window: 3, index: 0 }]]);
   m.unmount();
 });

@@ -48,8 +48,10 @@ function window(w) {
 
 // What a request (request("spaces", verb, args), taken from nextRequest())
 // asks of the engine, as steps: { switch: index } | { move: window server
-// id, to: index } | { focus: engine window }. A window on another space is
-// shown there first. Nothing for a verb or window it doesn't know.
+// id, to: index } | { focus: engine window }. Verbs: switch {index},
+// moveWindow {window, index}, bring {window, index} (moved there and
+// focused, no switch), focus {window} (a window on another space is shown
+// there first). Nothing for a verb or window it doesn't know.
 export function steps(verb, args = {}, spaces = []) {
   const find = (id) => {
     for (const s of spaces) for (const w of s.windows ?? []) if (w.window_server_id === id) return { s, w };
@@ -57,6 +59,12 @@ export function steps(verb, args = {}, spaces = []) {
   };
   if (verb === "switch" && Number.isInteger(args?.index)) return [{ switch: args.index }];
   if (verb === "moveWindow" && typeof args?.window === "number" && Number.isInteger(args?.index)) return [{ move: args.window, to: args.index }];
+  // Moved here and brought forward, staying here: the engine's list still
+  // has it where it was, so no switch.
+  if (verb === "bring" && typeof args?.window === "number" && Number.isInteger(args?.index)) {
+    const at = find(args.window);
+    return at ? [{ move: args.window, to: args.index }, { focus: at.w }] : [{ move: args.window, to: args.index }];
+  }
   if (verb === "focus" && typeof args?.window === "number") {
     const at = find(args.window);
     if (!at) return [];

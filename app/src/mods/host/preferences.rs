@@ -31,6 +31,9 @@ pub(super) fn register(m: HostModule) -> HostModule {
                     } else if is_fixed(name) {
                         notes.push("Part of Managr: always on".into());
                     }
+                    if provides(name).is_some() {
+                        notes.push(if provider("spaces").as_deref() == Some(name.as_str()) { "Gives the rail its spaces".into() } else { "Can give the rail spaces".into() });
+                    }
                     if let Some(v) = newer_spec(name) {
                         notes.push(format!("Written for mod spec {v}, newer than this Managr"));
                     }

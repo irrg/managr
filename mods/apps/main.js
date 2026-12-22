@@ -210,9 +210,8 @@ export default class Apps extends View {
     if (plan.open) activateApp(plan.open);
     else if (plan.raise) raiseWindow(plan.raise.id);
     else if (plan.bring != null) {
-      // Through the spaces provider: here, then forward.
-      request("spaces", "moveWindow", { window: plan.bring, index: plan.to });
-      request("spaces", "focus", { window: plan.bring });
+      // Through the spaces provider: here, then forward, in one request.
+      request("spaces", "bring", { window: plan.bring, index: plan.to });
     } else request("spaces", "focus", { window: plan.focus });
   }
 

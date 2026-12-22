@@ -281,7 +281,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
 | `provider(kind)` | `string \| null` | The switched-on mod that provides `kind` (`"spaces"`), or `null`: then there are no spaces anywhere, and the rail is a Dock (section 6a). |
-| `request(kind, verb, args?)` | `string` | Asks the switched-on provider of `kind` to do something, and returns its name. For `"spaces"`: `switch { index }`, `moveWindow { window, index }` (a window server id), `focus { window }` (showing its space first). Throws when no provider is on or it isn't taking requests. |
+| `request(kind, verb, args?)` | `string` | Asks the switched-on provider of `kind` to do something, and returns its name. For `"spaces"`: `switch { index }`, `moveWindow { window, index }` (a window server id), `bring { window, index }` (moved there and focused, without switching), `focus { window }` (showing its space first). Throws when no provider is on or it isn't taking requests. |
 | `nextRequest()` | `Promise<{ verb, args, from, at }>` | For a mod with `provides`: the next request for it (`from` is the asking mod). Loop on it in `cx.spawn`. Requests older than 2 seconds are dropped. |
 | `windowEngineStatus()` | `string \| null` | Why the window engine isn't answering, while it isn't. Show it only while a spaces provider is on. |
 | `setGaps(left, right, bottom)` | `null` | How far the window engine keeps windows from the screen's edges, in points (room for a rail). Applies at once. |
@@ -414,7 +414,7 @@ share("spaces.current", {
 
 Each window is shaped as `windows()` has them, its `id` the window server id. Share it again at least every second while your mod runs (with a fresh `at`), and soon after the space changes. Switching your mod off clears the value at once, and readers ignore a value more than 3 seconds old anyway; share `null` when you know there's no space. With a provider, the rail's "here" apps (the apps container holding `"space"`) are that space's: apps pinned to it, its windows' apps, and windowless apps last used there (`lastSpaces()`, which Managr notes from the same value). Without one, "here" is every running app with a standard window (`windows()`).
 
-**Verbs.** Others ask with `request("spaces", verb, args)`: `switch { index }`, `moveWindow { window, index }`, `focus { window }` (a window on another space: show that space, then the window). The provider takes them in a loop:
+**Verbs.** Others ask with `request("spaces", verb, args)`: `switch { index }`, `moveWindow { window, index }`, `bring { window, index }` (moved there, then focused, without switching), `focus { window }` (a window on another space: show that space, then the window). The provider takes them in a loop:
 
 ```js
 cx.spawn(async (cx) => {
@@ -426,7 +426,7 @@ cx.spawn(async (cx) => {
 });
 ```
 
-Only the switched-on provider receives requests; with more than one on, the first by name is the provider. The built-in `spaces` mod is the provider today, on the embedded window engine: it alone gets the engine's own calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), which no other mod (and no copy of it you make) can import.
+Only the switched-on provider receives requests, and `spaces.current` reads only as it shared it. With more than one on, a built-in one wins, then the first by name: a provider of yours takes over once the built-in `spaces` mod is switched off. Preferences › Mods notes which mod gives the rail its spaces. Any mod may `request()`; the provider decides what to do. The built-in `spaces` mod is the provider today, on the embedded window engine: it alone gets the engine's own calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), which no other mod (and no copy of it you make) can import.
 
 ### Coming: talking to your host
 

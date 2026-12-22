@@ -22,7 +22,15 @@ pub fn unshare_from(name: &str) {
 
 /// A value mods shared (`share()`), for Managr's own chores; on the thread
 /// mods run on.
+/// A provider's key (`spaces.current`) reads only as the current
+/// provider shared it: what one it replaced left behind is gone.
 pub fn shared(key: &str) -> Option<serde_json::Value> {
+    if let Some(kind) = reserved_kind(key) {
+        let by = SHARED_BY.with_borrow(|by| by.get(key).cloned());
+        if by.is_none() || by != provider(kind) {
+            return None;
+        }
+    }
     SHARED.with_borrow(|m| m.get(key).cloned())
 }
 
@@ -134,10 +142,7 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             ))
         })
         .function("raiseWindow", |a| Ok(HostValue::Bool(crate::windows::raise(a.number(0)? as u32))))
-        .function("shared", |a| {
-            let key = a.string(0)?;
-            Ok(SHARED.with_borrow(|m| m.get(key).map(json_to_host)).unwrap_or(HostValue::Null))
-        })
+        .function("shared", |a| Ok(shared(a.string(0)?).map(|v| json_to_host(&v)).unwrap_or(HostValue::Null)))
         .function("share", move |a| {
             let key = a.string(0)?.to_owned();
             let value = host_to_json(a.value(1)?);
@@ -214,6 +219,15 @@ mod tests {
         assert_eq!(reserved_kind("spaces.current"), Some("spaces"));
         assert_eq!(reserved_kind("spacesx"), None);
         assert_eq!(reserved_kind("lit"), None);
+    }
+
+    #[test]
+    fn a_providers_key_reads_only_from_the_provider() {
+        put("spaces.current", "not-a-provider");
+        assert_eq!(shared("spaces.current"), None);
+        SHARED_BY.with_borrow_mut(|m| m.remove("spaces.current"));
+        assert_eq!(shared("spaces.current"), None);
+        SHARED.with_borrow_mut(|m| m.remove("spaces.current"));
     }
 
     #[test]
