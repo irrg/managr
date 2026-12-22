@@ -78,5 +78,27 @@ export const h_flex = () => new Element("h_flex");
 export const svg = (path) => new Element("svg", { path });
 export const image = (path) => new Element("image", { path });
 export const Mod = (mod, key, props) => new Element("mod", { mod, key, props: JSON.parse(props ?? "null") });
-export class Editor {}
-export class EditorState {}
+
+// Text states: a value, and handlers by event (`fire` them with `emit`).
+function textState(options = {}) {
+  const handlers = {};
+  let value = options.value ?? "";
+  return {
+    value: () => value,
+    set_value(v) {
+      value = typeof v === "string" ? v : v?.text ?? "";
+    },
+    on(event, fn) {
+      handlers[event] = fn;
+      return true;
+    },
+    emit: (event, cx) => handlers[event]?.({}, cx),
+    focus() {},
+    blur() {},
+    release: () => true,
+  };
+}
+export const EditorState = { new: (options) => textState(options) };
+export const Editor = { new: (state) => new Element("editor", { state }) };
+export const InputState = { new: (options) => textState(options) };
+export const Input = { new: (state) => new Element("input", { state }) };

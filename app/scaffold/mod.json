@@ -1,0 +1,7 @@
+{
+  "spec": "0.6",
+  "title": "{{title}}",
+  "icon": "sparkles",
+  "launch": true,
+  "capabilities": []
+}

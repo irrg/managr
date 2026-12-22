@@ -4,10 +4,12 @@
 // it accepts described, unset ones commented out). Permissions shows
 // Managr's (not this app's), by permission with the built-in mods using
 // each, then the helper apps of mods you added.
+// Mods › New Mod with AI… sets up a coding agent (the Claude Code skill,
+// the managr command) and starts a mod of yours for it, each only on a click.
 // Managr always loads the built-in copy of this mod, so a broken mod of
 // yours can't lock you out of the place you'd fix it.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
 import {
   theme,
   props,
@@ -25,8 +27,14 @@ import {
   openSystemSettings,
   relaunchManagr,
   deleteHelper,
+  skillStatus,
+  installSkill,
+  cliStatus,
+  installCli,
+  newMod,
+  openInTerminal,
 } from "managr";
-import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS, validModName, skillView, cliView } from "./prefs.js";
 
 const SECTIONS = [
   { id: "mods", title: "Mods", icon: "blocks" },
@@ -73,6 +81,21 @@ export default class Preferences extends View {
     this.drafts = {};
     this.note = null;
     this.load(this.selected);
+    // New Mod with AI…: shown in place of a mod's settings. The skill's and
+    // the command's state (null until asked), which of them asks whether to
+    // replace what's there, what went wrong, and the mod just made.
+    this.ai = false;
+    this.skill = null;
+    this.cli = null;
+    this.confirming = null;
+    this.aiError = {};
+    this.made = null;
+    this.newError = null;
+    this.modName = InputState.new({ placeholder: "world-clock" });
+    this.modName.on("submit", (_e, cx) => {
+      this.createMod(cx);
+      cx.notify();
+    });
     // Each second: the mods (a switch flipped elsewhere), and the block if
     // settings.json changed under it; Managr's permissions every two.
     let tick = 0;
@@ -267,10 +290,11 @@ export default class Preferences extends View {
             .gap(8)
             .items_center()
             .rounded(6)
-            .when(m.name === this.selected, (el) => el.bg(t.tile))
+            .when(m.name === this.selected && !this.ai, (el) => el.bg(t.tile))
             .hover((st) => st.bg(t.tile))
             .on_click((_e, cx) => {
               this.selected = m.name;
+              this.ai = false;
               this.load(m.name);
               cx.notify();
             })
@@ -288,9 +312,30 @@ export default class Preferences extends View {
         ),
       )
       .child(
+        h_flex()
+          .id("new-mod-ai")
+          .mt(12)
+          .h(32)
+          .px(8)
+          .gap(8)
+          .items_center()
+          .rounded(6)
+          .text_size(13)
+          .text_color(this.ai ? t.fg : t.muted)
+          .when(this.ai, (el) => el.bg(t.tile))
+          .hover((s) => s.bg(t.tile))
+          .on_click((_e, cx) => {
+            this.ai = true;
+            this.refreshAI(cx);
+            cx.notify();
+          })
+          .child(svg("icons/wand-sparkles.svg").size(16).text_color(this.ai ? t.fg : t.muted))
+          .child("New Mod with AI…"),
+      )
+      .child(
         div()
           .id("reveal-mods")
-          .mt(12)
+          .mt(8)
           .px(8)
           .text_size(11)
           .text_color(t.muted)
@@ -371,6 +416,152 @@ export default class Preferences extends View {
           .child(div().flex_1().min_w(0).child(note))
           .child(this.button("settings-revert", "Revert", t, () => this.revert()))
           .child(this.button("settings-save", "Save", t, () => this.save())),
+      );
+  }
+
+  // The skill's and the command's state, asked again (the command's off
+  // the UI thread: it asks your shell for its PATH).
+  refreshAI(cx) {
+    this.skill = skillStatus();
+    if (this.askingCli) return;
+    this.askingCli = true;
+    cx.spawn(async (cx) => {
+      const cli = await cliStatus().catch(() => null);
+      this.askingCli = false;
+      this.cli = cli;
+      cx.notify();
+    });
+  }
+
+  // A button in the skill's or the command's row.
+  setupAction(which, action, cx) {
+    this.aiError[which] = null;
+    if (action === "confirm") {
+      this.confirming = which;
+      return;
+    }
+    if (action === "cancel") {
+      this.confirming = null;
+      return;
+    }
+    const replace = action === "replace";
+    this.confirming = null;
+    const why = which === "skill" ? installSkill(replace) : installCli(replace);
+    this.aiError[which] = why ?? null;
+    this.refreshAI(cx);
+  }
+
+  // Makes the mod named in the field, and copies its starter prompt.
+  createMod(cx) {
+    const name = this.modName.value().trim();
+    this.newError = null;
+    if (!validModName(name)) {
+      this.newError = "A mod's name is lowercase letters, digits and dashes, starting with a letter (like world-clock).";
+      return;
+    }
+    const made = newMod(name);
+    if (!made || made.error) {
+      this.newError = made?.error ?? "Managr couldn't make it.";
+      return;
+    }
+    this.made = made;
+    cx.write_to_clipboard(made.prompt);
+    this.modName.set_value("");
+    this.mods = modList();
+  }
+
+  // One step of the setup: a title, what's there now, its buttons.
+  setupRow(id, title, view, error, t, run) {
+    return v_flex()
+      .id(id)
+      .gap(6)
+      .py(12)
+      .border_b(1)
+      .border_color(t.border)
+      .child(div().text_size(13).font_weight(600).text_color(t.fg).child(title))
+      .child(div().text_size(12).text_color(view.tone === "alert" ? t.alert : t.muted).child(view.text))
+      .when(Boolean(error), (el) => el.child(div().text_size(12).text_color(t.alert).child(error)))
+      .when(view.buttons.length > 0, (el) => el.child(h_flex().gap(8).children(view.buttons.map((b) => this.button(b.id, b.label, t, (cx) => run(b.action, cx))))));
+  }
+
+  aiPage(t) {
+    const cli = cliView(this.cli, this.confirming === "cli");
+    const made = this.made;
+    return v_flex()
+      .id("ai-page")
+      .flex_1()
+      .min_w(0)
+      .h_full()
+      .pl(16)
+      .overflow_y_scroll()
+      .child(div().text_size(17).font_weight(600).text_color(t.fg).child("Write mods with AI"))
+      .child(
+        div()
+          .text_size(12)
+          .text_color(t.muted)
+          .pt(4)
+          .child("A coding agent such as Claude Code can write mods for you. Set it up once, then start each mod here. Nothing is installed until you click."),
+      )
+      .child(this.setupRow("ai-skill", "1. The Claude Code skill", skillView(this.skill, this.confirming === "skill"), this.aiError.skill, t, (action, cx) => this.setupAction("skill", action, cx)))
+      .child(
+        this.setupRow("ai-cli", "2. The managr command", cli, this.aiError.cli, t, (action, cx) => this.setupAction("cli", action, cx)).when(Boolean(cli.pathHelp), (el) =>
+          el
+            .child(div().text_size(12).text_color(t.muted).child(cli.pathHelp.text))
+            .child(
+              h_flex()
+                .gap(8)
+                .items_center()
+                .child(div().flex_1().min_w(0).p(6).rounded(6).bg(t.tile).font_family("Menlo").text_size(12).text_color(t.fg).child(cli.pathHelp.line))
+                .child(this.button("copy-path-line", "Copy", t, (cx) => cx.write_to_clipboard(cli.pathHelp.line))),
+            ),
+        ),
+      )
+      .child(
+        v_flex()
+          .id("ai-new")
+          .gap(6)
+          .py(12)
+          .child(div().text_size(13).font_weight(600).text_color(t.fg).child("3. A new mod"))
+          .child(
+            div()
+              .text_size(12)
+              .text_color(t.muted)
+              .child("Managr makes its folder in your mods folder, with a starting point that passes managr check, and copies a prompt for your agent."),
+          )
+          .child(
+            h_flex()
+              .gap(8)
+              .items_center()
+              .child(div().id("new-mod-name").w(240).child(Input.new(this.modName)))
+              .child(this.button("new-mod-create", "Create", t, (cx) => this.createMod(cx))),
+          )
+          .when(Boolean(this.newError), (el) => el.child(div().text_size(12).text_color(t.alert).child(this.newError)))
+          .child(
+            div()
+              .text_size(12)
+              .text_color(t.fg)
+              .child("A mod only gets the capabilities it declares in its mod.json, each with a reason. Preferences › Permissions shows each one with its reason."),
+          )
+          .when(Boolean(made), (el) =>
+            el
+              .child(
+                div()
+                  .id("new-mod-made")
+                  .p(8)
+                  .rounded(6)
+                  .bg(t.tile)
+                  .text_size(12)
+                  .text_color(t.fg)
+                  .child(`Made ${made.path}. A starter prompt is on the clipboard: paste it into your agent and say what the mod should do.`),
+              )
+              .child(
+                h_flex()
+                  .gap(8)
+                  .child(this.button("new-mod-finder", "Show in Finder", t, () => revealMod(made.name)))
+                  .child(this.button("new-mod-terminal", "Open in Terminal", t, () => openInTerminal(made.name)))
+                  .child(this.button("new-mod-copy", "Copy Prompt Again", t, (cx) => cx.write_to_clipboard(made.prompt))),
+              ),
+          ),
       );
   }
 
@@ -494,7 +685,7 @@ export default class Preferences extends View {
     // The size it opens at, then the window's.
     const w = p.width >= 700 ? p.width : WIDTH;
     const h = p.height > 0 ? p.height : HEIGHT;
-    const content = this.section === "permissions" ? this.permissionsPage(t) : h_flex().size_full().child(this.modList(t)).child(this.modDetail(t));
+    const content = this.section === "permissions" ? this.permissionsPage(t) : h_flex().size_full().child(this.modList(t)).child(this.ai ? this.aiPage(t) : this.modDetail(t));
     return h_flex()
       .w(w)
       .h(h)

@@ -142,6 +142,84 @@ pub(super) fn register(m: HostModule) -> HostModule {
             crate::pin::relaunch_managr();
             Ok(HostValue::Null)
         })
+        // Writing mods with AI (install.rs, new_mod.rs): each writes only
+        // when Preferences calls it, on your click.
+        .function("skillStatus", |_| Ok(json_to_host(&skill_status_now())))
+        .function("installSkill", |a| {
+            let replace = a.boolean(0).unwrap_or(false);
+            Ok(crate::install::install_skill(&crate::install::home(), replace).err().map_or(HostValue::Null, HostValue::Str))
+        })
+        // Off the UI thread: it asks your shell for its PATH.
+        .async_function("cliStatus", |_| {
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(cli_status_now());
+            });
+            Ok(async move {
+                let status = rx.recv().await.map_err(|_| HostError::new("the check was lost"))?;
+                Ok(json_to_host(&status))
+            })
+        })
+        .function("installCli", |a| {
+            let replace = a.boolean(0).unwrap_or(false);
+            let done = crate::install::program().and_then(|program| crate::install::install_link(&crate::install::home(), &program, replace));
+            Ok(done.err().map_or(HostValue::Null, HostValue::Str))
+        })
+        .function("newMod", |a| {
+            let name = a.string(0)?.trim().to_string();
+            let built_in = |n: &str| builtin_dir().join(n).join("mod.json").is_file() || n == PREFERENCES;
+            let answer = match crate::new_mod::create(&user_dir(), &name, &built_in) {
+                Ok(dir) => {
+                    let program = crate::install::program().unwrap_or_else(|_| std::path::PathBuf::from("/Applications/Managr.app/Contents/MacOS/managr"));
+                    serde_json::json!({ "name": name, "path": dir.display().to_string(), "prompt": crate::new_mod::prompt(&dir, &program) })
+                }
+                Err(e) => serde_json::json!({ "error": e }),
+            };
+            Ok(json_to_host(&answer))
+        })
+        // A mod of yours in Terminal, at its folder.
+        .function("openInTerminal", |a| {
+            let name = a.string(0)?;
+            plain_name(name).map_err(HostError::new)?;
+            let dir = user_dir().join(name);
+            if dir.is_dir() {
+                let _ = std::process::Command::new("open").args(["-a", "Terminal"]).arg(&dir).spawn();
+            }
+            Ok(HostValue::Null)
+        })
+}
+
+/// The skill's state, for Preferences.
+fn skill_status_now() -> serde_json::Value {
+    let home = crate::install::home();
+    let status = crate::install::skill_status(&home);
+    let why = match &status {
+        crate::install::Skill::Blocked(why) => Some(why.clone()),
+        _ => None,
+    };
+    serde_json::json!({ "state": status.key(), "path": crate::install::tilde(&crate::install::skill_dir(&home).join("SKILL.md"), &home), "why": why })
+}
+
+/// The command's state, for Preferences: the link, and whether a new
+/// terminal finds `~/.local/bin` (None: couldn't tell).
+fn cli_status_now() -> serde_json::Value {
+    use crate::install::{Link, home, link_path, link_status, on_path, path_line, program, shell_path, tilde};
+    let home = home();
+    let path = tilde(&link_path(&home), &home);
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let (rc, line) = path_line(&shell);
+    let on = shell_path().map(|p| on_path(&p, &home));
+    match program() {
+        Err(why) => serde_json::json!({ "state": "unavailable", "path": path, "why": why, "onPath": on, "rcFile": rc, "line": line }),
+        Ok(program) => {
+            let status = link_status(&home, &program);
+            let target = match &status {
+                Link::Elsewhere(t) => Some(t.display().to_string()),
+                _ => None,
+            };
+            serde_json::json!({ "state": status.key(), "path": path, "target": target, "program": program.display().to_string(), "onPath": on, "rcFile": rc, "line": line })
+        }
+    }
 }
 
 /// Managr's permissions (as it publishes them: this may be a tile's app),

@@ -37,6 +37,10 @@ fi
 cp target/release/managr "$app/Contents/MacOS/managr"
 # The built-in mods, without the type files herdr writes for editors.
 rsync -a --delete --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' ../mods/ "$app/Contents/Resources/mods/"
+# The managr Agent Skill for Claude Code, which Preferences installs on a
+# click (the program carries the same text; this copy is for reading).
+mkdir -p "$app/Contents/Resources/skill"
+cp skill/SKILL.md "$app/Contents/Resources/skill/SKILL.md"
 # The license and credits for what's built in (Rift's rift-sys, herdr's runtime).
 cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST

@@ -113,6 +113,10 @@ export async function mount(mod, { props = {}, settings = {}, shared = {}, fakes
   const cx = {
     notified: 0,
     stopped: 0,
+    clipboard: undefined,
+    write_to_clipboard(text) {
+      cx.clipboard = text;
+    },
     notify() {
       cx.notified++;
     },

@@ -81,3 +81,78 @@ export function capabilityLine(c) {
   }
   return { text: `${c.name}: ${why}`, broad: false };
 }
+
+// Writing mods with AI (Preferences › Mods › New Mod with AI…).
+
+// A mod's folder name, as Managr makes one: lowercase letters, digits and
+// single dashes, starting with a letter. Managr checks again.
+export function validModName(name) {
+  return /^[a-z](?:[a-z0-9]|-(?!-))*$/.test(name) && !name.endsWith("-") && name.length <= 40;
+}
+
+// The skill's row: what to say and which buttons to offer. `confirming`:
+// asked whether to replace a SKILL.md that isn't Managr's.
+export function skillView(s, confirming) {
+  const install = { id: "skill-install", label: "Install the Managr skill for Claude Code", action: "install" };
+  if (!s) return { text: "Looking…", buttons: [] };
+  switch (s.state) {
+    case "missing":
+      return { text: "Not installed. It tells Claude Code where your mods live and how to check them, whenever you ask for a mod or a change to the rail.", buttons: [install] };
+    case "current":
+      return { text: `Installed and up to date: ${s.path}.`, buttons: [] };
+    case "outdated":
+      return { text: `Installed, but this Managr has a newer one: ${s.path}.`, buttons: [{ id: "skill-update", label: "Update", action: "install" }] };
+    case "newer":
+      return { text: `Installed by a newer Managr: ${s.path}. Left as it is.`, buttons: [] };
+    case "foreign":
+      if (confirming)
+        return {
+          text: `${s.path} isn't Managr's. Replace it with Managr's skill? What's there now is lost.`,
+          tone: "alert",
+          buttons: [
+            { id: "skill-replace", label: "Replace", action: "replace" },
+            { id: "skill-cancel", label: "Cancel", action: "cancel" },
+          ],
+        };
+      return { text: `There's already a SKILL.md at ${s.path} that Managr didn't write.`, buttons: [{ ...install, action: "confirm" }] };
+    default:
+      return { text: `Managr won't install it: ${s.why ?? "something's in the way"}.`, tone: "alert", buttons: [] };
+  }
+}
+
+// The command's row, the same way, plus the line to add to your shell's
+// file when a new terminal won't find ~/.local/bin.
+export function cliView(s, confirming) {
+  const install = { id: "cli-install", label: "Add managr to your shell", action: "install" };
+  if (!s) return { text: "Looking…", buttons: [], pathHelp: null };
+  let view;
+  switch (s.state) {
+    case "missing":
+      view = { text: `Not added. Managr makes ${s.path}, a link to its program, so an agent can run managr check and managr shot. No admin password.`, buttons: [install] };
+      break;
+    case "current":
+      view = { text: `Added: ${s.path} links to Managr.`, buttons: [] };
+      break;
+    case "elsewhere":
+      view = confirming
+        ? {
+            text: `Replace the link at ${s.path} (to ${s.target}) with one to this Managr? Only the link changes.`,
+            tone: "alert",
+            buttons: [
+              { id: "cli-replace", label: "Replace", action: "replace" },
+              { id: "cli-cancel", label: "Cancel", action: "cancel" },
+            ],
+          }
+        : { text: `${s.path} links to ${s.target}, not this Managr.`, buttons: [{ ...install, action: "confirm" }] };
+      break;
+    case "file":
+      view = { text: `${s.path} is a file of yours, so Managr leaves it alone. Rename or remove it to add Managr's.`, tone: "alert", buttons: [] };
+      break;
+    default:
+      view = { text: `Managr can't add it: ${s.why ?? "it can't find its own program"}.`, tone: "alert", buttons: [] };
+  }
+  let pathHelp = null;
+  if (s.state === "current" && s.onPath === false) pathHelp = { text: `~/.local/bin isn't on your PATH yet. Add this line to ${s.rcFile}, then open a new terminal:`, line: s.line };
+  else if (s.state === "current" && s.onPath == null) pathHelp = { text: `If a new terminal can't find managr, add this line to ${s.rcFile}:`, line: s.line };
+  return { ...view, pathHelp };
+}

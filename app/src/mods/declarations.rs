@@ -46,6 +46,29 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function relaunchManagr(): null;
   /** Moves a helper app no mod uses now (`unused` in permissions()) to the Trash. A string says why it couldn't. */
   export function deleteHelper(app: string): string | null;
+  /** The `managr` Agent Skill for Claude Code (~/.claude/skills/managr/SKILL.md):
+   * missing, Managr's and current, Managr's but older (Update), from a newer
+   * Managr, someone else's (`foreign`: ask before replacing), or `blocked`
+   * (`why`: a link or folder Managr won't write through). */
+  export function skillStatus(): { state: "missing" | "current" | "outdated" | "newer" | "foreign" | "blocked"; path: string; why: string | null };
+  /** Installs or updates the skill: null, or why not. `replace`: you said to
+   * replace one that isn't Managr's. */
+  export function installSkill(replace?: boolean): string | null;
+  /** The `managr` command's link (~/.local/bin/managr): missing, current, a
+   * link `elsewhere` (to `target`; ask before replacing), a `file` of yours
+   * (never replaced), or `unavailable` (`why`). `onPath`: whether a new
+   * terminal finds ~/.local/bin (null: couldn't tell); else add `line` to
+   * `rcFile`. */
+  export function cliStatus(): Promise<{ state: "missing" | "current" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; onPath: boolean | null; rcFile: string; line: string }>;
+  /** Makes the command's link: null, or why not. `replace`: you said to
+   * replace a link that points elsewhere. */
+  export function installCli(replace?: boolean): string | null;
+  /** Makes a new mod of yours (a minimal one that passes `managr check`)
+   * and its starter prompt for a coding agent; or why not (an odd name, a
+   * built-in's name, something already there). */
+  export function newMod(name: string): { name: string; path: string; prompt: string } | { error: string };
+  /** Opens Terminal at a mod of yours. */
+  export function openInTerminal(name: string): null;
 "#;
 
 /// What a mod sees of the `managr` module, for editors.

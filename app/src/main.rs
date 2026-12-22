@@ -39,6 +39,8 @@ mod wifi;
 mod windows;
 mod ui;
 mod shot;
+mod install;
+mod new_mod;
 
 use gpui::App;
 

@@ -94,3 +94,39 @@ fn the_skill_is_printed_as_compiled_in() {
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout), include_str!("../src/SKILL.md"));
 }
+
+#[test]
+fn a_new_mod_from_preferences_passes() {
+    // The files Preferences › Mods › New Mod with AI… writes (new_mod.rs),
+    // title filled in as it does.
+    let root = std::env::temp_dir().join(format!("managr-check-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("mods/world-clock");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, text) in [("mod.json", include_str!("../scaffold/mod.json")), ("main.js", include_str!("../scaffold/main.js"))] {
+        std::fs::write(dir.join(file), text.replace("{{title}}", "World clock")).unwrap();
+    }
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    for place in ["tile", "rail", "popover"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(&dir).args(["--place", place]).env("HOME", &home).output().unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{place}: {stdout}\n{stderr}");
+        assert!(!stderr.contains("warning"), "{place}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn shot_fails_plainly_without_managr() {
+    let home = std::env::temp_dir().join(format!("managr-shot-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_managr")).args(["shot", "x.png"]).env("HOME", &home).current_dir(&home).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Managr isn't running"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!home.join("x.png").exists());
+    let out = Command::new(env!("CARGO_BIN_EXE_managr")).args(["shot", "x.jpg"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&home);
+}
