@@ -5,3 +5,4 @@ mods/*/gpui-kit.d.ts
 mods/*/jsconfig.json
 app/tests/fixtures/*/gpui-kit.d.ts
 app/tests/fixtures/*/jsconfig.json
+.claude/
