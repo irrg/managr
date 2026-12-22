@@ -126,6 +126,35 @@ pub fn standard<T>(listed: Vec<(Seen, T)>) -> Vec<(Seen, T)> {
     out
 }
 
+/// Pairs each listed window with what was read of it. One that couldn't be
+/// read (`None`) but is `known` from an earlier read, as the same element,
+/// keeps that description: a passing failure (an app busy, the screen
+/// locking) doesn't drop a window. Returns those, and how many listed
+/// windows couldn't be read.
+pub fn carry_over<T>(listed: Vec<(Option<Seen>, T)>, known: impl Fn(&T) -> Option<Seen>) -> (Vec<(Seen, T)>, usize) {
+    let mut out = Vec::with_capacity(listed.len());
+    let mut unreadable = 0;
+    for (seen, extra) in listed {
+        match seen {
+            Some(seen) => out.push((seen, extra)),
+            None => {
+                unreadable += 1;
+                if let Some(seen) = known(&extra) {
+                    out.push((seen, extra));
+                }
+            }
+        }
+    }
+    (out, unreadable)
+}
+
+/// Whether a look at the session finds the screen just unlocked (macOS
+/// answers no window reads while it's locked, so then every app is read
+/// again). `was` is what the last look found, `None` before the first.
+pub fn just_unlocked(was: Option<bool>, locked: bool) -> bool {
+    was == Some(true) && !locked
+}
+
 /// Whether a listed window shows: the window server has it ordered in, or
 /// it's minimized, or its app is hidden (both order windows out).
 pub fn shows(seen: &Seen, ordered_in: bool, app_hidden: bool) -> bool {
@@ -260,6 +289,8 @@ struct Reader {
     last: Option<Vec<Window>>,
     /// The macOS Space shown at the last look.
     space: Option<u64>,
+    /// Whether the screen was locked at the last look (`None` before it).
+    locked: Option<bool>,
 }
 
 impl Reader {
@@ -274,6 +305,7 @@ impl Reader {
             trusted: None,
             last: None,
             space: None,
+            locked: None,
         }
     }
 
@@ -292,6 +324,16 @@ impl Reader {
         let mut all = false;
         if first || self.ticks % APPS_EVERY == 0 || launched {
             all = self.sync_apps(now);
+        }
+        if self.locked == Some(true) {
+            // macOS answers no reads of other apps' windows while the
+            // screen is locked: keep what was read, and read every app
+            // again once it's unlocked (`sync_apps`).
+            *self.noted.borrow_mut() = Noted::default();
+            if self.ticks == 30 {
+                eprintln!("managr: windows: the screen is locked; reading windows once it's unlocked");
+            }
+            return;
         }
         let due: Vec<pid_t> = self.waiting.iter().filter(|(_, w)| w.next <= now).map(|(p, _)| *p).collect();
         for pid in due {
@@ -353,13 +395,27 @@ impl Reader {
         }
     }
 
-    /// Follows apps launching and quitting. True when the macOS Space
-    /// changed: `AXWindows` lists only the current Space's windows, so every
-    /// app is read again.
+    /// Follows apps launching and quitting, and the screen locking. True
+    /// when every app is to be read again: the macOS Space changed
+    /// (`AXWindows` lists only the current Space's windows), or the screen
+    /// was just unlocked.
     fn sync_apps(&mut self, now: Instant) -> bool {
         let space = crate::pin::active_space();
         let switched = self.space.is_some() && self.space != Some(space);
         self.space = Some(space);
+        let locked = crate::pin::screen_locked();
+        let unlocked = just_unlocked(self.locked, locked);
+        if self.locked.is_some() && self.locked != Some(locked) {
+            eprintln!("managr: windows: the screen {}", if locked { "locked; reading no windows until it's unlocked" } else { "unlocked; reading windows again" });
+        }
+        self.locked = Some(locked);
+        if unlocked {
+            // Reads made while it locked found windows unreadable and
+            // backed off: start afresh.
+            for app in self.apps.values_mut() {
+                app.unreadable = 0;
+            }
+        }
         let trusted = rift_sys::accessibility::ax_is_trusted();
         if self.trusted != Some(trusted) {
             if !trusted {
@@ -390,7 +446,7 @@ impl Reader {
             }
         }
         self.order = running;
-        switched
+        switched || unlocked
     }
 
     /// Starts following an app, or waits longer for it.
@@ -552,17 +608,16 @@ impl App {
 /// windows couldn't be read.
 fn list_windows(app: &mut App, pid: pid_t, on_screen: &mut Option<HashSet<u32>>) -> Result<usize, rift_sys::axuielement::Error> {
     let elements = app.element.windows()?;
-    let mut listed = Vec::with_capacity(elements.len());
-    let mut unreadable = 0;
+    let mut read = Vec::with_capacity(elements.len());
     for element in elements {
         set_timeout(&element);
-        let Ok(a) = element.window_attributes() else {
-            unreadable += 1;
-            continue;
-        };
-        let id = WindowServerId::try_from(&element).map(|i| i.as_u32()).unwrap_or(0);
-        listed.push((Seen { id, role: a.role, subrole: a.subrole, title: a.title, frame: rect(a.frame), minimized: a.minimized }, element));
+        let seen = element.window_attributes().ok().map(|a| {
+            let id = WindowServerId::try_from(&element).map(|i| i.as_u32()).unwrap_or(0);
+            Seen { id, role: a.role, subrole: a.subrole, title: a.title, frame: rect(a.frame), minimized: a.minimized }
+        });
+        read.push((seen, element));
     }
+    let (listed, mut unreadable) = carry_over(read, |e| app.windows.iter().find(|t| t.element == *e).map(|t| t.seen.clone()));
     let mut chosen = standard(listed);
     if !chosen.is_empty() {
         let hidden = NSRunningApplication::with_process_id(pid).is_some_and(|r| r.isHidden());
@@ -637,7 +692,7 @@ fn rect(r: objc2_core_foundation::CGRect) -> Rect {
 pub fn diagnose() {
     objc2::rc::autoreleasepool(|_| {
         let shown = crate::pin::on_screen_windows();
-        println!("trusted: {}, on screen: {} windows", rift_sys::accessibility::ax_is_trusted(), shown.len());
+        println!("trusted: {}, screen locked: {}, on screen: {} windows", rift_sys::accessibility::ax_is_trusted(), crate::pin::screen_locked(), shown.len());
         for (pid, info) in rift_sys::app::running_apps(None) {
             let app = AXUIElement::application(pid);
             set_timeout(&app);
@@ -664,8 +719,45 @@ pub fn diagnose() {
             if !list.is_empty() {
                 println!("  {:?}: {} listed, {ids} with ids, {std} standard, {on} on screen, {attrs_failed} unreadable", info.bundle_id, list.len());
             }
+            let probe = std::env::var("MANAGR_PROBE").unwrap_or_else(|_| "com.apple.finder".into());
+            if info.bundle_id.as_deref() == Some(probe.as_str()) {
+                probe_raw(&app, &list);
+            }
         }
     });
+}
+
+/// For `managr --windows`: the raw AXError of each read, for one app
+/// (`MANAGR_PROBE`, a bundle id; Finder by default).
+fn probe_raw(app: &AXUIElement, list: &[AXUIElement]) {
+    use objc2_application_services::AXError;
+    use objc2_core_foundation::{CFString, CFType};
+    fn code(element: &AXUIElement, name: &str) -> AXError {
+        let attr = CFString::from_str(name);
+        let mut value: *const CFType = std::ptr::null();
+        let status = unsafe { element.as_concrete_TypeRef().copy_attribute_value(&attr, std::ptr::NonNull::from(&mut value)) };
+        if !value.is_null() {
+            drop(unsafe { objc2_core_foundation::CFRetained::from_raw(std::ptr::NonNull::new(value as *mut CFType).unwrap()) });
+        }
+        status
+    }
+    let names = ["AXRole", "AXTitle", "AXWindows", "AXMainWindow", "AXFocusedWindow"];
+    println!("    app: {}", names.iter().map(|n| format!("{n}={:?}", code(app, n))).collect::<Vec<_>>().join(" "));
+    let main = app.main_window();
+    let mut probes: Vec<(&str, AXUIElement)> = list.iter().take(3).map(|w| ("listed", w.clone())).collect();
+    if let Ok(m) = main {
+        probes.push(("main", m));
+    }
+    for (from, w) in probes {
+        let mut id = 0;
+        let got = unsafe { rift_sys::skylight::_AXUIElementGetWindow(w.raw_ptr().as_ptr(), &mut id) };
+        let names = ["AXRole", "AXSubrole", "AXTitle", "AXFrame", "AXPosition", "AXSize", "AXMinimized"];
+        println!("    {from}: GetWindow={got:?} id={id} {}", names.iter().map(|n| format!("{n}={:?}", code(&w, n))).collect::<Vec<_>>().join(" "));
+        match w.window_attributes() {
+            Ok(_) => println!("    {from}: window_attributes ok"),
+            Err(e) => println!("    {from}: window_attributes {e}"),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -742,6 +834,29 @@ mod tests {
         assert!(shows(&w, false, true));
         w.minimized = true;
         assert!(shows(&w, false, false));
+    }
+
+    #[test]
+    fn a_known_window_outlasts_a_failed_read() {
+        let known = |e: &&str| (*e == "a").then(|| seen(1, "AXStandardWindow"));
+        // "a" was read before; "b" is new and couldn't be read; "c" reads.
+        let (got, unreadable) = carry_over(vec![(None, "a"), (None, "b"), (Some(seen(3, "AXStandardWindow")), "c")], known);
+        assert_eq!(got.iter().map(|(s, x)| (s.id, *x)).collect::<Vec<_>>(), vec![(1, "a"), (3, "c")]);
+        assert_eq!(unreadable, 2);
+        // A fresh read wins over what was known.
+        let (got, unreadable) = carry_over(vec![(Some(seen(9, "AXStandardWindow")), "a")], known);
+        assert_eq!((got[0].0.id, unreadable), (9, 0));
+    }
+
+    #[test]
+    fn unlocking_the_screen_reads_every_app_again() {
+        assert!(just_unlocked(Some(true), false));
+        // Locked at the first look, or still locked, or never locked: no.
+        assert!(!just_unlocked(None, false));
+        assert!(!just_unlocked(None, true));
+        assert!(!just_unlocked(Some(true), true));
+        assert!(!just_unlocked(Some(false), false));
+        assert!(!just_unlocked(Some(false), true));
     }
 
     #[test]

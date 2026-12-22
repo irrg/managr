@@ -347,6 +347,7 @@ pub fn set_opaque(win: NativeWindow, shown: bool) {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
+    fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;
     // Private, long-standing and widely used: the window server connection.
     fn _CGSDefaultConnection() -> i32;
     // Private, long-standing: the macOS Space shown (on the main display).
@@ -427,6 +428,31 @@ pub fn on_screen_windows() -> std::collections::HashSet<u32> {
         let _: () = msg_send![list, release];
     }
     out
+}
+
+/// Whether this login session's screen is locked (or the session is
+/// switched out): then macOS answers no Accessibility reads of other apps'
+/// windows. Any thread.
+pub fn screen_locked() -> bool {
+    unsafe {
+        let session = CGSessionCopyCurrentDictionary();
+        if session.is_null() {
+            // No window server session at all: nothing can be read.
+            return true;
+        }
+        let flag = |key: &str| -> Option<bool> {
+            let key = objc2_foundation::NSString::from_str(key);
+            let v: *mut AnyObject = msg_send![session, objectForKey: &*key];
+            if v.is_null() {
+                return None;
+            }
+            let b: bool = msg_send![v, boolValue];
+            Some(b)
+        };
+        let locked = flag("CGSSessionScreenIsLocked").unwrap_or(false) || flag("kCGSSessionOnConsoleKey") == Some(false);
+        let _: () = msg_send![session, release];
+        locked
+    }
 }
 
 /// The macOS Space shown now, as the window server numbers it. Any thread.
