@@ -17,13 +17,15 @@ Underneath, Managr is a few pieces, none tied to one way of showing things:
   that read what's going on in them.
 - **A signal bus** that apps, scripts and hooks send to: "this wants you",
   with the action that resolves it.
-- **A window manager**, built in (a fork of
-  [Rift](https://github.com/acsandmann/rift)).
+- **A window reader** that follows your apps' windows through
+  Accessibility, on `rift-sys`, the Accessibility layer of
+  [Rift](https://github.com/acsandmann/rift). Managr isn't a window
+  manager: it doesn't move or tile windows, and 0.1 has no spaces.
 - **Mods**: small JavaScript views on [herdr](https://herdr.dev)'s mod
   runtime that draw everything you see and talk to apps through Managr.
 
 What you see is made of mods. The first is the Rail, a Dock replacement
-in progress: your apps and spaces on any edge of the screen, with the
+in progress: your apps on any edge of the screen, with the
 running dot, badges and pinning you'd expect, and a popover for each app
 that shows what's going on in it. The Rail is one surface, not the core:
 others can be built from the same pieces.
@@ -34,15 +36,17 @@ Early and changing quickly.
 
 - macOS 26 or 27, the last two releases. Older releases are untested, so
   the app asks for macOS 26.
-- Accessibility permission, for the window manager. macOS reads it only at
-  launch, so relaunch Managr after granting it.
+- Accessibility permission, for reading your apps' windows and the Dock's
+  badges. macOS reads it only at launch, so relaunch Managr after granting
+  it.
 - Automation permission for the apps mods talk to (Music, Finder for the
   Trash, browsers for their tabs), and Calendars for the calendar mod. macOS
   asks for each the first time.
 
 ## Build
 
-Managr builds against its window manager, checked out next to this repo:
+Managr builds against `rift-sys`, a crate in a fork of Rift, checked out
+next to this repo:
 
 ```
 src/
@@ -76,8 +80,8 @@ pkill -x managr; open /Applications/Managr.app
 ## Settings
 
 Settings live in `~/.config/managr/settings.json`, one block per mod:
-`rail` (side, position, size, auto-hide), `popover`, `windows` (spaces and
-pinned apps) and any mod's own. Preferences › Mods edits the same file, with
+`rail` (side, position, size, auto-hide), `popover`, `windows` (pinned
+apps) and any mod's own. Preferences › Mods edits the same file, with
 each setting's default and an example in comments. Changes apply within a
 second, and comments you add are kept.
 
@@ -103,5 +107,5 @@ Managr for.
 ## License
 
 Managr is licensed under the [Apache License 2.0](LICENSE). It includes
-Rift (modified) and parts of herdr-app, both also under Apache-2.0; see
+part of Rift (modified: its Accessibility layer) and parts of herdr-app, both also under Apache-2.0; see
 [NOTICE](NOTICE). The app ships both files in `Contents/Resources`.
