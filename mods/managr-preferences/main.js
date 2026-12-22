@@ -460,7 +460,7 @@ export default class Preferences extends View {
               .text_size(11)
               .text_color(t.muted)
               .child(
-                "No mod uses these helper apps now. In System Settings › Privacy & Security, remove their entries (Automation, Calendars, Screen Recording, Accessibility), then delete the helper.",
+                "No mod uses these helper apps now. In System Settings › Privacy & Security, remove their entries (Automation, Calendars, Screen Recording, Location), then delete the helper.",
               ),
           )
           .when(Boolean(this.helperError), (el) => el.child(div().text_size(11).text_color(t.alert).child(this.helperError)))

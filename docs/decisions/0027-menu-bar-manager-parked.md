@@ -33,4 +33,6 @@ for the switches file.
 - The work waits on the branch and drifts from main; bringing it back
   means a merge.
 - state.json may still hold `menubar_saved` from before. Nothing reads it,
-  and it stays in the file.
+  and it stays in the file. If an older Managr was killed while hiding
+  items, nothing on main restores them: run the branch once and quit it,
+  or switch them back on in System Settings › Menu Bar.
