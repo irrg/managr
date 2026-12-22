@@ -38,6 +38,7 @@ mod script_check;
 mod mods;
 mod network;
 mod wifi;
+mod windows;
 mod wm;
 mod ui;
 
@@ -119,6 +120,35 @@ fn main() {
         }
         return;
     }
+    // `managr --windows`: what each step of reading windows finds, then what
+    // the reader found over a few seconds (per app: how many, minimized,
+    // main; no titles). Run it as the app (`open -n -g -W --stdout <file>
+    // /Applications/Managr.app --args --windows`): run directly, it lacks
+    // Accessibility.
+    if args.get(1).map(String::as_str) == Some("--windows") {
+        windows::diagnose();
+        windows::start();
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let list = windows::latest();
+            let mut per: Vec<(String, usize, usize, bool)> = Vec::new();
+            for w in list.iter() {
+                match per.iter_mut().find(|p| p.0 == w.bundle) {
+                    Some(p) => {
+                        p.1 += 1;
+                        p.2 += w.minimized as usize;
+                        p.3 |= w.main;
+                    }
+                    None => per.push((w.bundle.clone(), 1, w.minimized as usize, w.main)),
+                }
+            }
+            println!("{} windows in {} apps", list.len(), per.len());
+            for (bundle, n, minimized, main) in &per {
+                println!("  {bundle}: {n} ({minimized} minimized){}", if *main { ", main known" } else { "" });
+            }
+        }
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--tabs") {
         let bundle = args.get(2).map(String::as_str).unwrap_or("com.apple.Safari");
         let start = std::time::Instant::now();
@@ -156,6 +186,9 @@ fn main() {
         // Resize arrows and the like over the rail, though Managr is never
         // the active app.
         pin::allow_background_cursor();
+        // Managr's own window reader (Accessibility, on rift-sys), whatever
+        // the window engine does.
+        windows::start();
         let wm_started = wm::start();
         if let Err(e) = &wm_started {
             eprintln!("managr: window engine not started: {e}");

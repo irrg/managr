@@ -399,6 +399,47 @@ pub fn front_window_of(pid: i32) -> Option<u32> {
     }
 }
 
+/// The window server ids of every window on screen now (ordered in), for
+/// the window reader. Callable from any thread.
+pub fn on_screen_windows() -> std::collections::HashSet<u32> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 16;
+    let mut out = std::collections::HashSet::new();
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return out;
+        }
+        let k_num = objc2_foundation::NSString::from_str("kCGWindowNumber");
+        let n: usize = msg_send![list, count];
+        for i in 0..n {
+            let d: *mut AnyObject = msg_send![list, objectAtIndex: i];
+            let v: *mut AnyObject = msg_send![d, objectForKey: &*k_num];
+            if !v.is_null() {
+                let id: i64 = msg_send![v, longLongValue];
+                if let Ok(id) = u32::try_from(id) {
+                    out.insert(id);
+                }
+            }
+        }
+        let _: () = msg_send![list, release];
+    }
+    out
+}
+
+/// The pid of the app in front, if any.
+pub fn frontmost_pid() -> Option<i32> {
+    unsafe {
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        let app: *mut AnyObject = msg_send![ws, frontmostApplication];
+        if app.is_null() {
+            return None;
+        }
+        let pid: i32 = msg_send![app, processIdentifier];
+        Some(pid)
+    }
+}
+
 /// Gives this process its own icon in ⌘-Tab and the Dock (a tile,
 /// Preferences): a Lucide glyph on Managr's dark rounded square. Its name
 /// stays the bundle's ("Managr"): ⌘-Tab reads only that. Set once it's a

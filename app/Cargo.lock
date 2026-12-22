@@ -4735,11 +4735,14 @@ dependencies = [
  "jsonc-parser",
  "libc",
  "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-application-services",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "regex",
  "rift-client",
+ "rift-sys",
  "rift-wm",
  "rust-embed",
  "serde",
@@ -6975,6 +6978,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rift-sys"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "cgs",
+ "nix 0.30.1",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "serde",
+ "static_assertions",
+ "tracing",
+]
+
+[[package]]
 name = "rift-wm"
 version = "0.9.1"
 dependencies = [
@@ -7008,6 +7029,7 @@ dependencies = [
  "rift-client",
  "rift-config-derive",
  "rift-protocol",
+ "rift-sys",
  "ron",
  "rustc-hash 2.1.3",
  "serde",

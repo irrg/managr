@@ -7,6 +7,12 @@ thread_local! {
     static SHARED: std::cell::RefCell<std::collections::HashMap<String, serde_json::Value>> = std::cell::RefCell::default();
 }
 
+/// A value mods shared (`share()`), for Managr's own chores; on the thread
+/// mods run on.
+pub fn shared(key: &str) -> Option<serde_json::Value> {
+    SHARED.with_borrow(|m| m.get(key).cloned())
+}
+
 pub(super) fn register(m: HostModule) -> HostModule {
     m
         .function("apps", |_| {
@@ -91,6 +97,31 @@ pub(super) fn register(m: HostModule) -> HostModule {
                 None => HostValue::Null,
             })
         })
+        // Managr's own window reader: each regular app's standard windows.
+        .function("windows", |_| {
+            let front = crate::pin::frontmost_pid();
+            let list = crate::windows::latest();
+            Ok(HostValue::Array(
+                list.iter()
+                    .map(|w| {
+                        HostObject::new()
+                            .field("id", w.id as f64)
+                            .field("pid", w.pid as f64)
+                            .field("bundle", w.bundle.clone())
+                            .field("app", w.app.clone())
+                            .field("title", w.title.clone())
+                            .field(
+                                "frame",
+                                HostObject::new().field("x", w.frame.x).field("y", w.frame.y).field("width", w.frame.width).field("height", w.frame.height),
+                            )
+                            .field("minimized", w.minimized)
+                            .field("focused", w.main && Some(w.pid) == front)
+                            .into()
+                    })
+                    .collect(),
+            ))
+        })
+        .function("raiseWindow", |a| Ok(HostValue::Bool(crate::windows::raise(a.number(0)? as u32))))
         .function("shared", |a| {
             let key = a.string(0)?;
             Ok(SHARED.with_borrow(|m| m.get(key).map(json_to_host)).unwrap_or(HostValue::Null))

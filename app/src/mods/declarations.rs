@@ -125,6 +125,17 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
     index: number; name: string; is_active: boolean; window_count: number;
     windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
   }[];
+  /** Every regular app's standard windows, read by Managr itself through
+   * Accessibility (no window engine): apps in launch order, each app's
+   * windows front to back. `id` is the window server id (spaces()'s
+   * `window_server_id`, what windowImage and raiseWindow take); `frame` in
+   * the same points as screens(); `focused` is the front app's main window.
+   * Kept live as windows open, close, move, retitle and minimize. Only the
+   * current macOS Space's windows; empty without Accessibility, and in tiles. */
+  export function windows(): { id: number; pid: number; bundle: string; app: string; title: string; frame: Rect; minimized: boolean; focused: boolean }[];
+  /** Brings a window from windows() forward (unminimized, raised) and its
+   * app to the front; false when no window has that id. */
+  export function raiseWindow(id: number): boolean;
   /** Why the window engine isn't answering, while it isn't; else null. */
   export function windowEngineStatus(): string | null;
   /** Whether the window engine manages windows now (⌥Z): when off, it

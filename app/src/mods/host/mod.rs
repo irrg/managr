@@ -8,6 +8,8 @@ mod signals;
 mod surfaces;
 mod windows;
 
+pub use windows::shared;
+
 use super::*;
 
 /// What a mod asked Managr itself to do: open Preferences, open a mod as
