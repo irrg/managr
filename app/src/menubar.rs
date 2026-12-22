@@ -27,7 +27,8 @@ pub enum Command {
 /// What the menu shows, refreshed every second by `background`.
 #[derive(Clone, Default)]
 pub struct Snapshot {
-    /// Each space's name, and whether it's the one shown.
+    /// Each space's name, and whether it's the one shown; none without a
+    /// spaces provider.
     pub spaces: Vec<(String, bool)>,
     /// Whether the rail's `hidden` setting is off.
     pub rail_shown: bool,
@@ -100,10 +101,13 @@ define_class!(
                     }
                     separator(menu);
                 }
-                for (i, (name, current)) in s.spaces.iter().enumerate() {
-                    add(menu, self, name, TAG_SPACE + i as isize, "", *current);
+                // Spaces only while a spaces provider is on.
+                if !s.spaces.is_empty() {
+                    for (i, (name, current)) in s.spaces.iter().enumerate() {
+                        add(menu, self, name, TAG_SPACE + i as isize, "", *current);
+                    }
+                    separator(menu);
                 }
-                separator(menu);
                 add(menu, self, "Quit Managr", TAG_QUIT, "q", false);
             }
         }

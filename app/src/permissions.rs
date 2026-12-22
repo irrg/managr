@@ -175,8 +175,8 @@ pub fn all() -> Vec<Permission> {
         permission(
             "accessibility",
             "Accessibility",
-            "Managr arranges your windows, switches spaces and reads the Dock's badges.",
-            "Without it, spaces and the window engine don't work.",
+            "Managr reads your apps' windows, for the rail and window lists, and the Dock's badges.",
+            "Without it, the rail can't tell which apps have windows.",
             if unsafe { AXIsProcessTrusted() } { Status::Allowed } else { Status::Denied }, "Accessibility"),
         permission(
             "screenRecording",

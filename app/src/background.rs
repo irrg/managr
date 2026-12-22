@@ -90,8 +90,11 @@ fn run(command: menubar::Command, cx: &mut App) {
             let hidden = settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false);
             settings::set("rail", "hidden", serde_json::Value::from(!hidden));
         }
+        // Through the spaces provider, as any mod asks it.
         menubar::Command::SwitchSpace(index) => {
-            wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)))
+            if let Err(e) = mods::send_request("managr", "spaces", "switch", serde_json::json!({ "index": index })) {
+                eprintln!("managr: cannot switch spaces: {e}");
+            }
         }
         menubar::Command::OpenTile(name) => tile::open(&name),
         menubar::Command::Quit => quit(cx),
@@ -153,9 +156,11 @@ fn each_second(seen: &mut Seen) {
         seen.spaces = Some(list.clone());
     }
     // What the menu bar item shows next time it opens.
+    // Without a spaces provider, no spaces: the menu says nothing of them.
     let active = workspaces.iter().find(|w| w.is_active).map(|w| w.index);
+    let spaces = if mods::provider("spaces").is_some() { list.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect() } else { Vec::new() };
     menubar::update(menubar::Snapshot {
-        spaces: list.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect(),
+        spaces,
         rail_shown: !settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false),
         tiles: mods::launchable().into_iter().filter(|(n, _)| mods::is_enabled(n)).collect(),
     });
