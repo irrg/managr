@@ -68,7 +68,15 @@ except Managr's menu bar item.
       `mod.json` and capabilities, exits nonzero with the error.
 - [ ] `Managr shot [file.png]`: the rail and any open card, as a PNG,
       without Screen Recording.
-- [ ] `Managr --skill`: prints the guide.
+- [ ] `Managr --skill`: prints the guide (compiled in, like `herdr-app --skill`).
+- [ ] A `managr` Agent Skill that triggers on rail, mods and Managr and points
+      at `Managr --skill`. Managr offers to install it (Preferences or
+      onboarding), never quietly.
+- [ ] herdr's guide absorbed at the pinned `rev`: a sync script copies the
+      sections true for Managr too (UI, elements, a mod's code, reload,
+      checking) verbatim, each headed by a short Managr override; a test fails
+      if the `rev` moved without a re-sync. `gpui-kit.d.ts` ships as herdr's;
+      Managr's `.d.ts` is generated from `declarations.rs`.
 - [ ] Preferences › Mods › New Mod with AI…: makes the folder and copies
       a starter prompt; says the mod gets only what it declares.
 
@@ -99,6 +107,9 @@ stuck is what step 3 still needs.
 
 ## 6. Bugs found in everyday use
 
+- [ ] The rail's check for tile windows matches `dev.irrg.managr`, but
+      tiles run as `dev.irrg.managr.tile.<id>`: they may show as ordinary
+      apps (found in review, unconfirmed).
 - [ ] (add as they come)
 
 ## Not in 0.1
