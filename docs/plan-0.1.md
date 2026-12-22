@@ -36,12 +36,15 @@ so that adding Rift in 0.2 means only placing a mod in the rail.
       dependencies. Dock badges read through `rift-sys`.
 - [x] Docs: CLAUDE.md, the mod spec, README (Accessibility is for reading
       windows and Dock badges, not a window manager), NOTICE.
-- [ ] User-defined sections: a section is any mod, embedded with props
+- [x] User-defined sections: a section is any mod, embedded with props
       (`Mod()`), listed in the rail's settings in order. An apps list is
       the `apps` mod with a filter (pinned, here, running, or bundle ids);
       items are mods; a future Rift spaces strip is just another mod in a
       section. The rail itself needs no change for it: no section is
       special, and the built-in sections become the default list.
+      (`rail.sections`, 0030: `{ apps, running }`, `{ items }`, `{ mod,
+      props }`; `length` in mod.json; the default built from
+      `windows.pinned`, `pinned_size` and `items`; storeys dropped.)
 
 ## 2. Mods that are apps of their own
 
@@ -80,10 +83,10 @@ except Managr's menu bar item.
       Managr's `.d.ts` is generated from `declarations.rs`.
 - [ ] Preferences › Mods › New Mod with AI…: makes the folder and copies
       a starter prompt; says the mod gets only what it declares.
-- [ ] The mod spec documents embedding as a first-class thing a mod you
+- [x] The mod spec documents embedding as a first-class thing a mod you
       add can do: the `Mod()` call, the props passed to the embedded mod,
       and the rule that a switched-off mod doesn't load (it draws nothing
-      and its shared values clear).
+      and its shared values clear). (Section 8b, with step 1's sections.)
 
 ## 4. The Wi-Fi panel, written with step 3's tools only
 
