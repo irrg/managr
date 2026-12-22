@@ -37,3 +37,4 @@ Managr is; these say why the code looks like it does.
 | 0025 | [Menu bar items take mods through routes; network facts without a permission](0025-menu-bar-item-routes.md) | 2026-12-20 |
 | 0026 | [The Menu Bar mod gets a bar of its own](0026-the-menu-bar-bar.md) | 2026-12-20 |
 | 0027 | [The menu bar manager leaves main, parked on a branch](0027-menu-bar-manager-parked.md) | 2026-12-22 |
+| 0028 | [Rift is optional: spaces come from a mod that talks to real Rift](0028-rift-is-optional.md) | 2026-12-22 |
