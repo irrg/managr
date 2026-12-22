@@ -45,6 +45,14 @@ so that adding Rift in 0.2 means only placing a mod in the rail.
       (`rail.sections`, 0030: `{ apps, running }`, `{ items }`, `{ mod,
       props }`; `length` in mod.json; the default built from
       `windows.pinned`, `pinned_size` and `items`; storeys dropped.)
+- [x] Adding and removing sections from the rail itself: a right-click
+      menu outside the apps (a line, a section's empty space, an item),
+      in the app menu's pop-up: Add Section (an empty `{ apps: [] }` after
+      the section clicked, never after items), Remove Section (an apps
+      section that isn't the running one). An empty apps section is a drop
+      zone an icon long. The first edit writes the default out as
+      `sections`, exactly as shown. (`sectionMenu`, `defaultSections` in
+      rail.js; `sectionItems` in the app menu.)
 
 ## 2. Mods that are apps of their own
 

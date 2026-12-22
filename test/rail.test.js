@@ -149,7 +149,7 @@ test("the default rail holds apps (and a provider's mod), then the items at its 
   const got = parts("my-spaces");
   assert.deepEqual(got.map((c) => c.key), ["s0-kept", "line-0-running", "s0-running", "line-1", "s1-my-spaces", "line-2", "s2-items"]);
   assert.equal(got[4].mod, "my-spaces");
-  assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", place: "section", holds: "kept", section: 0, apps: ["a.b.c"], claimed: [] });
+  assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", place: "section", holds: "kept", section: 0, running: true, apps: ["a.b.c"], claimed: [] });
   assert.equal(got[2].grow, true);
   assert.deepEqual(got[2].props.claimed, ["a.b.c"]);
   // The kept apps' size is pinned_size; unset (or nonsense), it fits.

@@ -1,7 +1,8 @@
 // Apps: an app container, a section of the rail (or part of one).
 // `props().holds` says what it holds: "kept" (a section's kept list,
 // `apps`, less what earlier sections `claimed`) or "space" (the running
-// apps no section claims); see apps.js. `section` is the section's index
+// apps no section claims); see apps.js. An empty section (kept apps, not
+// the running section's, `running` false) shows a drop zone an icon long. `section` is the section's index
 // in the rail's `sections` (0 for the default rail, whose list is the
 // windows mod's `pinned`): dragging and Keep in Rail write that list.
 // Icons with a dot
@@ -178,6 +179,26 @@ export default class Apps extends View {
       share("lit", a.bundle);
       openSurface("popover", { frame: at, key: "popover", fit, props: { bundle: a.bundle, name: a.name, anchor, at, fit, side: props().side } });
     });
+  }
+
+  // The drop zone of an empty section: the app icon's shape, outlined.
+  zone(size, t) {
+    const lit = this.drop !== null;
+    return div()
+      .id("drop-zone")
+      .flex_none()
+      .size(size)
+      .flex()
+      .items_center()
+      .justify_center()
+      .child(
+        div()
+          .size(Math.round(size * 0.8))
+          .rounded(Math.round(size * 0.175))
+          .border_1()
+          .border_color(lit ? t.muted : t.border)
+          .when(lit, (el) => el.bg(t.tile)),
+      );
   }
 
   // An app's row, clear while it's new and fading in from the next frame.
@@ -363,7 +384,11 @@ export default class Apps extends View {
       holds() === "space" && !this.lifted && this.drop === null
         ? inMotion(this.motion, shown).map(({ app, phase }) => this.slot(this.app(app, t, sigs), app, phase))
         : shown.map((a) => this.app(a, t, sigs));
-    if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
+    // An empty section (kept apps, not the running section's): a drop
+    // zone an icon long, its outline faint, lit while an app would land in
+    // it. Once it holds an app, the outline goes.
+    if (holds() === "kept" && props().running !== true && shown.length === 0) rows.push(this.zone(size, t));
+    else if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
     // A row on the bottom rail, a column on the sides; never empty, so an
     // app can be dropped into it.
     const box = flat ? h_flex().h_full().min_w(16) : v_flex().w_full().min_h(16);

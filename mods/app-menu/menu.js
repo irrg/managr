@@ -12,6 +12,9 @@
 // without one), tile (its own mod, or null), windows (Managr's own
 // reader's, used without spaces) }.
 export function menuItems(app, state) {
+  // The rail's own menu, outside its apps (`app.section`, from the rail):
+  // Add Section, and Remove Section where it offers it.
+  if (app.section) return sectionItems(app.section);
   // A tile (Managr's own window): only Close.
   if (app.tile) return [{ id: "close-tile", title: "Close" }];
   const { spaces = [], tile = null, windows = [] } = state;
@@ -48,6 +51,22 @@ export function menuEffect(id, keep) {
   if (!keep?.edit || keep.id !== id) return null;
   const { block, key, value } = keep.edit;
   return typeof block === "string" && typeof key === "string" ? { block, key, value } : null;
+}
+
+// The rail's section menu: { add, remove } from the rail, each the
+// settings write it makes or null.
+const isEdit = (e) => Boolean(e) && typeof e.block === "string" && typeof e.key === "string";
+export function sectionItems(section) {
+  const items = [];
+  if (isEdit(section?.add)) items.push({ id: "add-section", title: "Add Section" });
+  if (isEdit(section?.remove)) items.push({ id: "remove-section", title: "Remove Section" });
+  return items;
+}
+
+// What Add Section or Remove Section writes, or null.
+export function sectionEffect(id, section) {
+  const e = id === "add-section" ? section?.add : id === "remove-section" ? section?.remove : null;
+  return isEdit(e) ? { block: e.block, key: e.key, value: e.value } : null;
 }
 
 // The spaces provider's spaces, from what it shares under "spaces.current"

@@ -195,15 +195,16 @@ export function resolveSections(raw, { pinned = [], items = ["trash", "preferenc
     list = [];
     raw.forEach((e, index) => {
       const s = readSection(e);
-      if (s) list.push({ ...s, index });
+      if (s) list.push({ ...s, index, pos: index });
       else problems.push(`section ${index + 1} isn't { apps }, { items } or { mod }: left out`);
     });
   } else {
     if (raw != null && !Array.isArray(raw)) problems.push("sections isn't a list: the default rail shows");
     source = "pinned";
-    list = [{ kind: "apps", index: 0, apps: strings(pinned), running: true, name: null, size: positive(pinnedSize) }];
-    if (typeof provider === "string" && provider) list.push({ kind: "mod", index: null, mod: provider, props: {}, name: null, size: null });
-    list.push({ kind: "items", index: null, items: strings(items), name: null, size: null });
+    // `pos`: each one's place in the default written out (defaultSections).
+    list = [{ kind: "apps", index: 0, pos: 0, apps: strings(pinned), running: true, name: null, size: positive(pinnedSize) }];
+    if (typeof provider === "string" && provider) list.push({ kind: "mod", index: null, pos: 1, mod: provider, props: {}, name: null, size: null });
+    list.push({ kind: "items", index: null, pos: list.length, items: strings(items), name: null, size: null });
   }
   let running = false;
   for (const s of list) {
@@ -256,19 +257,19 @@ export function railParts(sections, frame, icon, side = "left", rail = frame, sm
   sections.forEach((s, k) => {
     if (k > 0) {
       const prev = sections[k - 1];
-      out.push({ line: true, key: `line-${k}`, sizes: prev.kind === "apps" && !prev.running ? prev : null });
+      out.push({ line: true, key: `line-${k}`, pos: prev.pos, sizes: prev.kind === "apps" && !prev.running ? prev : null });
     }
     if (s.kind === "apps") {
-      out.push({ mod: "apps", key: `s${k}-kept`, kept: true, section: s, size: s.size, props: { ...base, place: "section", holds: "kept", section: s.index, apps: s.apps, claimed: s.claimed ?? [] } });
+      out.push({ mod: "apps", key: `s${k}-kept`, kept: true, pos: s.pos, section: s, size: s.size, props: { ...base, place: "section", holds: "kept", section: s.index, running: s.running, apps: s.apps, claimed: s.claimed ?? [] } });
       if (s.running) {
-        out.push({ line: true, key: `line-${k}-running`, sizes: s });
-        out.push({ mod: "apps", key: `s${k}-running`, grow: true, section: s, props: { ...base, place: "section", holds: "space", section: s.index, claimed: s.claimedAll ?? [] } });
+        out.push({ line: true, key: `line-${k}-running`, pos: s.pos, sizes: s });
+        out.push({ mod: "apps", key: `s${k}-running`, grow: true, pos: s.pos, section: s, props: { ...base, place: "section", holds: "space", section: s.index, claimed: s.claimedAll ?? [] } });
       }
     } else if (s.kind === "items") {
-      out.push({ items: endItems(s.items, frame, glyph, side), key: `s${k}-items`, size: s.size, section: s });
+      out.push({ items: endItems(s.items, frame, glyph, side), key: `s${k}-items`, pos: s.pos, size: s.size, section: s });
     } else {
       const length = sectionLength(s.size, lengthOf(s.mod), icon);
-      out.push({ mod: s.mod, key: `s${k}-${s.mod}`, section: s, length, clips: length == null, props: { ...s.props, ...base, icon: glyph, place: "section", small, length } });
+      out.push({ mod: s.mod, key: `s${k}-${s.mod}`, pos: s.pos, section: s, length, clips: length == null, props: { ...s.props, ...base, icon: glyph, place: "section", small, length } });
     }
   });
   return out;
@@ -281,6 +282,91 @@ export function withSize(raw, index, size) {
     const { size: _old, ...rest } = e;
     return size == null ? rest : { ...rest, size };
   });
+}
+
+// Adding and removing sections from the rail (its right-click menu).
+// Each edit writes `sections` as a whole. Without `sections` (unset, or an
+// empty list), the first edit writes the default out first, exactly as the
+// rail shows it, so nothing moves.
+
+export const DEFAULT_ITEMS = ["trash", "preferences"];
+
+// The default rail as a `sections` list: what resolveSections builds
+// without `sections`, from the same settings (`items` unset is Trash and
+// Preferences; switched-off items stay listed, as the rail leaves them out
+// anyway).
+export function defaultSections({ pinned = [], items = DEFAULT_ITEMS, pinnedSize = null, provider = null } = {}) {
+  const size = positive(pinnedSize);
+  const list = [size ? { apps: strings(pinned), running: true, size } : { apps: strings(pinned), running: true }];
+  if (typeof provider === "string" && provider) list.push({ mod: provider });
+  list.push({ items: strings(items ?? DEFAULT_ITEMS) });
+  return list;
+}
+
+// The list the rail's edits start from: `sections` as written, or the
+// default written out; null when `sections` is set but isn't a list (the
+// rail won't overwrite what you wrote: fix it by hand).
+export function sectionsToEdit(raw, defaults = {}) {
+  if (raw != null && !Array.isArray(raw)) return null;
+  return sectionsSet(raw) ? raw : defaultSections(defaults);
+}
+
+// Where Add Section puts its new section, for a click on the one at `pos`:
+// after it, but before it when it's an items section (never after items).
+export function addAt(list, pos) {
+  return readSection(list[pos])?.kind === "items" ? pos : pos + 1;
+}
+
+// The list with an empty apps section added for a click at `pos`.
+export function withSectionAdded(list, pos) {
+  const at = addAt(list, pos);
+  return [...list.slice(0, at), { apps: [] }, ...list.slice(at)];
+}
+
+// The place of the section that takes in the running apps (the first apps
+// section with `running`), or -1.
+export function runningAt(list) {
+  return list.findIndex((e) => {
+    const s = readSection(e);
+    return s?.kind === "apps" && s.running;
+  });
+}
+
+// Whether the section at `pos` can be removed: an apps section that isn't
+// the running one, and not the only section left (an empty list would
+// bring the default back).
+export function removable(list, pos) {
+  if (readSection(list[pos])?.kind !== "apps" || pos === runningAt(list)) return false;
+  return list.some((e, i) => i !== pos && readSection(e));
+}
+
+// The list without the section at `pos`. Its kept apps leave the rail's
+// lists: running ones show among the running apps (or in a later section
+// that keeps them too).
+export function withSectionRemoved(list, pos) {
+  return list.filter((_e, i) => i !== pos);
+}
+
+// The rail's right-click menu for a click at `pos` (a part's `pos`):
+// { add, remove }, each the settings write it makes ({ block, key, value })
+// or null. `inside` is false for a line, which offers only Add Section.
+// `defaults` are the settings the default is built from (resolveSections').
+export function sectionMenu(raw, defaults, pos, inside = true) {
+  const list = sectionsToEdit(raw, defaults);
+  if (!list || !Number.isInteger(pos) || pos < 0 || pos >= list.length) return { add: null, remove: null };
+  const write = (value) => ({ block: "rail", key: "sections", value });
+  return { add: write(withSectionAdded(list, pos)), remove: inside && removable(list, pos) ? write(withSectionRemoved(list, pos)) : null };
+}
+
+// Where the right-click menu opens, as an app's does: a copy of
+// mods/apps/apps.js's menuFrame (mods can't import each other; the two
+// must match, test/pop-frame.test.js checks).
+export const MENU_WIDTH = 220;
+export function menuFrame(anchor, side = "left") {
+  const width = MENU_WIDTH;
+  if (side === "right") return { frame: { x: anchor.x - 6 - width, y: anchor.y, width, height: 40 }, fit: "start" };
+  if (side === "bottom") return { frame: { x: anchor.x, y: anchor.y - 6 - 40, width, height: 40 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 6, y: anchor.y, width, height: 40 }, fit: "start" };
 }
 
 // The `items` setting (mods' names, for the rail's end) as mods drawn in

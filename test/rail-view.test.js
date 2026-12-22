@@ -349,3 +349,152 @@ test("view: an apps section shows its list as saved now, not as the rail last dr
   assert.ok(!r.render().ids().includes("app-com.microsoft.VSCode"));
   r.unmount();
 });
+
+// The rail's right-click menu outside its apps: Add Section, Remove Section.
+const menuOpened = (m) => {
+  const opened = m.called("openSurface").filter(([n]) => n === "app-menu");
+  assert.equal(opened.length, 1);
+  return opened[0][1];
+};
+
+test("right-click on empty space in an apps section: Add Section and Remove Section, in the app menu", async () => {
+  const sections = [{ apps: ["a.b.c"], name: "Work" }, { apps: [], running: true }, { items: ["trash"] }];
+  const m = await rail({ settings: { rail: { side: "right", sections }, windows: {} }, fakes: { pointer: () => ({ x: 1400, y: 300 }) } });
+  await m.fire("scroll-s0-kept", "mouse_down:right");
+  const opts = menuOpened(m);
+  assert.equal(opts.key, "app-menu");
+  assert.deepEqual(opts.props.section.add.value, [sections[0], { apps: [] }, sections[1], sections[2]]);
+  assert.deepEqual(opts.props.section.remove.value, [sections[1], sections[2]]);
+  // Beside the pointer, toward the screen's middle.
+  assert.equal(opts.frame.y, 300);
+  assert.ok(opts.frame.x < m.view.frame.x);
+  assert.ok(m.cx.stopped > 0);
+  m.unmount();
+});
+
+test("right-click in the running section, on a line, or on an item: Add Section only", async () => {
+  const sections = [{ apps: ["a.b.c"] }, { apps: [], running: true }, { items: ["trash"] }];
+  const opened = async (which) => {
+    const m = await rail({ settings: { rail: { sections }, windows: {} } });
+    await m.fire(which, "mouse_down:right");
+    const { section } = menuOpened(m).props;
+    m.unmount();
+    return section;
+  };
+  // The running section's kept apps and its running apps.
+  for (const which of ["scroll-s1-kept", "scroll-s1-running"]) {
+    const s = await opened(which);
+    assert.deepEqual(s.add.value, [sections[0], sections[1], { apps: [] }, sections[2]], which);
+    assert.equal(s.remove, null, which);
+  }
+  // The line after Work (it drags too): after Work.
+  const line = await opened("drag-line-1");
+  assert.deepEqual(line.add.value, [sections[0], { apps: [] }, sections[1], sections[2]]);
+  assert.equal(line.remove, null);
+  // The line before the items: after the running section, before the items.
+  const last = await opened("div-line-2");
+  assert.deepEqual(last.add.value, [sections[0], sections[1], { apps: [] }, sections[2]]);
+  // An item: before the items, never after.
+  const item = await opened("card-trash");
+  assert.deepEqual(item.add.value, [sections[0], sections[1], { apps: [] }, sections[2]]);
+  assert.equal(item.remove, null);
+});
+
+test("without sections, Add Section writes the default out, as shown, with the new section in it", async () => {
+  const pinned = ["com.apple.iCal", "com.apple.finder"];
+  const m = await rail({ settings: { rail: { pinned_size: 82, items: ["trash", "preferences"] }, windows: { pinned } } });
+  const before = modsOf(m.render()).map((e) => [e.key, e.props.apps ?? null]);
+  await m.fire("div-line-1", "mouse_down:right");
+  const { section } = menuOpened(m).props;
+  assert.equal(section.remove, null);
+  assert.deepEqual(section.add, { block: "rail", key: "sections", value: [{ apps: pinned, running: true, size: 82 }, { apps: [] }, { items: ["trash", "preferences"] }] });
+  // Written as the menu would, the rail shows what it did, the new section between.
+  m.state.settings.rail.sections = section.add.value;
+  const after = modsOf(m.render()).map((e) => [e.key, e.props.apps ?? null]);
+  assert.deepEqual(after, [before[0], before[1], ["s1-kept", []], ...before.slice(2)]);
+  m.unmount();
+});
+
+test("an empty sections list is the default: the first edit replaces it with the default written out", async () => {
+  const m = await rail({ settings: { rail: { sections: [], items: ["trash"] }, windows: { pinned: ["a.b.c"] } } });
+  await m.fire("scroll-s0-kept", "mouse_down:right");
+  assert.deepEqual(menuOpened(m).props.section.add.value, [{ apps: ["a.b.c"], running: true }, { apps: [] }, { items: ["trash"] }]);
+  m.unmount();
+});
+
+test("sections that aren't a list: no menu (the rail won't overwrite them)", async () => {
+  const m = await rail({ settings: { rail: { sections: { apps: [] }, items: ["trash"] }, windows: { pinned: ["a.b.c"] } } });
+  await m.fire("scroll-s0-kept", "mouse_down:right");
+  assert.equal(m.called("openSurface").filter(([n]) => n === "app-menu").length, 0);
+  m.unmount();
+});
+
+test("the app menu as the section menu: its entries, and each writes its edit", async () => {
+  const add = { block: "rail", key: "sections", value: [{ apps: [] }, { apps: [], running: true }] };
+  const remove = { block: "rail", key: "sections", value: [{ apps: [], running: true }] };
+  const menu = (section) => mount("app-menu", { props: { section, width: 220 }, fakes: { windows: () => [], route: () => null, screens: () => [] } });
+  const m = await menu({ add, remove });
+  assert.deepEqual(m.render().findAll((e) => e.idOf === "add-section" || e.idOf === "remove-section").map((e) => e.text()), ["Add Section", "Remove Section"]);
+  assert.doesNotMatch(m.render().text(), /Show in Finder|Quit/);
+  await m.fire("remove-section", "click");
+  assert.deepEqual(m.called("setSetting"), [["sections", remove.value, "rail"]]);
+  assert.equal(m.called("closeWindow").length, 1);
+  // It doesn't look the missing app up.
+  assert.equal(m.called("route").length, 0);
+  m.unmount();
+  const a = await menu({ add, remove: null });
+  assert.ok(!a.render().ids().includes("remove-section"));
+  await a.fire("add-section", "click");
+  assert.deepEqual(a.called("setSetting"), [["sections", add.value, "rail"]]);
+  a.unmount();
+});
+
+// An empty section's drop zone.
+const emptyIn = (props, sections, fakes = {}) =>
+  mount("apps", {
+    props: { icon: 40, side: "left", frame: { x: 0, y: 0, width: 100, height: 900 }, holds: "kept", ...props },
+    settings: { rail: { sections }, windows: {} },
+    fakes: { apps: () => APPS, windows: () => [], appIcon: () => null, appOrder: () => [], route: () => null, tileOf: () => null, ...fakes },
+  });
+
+test("view: an empty apps section shows a drop zone; once it holds an app, it goes", async () => {
+  const sections = [{ apps: [] }, { apps: [], running: true }];
+  const m = await emptyIn({ section: 0, running: false, apps: [] }, sections);
+  assert.ok(m.render().ids().includes("drop-zone"));
+  m.unmount();
+  const full = await emptyIn({ section: 0, running: false, apps: [] }, [{ apps: ["com.microsoft.VSCode"] }, { apps: [], running: true }]);
+  const ids = full.render().ids();
+  assert.ok(ids.includes("app-com.microsoft.VSCode") && !ids.includes("drop-zone"));
+  full.unmount();
+  // The running section's kept part isn't an empty section.
+  const run = await emptyIn({ section: 1, running: true, apps: [] }, sections);
+  assert.ok(!run.render().ids().includes("drop-zone"));
+  run.unmount();
+});
+
+test("view: dragging an app over the empty section's zone makes it the drop; letting go keeps the app there", async () => {
+  const sections = [{ apps: [] }, { apps: [], running: true }];
+  // The empty section sees the drag come over it.
+  const drag = { bundle: "com.microsoft.VSCode", pinned: false, holds: "space", section: 1, from: "1:space", out: false };
+  const zone = await emptyIn({ section: 0, running: false, apps: [] }, sections);
+  zone.state.shared["app-drag"] = drag;
+  await zone.fire("apps-kept-0", "mouse_move", { bounds: { x: 0, y: 0, width: 62, height: 40 }, position: { x: 30, y: 20 } });
+  assert.deepEqual(zone.state.shared["app-drop"], { group: "0:kept", section: 0, holds: "kept", slot: 0, shown: [] });
+  await zone.advance(33);
+  // Lit, in the gap's place: one zone, no extra gap.
+  const ids = zone.render().ids();
+  assert.ok(ids.includes("drop-zone") && !ids.includes("gap"));
+  zone.unmount();
+  // The running apps, where the drag started, let go over the rail.
+  let p = { x: 30, y: 100, buttons: 1 };
+  const from = await emptyIn({ holds: "space", section: 1, claimed: [] }, sections, { windows: () => [{ id: 1, pid: 1, bundle: "com.microsoft.VSCode", title: "x" }], pointer: () => p, openSurface: () => {} });
+  await from.fire("app-com.microsoft.VSCode", "mouse_down:left");
+  p = { x: 30, y: 60, buttons: 1 };
+  await from.advance(33);
+  assert.equal(from.state.shared["app-drag"].bundle, "com.microsoft.VSCode");
+  from.state.shared["app-drop"] = { group: "0:kept", section: 0, holds: "kept", slot: 0, shown: [] };
+  p = { x: 30, y: 60, buttons: 0 };
+  await from.advance(33);
+  assert.deepEqual(from.called("setSetting"), [["sections", [{ apps: ["com.microsoft.VSCode"] }, { apps: [], running: true }], "rail"]]);
+  from.unmount();
+});

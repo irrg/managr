@@ -9,7 +9,8 @@
 // small item mods, or any mod; see rail.js). Without `sections`, the
 // default from the settings before them: the pinned apps and the running
 // ones, then `items` (a spaces provider's mod between, while one is on).
-// It draws nothing of theirs.
+// It draws nothing of theirs. A right-click outside the apps opens its
+// section menu (Add Section, Remove Section) in the app menu's pop-up.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
@@ -42,6 +43,9 @@ import {
   SIDES,
   STANDARD_ICON,
   popFrame,
+  menuFrame,
+  sectionMenu,
+  DEFAULT_ITEMS,
 } from "./rail.js";
 
 // How long the pointer rests on an item before its card opens.
@@ -130,14 +134,35 @@ export default class Rail extends View {
   // The sections, from the settings (see resolveSections): a switched-off
   // mod isn't drawn (nor loaded) anywhere.
   resolved() {
+    return resolveSections(settings().sections, { ...this.defaults(), on: modEnabled });
+  }
+
+  // What the default rail is built from, without `sections`.
+  defaults() {
     const s = settings();
-    return resolveSections(s.sections, {
+    return {
       pinned: settings("windows").pinned ?? [],
-      items: s.items ?? ["trash", "preferences"],
+      items: s.items ?? DEFAULT_ITEMS,
       pinnedSize: s.pinned_size,
       provider: provider("spaces"),
-      on: modEnabled,
-    });
+    };
+  }
+
+  // A right-click on the rail outside its apps (on a line, a section's
+  // empty space, an item): Add Section and, inside an apps section that
+  // isn't the running one, Remove Section, in the app menu's pop-up beside
+  // the pointer. `pos` is the part's (see railParts), checked against the
+  // settings as they are now.
+  sectionMenuAt(pos, inside) {
+    const r = this.at ?? this.frame;
+    if (!r || !this.resolved().sections.some((x) => x.pos === pos)) return;
+    const menu = sectionMenu(settings().sections, this.defaults(), pos, inside);
+    if (!menu.add && !menu.remove) return;
+    const p = pointer();
+    const side = this.side();
+    const anchor = side === "bottom" ? { x: Math.round(p.x), y: r.y, width: 1, height: r.height } : { x: r.x, y: Math.round(p.y), width: r.width, height: 1 };
+    const { frame: at, fit } = menuFrame(anchor, side);
+    openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { section: menu, at, fit } });
   }
 
   // Which screen edge it's on (the `side` setting).
@@ -284,10 +309,19 @@ export default class Rail extends View {
     const resolved = this.resolved();
     // Lines between the sections, inset.
     const drawn = (key) => (flat ? div().h(thick - 16).w(1).mx(6) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
+    // Right-click: the section menu, for the part's section (`inside`: a
+    // section's own space, not a line). App icons stop it for their own.
+    const menuOn = (el, pos, inside) =>
+      el.on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.sectionMenuAt(pos, inside);
+      });
+    // A line's target for the menu: the line with its margins.
+    const lineBox = (c) => (flat ? div().h_full().self_stretch() : div().w_full()).id(`div-${c.key}`).flex_none().flex().items_center().justify_center().child(drawn(c.key));
     // A line after an apps section's kept apps drags to size them (a wider
     // target than the line itself).
     const divider = (c) => {
-      if (!c.sizes) return drawn(c.key);
+      if (!c.sizes) return menuOn(lineBox(c), c.pos, false);
       const target = flat ? div().h_full().self_stretch().cursor_ew_resize() : div().w_full().cursor_ns_resize();
       return target
         .id(`drag-${c.key}`)
@@ -301,6 +335,10 @@ export default class Rail extends View {
         .on_mouse_down("left", (_e, cx) => {
           cx.stop_propagation();
           this.press("section", { index: c.sizes.index, source: resolved.source });
+        })
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          this.sectionMenuAt(c.pos, false);
         })
         .child(drawn(c.key));
     };
@@ -322,9 +360,13 @@ export default class Rail extends View {
         .when(!flat, (el) => el.w(glyph));
     // An item: hovering (or clicking) opens its card. Items that act on a
     // click themselves (Trash opens the Trash) stop it.
-    const item = (c) =>
+    const item = (c, pos) =>
       div()
         .id(`card-${c.mod}`)
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          this.sectionMenuAt(pos, true);
+        })
         .flex_none()
         // The app icon's shape lights on hover and while its card is open.
         .rounded(Math.round(glyph * 0.175))
@@ -341,7 +383,7 @@ export default class Rail extends View {
     // An items section as drawn: in a row, in twos across the rail (columns
     // on the bottom, rows on a side).
     const itemsOf = (c) => {
-      const all = c.items.map(item);
+      const all = c.items.map((x) => item(x, c.pos));
       if (small !== "wrap") return all;
       return flat
         ? [h_flex().flex_none().items_start().gap(gapOf).children(inPairs(all).map((two) => v_flex().gap(gapOf).children(two)))]
@@ -359,9 +401,9 @@ export default class Rail extends View {
     const part = (c) => {
       if (c.line) return divider(c);
       // Items sized: a scroll box, up to their size.
-      if (c.items) return fits(upTo(scroller(c.key), c.size)).children(itemsOf(c));
+      if (c.items) return menuOn(fits(upTo(scroller(c.key), c.size)), c.pos, true).children(itemsOf(c));
       if (c.clips) return mod(c);
-      const box = scroller(c.key).child(mod(c));
+      const box = menuOn(scroller(c.key), c.pos, true).child(mod(c));
       // The running apps: measured, so the rail ends them on a whole icon.
       if (c.grow) return box.flex_1().on_size_change((size, cx) => this.measured(flat ? size.width : size.height, cx));
       // A mod's own length.

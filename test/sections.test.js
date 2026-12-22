@@ -211,3 +211,108 @@ test("a junk entry in one list doesn't make another section's write rewrite it",
   lists[1] = ["d.e.f", "x.y.z"];
   assert.deepEqual(keptWrites(src, lists)[0].value[0], raw[0]);
 });
+
+// Adding and removing sections from the rail's right-click menu.
+import { defaultSections, sectionsToEdit, addAt, withSectionAdded, removable, withSectionRemoved, runningAt, sectionMenu } from "../mods/rail/rail.js";
+
+const D = { pinned: ["com.apple.iCal", "com.apple.Music"], items: ["trash", "preferences"], pinnedSize: 160 };
+// What the rail shows from a resolution, without where each came from.
+const shownOf = (r) => r.sections.map(({ index: _i, pos: _p, ...s }) => s);
+
+test("the default written out is exactly what the rail shows without sections", () => {
+  const cases = [
+    D,
+    { pinned: [], items: undefined, pinnedSize: null },
+    { pinned: ["a.b.c", 3, ""], items: ["trash"], pinnedSize: -5 },
+    { pinned: ["a.b.c"], items: ["trash", "preferences"], pinnedSize: 120, provider: "my-spaces" },
+    { pinned: ["a.b.c"], items: "junk", pinnedSize: null },
+  ];
+  for (const d of cases) {
+    const on = (n) => n !== "preferences";
+    const before = resolveSections(undefined, { ...d, on });
+    const after = resolveSections(defaultSections(d), { ...d, on });
+    assert.equal(after.source, "sections");
+    assert.deepEqual(shownOf(after), shownOf(before), JSON.stringify(d));
+    // Each default section's pos is its place in the list written out.
+    assert.deepEqual(before.sections.map((s) => s.pos), after.sections.map((s) => s.index));
+  }
+  assert.deepEqual(defaultSections(D), [{ apps: ["com.apple.iCal", "com.apple.Music"], running: true, size: 160 }, { items: ["trash", "preferences"] }]);
+  assert.deepEqual(defaultSections({ pinned: ["a"], items: undefined, provider: "sp" }), [{ apps: ["a"], running: true }, { mod: "sp" }, { items: ["trash", "preferences"] }]);
+});
+
+test("what edits start from: sections as written, the default for none or an empty list, nothing for a non-list", () => {
+  const raw = [{ apps: ["x"] }];
+  assert.equal(sectionsToEdit(raw, D), raw);
+  assert.deepEqual(sectionsToEdit(undefined, D), defaultSections(D));
+  assert.deepEqual(sectionsToEdit(null, D), defaultSections(D));
+  assert.deepEqual(sectionsToEdit([], D), defaultSections(D));
+  assert.equal(sectionsToEdit({ apps: [] }, D), null);
+  assert.equal(sectionsToEdit("x", D), null);
+});
+
+test("Add Section: after the section clicked, before an items section, never after it", () => {
+  const list = [{ apps: ["a"] }, { apps: [], running: true }, { mod: "clock" }, { items: ["trash"] }];
+  assert.equal(addAt(list, 0), 1);
+  assert.equal(addAt(list, 2), 3);
+  assert.equal(addAt(list, 3), 3);
+  assert.deepEqual(withSectionAdded(list, 1), [list[0], list[1], { apps: [] }, list[2], list[3]]);
+  assert.deepEqual(withSectionAdded(list, 3), [list[0], list[1], list[2], { apps: [] }, list[3]]);
+  // The general form of items is just a mod; junk entries are kept where they were.
+  const junk = [{ nope: 1 }, { apps: ["a"] }];
+  assert.deepEqual(withSectionAdded(junk, 1), [{ nope: 1 }, { apps: ["a"] }, { apps: [] }]);
+});
+
+test("Remove Section: only an apps section that isn't the running one, and never the last", () => {
+  const list = [{ apps: ["a"], name: "Work", size: 80 }, { mod: "apps", props: { apps: [], running: true } }, { apps: [], running: true }, { items: ["trash"] }, { mod: "clock" }];
+  assert.equal(runningAt(list), 1);
+  assert.equal(removable(list, 0), true);
+  assert.equal(removable(list, 1), false);
+  // A second running section only shows its own apps: it can go.
+  assert.equal(removable(list, 2), true);
+  assert.equal(removable(list, 3), false);
+  assert.equal(removable(list, 4), false);
+  assert.deepEqual(withSectionRemoved(list, 0), list.slice(1));
+  // The only section left, or the only one beside junk: an empty rail would be the default.
+  assert.equal(removable([{ apps: ["a"] }], 0), false);
+  assert.equal(removable([{ apps: ["a"] }, "junk"], 0), false);
+  assert.equal(removable([{ apps: ["a"] }, { items: ["trash"] }], 0), true);
+});
+
+test("a removed section's running apps fall into the running part", () => {
+  const raw = [{ apps: ["com.apple.Safari"] }, { apps: [], running: true }];
+  const before = resolveSections(raw).sections;
+  const after = resolveSections(withSectionRemoved(raw, 0)).sections;
+  const here = { here: { spaces: false, apps: [], windows: RUN.map((a, id) => ({ id, bundle: a.bundle })), elsewhere: [], list: [] } };
+  const running = (s) => bundles(appsFor("space", RUN, { claimed: s.claimedAll }, [], icon, here));
+  assert.ok(!running(before[1]).includes("com.apple.Safari"));
+  assert.ok(running(after[0]).includes("com.apple.Safari"));
+});
+
+test("the menu: the first edit writes the default out, then applies the change", () => {
+  // No sections: Add after the pinned apps writes the default with the new section in it.
+  const m = sectionMenu(undefined, D, 0, true);
+  assert.deepEqual(m.add, { block: "rail", key: "sections", value: [{ apps: ["com.apple.iCal", "com.apple.Music"], running: true, size: 160 }, { apps: [] }, { items: ["trash", "preferences"] }] });
+  // The running section offers no Remove.
+  assert.equal(m.remove, null);
+  // On the items: before them.
+  assert.deepEqual(sectionMenu([], D, 1, true).add.value.map((e) => Object.keys(e)[0]), ["apps", "apps", "items"]);
+  // With sections: written as they are, a new one added, one removed.
+  const raw = [{ apps: ["a"], name: "Work" }, { apps: [], running: true }, { items: ["trash"] }];
+  const k = sectionMenu(raw, D, 0, true);
+  assert.deepEqual(k.add.value, [raw[0], { apps: [] }, raw[1], raw[2]]);
+  assert.deepEqual(k.remove.value, [raw[1], raw[2]]);
+  // A line offers only Add.
+  assert.equal(sectionMenu(raw, D, 0, false).remove, null);
+  // Out of range, or sections that aren't a list: nothing.
+  assert.deepEqual(sectionMenu(raw, D, 7, true), { add: null, remove: null });
+  assert.deepEqual(sectionMenu({ apps: [] }, D, 0, true), { add: null, remove: null });
+  // The value written is a new list: sections as read aren't changed.
+  assert.deepEqual(raw, [{ apps: ["a"], name: "Work" }, { apps: [], running: true }, { items: ["trash"] }]);
+});
+
+test("parts carry their section's pos; a line's is the section before it", () => {
+  const parts = railParts(resolveSections([{ nope: 1 }, { apps: ["a"] }, { apps: [], running: true }, { items: ["trash"] }]).sections, null, 40);
+  assert.deepEqual(parts.map((c) => [c.key, c.pos]), [["s0-kept", 1], ["line-1", 1], ["s1-kept", 2], ["line-1-running", 2], ["s1-running", 2], ["line-2", 2], ["s2-items", 3]]);
+  const def = railParts(resolveSections(null, { pinned: ["a"], items: ["trash"], provider: "sp" }).sections, null, 40);
+  assert.deepEqual(def.map((c) => [c.key, c.pos]), [["s0-kept", 0], ["line-0-running", 0], ["s0-running", 0], ["line-1", 0], ["s1-sp", 1], ["line-2", 1], ["s2-items", 2]]);
+});

@@ -1,6 +1,7 @@
 // App menu: an app's right-click menu as a pop-up surface, drawn and run
 // entirely here (its items: menu.js). The apps mod
-// opens it with openSurface(), passing the app, where the menu sits (`at`)
+// opens it with openSurface(), passing the app (or the rail, its section
+// menu: `section`, Add Section and Remove Section, no app), where the menu sits (`at`)
 // and which end stays put as it fits its rows (`fit`); it acts on the app
 // and closes itself, or closes on a press anywhere outside it.
 import { View, div } from "gpui-kit";
@@ -25,11 +26,11 @@ import {
   shared,
   share,
 } from "managr";
-import { menuItems, menuEffect, outside, menuRect, spacesFrom, SPACE_KEY, ROW, PAD } from "./menu.js";
+import { menuItems, menuEffect, sectionEffect, outside, menuRect, spacesFrom, SPACE_KEY, ROW, PAD } from "./menu.js";
 
 // Closes this window, and the row it lit stops being lit.
 function closeWindow() {
-  if (shared("lit") === props().bundle) share("lit", null);
+  if (props().bundle && shared("lit") === props().bundle) share("lit", null);
   closeOwn();
 }
 
@@ -61,7 +62,10 @@ export default class AppMenu extends View {
   run(item, state) {
     const { bundle } = props();
     const id = item.id;
-    if (item.window && item.space == null) raiseWindow(item.window.id);
+    if (props().section) {
+      const edit = sectionEffect(id, props().section);
+      if (edit) setSetting(edit.key, edit.value, edit.block);
+    } else if (item.window && item.space == null) raiseWindow(item.window.id);
     // Through the spaces provider, which shows its space first.
     else if (item.window) request("spaces", "focus", { window: item.window.id });
     else if (id === "open") activateApp(bundle);
@@ -80,7 +84,8 @@ export default class AppMenu extends View {
   render() {
     const t = theme();
     const p = props();
-    const state = this.state();
+    // The rail's section menu has no app to look up.
+    const state = p.section ? { spaces: [], tile: null, windows: [] } : this.state();
     return v_flex()
       .w(p.width ?? 220)
       .p(PAD)
