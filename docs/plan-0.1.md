@@ -25,7 +25,16 @@ time, in order: they share files. Tick items when they land.
       apps with windows. Window cards and last-space-per-app read the
       provider too. (`spaces.current`, shared by the spaces mod from
       embedded Rift for now; cards and the app menu use `spaces()` while
-      Rift answers, the reader when it doesn't.)
+      Rift answers, the reader when it doesn't; since, the provider's
+      `spaces.current` only.)
+- [x] A spaces provider contract: `"provides": "spaces"`, `provider()`,
+      `request("spaces", verb, args)` handed to the provider's
+      `nextRequest()`; only it shares `spaces.*`. The spaces mod is the
+      provider; the rail, apps, cards and the app menu ask it, and the
+      engine's calls are its alone. With no provider on, the rail is a Dock
+      and nothing shows spaces: no strip, menu items, window notes, menu bar
+      spaces, or space settings in Preferences (`needs`). (0.1 ships without
+      spaces.)
 - [ ] Only after Robb has tried real Rift with the Rift mod: strip tiling
       and the embedded Rift: `wm.rs`, the generated
       `rift.toml`, gaps and `setGaps`, the managed switch, the tile rules,

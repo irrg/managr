@@ -14,7 +14,11 @@ Rift's Mach IPC (`git.acsandmann.rift`) to a Rift you install yourself
 (Homebrew), and it publishes the current space and its apps through
 `share()`. With the mod on, the rail shows that space's apps and the
 spaces strip as a rail item. With it off, or with Rift not running,
-nothing else changes. Managr stops generating `rift.toml`, and the
+nothing else changes: with no spaces provider on, the rail is a Dock
+(pinned apps, running apps with windows, items) and nothing anywhere talks
+of spaces. A provider is a mod with `"provides": "spaces"`: it shares
+`spaces.current` and takes `request("spaces", …)` (mods/README.md, "Spaces
+providers"). Managr stops generating `rift.toml`, and the
 Rift mod's README gives the settings it expects: `mode = "floating"`,
 virtual workspaces on, `default_disable = false`, and `manage = false`
 for Managr and its mod apps.
