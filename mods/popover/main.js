@@ -256,8 +256,7 @@ export default class Popover extends View {
   // Windows as rows: with spaces, those on other spaces say which.
   listed(list) {
     const all = spaceList();
-    const names = all.length ? settings("windows").spaces ?? [] : [];
-    return list.map((w) => ({ ...w, elsewhere: elsewhereOf(w, all, names) }));
+    return list.map((w) => ({ ...w, elsewhere: elsewhereOf(w, all) }));
   }
 
   // Rows, at most MAX_ROWS, then how many more.

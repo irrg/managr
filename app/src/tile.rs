@@ -1,11 +1,9 @@
 //! A plugin as a tile among windows: `Managr --tile <plugin>` opens one
 //! ordinary window, titled "Managr · <title>", that hosts the plugin.
 //!
-//! It runs as its own process because Rift (embedded in the main Managr)
-//! never manages windows of its own process. To the main Managr's Rift
-//! this is another app's window: a title rule (`title_substring =
-//! "Managr · "`) has Rift manage it, floating, so it stays in its space
-//! but keeps its own size.
+//! It runs as its own process, a helper app of its own (so ⌘-Tab shows its
+//! name), and to a window manager it's another app's window, titled
+//! "Managr · <title>", which the rail recognizes as a tile.
 //!
 //! A tile hosts one plugin, or a stack of them (`"stack"` in a plugin's
 //! `mod.json`), each loaded on its own and placed top to bottom. A stack
@@ -213,8 +211,7 @@ impl Render for Tile {
     }
 }
 
-/// Opens `plugin` as a tile: a new Managr process in tile mode. It lands
-/// in the space you're in, where Rift places it.
+/// Opens `plugin` as a tile: a new Managr process in tile mode.
 pub fn open(plugin: &str) {
     let Some(app) = crate::pin::app_bundle() else {
         eprintln!("managr: cannot find Managr.app to open a tile");
@@ -275,7 +272,7 @@ pub fn run(plugin: String) {
                 cx,
             ))),
             // No macOS title bar: a titlebar mod or the tile draws one. The
-            // title stays (unseen): Rift's rule finds tiles by it.
+            // title stays (unseen): the rail finds tiles by it.
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(format!("Managr · {title}").into()),
                 appears_transparent: true,

@@ -19,7 +19,7 @@ test("a window on another space says which, only with spaces", () => {
   const [small, big] = appWindows("com.x", SPACES);
   assert.equal(elsewhereOf(small, SPACES), null);
   assert.equal(elsewhereOf(big, SPACES), "Space 2");
-  assert.equal(elsewhereOf(big, SPACES, [{}, { name: "Web" }]), "Web");
+  assert.equal(elsewhereOf(big, [SPACES[0], { ...SPACES[1], name: "Web" }]), "Web");
   assert.equal(elsewhereOf({ ...big, space: 1 }, []), null);
   // The provider's value, while fresh.
   assert.equal(spacesFrom({ index: 0, spaces: SPACES, at: 0 }, 1000).length, 2);
@@ -107,7 +107,7 @@ test("the hint: tabs once read, else windows", () => {
 
 import { agentHint, agentLook } from "../mods/popover/pop.js";
 import { herdrBadge, initials, appsFor as appsFor2, hereFrom } from "../mods/apps/apps.js";
-import { current } from "../mods/spaces/current.js";
+import { current } from "./provider-fixture.js";
 
 test("Herdr: its hint, each agent's look, and its badge", () => {
   const list = [

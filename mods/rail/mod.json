@@ -70,7 +70,7 @@
     "autohide": {
       "type": "boolean",
       "default": false,
-      "title": "Hide the rail until the pointer touches its edge; windows then use the whole screen"
+      "title": "Hide the rail until the pointer touches its edge"
     },
     "pinned_size": {
       "type": "number",

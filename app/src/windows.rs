@@ -15,8 +15,8 @@
 //! minimized or their app is hidden.
 //!
 //! `AXWindows` lists only the current macOS Space's windows, so windows on
-//! other macOS Spaces aren't listed (Rift's virtual workspaces are one
-//! macOS Space, so theirs are).
+//! other macOS Spaces aren't listed (Rift's virtual workspaces, a spaces
+//! provider's, are one macOS Space, so theirs are).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -47,7 +47,7 @@ const RECHECKS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)]
 /// window (focused, when that app is in front).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
-    /// Its window server id (`window_server_id` in spaces()).
+    /// Its window server id (`window_server_id` in Rift's answers).
     pub id: u32,
     pub pid: i32,
     pub bundle: String,

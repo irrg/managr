@@ -1,11 +1,11 @@
-// The rail's "here" apps: from a spaces provider (the spaces mod's
+// The rail's "here" apps: from a spaces provider (a mod you add; its
 // `spaces.current`) when one shares, else every app with a window (Managr's
 // own window reader); and window cards and focusing without spaces.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
 import { hereFrom, SPACE_KEY, STALE_MS, clickPlan } from "../mods/apps/apps.js";
-import { current, shouldShare, SPACE_KEY as SPACES_MOD_KEY, REFRESH_MS } from "../mods/spaces/current.js";
+import { current } from "./provider-fixture.js";
 import { appWindows, focusPlan } from "../mods/popover/pop.js";
 import { menuItems } from "../mods/app-menu/menu.js";
 
@@ -18,14 +18,13 @@ const RUN = [
 const win = (id, bundle, extra = {}) => ({ id, pid: id * 10, bundle, app: bundle.split(".").pop(), title: `w${id}`, frame: { x: 0, y: 0, width: 800, height: 600 }, minimized: false, focused: false, ...extra });
 // Managr's reader: Code has two windows, Safari one; Music and Notes none.
 const WINDOWS = [win(1, "com.microsoft.VSCode", { focused: true }), win(2, "com.apple.Safari"), win(3, "com.microsoft.VSCode", { minimized: true })];
-// The window engine's spaces: Code here, Safari on the other space.
+// A provider's spaces (Rift-shaped): Code here, Safari on the other space.
 const SPACES = [
   { index: 0, name: "Main", is_active: true, windows: [{ bundle_id: "com.microsoft.VSCode", window_server_id: 1, id: { pid: 10, idx: 1 }, title: "w1" }] },
   { index: 1, name: "Web", is_active: false, windows: [{ bundle_id: "com.apple.Safari", window_server_id: 2, id: { pid: 20, idx: 1 }, title: "w2" }] },
 ];
 
-test("the key the spaces mod shares is the one the rail reads", () => {
-  assert.equal(SPACE_KEY, SPACES_MOD_KEY);
+test("the key a spaces provider shares is the one the rail reads", () => {
   assert.equal(SPACE_KEY, "spaces.current");
 });
 
@@ -61,19 +60,6 @@ test("a provider that stopped sharing is ignored", () => {
   assert.equal(hereFrom({ index: 2, apps: [] }, WINDOWS, 1e12).spaces, true);
   // Not a space.
   assert.equal(hereFrom({ apps: ["x"] }, WINDOWS).spaces, false);
-});
-
-test("the spaces mod shares on change, and again each second", () => {
-  const a = current(SPACES, 0);
-  assert.equal(shouldShare(null, a, 0), true);
-  assert.equal(shouldShare(a, current(SPACES, 50), 50), false);
-  assert.equal(shouldShare(a, current(SPACES, REFRESH_MS), REFRESH_MS), true);
-  const switched = SPACES.map((s) => ({ ...s, is_active: !s.is_active }));
-  assert.equal(shouldShare(a, current(switched, 60), 60), true);
-  // The engine stopped answering: cleared once.
-  assert.equal(current([], 0), null);
-  assert.equal(shouldShare(a, null, 70), true);
-  assert.equal(shouldShare(null, null, 80), false);
 });
 
 test("clicking without spaces raises the app's window from the reader", () => {
@@ -112,32 +98,31 @@ test("the app menu lists the reader's windows without spaces", () => {
 const here = (opts = {}) =>
   mount("apps", {
     props: { holds: "space", icon: 40, side: "left" },
-    settings: { windows: { pinned: [], spaces: [{ name: "Main", apps: ["com.apple.Notes"] }] } },
+    settings: { windows: { pinned: [] } },
     ...opts,
-    fakes: { apps: () => RUN, windows: () => WINDOWS, appIcon: () => null, lastSpaces: () => ({}), appOrder: () => [], route: () => null, tileOf: () => null, ...opts.fakes },
+    fakes: { apps: () => RUN, windows: () => WINDOWS, appIcon: () => null, appOrder: () => [], route: () => null, tileOf: () => null, ...opts.fakes },
   });
 
 const shownApps = (m) => m.render().ids().filter((id) => id.startsWith("app-")).map((id) => id.slice(4));
 
 test("view: without a provider, here shows every app with a window", async () => {
   const m = await here();
-  // Notes is pinned to space 1, but there are no spaces; Music has no window.
+  // Music and Notes have no window.
   assert.deepEqual(shownApps(m), ["com.microsoft.VSCode", "com.apple.Safari"]);
   m.unmount();
 });
 
-test("view: with the spaces mod's provider, here is that space", async () => {
+test("view: with a spaces provider, here is that space", async () => {
   const m = await here({ shared: { [SPACE_KEY]: current(SPACES, 1_000_000) } });
-  // Notes pinned here, Code's window here; Safari's is on the other space;
-  // Music, windowless, was last used here (no record: here).
-  assert.deepEqual(shownApps(m), ["com.apple.Notes", "com.microsoft.VSCode", "com.apple.Music"]);
+  // Code's window here; Safari's is on the other space; Music and Notes,
+  // with no windows anywhere, show on every space.
+  assert.deepEqual(shownApps(m), ["com.microsoft.VSCode", "com.apple.Music", "com.apple.Notes"]);
   // The provider switches space: here follows within a tenth of a second.
   const switched = SPACES.map((s) => ({ ...s, is_active: !s.is_active }));
   m.state.shared[SPACE_KEY] = current(switched, 1_000_050);
   await m.advance(100);
   assert.ok(m.cx.notified > 0);
-  // Safari's window is there; Notes, pinned to the first space, shows
-  // windowless with no record of where it was used, as Music does.
+  // Safari's window is there; the windowless apps still show.
   assert.deepEqual(shownApps(m), ["com.apple.Safari", "com.apple.Music", "com.apple.Notes"]);
   m.unmount();
 });
@@ -153,17 +138,7 @@ test("view: clicking an app without spaces raises its window", async () => {
   const m = await here();
   await m.fire("app-com.microsoft.VSCode", "click");
   assert.deepEqual(m.called("raiseWindow"), [[1]]);
-  assert.equal(m.called("focusWindow").length, 0);
-  m.unmount();
-});
-
-test("view: the spaces mod shares the space shown, and refreshes it", async () => {
-  const m = await mount("spaces", { props: { icon: 40, side: "left" }, settings: { windows: {} }, fakes: { spaces: () => SPACES, managed: () => true, provider: () => "spaces" } });
-  const first = m.state.shared[SPACE_KEY];
-  assert.deepEqual(first.apps, ["com.microsoft.VSCode"]);
-  assert.equal(first.index, 0);
-  await m.advance(REFRESH_MS + 50);
-  assert.ok(m.state.shared[SPACE_KEY].at > first.at);
+  assert.equal(m.called("request").length, 0);
   m.unmount();
 });
 

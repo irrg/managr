@@ -561,15 +561,13 @@ pub fn values(name: &str, schema: &Value) -> Map<String, Value> {
 
 /// The rail's settings lived in state.json before 0.2: moved here once
 /// (a flag in state.json says it's done, so clearing the rail's block later
-/// doesn't bring them back). And `anchor` is now `position`. Spaces and
-/// pinned apps written before apps got their names as comments are written
-/// again, once, to get them.
+/// doesn't bring them back). And `anchor` is now `position`. Pinned apps
+/// written before apps got their names as comments are written again, once,
+/// to get them.
 pub fn migrate() {
     if crate::state::get("named_apps").is_none() {
-        for key in ["spaces", "pinned"] {
-            if let Some(v) = get("windows", key) {
-                set("windows", key, v);
-            }
+        if let Some(v) = get("windows", "pinned") {
+            set("windows", "pinned", v);
         }
         crate::state::set("named_apps", Value::Bool(true));
     }
@@ -757,16 +755,6 @@ mod cst {
         assert!(parse(&text).is_ok(), "{text}");
         assert!(!text.contains("\r\n\n") && !text.replace("\r\n", "").contains('\n'), "mixed line endings: {text:?}");
         assert_eq!(get("rail", "side"), Some(Value::from("right")));
-        let _ = std::fs::remove_file(file);
-    }
-
-    #[test]
-    fn unusable_spaces_are_left_alone_not_replaced() {
-        let original = "{\n  \"windows\": { \"spaces\": [{ \"name\": \"Home\" }] }\n}\n";
-        let file = scratch("spaces", original);
-        let spaces = crate::spaces::load();
-        assert!(!spaces.is_empty());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
         let _ = std::fs::remove_file(file);
     }
 

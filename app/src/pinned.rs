@@ -1,8 +1,5 @@
-//! Apps pinned to all spaces, Dock-style: shown in every space whether or
-//! not they're running. Pinning and "on all spaces" are separate: an app
-//! pinned to one space is in that space's `apps` (its windows open there
-//! too), and an unpinned app on all spaces is in `all_spaces`, shown
-//! everywhere while it runs. Kept in settings.json as the `windows` mod's `pinned`
+//! Apps pinned to the rail, Dock-style: shown whether or not they're
+//! running. Kept in settings.json as the `windows` mod's `pinned`
 //! (bundle ids, in order); pinned.toml before mod spec 0.2, moved over once.
 //! Seeded from the Dock's own kept apps the first time, then Managr's
 //! alone (changing it never touches the Dock).

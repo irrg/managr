@@ -1,6 +1,6 @@
 //! Managr in the menu bar: a way in that doesn't depend on the rail.
 //! Preferences…, Show/Hide Rail, the mods that open as tiles (Open Desk),
-//! the spaces, Quit.
+//! Quit.
 //!
 //! AppKit sends menu clicks to an Objective-C object; this one forwards them
 //! over a channel to `background`, which carries them out (Show/Hide Rail
@@ -18,7 +18,6 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 pub enum Command {
     Preferences,
     ToggleRail,
-    SwitchSpace(usize),
     /// Opens a mod as a tile (its folder name).
     OpenTile(String),
     Quit,
@@ -27,9 +26,6 @@ pub enum Command {
 /// What the menu shows, refreshed every second by `background`.
 #[derive(Clone, Default)]
 pub struct Snapshot {
-    /// Each space's name, and whether it's the one shown; none without a
-    /// spaces provider.
-    pub spaces: Vec<(String, bool)>,
     /// Whether the rail's `hidden` setting is off.
     pub rail_shown: bool,
     /// Mods that open as tiles: name and title.
@@ -55,7 +51,6 @@ fn sender() -> &'static OnceLock<async_channel::Sender<Command>> {
 const TAG_PREFERENCES: isize = 1;
 const TAG_TOGGLE_RAIL: isize = 2;
 const TAG_QUIT: isize = 3;
-const TAG_SPACE: isize = 100;
 const TAG_TILE: isize = 200;
 
 define_class!(
@@ -79,7 +74,6 @@ define_class!(
                         None => return,
                     }
                 }
-                t if t >= TAG_SPACE => Command::SwitchSpace((t - TAG_SPACE) as usize),
                 _ => return,
             };
             if let Some(tx) = sender().get() {
@@ -92,29 +86,22 @@ define_class!(
             let s = snapshot().lock().unwrap().clone();
             unsafe {
                 let _: () = msg_send![menu, removeAllItems];
-                add(menu, self, "Preferences…", TAG_PREFERENCES, ",", false);
-                add(menu, self, if s.rail_shown { "Hide Rail" } else { "Show Rail" }, TAG_TOGGLE_RAIL, "", false);
+                add(menu, self, "Preferences…", TAG_PREFERENCES, ",");
+                add(menu, self, if s.rail_shown { "Hide Rail" } else { "Show Rail" }, TAG_TOGGLE_RAIL, "");
                 separator(menu);
                 if !s.tiles.is_empty() {
                     for (i, (_, title)) in s.tiles.iter().enumerate() {
-                        add(menu, self, &format!("Open {title}"), TAG_TILE + i as isize, "", false);
+                        add(menu, self, &format!("Open {title}"), TAG_TILE + i as isize, "");
                     }
                     separator(menu);
                 }
-                // Spaces only while a spaces provider is on.
-                if !s.spaces.is_empty() {
-                    for (i, (name, current)) in s.spaces.iter().enumerate() {
-                        add(menu, self, name, TAG_SPACE + i as isize, "", *current);
-                    }
-                    separator(menu);
-                }
-                add(menu, self, "Quit Managr", TAG_QUIT, "q", false);
+                add(menu, self, "Quit Managr", TAG_QUIT, "q");
             }
         }
     }
 );
 
-unsafe fn add(menu: *mut AnyObject, target: &Target, title: &str, tag: isize, key: &str, checked: bool) {
+unsafe fn add(menu: *mut AnyObject, target: &Target, title: &str, tag: isize, key: &str) {
     let title = objc2_foundation::NSString::from_str(title);
     let key = objc2_foundation::NSString::from_str(key);
     let action: Sel = sel!(pick:);
@@ -123,8 +110,6 @@ unsafe fn add(menu: *mut AnyObject, target: &Target, title: &str, tag: isize, ke
         let item: *mut AnyObject = msg_send![item, initWithTitle: &*title, action: action, keyEquivalent: &*key];
         let _: () = msg_send![item, setTarget: target];
         let _: () = msg_send![item, setTag: tag];
-        // NSControlStateValueOn = 1.
-        let _: () = msg_send![item, setState: if checked { 1isize } else { 0isize }];
         let _: () = msg_send![menu, addItem: item];
         let _: () = msg_send![item, release];
     }

@@ -46,28 +46,6 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function deleteHelper(app: string): string | null;
 "#;
 
-/// What only the built-in spaces provider sees: the embedded window
-/// engine's own calls.
-pub(super) const ENGINE_DECLARATIONS: &str = r#"
-  /** The spaces and their windows, from the window engine (Rift), in order;
-   * null while it isn't running or hasn't answered yet. A window's `id` and
-   * `window_server_id` are what focusWindow and moveWindowToSpace take. */
-  export function spaces(): null | {
-    index: number; name: string; is_active: boolean; window_count: number;
-    windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
-  }[];
-  /** Whether the window engine manages windows now (⌥Z): when off, it
-   * watches windows but moves none, and switching spaces shows nothing. */
-  export function managed(): boolean;
-  /** Turns managing windows on or off, as ⌥Z does. */
-  export function setManaged(on: boolean): null;
-  export function switchSpace(index: number): null;
-  /** Moves a window (by its window_server_id) to a space, staying here. */
-  export function moveWindowToSpace(windowServerId: number, index: number): null;
-  /** Brings a window from spaces() forward. */
-  export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
-"#;
-
 /// What a mod sees of the `managr` module, for editors.
 pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
@@ -114,7 +92,7 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * keeps running. */
   export function setVisible(visible: boolean): null;
   /** The window server id of an app's (by pid) front window, from the
-   * window server itself (the window engine's focus can lag between two
+   * window server itself (Accessibility's focus can lag between two
    * windows of one app); null when it has none on screen. */
   export function frontWindow(pid: number): number | null;
   /** How a mod's box looks: its `mod.json` surface with the user's
@@ -154,14 +132,13 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Brings a window from windows() forward (unminimized, raised) and its
    * app to the front; false when no window has that id. */
   export function raiseWindow(id: number): boolean;
-  /** Why the window engine isn't answering, while it isn't; else null. */
-  export function windowEngineStatus(): string | null;
   /** The switched-on mod that provides `kind` ("spaces"), by name; null
-   * when none is on (then there are no spaces: the rail is a Dock). */
+   * when none is on (then there are no spaces: the rail is a Dock). None
+   * ships with Managr: a provider is a mod you add (a Rift mod, say). */
   export function provider(kind: string): string | null;
   /** Asks the switched-on provider of `kind` to do something: for
    * "spaces", `switch {index}`, `moveWindow {window, index}` (a window
-   * server id), `focus {window}`. Resolves nothing; returns the provider's
+   * server id), `bring {window, index}`, `focus {window}`. Resolves nothing; returns the provider's
    * name. Throws when no provider is on, or it isn't taking requests. */
   export function request(kind: string, verb: string, args?: any): string;
   /** For a mod with `"provides"` in its mod.json: the next request for it,
@@ -189,15 +166,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Which mod the routes (`routes` in the rail's or popover's settings)
    * give an app, by bundle id: a mod name, or null for none. */
   export function route(bundle: string, place: "rail" | "popover"): string | null;
-  /** Which space each app was last used in (bundle id → space index), so a
-   * windowless app can show in that space only. */
-  export function lastSpaces(): Record<string, number>;
   /** Whether Managr ships a Lucide icon by that name, for
    * `svg("icons/<name>.svg")`. */
   export function hasIcon(name: string): boolean;
-  /** How far the window engine keeps windows from the screen's left, right
-   * and bottom edges, in points (room for a rail); applies live. */
-  export function setGaps(left: number, right: number, bottom: number): null;
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;

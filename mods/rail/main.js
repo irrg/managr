@@ -5,13 +5,13 @@
 // verbs; this mod places itself on an edge of the main screen, draws its
 // panel (the `rail` surface: radius, edge, shadow), changes its icon size
 // when its inner edge is dragged, and shows pinned apps, the apps here,
-// the spaces (only while a spaces provider is on: without one it's a
-// Dock) and, at its end, the mods `items` names. It draws nothing of
+// a spaces provider's mod (only while one is on: without one, and in 0.1
+// none ships, it's a Dock) and, at its end, the mods `items` names. It draws nothing of
 // theirs.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, openSurface, openSurfaceKey, shared, share, windowEngineStatus, surface, ignoreMouse, modEnabled, provider } from "managr";
+import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, openSurface, openSurfaceKey, shared, share, surface, ignoreMouse, modEnabled, provider } from "managr";
 import {
   railFrame,
   resized,
@@ -29,7 +29,6 @@ import {
   slideStep,
   touchesEdge,
   inside,
-  gapsFor,
   roomFor,
   padded,
   wholeIconsTrim,
@@ -72,7 +71,7 @@ export default class Rail extends View {
     this.onKey = JSON.stringify(this.switchedOn());
     cx.timer.every(1000, (cx) => {
       if (!this.drag) this.icon = snapIcon(settings().icon_size);
-      // A mod switched on or off (the spaces, an item): drawn again.
+      // A mod switched on or off (a spaces provider, an item): drawn again.
       const on = JSON.stringify(this.switchedOn());
       const changed = on !== this.onKey;
       this.onKey = on;
@@ -165,13 +164,6 @@ export default class Rail extends View {
     }
     // Auto-hidden: slid out past its edge, partway while it moves.
     const at = this.reveal >= 1 ? frame : slideFrame(hiddenFrame(frame, main.visible, side), frame, this.reveal);
-    // Rift keeps windows clear of it (not when it's off or hides itself).
-    const gaps = gapsFor(frame, side, s.margin, Boolean(s.hidden || s.autohide));
-    const gapKey = JSON.stringify(gaps);
-    if (gapKey !== this.gapsFor) {
-      this.gapsFor = gapKey;
-      setGaps(gaps.left, gaps.right, gaps.bottom);
-    }
     // The window: the rail with room around it for its shadow.
     const room = roomFor(side, s.margin);
     const key = JSON.stringify([at, room]);
@@ -247,18 +239,15 @@ export default class Rail extends View {
     this.drag = { kind, from: p, at: this.along(p), icon: this.icon, ...extra };
   }
 
-  // Rows in a section (`pinned`: pinned apps and running all-spaces ones;
-  // else the spaces), for its size when it fits them.
+  // Rows in a section (`pinned`: pinned apps; else the provider's
+  // spaces), for its size when it fits them.
   rows(pinned) {
-    const current = shared("spaces.current");
-    const spaced = Boolean(provider("spaces")) && Array.isArray(current?.spaces);
-    if (!pinned) return Math.max(1, spaced ? current.spaces.length : 0);
-    const w = settings("windows");
-    const list = w.pinned ?? [];
-    const running = new Set(apps().map((a) => a.bundle));
-    // Apps shown on every space count only with spaces.
-    const everywhere = spaced ? (w.all_spaces ?? []).filter((b) => running.has(b) && !list.includes(b)).length : 0;
-    return Math.max(1, list.length + everywhere);
+    if (!pinned) {
+      const current = shared("spaces.current");
+      const spaced = Boolean(provider("spaces")) && Array.isArray(current?.spaces);
+      return Math.max(1, spaced ? current.spaces.length : 0);
+    }
+    return Math.max(1, (settings("windows").pinned ?? []).length);
   }
 
   // The pointer moved with a drag on: the icon size (or wide), the length,
@@ -479,9 +468,6 @@ export default class Rail extends View {
       .items_center()
       .gap(Math.round(icon / 20))
       .children(parts)
-      // The window engine's trouble, when there is any and spaces are on
-      // (wide: there's room to say it).
-      .when(wide && Boolean(on.spaces) && Boolean(windowEngineStatus()), (el) => el.child(div().w_full().px(16).py(8).text_size(11).text_color(t.dim).child(windowEngineStatus() ?? "")))
       .when(ends.length > 0 && small !== "storeys", (el) =>
         el.child(divider("line-items")).when(wide, (el) => el.child(h_flex().w_full().px(Math.round((thickness(icon) - icon) / 2)).gap(Math.round(icon / 20)).children(ends.map(item)))).when(!wide, (el) => el.children(items())),
       );

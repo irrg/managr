@@ -8,11 +8,11 @@
 // `wide` (names beside the icons).
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, lastSpaces, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
+import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
 import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick } from "./apps.js";
 
-// What's here: the space a spaces mod shares, else every app with a
+// What's here: the space a spaces provider shares, else every app with a
 // window (see hereFrom).
 const here = () => hereFrom(shared(SPACE_KEY), windows() ?? []);
 
@@ -134,10 +134,7 @@ export default class Apps extends View {
     const pinned = w.pinned ?? [];
     const bundle = drag.bundle;
     if (!drop) {
-      if (drag.out && drag.pinned) {
-        setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
-        if ((w.all_spaces ?? []).includes(bundle)) setSetting("all_spaces", w.all_spaces.filter((b) => b !== bundle), "windows");
-      }
+      if (drag.out && drag.pinned) setSetting("pinned", pinned.filter((b) => b !== bundle), "windows");
       return;
     }
     // Pinning a tile isn't defined: it goes back to its place.
@@ -350,12 +347,8 @@ export default class Apps extends View {
 
   render() {
     const t = theme();
-    const w = settings("windows");
-    const pinned = w.pinned ?? [];
-    // Apps pinned to a space or shown on every space mean something only
-    // with a spaces provider.
-    const h = here();
-    const where = { here: h, spaceApps: h.spaces ? (w.spaces ?? []).map((s) => s.apps ?? []) : [], allSpaces: h.spaces ? w.all_spaces ?? [] : [], lastSpaces: lastSpaces(), tileOf };
+    const pinned = settings("windows").pinned ?? [];
+    const where = { here: here(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;
     const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, [], (b) => appIcon(b, size), where).map((a) => ({

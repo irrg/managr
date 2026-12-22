@@ -37,7 +37,7 @@ fi
 cp target/release/managr "$app/Contents/MacOS/managr"
 # The built-in mods, without the type files herdr writes for editors.
 rsync -a --delete --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' ../mods/ "$app/Contents/Resources/mods/"
-# The license and credits for what's built in (Rift, herdr's runtime).
+# The license and credits for what's built in (Rift's rift-sys, herdr's runtime).
 cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

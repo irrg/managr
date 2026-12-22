@@ -1,6 +1,8 @@
 //! Small things Managr remembers between launches, in
-//! `~/.config/managr/state.json`: whether ⌥Z was on, whether the rail is
-//! pinned, the order of unpinned apps.
+//! `~/.config/managr/state.json`: the order of unpinned apps, the Dock's
+//! saved settings while the rail hides it, migrations done. Keys an older
+//! Managr wrote (`managed`, `last_space`, `menubar_saved`) are read past
+//! and kept.
 
 use serde_json::{Map, Value};
 
@@ -60,14 +62,6 @@ fn locked<T>(path: &std::path::Path, f: impl FnOnce() -> T) -> T {
     }
     // Released when `file` closes.
     f()
-}
-
-pub fn get_bool(key: &str) -> Option<bool> {
-    read().get(key).and_then(Value::as_bool)
-}
-
-pub fn set_bool(key: &str, value: bool) {
-    let _ = set_at(&path(), key, value);
 }
 
 pub fn get(key: &str) -> Option<Value> {

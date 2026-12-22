@@ -1,24 +1,21 @@
 // Pure logic for the app container, testable in Node.
 
 // The apps a container shows, by what it holds:
-// - "pinned": the pinned bundles, in order, running or not; then apps shown
-//   on every space (`all_spaces`) while they run
+// - "pinned": the pinned bundles, in order, running or not
 // - "space": the apps here (`where.here`, from hereFrom()): with a spaces
-//   provider, those pinned to this space (running or not), those with
-//   windows here, and running ones with no windows that were last used here
-//   (`lastSpaces`); without one, every running app with a window. Never
-//   ones shown above
+//   provider, those with windows here and running ones with no windows
+//   anywhere; without one (0.1 ships none), every running app with a
+//   window. Never pinned ones
 // - "unpinned": running apps that aren't pinned
 // - "running": every running app
 // Helpers (no Dock icon) never show. Each gets the Dock's badge for it,
 // matched by name as the Dock titles its items. `where` is { here
-// (hereFrom()), spaceApps (the windows mod's spaces' apps), allSpaces,
-// lastSpaces, tileOf }, needed for "pinned" and "space".
+// (hereFrom()), tileOf }, needed for "space".
 // Managr's own bundle id: its windows are tiles, not an app.
 export const MANAGR = "dev.irrg.managr";
 
-// The "here" provider. A mod that knows spaces (the spaces mod, today from
-// the window engine) shares the space shown under SPACE_KEY: { index,
+// The "here" provider. A mod that knows spaces (a spaces provider you add,
+// such as a Rift mod; none ships with 0.1) shares the space shown under SPACE_KEY: { index,
 // name, apps (bundle ids with windows there, in order), windows (their
 // window server ids), elsewhere (bundle ids with windows only on other
 // spaces), at (Date.now() when shared) }, at least every second while it
@@ -60,14 +57,12 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
   const shown = running.filter((a) => !a.helper && a.bundle !== MANAGR);
   const byBundle = new Map(shown.map((a) => [a.bundle, a]));
   const absent = (b) => ({ bundle: b, name: b.split(".").pop(), icon: iconOf(b), running: false, active: false, hidden: false });
-  const allSpaces = (where.allSpaces ?? []).filter((b) => byBundle.has(b) && !pinned.includes(b));
   let list;
   if (holds === "pinned") {
-    list = [...pinned.map((b) => byBundle.get(b) ?? absent(b)), ...allSpaces.map((b) => byBundle.get(b))];
+    list = pinned.map((b) => byBundle.get(b) ?? absent(b));
   } else if (holds === "space") {
-    const above = new Set([...pinned, ...(where.allSpaces ?? [])]);
+    const above = new Set(pinned);
     const here = where.here ?? hereFrom(null, []);
-    const index = here.index;
     const seen = new Set();
     list = [];
     const add = (a) => {
@@ -75,9 +70,6 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
       seen.add(a.bundle);
       list.push(a);
     };
-    // Apps pinned to a space, and where windowless ones were last used,
-    // mean something only with spaces.
-    if (here.spaces) for (const b of (where.spaceApps ?? [])[index] ?? []) add(byBundle.get(b) ?? absent(b));
     for (const w of here.windows) {
       // Managr's own windows here are tiles, listed among the apps
       // (`tileOf` names their mod).
@@ -90,10 +82,10 @@ export function appsFor(holds, running, pinned, badges, iconOf, where = {}) {
     }
     // Apps whose windows the reader hasn't seen (yet).
     for (const b of here.apps) add(byBundle.get(b));
+    // With spaces, apps with no windows anywhere show on every space.
     if (here.spaces) {
       const withWindows = new Set([...here.apps, ...here.elsewhere]);
-      const last = where.lastSpaces ?? {};
-      for (const a of shown) if (!withWindows.has(a.bundle) && (last[a.bundle] ?? index) === index) add(a);
+      for (const a of shown) if (!withWindows.has(a.bundle)) add(a);
     }
   } else if (holds === "unpinned") {
     const set = new Set(pinned);

@@ -8,7 +8,7 @@
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::CFString;
-use rift_wm::sys::axuielement::AXUIElement;
+use rift_sys::axuielement::AXUIElement;
 
 /// The Dock's process id, if it's running.
 fn dock_pid() -> Option<i32> {

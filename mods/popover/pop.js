@@ -45,13 +45,13 @@ export function focusPlan(w) {
 }
 
 // Each window's note in the list: the name of the space it's on when
-// that's another (yours from `names`, else the provider's), else null.
-// Without spaces, always null.
-export function elsewhereOf(w, spaces = [], names = []) {
+// that's another (as the provider names it), else null. Without spaces,
+// always null.
+export function elsewhereOf(w, spaces = []) {
   if (w.space == null || !spaces.length) return null;
   const here = spaces.find((s) => s.active)?.index;
   if (w.space === here) return null;
-  return names[w.space]?.name ?? (spaces.find((s) => s.index === w.space)?.name || `Space ${w.space + 1}`);
+  return spaces.find((s) => s.index === w.space)?.name || `Space ${w.space + 1}`;
 }
 
 // Whether `w` is its app's front window: by the window server's front

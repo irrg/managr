@@ -3,7 +3,7 @@
 // opens it with openSurface(), passing the app, where the menu sits (`at`)
 // and which end stays put as it fits its rows (`fit`); it acts on the app
 // and closes itself, or closes on a press anywhere outside it.
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import {
   theme,
@@ -48,16 +48,13 @@ export default class AppMenu extends View {
   }
 
   // What the menu works from: the spaces provider's spaces (none without
-  // one) and the windows mod's settings.
+  // one), the pinned apps and Managr's own window reader.
   state() {
-    const w = settings("windows");
     // Its own mod (Music, Calendar) can be a tile; the window picture can't.
     const own = route(props().bundle, "popover");
     return {
       spaces: spacesFrom(shared(SPACE_KEY)),
-      defs: w.spaces ?? [],
-      pinned: w.pinned ?? [],
-      allSpaces: w.all_spaces ?? [],
+      pinned: settings("windows").pinned ?? [],
       tile: own && own !== "window" ? own : null,
       windows: windows() ?? [],
     };
@@ -76,10 +73,8 @@ export default class AppMenu extends View {
     else if (id === "close-tile" && props().tile) closeTile(props().tile.pid);
     else if (id === "tile" && state.tile) openTile(state.tile);
     else {
-      const active = state.spaces.find((s) => s.active)?.index ?? 0;
-      const { set, moves } = menuEffect(id, bundle, state, active);
+      const { set } = menuEffect(id, bundle, state);
       for (const [key, value] of Object.entries(set)) setSetting(key, value, "windows");
-      for (const m of moves) request("spaces", "moveWindow", { window: m.id, index: m.to });
     }
     closeWindow();
   }
@@ -113,8 +108,7 @@ export default class AppMenu extends View {
               this.run(item, state);
             })
             .child(div().flex_1().min_w(0).truncate().child(item.title))
-            .when(Boolean(item.detail), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(item.detail ?? "")))
-            .when(Boolean(item.checked), (el) => el.child(svg("icons/check.svg").size(14).text_color(t.fg))),
+            .when(Boolean(item.detail), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(item.detail ?? ""))),
         ),
       );
   }

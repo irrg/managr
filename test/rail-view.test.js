@@ -1,5 +1,5 @@
-// Views in the harness: the rail's item cards, the spaces' tags and the
-// popover's closing grace.
+// Views in the harness: the rail's item cards, a spaces provider's place
+// and the popover's closing grace.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
@@ -52,7 +52,8 @@ test("with a card open, another item's opens at once", async () => {
   m.unmount();
 });
 
-const withSpaces = { provider: (k) => (k === "spaces" ? "spaces" : null) };
+// A spaces provider of yours, on (none ships with 0.1).
+const withSpaces = { provider: (k) => (k === "spaces" ? "my-spaces" : null) };
 
 test("storeys: the spaces and the items side by side across a thick rail", async () => {
   const m = await rail({ settings: { rail: { icon_size: 64, small_icons: "storeys", items: ["trash", "preferences"] }, windows: {} }, fakes: withSpaces });
@@ -120,38 +121,6 @@ test("wide, pinned apps show whole until this space's apps would lose their rows
   m.unmount();
 });
 
-// Spaces.
-const spaceList = [
-  { index: 0, name: "One", is_active: true },
-  { index: 1, name: "Two", is_active: false },
-];
-const spaces = (opts = {}) =>
-  mount("spaces", {
-    props: { frame: { x: 0, y: 0 }, side: "left", icon: 40 },
-    settings: { windows: { spaces: [{ name: "Mail" }] } },
-    ...opts,
-    fakes: { spaces: () => spaceList, managed: () => false, provider: () => "spaces", ...opts.fakes },
-  });
-
-test("spaces turn window management on once", async () => {
-  const m = await spaces();
-  await m.advance(1000);
-  assert.deepEqual(m.called("setManaged"), [[true]]);
-  m.unmount();
-});
-
-test("resting on a space shows its tag; a click switches", async () => {
-  const m = await spaces();
-  await m.fire("space-1", "mouse_move", { bounds });
-  await m.advance(150);
-  const [[name, opts]] = m.called("openSurface");
-  assert.equal(name, "tag");
-  assert.equal(opts.key, "popover");
-  await m.fire("space-1", "click");
-  assert.deepEqual(m.called("switchSpace"), [[1]]);
-  m.unmount();
-});
-
 // The popover.
 const popover = (pointerAt, opts = {}) =>
   mount("popover", {
@@ -216,7 +185,7 @@ const modKeys = (root) => root.findAll((e) => e.kind === "mod").map((e) => e.key
 
 test("the spaces show while a provider is on, and go when it's switched off", async () => {
   let on = true;
-  const m = await rail({ fakes: { provider: (k) => (k === "spaces" && on ? "spaces" : null) } });
+  const m = await rail({ fakes: { provider: (k) => (k === "spaces" && on ? "my-spaces" : null) } });
   let root = m.render();
   assert.ok(modKeys(root).includes("spaces"));
   assert.ok(root.ids().includes("line-spaces"));
@@ -238,20 +207,15 @@ test("the spaces show while a provider is on, and go when it's switched off", as
   m.unmount();
 });
 
-test("without a provider the rail is a Dock: no spaces, no engine talk", async () => {
-  const m = await rail({
-    settings: { rail: { side: "left", wide: true, items: ["trash"] }, windows: {} },
-    fakes: { windowEngineStatus: () => "Waiting for the window engine" },
-  });
+test("without a provider the rail is a Dock: no spaces", async () => {
+  const m = await rail({ settings: { rail: { side: "left", wide: true, items: ["trash"] }, windows: {} } });
   const root = m.render();
   assert.ok(!modKeys(root).includes("spaces"));
   assert.ok(!root.ids().includes("line-spaces"));
   assert.doesNotMatch(root.text(), /engine|space/i);
+  // Nothing asks a window engine for room.
+  assert.equal(m.called("setGaps").length, 0);
   m.unmount();
-  // With one, the engine's trouble shows on the wide rail as before.
-  const n = await rail({ settings: { rail: { side: "left", wide: true, items: ["trash"] }, windows: {} }, fakes: { ...withSpaces, windowEngineStatus: () => "Waiting for the window engine" } });
-  assert.match(n.render().text(), /Waiting for the window engine/);
-  n.unmount();
 });
 
 test("storeys without the spaces: the items in a row at the end", async () => {

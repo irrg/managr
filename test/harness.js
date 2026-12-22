@@ -66,7 +66,6 @@ function defaults() {
     shared: () => undefined,
     pointer: () => ({ x: 0, y: 0 }),
     openSurfaceKey: () => null,
-    spaces: () => [],
     // No spaces provider unless a test says so; a provider's requests
     // never come.
     provider: () => null,

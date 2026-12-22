@@ -371,8 +371,8 @@ pub fn allow_background_cursor() {
 }
 
 /// The window server id of `pid`'s frontmost normal window, read straight
-/// from the window server (Rift's own focus can lag between two windows of
-/// one app).
+/// from the window server (Accessibility's focus can lag between two
+/// windows of one app).
 pub fn front_window_of(pid: i32) -> Option<u32> {
     const ON_SCREEN_ONLY: u32 = 1;
     const EXCLUDE_DESKTOP: u32 = 16;

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, gapsFor, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED, widePinned, MIN_APP_ROWS } from "../mods/rail/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, sections, endItems, hiddenFrame, touchesEdge, inside, gap, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize, EXPANDED, widePinned, MIN_APP_ROWS } from "../mods/rail/rail.js";
 import { appsFor, hereFrom, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
-import { current } from "../mods/spaces/current.js";
+import { current } from "./provider-fixture.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
 
 test("the frame follows the rail's settings", () => {
@@ -170,15 +170,18 @@ test("unpinned: running apps that aren't pinned", () => {
   assert.deepEqual(shown.map((a) => a.name), ["Music"]);
 });
 
-test("the rail holds spaces and apps, then the items at its end", () => {
+test("the rail holds apps (and a provider's spaces), then the items at its end", () => {
   const frame = { x: 0, y: 33, width: 62, height: 1000 };
-  const got = sections(frame, 40, "right");
-  // Pinned apps, this space's, then the spaces.
+  // No provider: a Dock, pinned apps then the apps here.
+  assert.deepEqual(sections(frame, 40, "right").map((c) => c.key), ["pinned", "line-pinned", "space"]);
+  const got = sections(frame, 40, "right", false, {}, frame, "row", "my-spaces");
+  // Pinned apps, this space's, then the provider's mod.
   assert.deepEqual(got.map((c) => c.key), ["pinned", "line-pinned", "space", "line-spaces", "spaces"]);
+  assert.equal(got[4].mod, "my-spaces");
   assert.deepEqual(got[0].props, { frame, rail: frame, width: 62, icon: 40, side: "right", wide: false, holds: "pinned" });
   assert.equal(got[2].grow, true);
   // Section sizes along the rail; unset (or nonsense) fits.
-  const sized = sections(frame, 40, "left", false, { pinned: 120, spaces: "x" });
+  const sized = sections(frame, 40, "left", false, { pinned: 120, spaces: "x" }, frame, "row", "my-spaces");
   assert.equal(sized[0].size, 120);
   // The spaces always show whole: no size.
   assert.equal(sized[4].size, undefined);
@@ -217,43 +220,25 @@ const MENU_SPACES = [
   { index: 0, name: "S0", active: true, windows: [{ id: 11, pid: 1, title: "Inbox", bundle: "com.fastmail" }] },
   { index: 1, name: "S1", active: false, windows: [{ id: 12, pid: 1, title: "", bundle: "com.fastmail" }] },
 ];
-const DEFS = [{ name: "Home", icon: "house" }, { name: "Code", icon: "code", apps: ["com.microsoft.VSCode"] }];
 
 test("menu: windows, then what you can do", () => {
-  const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { spaces: MENU_SPACES, defs: DEFS });
+  const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { spaces: MENU_SPACES });
+  // A window on another space says which, as the provider names it.
   assert.deepEqual(
     items.map((i) => [i.title, i.detail ?? null]),
-    [["Inbox", null], ["Untitled", "Code"], ["Pin Application", null], ["Show on All Spaces", null], ["Move to Code", null], ["Show in Finder", null], ["Hide", null], ["Quit", null]],
+    [["Inbox", null], ["Untitled", "S1"], ["Pin Application", null], ["Show in Finder", null], ["Hide", null], ["Quit", null]],
   );
-  // Not running: Open, no Hide or Quit; pinned to Code: Unpin, no move there.
-  const off = menuItems({ bundle: "com.microsoft.VSCode", name: "Code", running: false }, { spaces: MENU_SPACES, defs: DEFS, tile: "x" });
-  assert.deepEqual(off.map((i) => i.title), ["Open Code", "Unpin Application", "Show on All Spaces", "Show as Tile", "Show in Finder"]);
-  // On all spaces: checked.
-  assert.equal(menuItems({ bundle: "a", running: true }, { spaces: MENU_SPACES, allSpaces: ["a"] }).find((i) => i.id === "all-spaces").checked, true);
+  // Not running: Open, no Hide or Quit; pinned: Unpin.
+  const off = menuItems({ bundle: "com.microsoft.VSCode", name: "Code", running: false }, { spaces: MENU_SPACES, pinned: ["com.microsoft.VSCode"], tile: "x" });
+  assert.deepEqual(off.map((i) => i.title), ["Open Code", "Unpin Application", "Show as Tile", "Show in Finder"]);
 });
 
-test("menu: pin, unpin, all spaces and move", () => {
-  const state = { spaces: MENU_SPACES, defs: DEFS, pinned: ["p"], allSpaces: ["e"] };
-  // Pin: to this space, its windows elsewhere moved here.
-  const pin = menuEffect("pin", "com.fastmail", state, 0);
-  assert.deepEqual(pin.set.spaces[0].apps, ["com.fastmail"]);
-  assert.deepEqual(pin.moves, [{ id: 12, to: 0 }]);
-  // Pin one shown on all spaces: pinned everywhere.
-  assert.deepEqual(menuEffect("pin", "e", state, 0).set, { all_spaces: [], pinned: ["p", "e"] });
-  // Unpin one pinned everywhere: still shown on all spaces.
-  assert.deepEqual(menuEffect("unpin", "p", state, 0).set, { pinned: [], all_spaces: ["e", "p"] });
-  // Unpin one pinned to a space.
-  assert.deepEqual(menuEffect("unpin", "com.microsoft.VSCode", state, 0).set.spaces[1].apps, []);
-  // All spaces on: pinned to a space becomes pinned everywhere.
-  assert.deepEqual(menuEffect("all-spaces", "com.microsoft.VSCode", state, 0).set.pinned, ["p", "com.microsoft.VSCode"]);
-  // Off for one pinned everywhere: pinned to this space instead.
-  const off = menuEffect("all-spaces", "p", state, 1);
-  assert.deepEqual(off.set.pinned, []);
-  assert.deepEqual(off.set.spaces[1].apps, ["com.microsoft.VSCode", "p"]);
-  // Move: pinned there, other settings kept.
-  const move = menuEffect("move:1", "com.fastmail", state, 0);
-  assert.deepEqual(move.set.spaces[1], { name: "Code", icon: "code", apps: ["com.microsoft.VSCode", "com.fastmail"] });
-  assert.deepEqual(move.moves, [{ id: 11, to: 1 }]);
+test("menu: pin and unpin change the rail's pinned apps only", () => {
+  const state = { spaces: MENU_SPACES, pinned: ["p"] };
+  assert.deepEqual(menuEffect("pin", "com.fastmail", state), { set: { pinned: ["p", "com.fastmail"] } });
+  assert.deepEqual(menuEffect("unpin", "p", state), { set: { pinned: [] } });
+  assert.deepEqual(menuEffect("pin", "p", state), { set: {} });
+  assert.deepEqual(menuEffect("move:1", "p", state), { set: {} });
 });
 
 test("a click: the window here, else bring or switch, else open", () => {
@@ -264,16 +249,10 @@ test("a click: the window here, else bring or switch, else open", () => {
   assert.deepEqual(clickPlan("com.other", MENU_SPACES), { open: "com.other" });
 });
 
-test("menu without spaces: no space items, and pinning is the rail's", () => {
-  const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { defs: DEFS, allSpaces: ["com.fastmail"], windows: [{ id: 5, bundle: "com.fastmail", title: "Inbox" }] });
+test("menu without spaces: no space items", () => {
+  const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { windows: [{ id: 5, bundle: "com.fastmail", title: "Inbox" }] });
   assert.deepEqual(items.map((i) => [i.title, i.detail ?? null]), [["Inbox", null], ["Pin Application", null], ["Show in Finder", null], ["Hide", null], ["Quit", null]]);
-  // An app pinned to a space isn't pinned without spaces.
-  assert.equal(menuItems({ bundle: "com.microsoft.VSCode", name: "Code", running: true }, { defs: DEFS }).find((i) => i.id.endsWith("pin")).id, "pin");
   for (const i of items) assert.doesNotMatch(`${i.title} ${i.detail ?? ""}`, /space/i);
-  const state = { defs: DEFS, pinned: ["p"], allSpaces: ["e"] };
-  assert.deepEqual(menuEffect("pin", "com.fastmail", state, 0), { set: { pinned: ["p", "com.fastmail"] }, moves: [] });
-  assert.deepEqual(menuEffect("unpin", "p", state, 0), { set: { pinned: [] }, moves: [] });
-  assert.deepEqual(menuEffect("move:1", "p", state, 0), { set: {}, moves: [] });
 });
 
 test("a press outside the menu is outside", () => {
@@ -295,36 +274,17 @@ const RUN = [
   { name: "Mail", bundle: "com.apple.mail", helper: false },
 ];
 
-test("pinned: then running apps shown on all spaces", () => {
-  const got = appsFor("pinned", RUN, ["com.apple.Music"], [], icon, { allSpaces: ["com.tinyspeck.slackmacgap", "com.not.running"] });
-  assert.deepEqual(got.map((a) => a.bundle), ["com.apple.Music", "com.tinyspeck.slackmacgap"]);
+test("pinned: the pinned apps, running or not", () => {
+  const got = appsFor("pinned", RUN, ["com.apple.Music", "com.not.running"], [], icon);
+  assert.deepEqual(got.map((a) => [a.bundle, a.running]), [["com.apple.Music", true], ["com.not.running", false]]);
 });
 
-test("space: pinned to it, windows here, windowless ones last used here", () => {
-  const where = {
-    // The spaces mod's provider, from the window engine's spaces.
-    here: hereFrom(current(SPACES, 1000), [], 1000),
-    spaceApps: [[], ["com.apple.iCal"]],
-    allSpaces: ["com.tinyspeck.slackmacgap"],
-    lastSpaces: { "com.apple.Notes": 1, "com.apple.mail": 0 },
-  };
+test("space, with a provider: windows here, then apps with no windows anywhere", () => {
+  const where = { here: hereFrom(current(SPACES, 1000), [], 1000) };
   const got = appsFor("space", RUN, ["com.apple.Music"], [], icon, where);
-  // Calendar (pinned here, not running), Code (a window here); Music is
-  // pinned, Slack on all spaces, Safari's window is elsewhere, Mail was
-  // last used on the other space.
-  assert.deepEqual(got.map((a) => [a.bundle, a.running]), [
-    ["com.apple.iCal", false],
-    ["com.microsoft.VSCode", true],
-    ["com.apple.Notes", true],
-  ]);
-});
-
-test("Rift's room for the rail: on its edge, none when it's away", () => {
-  const side = { x: 5, y: 38, width: 62, height: 1074 };
-  assert.deepEqual(gapsFor(side), { left: 72, right: 0, bottom: 0 });
-  assert.deepEqual(gapsFor(side, "right", 0), { left: 0, right: 62, bottom: 0 });
-  assert.deepEqual(gapsFor({ x: 5, y: 1050, width: 1718, height: 62 }, "bottom"), { left: 0, right: 0, bottom: 72 });
-  assert.deepEqual(gapsFor(side, "left", 5, true), { left: 0, right: 0, bottom: 0 });
+  // Code (a window here); Music is pinned, Safari's window is elsewhere;
+  // Slack, Notes and Mail have none.
+  assert.deepEqual(got.map((a) => a.bundle), ["com.microsoft.VSCode", "com.tinyspeck.slackmacgap", "com.apple.Notes", "com.apple.mail"]);
 });
 
 import { draggedOut, dropSlot, inserted, reordered, sortByOrder } from "../mods/apps/apps.js";
@@ -375,7 +335,7 @@ test("spaces and end items stop growing at the standard size, except wide", () =
   assert.equal(glyphSize(32), 32);
   assert.equal(glyphSize(56, true), 56);
   const frame = { x: 0, y: 33, width: 87, height: 1000 };
-  assert.equal(sections(frame, 56, "left").find((c) => c.key === "spaces").props.icon, 40);
+  assert.equal(sections(frame, 56, "left", false, {}, frame, "row", "my-spaces").find((c) => c.key === "spaces").props.icon, 40);
   assert.equal(sections(frame, 56, "left").find((c) => c.key === "space").props.icon, 56);
 });
 
@@ -397,7 +357,6 @@ test("whole-icon trim: edge cases and settling", () => {
 });
 
 import { twoFit, smallLayout, inPairs, SMALL_ICONS } from "../mods/rail/rail.js";
-import { inPairs as spacePairs } from "../mods/spaces/layout.js";
 
 test("two small icons fit across the rail from icon size 56, never wide", () => {
   assert.deepEqual([32, 40, 48, 52, 56, 60, 64].map((i) => twoFit(i)), [false, false, false, false, true, true, true]);
@@ -420,22 +379,22 @@ test("small_icons falls back to a row when two don't fit or storeys would be the
 test("wrapped small icons go in twos, in order", () => {
   assert.deepEqual(inPairs([1, 2, 3, 4, 5]), [[1, 2], [3, 4], [5]]);
   assert.deepEqual(inPairs([]), []);
-  assert.deepEqual(spacePairs([1, 2, 3]), inPairs([1, 2, 3]));
 });
 
 test("the spaces section is told the small icons' layout", () => {
   const frame = { x: 0, y: 0, width: 99, height: 600 };
-  assert.equal(sections(frame, 64, "bottom", false, {}, frame, "wrap").find((c) => c.key === "spaces").props.small, "wrap");
-  assert.equal(sections(frame, 40, "left").find((c) => c.key === "spaces").props.small, "row");
+  assert.equal(sections(frame, 64, "bottom", false, {}, frame, "wrap", "my-spaces").find((c) => c.key === "spaces").props.small, "wrap");
+  assert.equal(sections(frame, 40, "left", false, {}, frame, "row", "my-spaces").find((c) => c.key === "spaces").props.small, "row");
 });
 
 import { switchedOn } from "../mods/rail/rail.js";
 
-test("with the spaces mod switched off, no spaces and no line before them", () => {
+test("with no spaces provider on, no spaces and no line before them", () => {
   const frame = { x: 0, y: 0, width: 62, height: 600 };
   const keys = (on) => sections(frame, 40, "left", false, {}, frame, "row", on).map((c) => c.key);
-  assert.deepEqual(keys(true), ["pinned", "line-pinned", "space", "line-spaces", "spaces"]);
-  assert.deepEqual(keys(false), ["pinned", "line-pinned", "space"]);
+  assert.deepEqual(keys("my-spaces"), ["pinned", "line-pinned", "space", "line-spaces", "spaces"]);
+  assert.deepEqual(keys(null), ["pinned", "line-pinned", "space"]);
+  assert.deepEqual(keys(true), ["pinned", "line-pinned", "space"]);
   // This space's apps still take what's left.
   assert.equal(sections(frame, 40, "left", false, {}, frame, "row", false).at(-1).grow, true);
 });
@@ -449,12 +408,12 @@ test("storeys need the spaces too; wrap folds the items alone", () => {
 test("switchedOn: the spaces provider and the items whose mods are on", () => {
   const off = new Set(["trash"]);
   assert.deepEqual(switchedOn(["trash", "preferences", "", 3], (n) => !off.has(n)), { spaces: null, items: ["preferences"] });
-  assert.deepEqual(switchedOn(["trash"], () => true, "spaces"), { spaces: "spaces", items: ["trash"] });
+  assert.deepEqual(switchedOn(["trash"], () => true, "my-spaces"), { spaces: "my-spaces", items: ["trash"] });
   // An answer that isn't false (an older host) counts as on.
-  assert.deepEqual(switchedOn(["trash"], () => undefined, "spaces"), { spaces: "spaces", items: ["trash"] });
+  assert.deepEqual(switchedOn(["trash"], () => undefined, "my-spaces"), { spaces: "my-spaces", items: ["trash"] });
   assert.deepEqual(switchedOn(null, () => true), { spaces: null, items: [] });
   // A provider whose mod reads as off: no spaces.
-  assert.equal(switchedOn([], () => false, "spaces").spaces, null);
+  assert.equal(switchedOn([], () => false, "my-spaces").spaces, null);
 });
 
 test("the provider's mod is the one drawn in the spaces' place", () => {

@@ -5,30 +5,6 @@
   "host": true,
   "service": true,
   "settings": {
-    "spaces": {
-      "type": "list",
-      "needs": "spaces",
-      "default": [
-        {
-          "name": "Home",
-          "icon": "house"
-        }
-      ],
-      "title": "Your spaces, in order (⌥1 is the first): name, icon (a Lucide icon name, or any text) and apps (bundle ids pinned to that space: their icons stay there and their windows always open there; optional)",
-      "example": [
-        {
-          "name": "Home",
-          "icon": "house"
-        },
-        {
-          "name": "Code",
-          "icon": "code",
-          "apps": [
-            "com.microsoft.VSCode"
-          ]
-        }
-      ]
-    },
     "pinned": {
       "type": "list",
       "default": [],
@@ -36,15 +12,6 @@
       "example": [
         "com.apple.MobileSMS",
         "com.apple.Music"
-      ]
-    },
-    "all_spaces": {
-      "type": "list",
-      "needs": "spaces",
-      "default": [],
-      "title": "Apps shown on every space while they run, without being pinned, by bundle id. Default: none",
-      "example": [
-        "com.tinyspeck.slackmacgap"
       ]
     }
   }

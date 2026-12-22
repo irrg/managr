@@ -1,4 +1,4 @@
-//! Apps, agents, spaces and windows, and what mods share.
+//! Apps, agents and windows, and what mods share.
 
 use super::*;
 
@@ -20,11 +20,10 @@ pub fn unshare_from(name: &str) {
     }
 }
 
-/// A value mods shared (`share()`), for Managr's own chores; on the thread
-/// mods run on.
+/// A value mods shared (`share()`), on the thread mods run on.
 /// A provider's key (`spaces.current`) reads only as the current
 /// provider shared it: what one it replaced left behind is gone.
-pub fn shared(key: &str) -> Option<serde_json::Value> {
+fn shared(key: &str) -> Option<serde_json::Value> {
     if let Some(kind) = reserved_kind(key) {
         let by = SHARED_BY.with_borrow(|by| by.get(key).cloned());
         if by.is_none() || by != provider(kind) {
@@ -182,13 +181,6 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
         })
         .function("openSurfaceKey", |a| Ok(crate::surface::open_under(a.string(0)?).map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("hasIcon", |a| Ok(HostValue::Bool(crate::assets::has_icon(a.string(0)?))))
-        .function("lastSpaces", |_| Ok(json_to_host(&crate::state::get("last_space").unwrap_or_else(|| serde_json::json!({})))))
-        .function("setGaps", |a| {
-            let n = |i: usize| -> Result<u32, HostError> { Ok(a.number(i)?.max(0.).round() as u32) };
-            crate::spaces::set_rail_gap(n(0)?, n(1)?, n(2)?);
-            Ok(HostValue::Null)
-        })
-        .function("windowEngineStatus", |_| Ok(crate::background::wm_status().map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("moveWindow", |_| {
             herdr_shell::with_current(|window, _| window.start_window_move());
             Ok(HostValue::Null)

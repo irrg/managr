@@ -1,28 +1,18 @@
 //! What Managr does whatever surfaces are open (the rail, or none): the
 //! menu bar item and its commands, what mods ask for (Preferences, a tile,
-//! quitting), the window engine's facts (which spaces are managed, the
-//! latest spaces and windows, where apps were last used), signals settling
-//! when their app comes to the front, and the spaces copied into Rift's
-//! config when they change.
+//! quitting), hiding the Dock, and signals settling when their app comes to
+//! the front.
 
 use std::time::Duration;
 
 use gpui::App;
 
-use crate::{last_space, menubar, mods, pin, prefs, settings, spaces, tile, wm};
+use crate::{menubar, mods, pin, prefs, settings, tile};
 
 /// How often the quick chores run (mods' requests), and how many of those
 /// make a second (the rest).
 const TICK: Duration = Duration::from_millis(250);
 const SECOND: u32 = 4;
-
-/// Why the window engine isn't answering, while it isn't.
-static STATUS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// The window engine's trouble, if any ("waiting for the window engine").
-pub fn wm_status() -> Option<String> {
-    STATUS.lock().unwrap().clone()
-}
 
 /// Opens Preferences (its own process), or brings it forward.
 pub fn open_preferences() {
@@ -33,25 +23,13 @@ pub fn open_preferences() {
 #[derive(Default)]
 struct Seen {
     front: Option<String>,
-    spaces: Option<Vec<spaces::Space>>,
     dock: Option<bool>,
 }
 
 /// Starts it all, once, at launch.
-pub fn start(wm_running: bool, cx: &mut App) {
+pub fn start(cx: &mut App) {
     // Managr's permissions as they are at its start, for Preferences.
     std::thread::spawn(|| crate::permissions::publish(true));
-    if wm_running {
-        // Whether spaces are managed now (⌥Z), and the latest spaces and
-        // windows for whoever asks (wm::latest), whatever draws them.
-        wm::remember_managed();
-        let rx = wm::watch();
-        std::thread::spawn(move || {
-            while let Ok(update) = rx.recv_blocking() {
-                *STATUS.lock().unwrap() = update.err();
-            }
-        });
-    }
     // The menu bar item, made once launch has finished: made earlier, macOS
     // never lays it out (it stays 0 points tall).
     cx.spawn(async move |cx| {
@@ -89,12 +67,6 @@ fn run(command: menubar::Command, cx: &mut App) {
         menubar::Command::ToggleRail => {
             let hidden = settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false);
             settings::set("rail", "hidden", serde_json::Value::from(!hidden));
-        }
-        // Through the spaces provider, as any mod asks it.
-        menubar::Command::SwitchSpace(index) => {
-            if let Err(e) = mods::send_request("managr", "spaces", "switch", serde_json::json!({ "index": index })) {
-                eprintln!("managr: cannot switch spaces: {e}");
-            }
         }
         menubar::Command::OpenTile(name) => tile::open(&name),
         menubar::Command::Quit => quit(cx),
@@ -139,28 +111,8 @@ fn each_second(seen: &mut Seen) {
         }
         seen.front = front.clone();
     }
-    // Where apps were last used: the apps with windows in the space shown
-    // (from the spaces provider), and the app in front.
-    if let Some(here) = last_space::Here::now() {
-        last_space::with(|l| l.observe(&here, front.as_deref()));
-    }
-    let workspaces = wm::latest().unwrap_or_default();
-    // Your spaces changed (in settings.json): Rift's copy follows.
-    let list = spaces::load();
-    if seen.spaces.as_ref() != Some(&list) {
-        if seen.spaces.is_some()
-            && let Err(e) = spaces::sync_rift_config(&list)
-        {
-            eprintln!("managr: cannot update Rift's config: {e}");
-        }
-        seen.spaces = Some(list.clone());
-    }
     // What the menu bar item shows next time it opens.
-    // Without a spaces provider, no spaces: the menu says nothing of them.
-    let active = workspaces.iter().find(|w| w.is_active).map(|w| w.index);
-    let spaces = if mods::provider("spaces").is_some() { list.iter().enumerate().map(|(i, s)| (s.name.clone(), Some(i) == active)).collect() } else { Vec::new() };
     menubar::update(menubar::Snapshot {
-        spaces,
         rail_shown: !settings::get("rail", "hidden").and_then(|v| v.as_bool()).unwrap_or(false),
         tiles: mods::launchable().into_iter().filter(|(n, _)| mods::is_enabled(n)).collect(),
     });

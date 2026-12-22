@@ -132,8 +132,8 @@ export function withAlpha(hex, alpha) {
 }
 
 // What the rail holds, top down (left to
-// right on the bottom): pinned apps (and apps shown on all spaces), this
-// space's apps, the spaces, with lines between. Each is a mod with a stable
+// right on the bottom): pinned apps, the apps here, and (only while a spaces
+// provider is on) its mod, with lines between. Each is a mod with a stable
 // key and the props it gets (where the window is, and the rail in it; its thickness, the icon
 // size, the edge, wide), and scrolls on its own: `size` is its length along
 // the rail (`pinned_size`; null fits it), and this space's
@@ -162,8 +162,8 @@ export function twoFit(icon, wide = false, side = "left") {
 }
 
 // The layout in use for `small_icons`: "row" when two don't fit, and
-// when storeys would have only one set (no items, or no spaces: the
-// spaces mod switched off). Wrap folds whichever sets there are.
+// when storeys would have only one set (no items, or no spaces: no
+// spaces provider on). Wrap folds whichever sets there are.
 export function smallLayout(setting, icon, wide = false, side = "left", items = 1, spaces = true) {
   const mode = SMALL_ICONS.includes(setting) ? setting : "row";
   if (mode === "row" || !twoFit(icon, wide, side)) return "row";
@@ -178,22 +178,22 @@ export function inPairs(list) {
   return out;
 }
 
-// `spaces` is the spaces provider's mod, drawn after the apps (true: the
-// `spaces` mod); null or false (no provider on), no spaces and no line
-// before them: the rail is a Dock.
-export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row", spaces = true) {
+// `spaces` is the spaces provider's mod (a mod you add: none ships), drawn
+// after the apps; null (no provider on), no spaces and no line before
+// them: the rail is a Dock.
+export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row", spaces = null) {
   const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
   const size = (v) => (typeof v === "number" && v > 0 ? v : null);
   return [
     { mod: "apps", key: "pinned", props: { ...props, holds: "pinned" }, size: size(sizes.pinned) },
     { line: true, key: "line-pinned" },
     { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
-    ...(spaces
+    ...(typeof spaces === "string" && spaces
       ? [
           { line: true, key: "line-spaces" },
           // The spaces always show whole (their swipe switches spaces, so
           // they can't scroll): no size, no scroll box.
-          { mod: spaces === true ? "spaces" : spaces, key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
+          { mod: spaces, key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
         ]
       : []),
   ];
@@ -304,17 +304,6 @@ export function slideStep(reveal, target) {
 
 // Whether `p` is inside `r`.
 export const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
-
-// Rift's room for the rail ({ left, right, bottom }): its thickness and the
-// margin either side, on its edge; none when it's switched off or hides
-// itself (windows get the whole screen).
-export function gapsFor(frame, side = "left", margin = 5, away = false) {
-  const none = { left: 0, right: 0, bottom: 0 };
-  if (away || !frame) return none;
-  const m = Math.max(0, typeof margin === "number" ? margin : 5);
-  if (side === "bottom") return { ...none, bottom: frame.height + 2 * m };
-  return { ...none, [side === "right" ? "right" : "left"]: frame.width + 2 * m };
-}
 
 // Where a popover opens beside an anchor (in screen points), toward the
 // screen's middle, and which end stays put as it fits. Mods can't import

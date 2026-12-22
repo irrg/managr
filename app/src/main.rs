@@ -1,6 +1,5 @@
 //! Managr: signal management for macOS. At launch it starts the window
-//! engine (Rift), the signal bus and the background chores, and opens the
-//! rail, a mod (mods/rail) in a window of its own that places itself on an
+//! reader, the signal bus and the background chores, and opens the rail, a mod (mods/rail) in a window of its own that places itself on an
 //! edge of the screen. Everything visible is a mod (mods/); Rust gives
 //! them facts and verbs.
 
@@ -18,7 +17,6 @@ mod embed;
 mod helper_app;
 mod herdr_compat;
 mod icons;
-mod last_space;
 mod order;
 mod palette;
 use palette::p;
@@ -26,7 +24,6 @@ mod permissions;
 mod prefs;
 mod pin;
 mod pinned;
-mod spaces;
 mod surface;
 mod tile;
 mod state;
@@ -39,13 +36,11 @@ mod mods;
 mod network;
 mod wifi;
 mod windows;
-mod wm;
 mod ui;
 
 use gpui::App;
 
-/// Managr was called marmot, then Sidestep: move their folders over once,
-/// and point Rift's rules for Managr's own windows at the new bundle id.
+/// Managr was called marmot, then Sidestep: move their folders over once.
 fn move_old_config() {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let moves = [
@@ -60,13 +55,6 @@ fn move_old_config() {
             }
         }
     }
-    let rift = spaces::rift_config();
-    if let Ok(text) = std::fs::read_to_string(&rift) {
-        let new = spaces::renamed_rules(&text);
-        if new != text {
-            let _ = settings::write_atomic(&rift, &new);
-        }
-    }
     // Mod storage moved to Application Support when widgets became mods.
     let (old, new) = (home.join(".config/managr/widgets"), mods::support().join("storage"));
     if old.is_dir() && !new.exists() {
@@ -78,10 +66,8 @@ fn move_old_config() {
 }
 
 fn main() {
-    // Rift's crash-recovery helper re-runs this executable.
-    rift_wm::embed::handle_recovery_arg();
-    // `Managr --tile <plugin>`: the plugin alone in an ordinary window,
-    // for Rift to tile among app windows (no rail, no second Rift).
+    // `Managr --tile <plugin>`: the plugin alone in an ordinary window
+    // (no rail).
     if let [_, flag, plugin, ..] = std::env::args().collect::<Vec<_>>().as_slice()
         && flag == "--tile"
     {
@@ -176,26 +162,16 @@ fn main() {
         .with_activation_policy(gpui::ActivationPolicy::Accessory)
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
-        let spaces = spaces::load();
-        if let Err(e) = spaces::sync_rift_config(&spaces) {
-            eprintln!("managr: cannot update Rift's config: {e}");
-        }
-        spaces::ensure_tile_rule();
         // Pinned apps, the first time: from the Dock (or pinned.toml).
         pinned::load();
         // Resize arrows and the like over the rail, though Managr is never
         // the active app.
         pin::allow_background_cursor();
-        // Managr's own window reader (Accessibility, on rift-sys), whatever
-        // the window engine does.
+        // Managr's own window reader (Accessibility, on rift-sys).
         windows::start();
-        let wm_started = wm::start();
-        if let Err(e) = &wm_started {
-            eprintln!("managr: window engine not started: {e}");
-        }
         // What Managr does whatever draws: the menu bar, mods' requests,
-        // the window engine's facts, signals settling.
-        background::start(wm_started.is_ok(), cx);
+        // signals settling.
+        background::start(cx);
         // The rail: a mod in a window of its own, that places itself.
         surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
         // Any other mods in windows of their own (named in MANAGR_SURFACES).
