@@ -37,8 +37,6 @@ time, in order: they share files. Tick items when they land.
 - [ ] The Rift mod: the spaces strip as a rail item, plus a launchable
       panel; publishes the current space through `share()`. Its README
       gives the rift.toml settings to use.
-- [ ] Upstream PR draft for the 70% floating shrink (show Robb first;
-      never post without asking).
 - [ ] Docs: CLAUDE.md, the mod spec, README's permissions (Accessibility
       is for reading windows and Dock badges, no longer a window manager).
 
@@ -116,4 +114,4 @@ stuck is what step 3 still needs.
 
 The menu bar manager and a Thaw integration (0.2), the Dock companion
 surface, the world clock, popovers moving to the click, other spaces
-providers.
+providers, and upstreaming anything to Rift (the 70% floating fix included).

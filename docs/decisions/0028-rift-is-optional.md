@@ -1,6 +1,6 @@
 # 0028. Rift is optional: spaces come from a mod that talks to real Rift
 
-2026-12-22. Accepted. Replaces the embedded engine of 0018; its floating fix moves upstream.
+2026-12-22. Accepted. Replaces the embedded engine of 0018; its floating fix stays in the fork for now.
 
 ## Decision
 
@@ -43,5 +43,5 @@ mod keeps the core whole without it, and leaves room for others
 - Rift's protocol has no version handshake: pin a tested version, and
   read answers defensively.
 - Upstream Rift still shrinks windows over 70% of the screen on its
-  first layout (fixed in our fork's 8cca4a8 and dc6f1fa). That fix
-  becomes an upstream PR, drafted for Robb first.
+  first layout (fixed in our fork's 8cca4a8 and dc6f1fa). Upstreaming
+  it waits until after 0.1.
