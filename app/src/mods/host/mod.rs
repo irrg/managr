@@ -41,7 +41,7 @@ pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc
 /// that ask no permission and write nothing.
 const CHECK_SAFE: &[&str] = &[
     "checking", "props", "theme", "screens", "pointer", "surface", "modTitle", "hasIcon", "appName", "apps", "tileOf", "windows",
-    "openSurfaceKey", "agents", "wifiInfo", "networkRates", "checkSettings",
+    "openSurfaceKey", "checkSettings",
 ];
 
 /// In a check, what reads Managr's state (settings.json, state.json, other
@@ -55,10 +55,12 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
             json_to_host(&serde_json::Value::Object(defaults))
         }
         "modEnabled" => HostValue::Bool(true),
-        "appOrder" | "tiles" | "signals" | "modList" => HostValue::Array(Vec::new()),
+        // agents() would start herdr-core's client (a process) on first call.
+        "appOrder" | "tiles" | "signals" | "modList" | "agents" => HostValue::Array(Vec::new()),
         "asksWaiting" => HostValue::Bool(false),
         // Icons aren't drawn in a check; null means "no icon" to a mod.
-        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" => HostValue::Null,
+        // Network facts too: no addresses or traffic reach a mod in a check.
+        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "wifiInfo" | "networkRates" => HostValue::Null,
         // Preferences' reads, as a fresh Managr with nothing set.
         "modSettings" => HostValue::Str(String::new()),
         "settingsChanged" => HostValue::Number(0.),
@@ -232,6 +234,7 @@ mod tests {
             let got = m.call(name, &none);
             assert!(got.is_ok(), "{name} reached the real function: {:?}", got.err().map(|e| e.message().to_string()));
         }
+        assert!(matches!(m.call("agents", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
         for verb in ["setSetting", "raiseWindow", "closeTile", "openSurface", "request", "activateApp", "quit", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
             assert!(matches!(m.call(verb, &none), Ok(HostValue::Null)), "{verb}");
         }

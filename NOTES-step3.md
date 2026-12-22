@@ -35,17 +35,21 @@ CLAUDE.md should say about it. Fold in, then delete this file.
   - Default-deny: in a check every `managr` function is replaced except a short
     allowlist of facts that ask no permission and write nothing (`CHECK_SAFE` in
     `app/src/mods/host/mod.rs`: props, theme, screens, pointer, surface, modTitle,
-    hasIcon, appName, apps, tileOf, windows, openSurfaceKey, agents, wifiInfo,
-    networkRates, checkSettings). Reads of Managr's state answer as a fresh
+    hasIcon, appName, apps, tileOf, windows, openSurfaceKey, checkSettings). Reads of Managr's state answer as a fresh
     Managr would without reading it: `settings()` is the schema's defaults (the
     file isn't read), `modEnabled` true, `appOrder`/`tiles`/`signals`/`modList`
-    empty, `shared`/`provider`/`route`/`frontWindow`/`appIcon` null. Everything
+    /`agents` empty (agents() would start herdr-core's client process),
+    `shared`/`provider`/`route`/`frontWindow`/`appIcon`/`wifiInfo`/
+    `networkRates` null. Everything
     else (appleScript, tabs, events, windowImage, wifiName, raiseWindow,
     openSurface, setFrame, setSetting, request, share, quit, Preferences'
     functions…) returns null (a resolved promise for async ones) and prints
     `check: <name>() does nothing during a check` to stderr.
   - `Mod()` draws nothing during a check (an embedded mod would load with the
     live module); check each embedded mod on its own.
+  - herdr's runtime writes `gpui-kit.d.ts` and `jsconfig.json` into the
+    checked folder on load, as it does in Managr; nothing else is written.
+  - A check that hasn't finished in 20 seconds fails (a mod that loops).
   - Storage is a throwaway file in the temp folder, removed after. The check
     path runs before migrations and the guide writing, so it touches nothing in
     `~/.config/managr` or Application Support (a test runs it with an empty HOME

@@ -10,13 +10,19 @@
 //! requests, helpers) does nothing and warns, reads of Managr's state
 //! answer as a fresh Managr's (settings are the schema's defaults), and the
 //! mod's storage is a throwaway file. Nothing reads or writes settings.json
-//! or state.json, and nothing asks macOS for a permission.
+//! or state.json, and nothing asks macOS for a permission. (herdr's runtime
+//! writes `gpui-kit.d.ts` and `jsconfig.json` into the mod's folder on load,
+//! as it does in Managr.) A check that hasn't finished in 20 seconds (a mod
+//! that loops for ever) fails.
 
 use std::path::{Path, PathBuf};
 
 use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 
 use crate::mods;
+
+/// How long a check may take before it fails.
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 const USAGE: &str = "usage: Managr check <mod folder> [--place rail|popover|tile|surface] [--props <json object>]";
 
@@ -118,6 +124,12 @@ pub fn run(args: &[String]) -> i32 {
 /// Loads the mod and renders it once in a hidden window, then exits.
 fn render(folder: PathBuf, name: String, props: serde_json::Value) -> ! {
     mods::start_checking();
+    // A mod that never returns (a loop at the top level or in render).
+    std::thread::spawn(move || {
+        std::thread::sleep(TIMEOUT);
+        eprintln!("the mod didn't finish loading and rendering within {} seconds (a loop that never ends?)", TIMEOUT.as_secs());
+        std::process::exit(1);
+    });
     // The mod's storage, for this check only.
     let scratch = std::env::temp_dir().join(format!("managr-check-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&scratch);
