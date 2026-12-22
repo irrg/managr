@@ -10,7 +10,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share, windowEngineStatus, surface, ignoreMouse } from "managr";
+import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, setGaps, apps, spaces, openSurface, openSurfaceKey, shared, share, windowEngineStatus, surface, ignoreMouse, modEnabled } from "managr";
 import {
   railFrame,
   resized,
@@ -36,6 +36,7 @@ import {
   LEFT_NUDGE,
   glyphSize,
   smallLayout,
+  switchedOn,
   inPairs,
   SIDES,
   STANDARD_ICON,
@@ -67,9 +68,14 @@ export default class Rail extends View {
     this.visible = true;
     this.place();
     // Each second: the screens (a resolution, the Dock) and the settings.
+    this.onKey = JSON.stringify(this.switchedOn());
     cx.timer.every(1000, (cx) => {
       if (!this.drag) this.icon = snapIcon(settings().icon_size);
-      if (this.place()) cx.notify();
+      // A mod switched on or off (the spaces, an item): drawn again.
+      const on = JSON.stringify(this.switchedOn());
+      const changed = on !== this.onKey;
+      this.onKey = on;
+      if (this.place() || changed) cx.notify();
     });
     cx.timer.every(WATCH, (cx) => this.watch(cx));
   }
@@ -117,6 +123,12 @@ export default class Rail extends View {
     }
     this.awaySince ??= Date.now();
     return Date.now() - this.awaySince < AWAY;
+  }
+
+  // The spaces and the items whose mods are switched on: a switched-off
+  // mod isn't drawn (nor loaded) anywhere.
+  switchedOn() {
+    return switchedOn(settings().items ?? ["trash", "preferences"], modEnabled);
   }
 
   // The icon size in use: always the standard size when wide.
@@ -341,8 +353,9 @@ export default class Rail extends View {
     const draw = (c) => (c.line ? divider(c.key) : mod(c));
     // The small icons' layout (row, wrap or storeys), and their size.
     const glyph = glyphSize(icon, wide);
-    const ends = endItems(s.items ?? ["trash", "preferences"], this.window, glyph, side);
-    const small = smallLayout(s.small_icons, icon, wide, side, ends.length);
+    const on = this.switchedOn();
+    const ends = endItems(on.items, this.window, glyph, side);
+    const small = smallLayout(s.small_icons, icon, wide, side, ends.length, on.spaces);
     // A small icon's mod in a compact layout: sized outright, as its lines
     // across the rail have no size of their own.
     const bare = (c) =>
@@ -446,7 +459,7 @@ export default class Rail extends View {
     };
     // Storeys put the items beside the spaces, in the spaces' place.
     this.pinnedDrawn = this.pinnedSize();
-    const parts = sections(this.window, icon, side, wide, { pinned: this.pinnedDrawn }, this.frame, small).map((c) =>
+    const parts = sections(this.window, icon, side, wide, { pinned: this.pinnedDrawn }, this.frame, small, on.spaces).map((c) =>
       c.line ? divider(c.key) : c.key === "spaces" && small === "storeys" ? storeys(c) : section(c),
     );
     // A little room at the start, more at the

@@ -256,6 +256,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `ignoreMouse(through)` | `null` | In a surface: while `true`, clicks pass through its window to what's under it. |
 | `surface(mod)` | `{ radius, edge, shadow, … } \| null` | A mod's box: its `mod.json` `surface` with the user's overrides, or `null` when it declares none. |
 | `modTitle(name)` | `string` | A mod's title, or its name. |
+| `modEnabled(name)` | `boolean` | Whether a mod is switched on (Preferences › Mods; Managr's own always are). A switched-off mod doesn't load anywhere: routes skip it, and `Mod()` draws nothing for it (one loaded before unloads within a second, its timers stopped, and the values it last shared are cleared). A container leaves its place out: the rail drops the spaces and their line, and items that are off. |
 | `shared(key)` | any | A value any mod can read (`null` if unset), kept in memory while Managr runs. |
 | `share(key, value)` | `null` | Sets a shared value; `null` clears it. |
 | `route(bundle, place)` | `string \| null` | Which mod the routes give an app in `"rail"` or `"popover"`, or `null` for none. |
@@ -406,7 +407,7 @@ share("spaces.current", {
 });
 ```
 
-Share it again at least every second while your mod runs (with a fresh `at`), and soon after the space changes. Readers ignore a value more than 3 seconds old, so switching your mod off falls back by itself; share `null` when you know there's no space. With a provider, "here" is that space: apps pinned to it, its windows' apps, and windowless apps last used there (`lastSpaces()`, which Managr notes from the same value). Without one, "here" is every running app with a standard window (`windows()`). The built-in `spaces` mod is the provider today, from the window engine's `spaces()`; window cards and the app menu use `spaces()` while the engine answers, and `windows()` when it doesn't.
+Share it again at least every second while your mod runs (with a fresh `at`), and soon after the space changes. Switching your mod off clears the value at once (Managr clears what a switched-off mod last shared), and readers ignore a value more than 3 seconds old anyway; share `null` when you know there's no space. With a provider, "here" is that space: apps pinned to it, its windows' apps, and windowless apps last used there (`lastSpaces()`, which Managr notes from the same value). Without one, "here" is every running app with a standard window (`windows()`). The built-in `spaces` mod is the provider today, from the window engine's `spaces()`; window cards and the app menu use `spaces()` while the engine answers, and `windows()` when it doesn't.
 
 ### Coming: talking to your host
 
@@ -453,7 +454,7 @@ Routes decide which mod an app gets in each place. They're settings of the place
 - **`match`:** one bundle id or a list of them (`com.apple.Music`), ignoring case. `*` matches any run of characters (`com.google.Chrome*`, or `*` for every app). Apps are always named by bundle id in settings, never by name: names are ambiguous and change with the language. Preferences lists the apps behind the ids under the editor.
 - **`mod`:** a mod's name, or `"none"` for the place's default: the app's own icon in the rail, the list of its windows and tabs in a popover.
 - Your `routes` replace the defaults (in the host's `mod.json`) as a whole, so copy the defaults you want to keep.
-- A mod switched off (`"enabled": false` in its block, or its switch in Preferences) is skipped; the app falls through to the next route.
+- A mod switched off (`"enabled": false` in its block, or its switch in Preferences) is skipped; the app falls through to the next route. Switched off, a mod doesn't load embedded either (`modEnabled()`).
 
 ### Rail items
 
@@ -614,7 +615,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a). |
+| 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a); `modEnabled()`, and switched-off mods no longer load embedded. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
 | 0.2 | `settings` in `mod.json`, `settings()`, and the user's `~/.config/managr/settings.json` (with `surface` overrides and `enabled`). Routes moved into the `rail` and `popover` settings. The `chrome` mod is now `titlebar`. Routes match bundle ids only (no longer app names). Rail items (`rail.items`), `card`, `openPreferences()`, `tiles()`, `openTile()` and `quit()`. `theme().alert`. The rail's 96-point middle width is gone, so rail mods always get `size: "icon"`. Adds only for mods; 0.1 mods work unchanged. |

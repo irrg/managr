@@ -5,6 +5,19 @@ use super::*;
 thread_local! {
     /// What mods share with each other while Managr runs (`share()`).
     static SHARED: std::cell::RefCell<std::collections::HashMap<String, serde_json::Value>> = std::cell::RefCell::default();
+    /// Which mod last shared each key, so a mod switched off takes what it
+    /// shared with it.
+    static SHARED_BY: std::cell::RefCell<std::collections::HashMap<String, String>> = std::cell::RefCell::default();
+}
+
+/// Clears the values a mod (by name) was the last to share: it was switched
+/// off, so readers fall back now rather than once the value is stale.
+pub fn unshare_from(name: &str) {
+    let keys: Vec<String> = SHARED_BY.with_borrow(|by| by.iter().filter(|(_, m)| *m == name).map(|(k, _)| k.clone()).collect());
+    for key in keys {
+        SHARED.with_borrow_mut(|m| m.remove(&key));
+        SHARED_BY.with_borrow_mut(|by| by.remove(&key));
+    }
 }
 
 /// A value mods shared (`share()`), for Managr's own chores; on the thread
@@ -13,7 +26,7 @@ pub fn shared(key: &str) -> Option<serde_json::Value> {
     SHARED.with_borrow(|m| m.get(key).cloned())
 }
 
-pub(super) fn register(m: HostModule) -> HostModule {
+pub(super) fn register(m: HostModule, name: String) -> HostModule {
     m
         .function("apps", |_| {
             let list: Vec<HostValue> = crate::pin::running()
@@ -126,12 +139,14 @@ pub(super) fn register(m: HostModule) -> HostModule {
             let key = a.string(0)?;
             Ok(SHARED.with_borrow(|m| m.get(key).map(json_to_host)).unwrap_or(HostValue::Null))
         })
-        .function("share", |a| {
+        .function("share", move |a| {
             let key = a.string(0)?.to_owned();
             let value = host_to_json(a.value(1)?);
+            SHARED_BY.with_borrow_mut(|by| if value.is_null() { by.remove(&key) } else { by.insert(key.clone(), name.clone()) });
             SHARED.with_borrow_mut(|m| if value.is_null() { m.remove(&key) } else { m.insert(key, value) });
             Ok(HostValue::Null)
         })
+        .function("modEnabled", |a| Ok(HostValue::Bool(is_enabled(a.string(0)?))))
         .function("appOrder", |_| Ok(json_to_host(&serde_json::json!(crate::order::load()))))
         .function("setAppOrder", |a| {
             let list: Vec<String> = match host_to_json(a.value(0)?) {
@@ -197,4 +212,25 @@ pub(super) fn register(m: HostModule) -> HostModule {
             };
             Ok(for_app(a.string(0)?, place).map(HostValue::Str).unwrap_or(HostValue::Null))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(key: &str, by: &str) {
+        SHARED.with_borrow_mut(|m| m.insert(key.into(), serde_json::json!({ "index": 1 })));
+        SHARED_BY.with_borrow_mut(|m| m.insert(key.into(), by.into()));
+    }
+
+    #[test]
+    fn a_switched_off_mod_takes_what_it_shared() {
+        put("spaces.current", "spaces");
+        put("lit", "rail");
+        unshare_from("spaces");
+        assert_eq!(shared("spaces.current"), None);
+        assert!(shared("lit").is_some());
+        // Nothing left to take: fine.
+        unshare_from("spaces");
+    }
 }

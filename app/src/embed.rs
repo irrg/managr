@@ -89,8 +89,14 @@ impl ComponentMaterializer for Embed {
 
 thread_local! {
     static HOST: RefCell<Option<mods::Mods>> = const { RefCell::new(None) };
-    /// By window and key: the view, or why it didn't load.
-    static VIEWS: RefCell<HashMap<String, Result<AnyView, String>>> = RefCell::default();
+    /// By window and key: the mod's name, and its view or why it didn't load.
+    static VIEWS: RefCell<HashMap<String, (String, Result<AnyView, String>)>> = RefCell::default();
+}
+
+/// Whether a mod may be drawn embedded: switched on (Preferences › Mods),
+/// as routes already need. herdr's own mods aren't Managr's to switch.
+fn allowed(name: &str) -> bool {
+    name.starts_with("herdr:") || mods::is_enabled(name)
 }
 
 fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -99,7 +105,15 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
     if let Some(p) = props.as_object_mut() {
         p.entry("place").or_insert("embedded".into());
     }
-    match VIEWS.with_borrow(|v| v.get(&id).cloned()) {
+    // Switched off: nothing drawn, and a copy loaded before goes (its timers
+    // with it), after this frame. Switched on again, it loads afresh.
+    if !allowed(&args.name) {
+        if VIEWS.with_borrow(|v| v.contains_key(&id)) {
+            window.defer(cx, move |_, _| unload(&[id]));
+        }
+        return div().into_any_element();
+    }
+    match VIEWS.with_borrow(|v| v.get(&id).map(|(_, r)| r.clone())) {
         Some(Ok(view)) => {
             // Changed props after this frame, not while the container draws.
             window.defer(cx, {
@@ -132,7 +146,7 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
         },
         None => {
             // Marked so it loads once, then loaded after this frame.
-            VIEWS.with_borrow_mut(|v| v.insert(id.clone(), Err("loading".into())));
+            VIEWS.with_borrow_mut(|v| v.insert(id.clone(), (args.name.clone(), Err("loading".into()))));
             window.defer(cx, move |window, cx| {
                 let loaded = HOST.with_borrow_mut(|h| {
                     let host = h.get_or_insert_with(|| mods::Mods::new(cx));
@@ -147,7 +161,8 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
                 if let Err(e) = &loaded {
                     eprintln!("managr: embedded mod {}: {e}", args.name);
                 }
-                VIEWS.with_borrow_mut(|v| v.insert(id, loaded));
+                // Switched off while it loaded: dropped at the next sweep.
+                VIEWS.with_borrow_mut(|v| v.insert(id, (args.name, loaded)));
                 window.refresh();
             });
             div().into_any_element()
@@ -160,6 +175,45 @@ pub fn refresh_all(cx: &mut App) {
     HOST.with_borrow(|h| {
         if let Some(h) = h {
             h.refresh_all(cx);
+        }
+    });
+}
+
+/// Unloads the embedded mods that were switched off since they loaded
+/// (Preferences › Mods applies within a second), wherever they are, even
+/// in a container that no longer draws them: their timers stop, and what
+/// they shared goes (a spaces provider's `spaces.current`, so the rail's
+/// "here" falls back at once). Run each second.
+pub fn sweep() {
+    let off: Vec<String> = VIEWS.with_borrow(|v| v.iter().filter(|(_, (name, _))| !allowed(name)).map(|(id, _)| id.clone()).collect());
+    if !off.is_empty() {
+        unload(&off);
+    }
+}
+
+/// Unloads embedded mods by id, and clears what the switched-off ones
+/// among them shared. Not while the host is busy (a mod loading): they
+/// stay listed, for the next sweep.
+fn unload(ids: &[String]) {
+    HOST.with(|h| {
+        let Ok(mut h) = h.try_borrow_mut() else { return };
+        let mut gone = Vec::new();
+        VIEWS.with_borrow_mut(|v| {
+            for id in ids {
+                if let Some((name, _)) = v.remove(id) {
+                    gone.push(name);
+                }
+            }
+        });
+        if let Some(h) = h.as_mut() {
+            for id in ids {
+                h.forget_key(id);
+            }
+        }
+        gone.sort();
+        gone.dedup();
+        for name in gone.iter().filter(|n| !allowed(n)) {
+            mods::unshare_from(name);
         }
     });
 }

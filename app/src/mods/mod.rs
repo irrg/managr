@@ -151,6 +151,13 @@ impl Mods {
         self.watchers.retain(|k, _| !k.starts_with(prefix));
     }
 
+    /// Drops one loaded mod by its key, as forget does.
+    pub fn forget_key(&mut self, key: &str) {
+        self.roots.remove(key);
+        self.props.remove(key);
+        self.watchers.remove(key);
+    }
+
     /// Draws every loaded mod again (the appearance changed: theme() reads
     /// the other palette).
     pub fn refresh_all(&self, cx: &mut App) {

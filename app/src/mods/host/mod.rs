@@ -8,7 +8,7 @@ mod signals;
 mod surfaces;
 mod windows;
 
-pub use windows::shared;
+pub use windows::{shared, unshare_from};
 
 use super::*;
 
@@ -73,7 +73,7 @@ pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc
     let m = app::register(m);
     let m = signals::register(m);
     let m = surfaces::register(m);
-    let m = windows::register(m);
+    let m = windows::register(m, name.clone());
     let m = helpers::register(m, caller);
     let m = if preferences { preferences::register(m) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);

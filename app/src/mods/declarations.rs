@@ -77,6 +77,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * state.json; apps not in it go after. */
   export function appOrder(): string[];
   export function setAppOrder(order: string[]): null;
+  /** Whether a mod is switched on (Preferences › Mods; Managr's own always
+   * are). A switched-off mod doesn't load anywhere, embedded included. */
+  export function modEnabled(name: string): boolean;
   /** A mod's title (its mod.json's), or its name. */
   export function modTitle(name: string): string;
   /** The mod open as a surface under `key` (openSurface's), or null. */

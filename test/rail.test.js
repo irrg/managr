@@ -415,3 +415,28 @@ test("the spaces section is told the small icons' layout", () => {
   assert.equal(sections(frame, 64, "bottom", false, {}, frame, "wrap").find((c) => c.key === "spaces").props.small, "wrap");
   assert.equal(sections(frame, 40, "left").find((c) => c.key === "spaces").props.small, "row");
 });
+
+import { switchedOn } from "../mods/rail/rail.js";
+
+test("with the spaces mod switched off, no spaces and no line before them", () => {
+  const frame = { x: 0, y: 0, width: 62, height: 600 };
+  const keys = (on) => sections(frame, 40, "left", false, {}, frame, "row", on).map((c) => c.key);
+  assert.deepEqual(keys(true), ["pinned", "line-pinned", "space", "line-spaces", "spaces"]);
+  assert.deepEqual(keys(false), ["pinned", "line-pinned", "space"]);
+  // This space's apps still take what's left.
+  assert.equal(sections(frame, 40, "left", false, {}, frame, "row", false).at(-1).grow, true);
+});
+
+test("storeys need the spaces too; wrap folds the items alone", () => {
+  assert.equal(smallLayout("storeys", 64, false, "left", 2, false), "row");
+  assert.equal(smallLayout("storeys", 64, false, "left", 2, true), "storeys");
+  assert.equal(smallLayout("wrap", 64, false, "left", 2, false), "wrap");
+});
+
+test("switchedOn: the spaces and the items whose mods are on", () => {
+  const off = new Set(["spaces", "trash"]);
+  assert.deepEqual(switchedOn(["trash", "preferences", "", 3], (n) => !off.has(n)), { spaces: false, items: ["preferences"] });
+  // An answer that isn't false (an older host) counts as on.
+  assert.deepEqual(switchedOn(["trash"], () => undefined), { spaces: true, items: ["trash"] });
+  assert.deepEqual(switchedOn(null, () => true), { spaces: true, items: [] });
+});

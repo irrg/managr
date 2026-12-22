@@ -72,6 +72,8 @@ pub fn start(wm_running: bool, cx: &mut App) {
                 requests(cx);
                 if n % SECOND == 0 {
                     each_second(&mut seen);
+                    // Embedded mods switched off since they loaded go.
+                    crate::embed::sweep();
                 }
             });
         }

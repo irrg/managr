@@ -208,3 +208,50 @@ test("an app's signals show first; × dismisses, a click opens", async () => {
   m.unmount();
 });
 
+
+// The rail's embedded mods, by key.
+const modKeys = (root) => root.findAll((e) => e.kind === "mod").map((e) => e.key);
+
+test("the spaces show while their mod is on, and go when it's switched off", async () => {
+  const off = new Set();
+  const m = await rail({ fakes: { modEnabled: (n) => !off.has(n) } });
+  let root = m.render();
+  assert.ok(modKeys(root).includes("spaces"));
+  assert.ok(root.ids().includes("line-spaces"));
+  // Switched off live (Preferences): drawn again within a second, without.
+  off.add("spaces");
+  const before = m.cx.notified;
+  await m.advance(1000);
+  assert.ok(m.cx.notified > before);
+  root = m.render();
+  assert.ok(!modKeys(root).includes("spaces"));
+  assert.ok(!root.ids().includes("line-spaces"));
+  // This space's apps and the items stay.
+  assert.ok(modKeys(root).includes("space") && modKeys(root).includes("pinned"));
+  assert.ok(root.ids().includes("card-trash") && root.ids().includes("line-items"));
+  // And back on.
+  off.delete("spaces");
+  await m.advance(1000);
+  assert.ok(modKeys(m.render()).includes("spaces"));
+  m.unmount();
+});
+
+test("storeys without the spaces: the items in a row at the end", async () => {
+  const m = await rail({
+    settings: { rail: { icon_size: 64, small_icons: "storeys", items: ["trash", "preferences"] }, windows: {} },
+    fakes: { modEnabled: (n) => n !== "spaces" },
+  });
+  const root = m.render();
+  assert.ok(!root.ids().includes("storeys"));
+  assert.ok(root.ids().includes("line-items") && root.ids().includes("card-trash"));
+  assert.ok(!modKeys(root).includes("spaces"));
+  m.unmount();
+});
+
+test("an item whose mod is switched off isn't drawn", async () => {
+  const m = await rail({ fakes: { modEnabled: (n) => n !== "trash" } });
+  const ids = m.render().ids();
+  assert.ok(!ids.includes("card-trash"));
+  assert.ok(ids.includes("card-preferences"));
+  m.unmount();
+});

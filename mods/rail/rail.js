@@ -162,11 +162,12 @@ export function twoFit(icon, wide = false, side = "left") {
 }
 
 // The layout in use for `small_icons`: "row" when two don't fit, and
-// when storeys would have only the spaces (no items).
-export function smallLayout(setting, icon, wide = false, side = "left", items = 1) {
+// when storeys would have only one set (no items, or no spaces: the
+// spaces mod switched off). Wrap folds whichever sets there are.
+export function smallLayout(setting, icon, wide = false, side = "left", items = 1, spaces = true) {
   const mode = SMALL_ICONS.includes(setting) ? setting : "row";
   if (mode === "row" || !twoFit(icon, wide, side)) return "row";
-  return mode === "storeys" && items === 0 ? "row" : mode;
+  return mode === "storeys" && (items === 0 || !spaces) ? "row" : mode;
 }
 
 // A list in twos: the lines across the rail when wrapped (columns on the
@@ -177,18 +178,31 @@ export function inPairs(list) {
   return out;
 }
 
-export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row") {
+// With `spaces` false (the spaces mod switched off), no spaces and no
+// line before them.
+export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row", spaces = true) {
   const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
   const size = (v) => (typeof v === "number" && v > 0 ? v : null);
   return [
     { mod: "apps", key: "pinned", props: { ...props, holds: "pinned" }, size: size(sizes.pinned) },
     { line: true, key: "line-pinned" },
     { mod: "apps", key: "space", props: { ...props, holds: "space" }, grow: true },
-    { line: true, key: "line-spaces" },
-    // The spaces always show whole (their swipe switches spaces, so they
-    // can't scroll): no size, no scroll box.
-    { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
+    ...(spaces
+      ? [
+          { line: true, key: "line-spaces" },
+          // The spaces always show whole (their swipe switches spaces, so
+          // they can't scroll): no size, no scroll box.
+          { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
+        ]
+      : []),
   ];
+}
+
+// The rail's mods that are switched on (`on` answers for a name, as
+// modEnabled does): whether the spaces show, and the items left at the end.
+export function switchedOn(items, on) {
+  const yes = (name) => on(name) !== false;
+  return { spaces: yes("spaces"), items: (Array.isArray(items) ? items : []).filter((name) => typeof name === "string" && name && yes(name)) };
 }
 
 // The `items` setting (mods' names, for the rail's end) as mods drawn in
