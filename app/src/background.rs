@@ -33,7 +33,6 @@ pub fn open_preferences() {
 #[derive(Default)]
 struct Seen {
     front: Option<String>,
-    windows: Option<serde_json::Value>,
     spaces: Option<Vec<spaces::Space>>,
     dock: Option<bool>,
 }
@@ -135,13 +134,12 @@ fn each_second(seen: &mut Seen) {
         }
         seen.front = front.clone();
     }
-    // Where apps were last used: their windows, and the app in front.
-    let workspaces = wm::latest().unwrap_or_default();
-    let windows = serde_json::to_value(&workspaces).ok();
-    if windows != seen.windows {
-        last_space::with(|l| l.observe(&workspaces, front.as_deref()));
-        seen.windows = windows;
+    // Where apps were last used: the apps with windows in the space shown
+    // (from the spaces provider), and the app in front.
+    if let Some(here) = last_space::Here::now() {
+        last_space::with(|l| l.observe(&here, front.as_deref()));
     }
+    let workspaces = wm::latest().unwrap_or_default();
     // Your spaces changed (in settings.json): Rift's copy follows.
     let list = spaces::load();
     if seen.spaces.as_ref() != Some(&list) {
