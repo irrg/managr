@@ -1,5 +1,7 @@
 # 0020. Hiding menu bar items is opt-in and restores
 
+Status: parked on branch menubar-manager, removed from main 2026-12-22, see 0027.
+
 2026-12-17. Accepted. Since 0026, hiding also applies while the Menu Bar mod's bar shows.
 
 ## Decision

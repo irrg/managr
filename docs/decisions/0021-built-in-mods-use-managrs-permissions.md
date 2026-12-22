@@ -1,6 +1,6 @@
 # 0021. Built-in mods use Managr's permissions; mods declare capabilities
 
-2026-12-17. Accepted.
+2026-12-17. Accepted. Its menu bar parts (items, hiding's file, the Menu Bar mod) left main with 0027.
 
 ## Decision
 

@@ -1,5 +1,7 @@
 # 0024. Describer mods: plain JS, in a bare runtime of their own
 
+Status: parked on branch menubar-manager, removed from main 2026-12-22, see 0027.
+
 2026-12-20. Accepted.
 
 ## Decision

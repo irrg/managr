@@ -1,5 +1,7 @@
 # 0026. The Menu Bar mod gets a bar of its own, on the menu bar
 
+Status: parked on branch menubar-manager, removed from main 2026-12-22, see 0027.
+
 2026-12-20. Accepted. Changed the same day: the bar moved from under the
 menu bar onto it. 2026-12-21: a capsule, clear of the privacy indicator's
 corner, with More at its left end. Later that day: it ends just past the

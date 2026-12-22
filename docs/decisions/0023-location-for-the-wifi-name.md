@@ -1,5 +1,7 @@
 # 0023. Location only for the Wi-Fi network's name, asked on first use
 
+Status: stays in main as a general fact for mods (`wifiName()`, the `location` capability). The Menu Bar band that first called it is parked on branch menubar-manager, see 0027.
+
 2026-12-20. Accepted.
 
 ## Decision
