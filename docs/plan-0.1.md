@@ -84,22 +84,33 @@ except Managr's menu bar item.
       `mod.json` and capabilities, exits nonzero with the error. (`check.rs`;
       `checking()` and default-deny stubs keep it from the world; `--place`,
       `--props`. Every built-in mod passes.)
-- [ ] A `managr` link on PATH (as herdr's `install_cli_link`); until then
-      it's `/Applications/Managr.app/Contents/MacOS/managr`.
-- [ ] `Managr shot [file.png]`: the rail and any open card, as a PNG,
-      without Screen Recording.
+- [x] A `managr` link on PATH (as herdr's `install_cli_link`), opt-in:
+      Preferences makes `~/.local/bin/managr` on a click, never replaces a
+      file of yours or a link elsewhere without asking, and shows the line
+      for ~/.zshrc when `~/.local/bin` isn't on PATH. (`install.rs`)
+- [x] `Managr shot [file.png]`: the rail and any open card, as a PNG,
+      without Screen Recording. (`shot.rs`: GPUI renders Managr's own
+      windows to images, composed as on screen; `--mod`; over `bus.sock`,
+      answered only for Managr's own signed program, which writes the file.
+      Tiles aren't in it.)
 - [x] `Managr --skill`: prints the guide (compiled in, like `herdr-app --skill`;
       `app/src/SKILL.md`).
-- [ ] A `managr` Agent Skill that triggers on rail, mods and Managr and points
+- [x] A `managr` Agent Skill that triggers on rail, mods and Managr and points
       at `Managr --skill`. Managr offers to install it (Preferences or
-      onboarding), never quietly.
-- [ ] herdr's guide absorbed at the pinned `rev`: a sync script copies the
+      onboarding), never quietly. (`app/skill/SKILL.md`, marked as Managr's;
+      Preferences installs and updates it, asking before replacing one that
+      isn't Managr's.)
+- [x] herdr's guide absorbed at the pinned `rev`: a sync script copies the
       sections true for Managr too (UI, elements, a mod's code, reload,
       checking) verbatim, each headed by a short Managr override; a test fails
       if the `rev` moved without a re-sync. `gpui-kit.d.ts` ships as herdr's;
       Managr's `.d.ts` is generated from `declarations.rs`.
-- [ ] Preferences › Mods › New Mod with AI…: makes the folder and copies
+      (`scripts/sync-herdr-guide` into `mods/guide/from-herdr.md`, appended
+      to AGENTS.md; `test/herdr-guide.test.js`.)
+- [x] Preferences › Mods › New Mod with AI…: makes the folder and copies
       a starter prompt; says the mod gets only what it declares.
+      (`new_mod.rs`, scaffold in `app/scaffold/`, which `managr check` passes;
+      the same page installs the skill and the command.)
 - [x] The mod spec documents embedding as a first-class thing a mod you
       add can do: the `Mod()` call, the props passed to the embedded mod,
       and the rule that a switched-off mod doesn't load (it draws nothing

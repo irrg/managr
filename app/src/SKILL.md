@@ -12,11 +12,18 @@ mods facts and verbs through the `managr` module.
   here. A folder with a built-in mod's name replaces that mod.
 - Settings: `~/.config/managr/settings.json`, one block per mod. The person
   edits it (or Preferences › Mods); read it with `settings()`.
-- The guide: `AGENTS.md` in the mods folder, with `gpui-kit.d.ts` (elements)
+- The guide: `AGENTS.md` in the mods folder (the mod spec, then the parts
+  of herdr's guide true for Managr), with `gpui-kit.d.ts` (elements)
   and `managr.d.ts` (the `managr` module) beside it. Managr rewrites them on
   every start; the person's own notes are in `AGENTS.local.md`. Read
   `AGENTS.md` (and `AGENTS.local.md` if present) before writing a mod.
 - Don't edit the built-in mods inside `Managr.app`.
+
+## The command
+
+`managr` below is Managr's program. If `command -v managr` finds nothing,
+use the full path, `/Applications/Managr.app/Contents/MacOS/managr` (the
+person can put `managr` on PATH from Preferences › Mods › New Mod with AI…).
 
 ## The loop
 
@@ -24,7 +31,7 @@ mods facts and verbs through the `managr` module.
 2. Check it:
 
    ```sh
-   /Applications/Managr.app/Contents/MacOS/managr check ~/Library/Application\ Support/Managr/mods/<name>
+   managr check ~/Library/Application\ Support/Managr/mods/<name>
    ```
 
    It checks `mod.json` and loads and renders the view once, without
@@ -33,10 +40,22 @@ mods facts and verbs through the `managr` module.
 3. Look for `<name>.error` in the mods folder: Managr writes it when your
    mod fails to load or its view throws in the running app, and deletes it
    once the mod loads cleanly.
+4. See it in the running app:
+
+   ```sh
+   managr shot /tmp/managr-shot.png    # then look at the picture
+   ```
+
+   It saves a PNG of what Managr draws (the rail and any open popover or
+   menu, laid out as on screen) and prints its absolute path; `--mod <name>`
+   takes only that mod's window. Managr draws its windows again into the
+   picture, so it needs no Screen Recording permission and shows nothing
+   but Managr. Managr must be running; tiles aren't in it.
 
 Never call a mod done without a passing check. A check renders only the
 first frame: later async states, clicks and embedded `Mod()`s don't run, so
-say what you haven't seen on screen.
+look with `managr shot` once the mod is placed, and say what you haven't
+seen on screen.
 
 During a check `checking()` (from `"managr"`) is true: skip side effects with
 `if (checking()) return;`. Verbs that act (`appleScript`, `raiseWindow`,

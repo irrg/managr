@@ -561,8 +561,10 @@ In Managr's repo, tests live in `test/<mod>-widget.test.js` and run with `npm te
 After every change, check the mod:
 
 ```sh
-/Applications/Managr.app/Contents/MacOS/managr check ~/Library/Application\ Support/Managr/mods/<name>
+managr check ~/Library/Application\ Support/Managr/mods/<name>
 ```
+
+`managr` is Managr's program. If `command -v managr` finds nothing, use the full path, `/Applications/Managr.app/Contents/MacOS/managr`; Preferences › Mods › New Mod with AI… puts `managr` on your PATH (a link in `~/.local/bin`) when you ask it to.
 
 It checks `mod.json` by the rules Managr reads it with (known fields only, so a typo is named; types; a Lucide icon Managr ships; capabilities Managr knows, each with a `why`), warns about hard-coded colours, then loads the mod on Managr's runtime and renders it once in a hidden window, without Managr running. It exits 0 with `check passed`, or 1 with each error as file, line and message. A launchable mod is checked as a tile, one with a `length` as a rail section, others as a popover card; `--place rail|section|popover|tile|surface` picks another place, and `--props '<json>'` adds props (the popover host needs `--props '{"name": "Music"}'`).
 
@@ -570,7 +572,15 @@ A check keeps the mod from the world: `checking()` is true, every call that acts
 
 In the running app, a mod in your mods folder that fails to load or throws while drawing gets `<name>.error` in the mods folder, saying why; it goes once the mod loads cleanly.
 
-So the loop, for a person or a coding agent: edit, `managr check`, fix until it passes, then look for `<name>.error` once Managr has picked the change up. `managr --skill` prints this loop as an Agent Skill for coding agents.
+To see it in the running app:
+
+```sh
+managr shot /tmp/managr-shot.png
+```
+
+It saves a PNG of what Managr draws, the rail and any open popover or menu laid out as on screen, and prints the file's absolute path (by default `managr-shot.png` in the current folder). `--mod <name>` takes only that mod's window. Managr draws its own windows again into the picture rather than reading the screen, so it needs no Screen Recording permission and never shows other apps. Managr must be running; tiles, which are apps of their own, aren't in it.
+
+So the loop, for a person or a coding agent: edit, `managr check`, fix until it passes, then look for `<name>.error` once Managr has picked the change up, and look at it with `managr shot`. `managr --skill` prints this loop as an Agent Skill for coding agents; Preferences › Mods › New Mod with AI… installs the `managr` skill for Claude Code, which points there, and starts a mod for an agent to write.
 
 To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), place it as a rail section (section 8a), or set `"launch": true` and open it as a tile. Managr's log is at `/tmp/managr.log` when it's started with `open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`; load errors appear there and in place of the mod.
 
@@ -689,7 +699,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 ## 11. Checklist before you're done
 
-- `managr check <folder>` passes (section 9), and there's no `<name>.error` in your mods folder.
+- `managr check <folder>` passes (section 9), and there's no `<name>.error` in your mods folder. Once it's placed, `managr shot` shows it as you meant.
 - `mod.json` has `spec` (`"0.6"`), `title` and `icon`; the folder name is lowercase with dashes.
 - `main.js` default-exports a class extending `View`, with state set in `init`.
 - Every color comes from `theme()`; every size fits `props()`.
@@ -704,7 +714,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). Later in 0.6, adds only: the rail's section menu (Add Section, Remove Section) and empty sections' drop zones (section 8a); a kept apps section's `props()` has `running`. |
+| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). Later in 0.6, adds only: the rail's section menu (Add Section, Remove Section) and empty sections' drop zones (section 8a); a kept apps section's `props()` has `running`. Later in 0.6, adds only: `managr shot` (section 9). |
 | 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a); `modEnabled()`, and switched-off mods no longer load embedded. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
