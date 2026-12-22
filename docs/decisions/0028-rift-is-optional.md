@@ -44,4 +44,4 @@ mod keeps the core whole without it, and leaves room for others
   read answers defensively.
 - Upstream Rift still shrinks windows over 70% of the screen on its
   first layout (fixed in our fork's 8cca4a8 and dc6f1fa). Upstreaming
-  it waits until after 0.1.
+  it is a PR for later, when Robb says.
