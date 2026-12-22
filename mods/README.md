@@ -1,10 +1,10 @@
 # Writing a Managr mod
 
-**Mod spec 0.5**
+**Mod spec 0.6**
 
 This is everything needed to write a Managr mod from scratch, without reading Managr's code. It is written to be handed to a person or a language model as the whole brief.
 
-Managr does signal management for macOS: it reads what's going on in your apps and what wants you. Everything it shows is drawn by mods. The surface it ships with is the rail: a thin bar on any edge of the screen with your apps (Dock-style, running dots and badges), your spaces, and items such as Trash and Preferences. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
+Managr does signal management for macOS: it reads what's going on in your apps and what wants you. Everything it shows is drawn by mods. The surface it ships with is the rail: a thin bar on any edge of the screen with your apps (Dock-style, running dots and badges), items such as Trash and Preferences, and, while a spaces provider is on, your spaces. A **mod** is a small piece of UI written in JavaScript that Managr draws in one of its **places**:
 
 | Place | What it is | Typical size |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 ```json
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -57,7 +57,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `spec` | yes | The spec version the mod was written for, as a string: `"0.5"`. |
+| `spec` | yes | The spec version the mod was written for, as a string: `"0.6"`. |
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
@@ -66,6 +66,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
 | `capabilities` | for some calls | What the mod uses that macOS asks permission for. See section 2b. |
+| `provides` | no | `"spaces"`: this mod is the spaces provider (section 6a). It may share `spaces.*` keys and takes requests from `nextRequest()`. |
 | `writes` | no | Other mods' settings blocks this mod may change with `setSetting(key, value, block)`, such as `["windows"]`. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 
@@ -90,6 +91,7 @@ A mod declares what the user can change under `"settings"` in `mod.json`, each w
 | `options` | for `choice` | The allowed values. |
 | `example` | when the default doesn't show what the setting takes (`null`, an empty list, objects missing optional properties) | Shown commented out in place of the default, so the user sees every property it takes. For objects, include every property, optional ones too; then say what the default is in `title`. |
 | `unit`, `min`, `max` | no | For numbers. |
+| `needs` | no | `"spaces"`: the setting means something only with a spaces provider, so Preferences offers it only while one is on (a value you set stays either way). |
 
 The user's values live in `~/.config/managr/settings.json`, one block per mod by its folder name, holding only what they changed:
 
@@ -231,7 +233,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs the `screenRecording` capability. |
 | `openPreferences()` | `null` | Opens Managr's Preferences (the Preferences rail item uses it). |
 | `tiles()` | `[{ name, title }]` | The mods that open as tiles (`launch`), switched on. |
-| `openTile(name)` | `null` | Opens a mod (by folder name) as a tile in the current space. |
+| `openTile(name)` | `null` | Opens a mod (by folder name) as a tile. |
 | `quit()` | `null` | Quits Managr. |
 | `signals()` | `[{ source, id, kind, title, detail?, urgency?, app?, created, updated, actions? }]` | The live signals sent to Managr's bus (things that want you), most urgent first, without the ones you dismissed. `app` is the bundle id a signal belongs to; without one it belongs to no app on the rail. |
 | `openSignal(source, id)` | `null` | Runs the signal's first action: opens its URL, brings its app forward, focuses its herdr pane or runs its command. |
@@ -270,7 +272,7 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `activateApp(bundle)` | `null` | Brings an app forward, opening it if needed. |
 | `hideApp(bundle)`, `quitApp(bundle)`, `revealApp(bundle)` | `null` | Hides an app, quits it, or shows it in the Finder. |
 | `frontWindow(pid)` | `number \| null` | The window server id of an app's front window, or `null` when it has none on screen. |
-| `windows()` | `[{ id, pid, bundle, app, title, frame, minimized, focused }]` | Every regular app's standard windows, read by Managr itself through Accessibility, with no window engine: apps in launch order, each app's windows front to back. `id` is the window server id (what `windowImage()` and `raiseWindow()` take, and `window_server_id` in `spaces()`); `frame` in screen points; `focused` is the front app's main window. Kept live as windows open, close, move, retitle and minimize. Only the current macOS Space's windows; empty without Accessibility, and in tiles. |
+| `windows()` | `[{ id, pid, bundle, app, title, frame, minimized, focused }]` | Every regular app's standard windows, read by Managr itself through Accessibility, with no window engine: apps in launch order, each app's windows front to back. `id` is the window server id (what `windowImage()` and `raiseWindow()` take, and a spaces provider's window ids); `frame` in screen points; `focused` is the front app's main window. Kept live as windows open, close, move, retitle and minimize. Only the current macOS Space's windows; empty without Accessibility, and in tiles. |
 | `raiseWindow(id)` | `boolean` | Brings a window from `windows()` forward (unminimized, raised) and its app to the front; `false` when no window has that id. |
 | `appOrder()` | `string[]` | The order apps were dragged into, as bundle ids. Apps not in it go after. |
 | `setAppOrder(order)` | `null` | Saves that order. |
@@ -278,13 +280,10 @@ The built-in mods (the rail, apps, spaces, popovers, menus) are written with the
 | `dockBadges()` | `Promise<[{ name, badge }]>` | The badges the Dock shows, by the Dock item's title. |
 | `tabs(bundle)` | `Promise<[{ window, index, title, url, active }] \| null>` | A browser's tabs, through Apple Events. `null` for an app that isn't a browser Managr knows. |
 | `focusTab(bundle, tab)` | `null` | Brings a tab from `tabs()` and its window to the front. |
-| `spaces()` | `[{ index, name, is_active, window_count, windows }] \| null` | The window engine's spaces and their windows, in order. `null` while it isn't answering. |
-| `windowEngineStatus()` | `string \| null` | Why the window engine isn't answering, while it isn't. |
-| `managed()` | `boolean` | Whether the window engine is managing windows now (⌥Z toggles it). |
-| `setManaged(on)` | `null` | Turns managing windows on or off. |
-| `switchSpace(index)` | `null` | Shows a space. |
-| `moveWindowToSpace(windowServerId, index)` | `null` | Moves a window to a space, staying where you are. |
-| `focusWindow(window)` | `null` | Brings a window from `spaces()` forward, through the window engine. For one from `windows()`, use `raiseWindow()`. |
+| `provider(kind)` | `string \| null` | The switched-on mod that provides `kind` (`"spaces"`), or `null`: then there are no spaces anywhere, and the rail is a Dock (section 6a). |
+| `request(kind, verb, args?)` | `string` | Asks the switched-on provider of `kind` to do something, and returns its name. For `"spaces"`: `switch { index }`, `moveWindow { window, index }` (a window server id), `focus { window }` (showing its space first). Throws when no provider is on or it isn't taking requests. |
+| `nextRequest()` | `Promise<{ verb, args, from, at }>` | For a mod with `provides`: the next request for it (`from` is the asking mod). Loop on it in `cx.spawn`. Requests older than 2 seconds are dropped. |
+| `windowEngineStatus()` | `string \| null` | Why the window engine isn't answering, while it isn't. Show it only while a spaces provider is on. |
 | `setGaps(left, right, bottom)` | `null` | How far the window engine keeps windows from the screen's edges, in points (room for a rail). Applies at once. |
 | `tileOf(windowTitle)` | `{ name, title, icon } \| null` | The mod a tile window shows, by the window's title. |
 | `closeTile(pid)` | `null` | Closes a tile by its process id. |
@@ -390,11 +389,13 @@ Without `surface`, your mod has no box of its own and draws straight onto its ho
 
 The rail and popovers are mods too: `rail` and `popover` in the mods folder, with `"host": true` (places other mods go; always on). The rail reads its own surface with `surface("rail")` and draws it. To change how the rail looks, override its `surface` in `settings.json`. In a popover's card, a mod whose `surface` asks for a box gets one: the popover frames it with that radius, edge and shadow.
 
-The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are your spaces (`spaces`) and the apps pinned to every space (`pinned`). Mods read them with `settings("windows")`; a mod that lists `"windows"` in `writes` may change them. The window engine's live state comes from `spaces()` and the calls in section 4a; Managr's own view of windows, without the engine, from `windows()`.
+The window preview (`window`, popovers' default content) has `"fixed": true`: part of Managr, always on. Its `preview` setting (`"window": { "preview": false }`) turns the picture off, leaving the window list. The window manager is a mod too, `windows`: a service with `"service": true` that draws nothing. Its settings are the apps pinned to the rail (`pinned`) and, with a spaces provider, your spaces (`spaces`) and the apps shown on every space (`all_spaces`). Mods read them with `settings("windows")`; a mod that lists `"windows"` in `writes` may change them. Windows come from `windows()`, Managr's own reader; spaces only from a provider.
 
-### Spaces providers: what's "here"
+### Spaces providers
 
-The rail's "here" apps (the apps container holding `"space"`) come from a provider. A mod that knows spaces shares the space shown under the key `spaces.current`:
+There are spaces only while a **spaces provider** is on: a mod with `"provides": "spaces"` in its mod.json, switched on. `provider("spaces")` names it, or is `null`. Without one, the rail is a Dock (pinned apps, then running apps with windows, then items), and nothing anywhere talks of spaces: no spaces strip, no "Move to…" or "Show on All Spaces", no space names on windows, no spaces in Managr's menu, no space settings in Preferences. A mod that shows anything about spaces checks `provider("spaces")` first.
+
+**Facts.** The provider shares the space shown under `spaces.current` (only it may share `spaces.*` keys):
 
 ```js
 share("spaces.current", {
@@ -403,11 +404,29 @@ share("spaces.current", {
   apps: ["com.apple.Safari"],  // bundle ids with windows there, in window order
   windows: [12345],         // their window server ids (windows()'s `id`)
   elsewhere: ["com.apple.Music"], // bundle ids with windows only on other spaces
+  spaces: [                 // every space, in order
+    { index: 0, name: "Main", active: true,
+      windows: [{ id: 12345, pid: 501, bundle: "com.apple.Safari", app: "Safari", title: "Start", focused: true, frame: { x: 0, y: 0, width: 800, height: 600 } }] },
+  ],
   at: Date.now(),           // when shared
 });
 ```
 
-Share it again at least every second while your mod runs (with a fresh `at`), and soon after the space changes. Switching your mod off clears the value at once (Managr clears what a switched-off mod last shared), and readers ignore a value more than 3 seconds old anyway; share `null` when you know there's no space. With a provider, "here" is that space: apps pinned to it, its windows' apps, and windowless apps last used there (`lastSpaces()`, which Managr notes from the same value). Without one, "here" is every running app with a standard window (`windows()`). The built-in `spaces` mod is the provider today, from the window engine's `spaces()`; window cards and the app menu use `spaces()` while the engine answers, and `windows()` when it doesn't.
+Each window is shaped as `windows()` has them, its `id` the window server id. Share it again at least every second while your mod runs (with a fresh `at`), and soon after the space changes. Switching your mod off clears the value at once, and readers ignore a value more than 3 seconds old anyway; share `null` when you know there's no space. With a provider, the rail's "here" apps (the apps container holding `"space"`) are that space's: apps pinned to it, its windows' apps, and windowless apps last used there (`lastSpaces()`, which Managr notes from the same value). Without one, "here" is every running app with a standard window (`windows()`).
+
+**Verbs.** Others ask with `request("spaces", verb, args)`: `switch { index }`, `moveWindow { window, index }`, `focus { window }` (a window on another space: show that space, then the window). The provider takes them in a loop:
+
+```js
+cx.spawn(async (cx) => {
+  for (;;) {
+    const { verb, args } = await nextRequest();
+    // …do it, then
+    cx.notify();
+  }
+});
+```
+
+Only the switched-on provider receives requests; with more than one on, the first by name is the provider. The built-in `spaces` mod is the provider today, on the embedded window engine: it alone gets the engine's own calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), which no other mod (and no copy of it you make) can import.
 
 ### Coming: talking to your host
 
@@ -494,7 +513,7 @@ A countdown mod. In the rail, a ring shows the time left; in a popover, Start, P
 
 ```json
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "title": "Pomodoro",
   "icon": "timer",
   "launch": true,
@@ -601,7 +620,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 ## 11. Checklist before you're done
 
-- `mod.json` has `spec` (`"0.5"`), `title` and `icon`; the folder name is lowercase with dashes.
+- `mod.json` has `spec` (`"0.6"`), `title` and `icon`; the folder name is lowercase with dashes.
 - `main.js` default-exports a class extending `View`, with state set in `init`.
 - Every color comes from `theme()`; every size fits `props()`.
 - Anything a user might want different is a setting with a default, read through `settings()`.
@@ -615,6 +634,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
+| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. |
 | 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a); `modEnabled()`, and switched-off mods no longer load embedded. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |

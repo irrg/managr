@@ -13,8 +13,17 @@ pub(super) fn shown_value(field: &serde_json::Value) -> &serde_json::Value {
 /// all), with each setting it declares but you haven't written yet added as
 /// a commented-out line at its default, its description above it.
 /// Uncomment one to set it. A mod with no block yet gets all of them.
+/// Whether a setting is offered: it needs no provider, or the one it needs
+/// is on.
+pub(super) fn shown_without_provider(field: &serde_json::Value, on: impl Fn(&str) -> bool) -> bool {
+    field.get("needs").and_then(|n| n.as_str()).is_none_or(on)
+}
+
 pub fn settings_document(name: &str) -> String {
-    let schema = manifest(name).get("settings").and_then(|x| x.as_object()).cloned().unwrap_or_default();
+    let mut schema = manifest(name).get("settings").and_then(|x| x.as_object()).cloned().unwrap_or_default();
+    // Settings that mean something only with a provider (`"needs":
+    // "spaces"`) aren't offered without one; any you set stay as written.
+    schema.retain(|_, field| shown_without_provider(field, |k| provider(k).is_some()));
     let mine = crate::settings::get_block(name);
     let wrap = |text: &str| -> Vec<String> {
         let mut lines = vec![String::new()];
@@ -149,6 +158,14 @@ pub fn settings_document(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_settings_show_only_with_their_provider() {
+        let field = serde_json::json!({ "needs": "spaces", "title": "Your spaces" });
+        assert!(!shown_without_provider(&field, |_| false));
+        assert!(shown_without_provider(&field, |k| k == "spaces"));
+        assert!(shown_without_provider(&serde_json::json!({ "title": "Side" }), |_| false));
+    }
 
     #[test]
     fn the_editor_documents_every_setting() {

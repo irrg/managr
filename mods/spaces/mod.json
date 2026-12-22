@@ -1,5 +1,6 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "title": "Spaces",
-  "icon": "layout-grid"
+  "icon": "layout-grid",
+  "provides": "spaces"
 }

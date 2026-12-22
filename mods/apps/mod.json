@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "title": "Apps",
   "icon": "app-window",
   "writes": ["windows"]

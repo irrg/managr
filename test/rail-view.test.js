@@ -52,8 +52,10 @@ test("with a card open, another item's opens at once", async () => {
   m.unmount();
 });
 
+const withSpaces = { provider: (k) => (k === "spaces" ? "spaces" : null) };
+
 test("storeys: the spaces and the items side by side across a thick rail", async () => {
-  const m = await rail({ settings: { rail: { icon_size: 64, small_icons: "storeys", items: ["trash", "preferences"] }, windows: {} } });
+  const m = await rail({ settings: { rail: { icon_size: 64, small_icons: "storeys", items: ["trash", "preferences"] }, windows: {} }, fakes: withSpaces });
   const ids = m.render().ids();
   assert.ok(ids.includes("storeys"));
   assert.ok(ids.includes("card-trash") && ids.includes("card-preferences"));
@@ -128,7 +130,7 @@ const spaces = (opts = {}) =>
     props: { frame: { x: 0, y: 0 }, side: "left", icon: 40 },
     settings: { windows: { spaces: [{ name: "Mail" }] } },
     ...opts,
-    fakes: { spaces: () => spaceList, managed: () => false, ...opts.fakes },
+    fakes: { spaces: () => spaceList, managed: () => false, provider: () => "spaces", ...opts.fakes },
   });
 
 test("spaces turn window management on once", async () => {
@@ -212,34 +214,49 @@ test("an app's signals show first; × dismisses, a click opens", async () => {
 // The rail's embedded mods, by key.
 const modKeys = (root) => root.findAll((e) => e.kind === "mod").map((e) => e.key);
 
-test("the spaces show while their mod is on, and go when it's switched off", async () => {
-  const off = new Set();
-  const m = await rail({ fakes: { modEnabled: (n) => !off.has(n) } });
+test("the spaces show while a provider is on, and go when it's switched off", async () => {
+  let on = true;
+  const m = await rail({ fakes: { provider: (k) => (k === "spaces" && on ? "spaces" : null) } });
   let root = m.render();
   assert.ok(modKeys(root).includes("spaces"));
   assert.ok(root.ids().includes("line-spaces"));
   // Switched off live (Preferences): drawn again within a second, without.
-  off.add("spaces");
+  on = false;
   const before = m.cx.notified;
   await m.advance(1000);
   assert.ok(m.cx.notified > before);
   root = m.render();
   assert.ok(!modKeys(root).includes("spaces"));
   assert.ok(!root.ids().includes("line-spaces"));
-  // This space's apps and the items stay.
+  // The apps here and the items stay.
   assert.ok(modKeys(root).includes("space") && modKeys(root).includes("pinned"));
   assert.ok(root.ids().includes("card-trash") && root.ids().includes("line-items"));
   // And back on.
-  off.delete("spaces");
+  on = true;
   await m.advance(1000);
   assert.ok(modKeys(m.render()).includes("spaces"));
   m.unmount();
 });
 
+test("without a provider the rail is a Dock: no spaces, no engine talk", async () => {
+  const m = await rail({
+    settings: { rail: { side: "left", wide: true, items: ["trash"] }, windows: {} },
+    fakes: { windowEngineStatus: () => "Waiting for the window engine" },
+  });
+  const root = m.render();
+  assert.ok(!modKeys(root).includes("spaces"));
+  assert.ok(!root.ids().includes("line-spaces"));
+  assert.doesNotMatch(root.text(), /engine|space/i);
+  m.unmount();
+  // With one, the engine's trouble shows on the wide rail as before.
+  const n = await rail({ settings: { rail: { side: "left", wide: true, items: ["trash"] }, windows: {} }, fakes: { ...withSpaces, windowEngineStatus: () => "Waiting for the window engine" } });
+  assert.match(n.render().text(), /Waiting for the window engine/);
+  n.unmount();
+});
+
 test("storeys without the spaces: the items in a row at the end", async () => {
   const m = await rail({
     settings: { rail: { icon_size: 64, small_icons: "storeys", items: ["trash", "preferences"] }, windows: {} },
-    fakes: { modEnabled: (n) => n !== "spaces" },
   });
   const root = m.render();
   assert.ok(!root.ids().includes("storeys"));

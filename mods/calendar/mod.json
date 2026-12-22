@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "capabilities": [
     {"name": "calendar", "why": "Calendar mod: shows today's events and the next meeting."}
   ],

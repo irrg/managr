@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "capabilities": [
     {"name": "automation:com.apple.Safari", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
     {"name": "automation:com.apple.SafariTechnologyPreview", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},

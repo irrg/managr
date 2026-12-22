@@ -6,15 +6,18 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, spaces, windows, raiseWindow, route, settings, focusWindow, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
-import { appWindows, fromReader, focusPlan, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
+import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, windows, raiseWindow, route, settings, request, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
+import { appWindows, fromReader, focusPlan, spacesFrom, elsewhereOf, SPACE_KEY, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
 
 // Brings a window forward (see focusPlan).
 function focus(w) {
   const plan = focusPlan(w);
-  if (plan?.engine) focusWindow(plan.engine);
+  if (plan?.spaces != null) request("spaces", "focus", { window: plan.spaces });
   else if (plan) raiseWindow(plan.raise);
 }
+
+// The spaces provider's spaces; none without one.
+const spaceList = () => spacesFrom(shared(SPACE_KEY));
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
@@ -34,7 +37,7 @@ export default class Popover extends View {
     const p = props();
     // A rail item (Trash, Preferences): its own card, drawn by its mod.
     // Else an app's.
-    const windows = p.item ? [] : appWindows(p.bundle, spaces() ?? [], windowList());
+    const windows = p.item ? [] : appWindows(p.bundle, spaceList(), windowList());
     // Herdr, with agents or terminals: them, and its Asks panel.
     this.herdr = !p.item && p.name?.toLowerCase() === "herdr" && agents().length > 0;
     this.content = p.item
@@ -138,10 +141,11 @@ export default class Popover extends View {
   // Clicking the title does what clicking the icon does: the app's window
   // here, else the app.
   openApp() {
-    const all = spaces() ?? [];
+    const all = spaceList();
+    const active = all.find((s) => s.active);
     const mine = all.length ? null : windowList().filter((w) => w.bundle === props().bundle);
-    const here = all.length ? all.find((s) => s.is_active)?.windows.find((w) => w.bundle_id === props().bundle) : mine.find((w) => w.focused) ?? mine.find((w) => !w.minimized) ?? mine[0];
-    if (here) focus(all.length ? here : fromReader(here));
+    const here = all.length ? active?.windows.find((w) => w.bundle === props().bundle) : mine.find((w) => w.focused) ?? mine.find((w) => !w.minimized) ?? mine[0];
+    if (here) focus(fromReader(here, all.length ? active.index : null));
     else activateApp(props().bundle);
     closeWindow();
   }
@@ -249,11 +253,11 @@ export default class Popover extends View {
     return pid == null ? null : frontWindow(pid);
   }
 
-  // Windows as rows: those on other spaces say which.
+  // Windows as rows: with spaces, those on other spaces say which.
   listed(list) {
-    const here = (spaces() ?? []).find((s) => s.is_active)?.index;
-    const names = settings("windows").spaces ?? [];
-    return list.map((w) => ({ ...w, elsewhere: w.space == null || w.space === here ? null : names[w.space]?.name ?? `Space ${w.space + 1}` }));
+    const all = spaceList();
+    const names = all.length ? settings("windows").spaces ?? [] : [];
+    return list.map((w) => ({ ...w, elsewhere: elsewhereOf(w, all, names) }));
   }
 
   // Rows, at most MAX_ROWS, then how many more.

@@ -39,13 +39,18 @@ test("without a provider, here is every app with a window, once each", () => {
 
 test("with a provider, here is its space, joined with the reader's windows", () => {
   const shared = current(SPACES, 5000);
-  assert.deepEqual(shared, { index: 0, name: "Main", apps: ["com.microsoft.VSCode"], windows: [1], elsewhere: ["com.apple.Safari"], at: 5000 });
+  const { spaces, ...rest } = shared;
+  assert.deepEqual(rest, { index: 0, name: "Main", apps: ["com.microsoft.VSCode"], windows: [1], elsewhere: ["com.apple.Safari"], at: 5000 });
+  // Every space, its windows as windows() has them.
+  assert.deepEqual(spaces.map((s) => [s.index, s.name, s.active, s.windows.map((w) => [w.id, w.pid, w.bundle, w.title])]), [[0, "Main", true, [[1, 10, "com.microsoft.VSCode", "w1"]]], [1, "Web", false, [[2, 20, "com.apple.Safari", "w2"]]]]);
   const h = hereFrom(shared, WINDOWS, 5500);
   assert.equal(h.spaces, true);
   assert.equal(h.index, 0);
   assert.deepEqual(h.apps, ["com.microsoft.VSCode"]);
   assert.deepEqual(h.windows.map((w) => w.id), [1]);
   assert.deepEqual(h.elsewhere, ["com.apple.Safari"]);
+  assert.equal(h.list.length, 2);
+  assert.deepEqual(hereFrom(null, WINDOWS).list, []);
 });
 
 test("a provider that stopped sharing is ignored", () => {
@@ -78,8 +83,8 @@ test("clicking without spaces raises the app's window from the reader", () => {
   assert.equal(clickPlan("a", [], false, two).raise.id, 4);
   assert.equal(clickPlan("a", [], false, [two[0]]).raise.id, 3);
   assert.deepEqual(clickPlan("com.apple.Music", [], false, WINDOWS), { open: "com.apple.Music" });
-  // With spaces, the engine's plan as before.
-  assert.equal(clickPlan("com.microsoft.VSCode", SPACES, false, WINDOWS).focus.window_server_id, 1);
+  // With a provider, through it: Code's window here.
+  assert.deepEqual(clickPlan("com.microsoft.VSCode", current(SPACES).spaces, false, WINDOWS), { focus: 1 });
 });
 
 test("window cards without spaces list the reader's windows, focused by id", () => {
@@ -87,12 +92,12 @@ test("window cards without spaces list the reader's windows, focused by id", () 
   assert.deepEqual(list.map((w) => [w.window_server_id, w.title, w.is_focused, w.space]), [[1, "w1", true, null], [3, "w3", false, null]]);
   assert.equal(list[0].frame.size.width, 800);
   assert.deepEqual(focusPlan(list[0]), { raise: 1 });
-  // An engine window goes through the engine.
-  assert.deepEqual(focusPlan(SPACES[0].windows[0]), { engine: SPACES[0].windows[0] });
+  // A window on a space goes through the spaces provider.
+  const spaced = appWindows("com.apple.Safari", current(SPACES).spaces, WINDOWS);
+  assert.equal(spaced[0].space, 1);
+  assert.deepEqual(focusPlan(spaced[0]), { spaces: 2 });
   assert.deepEqual(focusPlan({ id: 7 }), { raise: 7 });
   assert.equal(focusPlan({}), null);
-  // With spaces, the engine's windows as before.
-  assert.equal(appWindows("com.apple.Safari", SPACES, WINDOWS)[0].space, 1);
 });
 
 test("the app menu lists the reader's windows without spaces", () => {
@@ -153,7 +158,7 @@ test("view: clicking an app without spaces raises its window", async () => {
 });
 
 test("view: the spaces mod shares the space shown, and refreshes it", async () => {
-  const m = await mount("spaces", { props: { icon: 40, side: "left" }, settings: { windows: {} }, fakes: { spaces: () => SPACES, managed: () => true } });
+  const m = await mount("spaces", { props: { icon: 40, side: "left" }, settings: { windows: {} }, fakes: { spaces: () => SPACES, managed: () => true, provider: () => "spaces" } });
   const first = m.state.shared[SPACE_KEY];
   assert.deepEqual(first.apps, ["com.microsoft.VSCode"]);
   assert.equal(first.index, 0);

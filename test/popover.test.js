@@ -1,17 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appWindows, contentFor, keepsOpen, capped, popRect, isCurrent } from "../mods/popover/pop.js";
+import { appWindows, contentFor, keepsOpen, capped, popRect, isCurrent, elsewhereOf, spacesFrom } from "../mods/popover/pop.js";
 import { hintFor } from "../mods/popover/pop.js";
 import { popFrame, badgeFor, dotPlace } from "../mods/apps/apps.js";
 
-const win = (title, w, h, id = 1) => ({ title, bundle_id: "com.x", app_name: "X", window_server_id: id, frame: { size: { width: w, height: h } } });
+// The spaces provider's spaces, their windows as windows() has them.
+const win = (title, w, h, id = 1) => ({ id, title, bundle: "com.x", app: "X", frame: { x: 0, y: 0, width: w, height: h } });
 const SPACES = [
-  { index: 0, windows: [win("small", 100, 100, 1), { title: "other", bundle_id: "com.y" }] },
-  { index: 1, windows: [win("big", 800, 600, 2)] },
+  { index: 0, active: true, windows: [win("small", 100, 100, 1), { id: 9, title: "other", bundle: "com.y" }] },
+  { index: 1, active: false, windows: [win("big", 800, 600, 2)] },
 ];
 
 test("an app's windows across spaces, with their space", () => {
   assert.deepEqual(appWindows("com.x", SPACES).map((w) => [w.title, w.space]), [["small", 0], ["big", 1]]);
+});
+
+test("a window on another space says which, only with spaces", () => {
+  const [small, big] = appWindows("com.x", SPACES);
+  assert.equal(elsewhereOf(small, SPACES), null);
+  assert.equal(elsewhereOf(big, SPACES), "Space 2");
+  assert.equal(elsewhereOf(big, SPACES, [{}, { name: "Web" }]), "Web");
+  assert.equal(elsewhereOf({ ...big, space: 1 }, []), null);
+  // The provider's value, while fresh.
+  assert.equal(spacesFrom({ index: 0, spaces: SPACES, at: 0 }, 1000).length, 2);
+  assert.deepEqual(spacesFrom({ index: 0, spaces: SPACES, at: 0 }, 4000), []);
+  assert.deepEqual(spacesFrom(null), []);
 });
 
 test("a routed mod shows; no route lists the windows", () => {

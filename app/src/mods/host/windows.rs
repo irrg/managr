@@ -26,6 +26,11 @@ pub fn shared(key: &str) -> Option<serde_json::Value> {
     SHARED.with_borrow(|m| m.get(key).cloned())
 }
 
+/// The kind of provider whose key this is (`spaces.current`: spaces).
+pub(super) fn reserved_kind(key: &str) -> Option<&'static str> {
+    KINDS.iter().copied().find(|k| key.strip_prefix(k).is_some_and(|rest| rest.starts_with('.')))
+}
+
 pub(super) fn register(m: HostModule, name: String) -> HostModule {
     m
         .function("apps", |_| {
@@ -104,12 +109,6 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Quit);
             Ok(HostValue::Null)
         })
-        .function("spaces", |_| {
-            Ok(match crate::wm::latest() {
-                Some(list) => json_to_host(&serde_json::to_value(list).unwrap_or_default()),
-                None => HostValue::Null,
-            })
-        })
         // Managr's own window reader: each regular app's standard windows.
         .function("windows", |_| {
             let front = crate::pin::frontmost_pid();
@@ -148,6 +147,16 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             if !value.is_null() && !is_enabled(&name) {
                 return Ok(HostValue::Null);
             }
+            // A provider's keys (`spaces.current`) are its alone: no other
+            // mod can say what the spaces are.
+            if let Some(kind) = reserved_kind(&key)
+                && provider(kind).as_deref() != Some(name.as_str())
+            {
+                if value.is_null() {
+                    return Ok(HostValue::Null);
+                }
+                return Err(HostError::new(format!("only the {kind} provider shares {key} (\"provides\": \"{kind}\" in its mod.json, switched on)")));
+            }
             SHARED_BY.with_borrow_mut(|by| if value.is_null() { by.remove(&key) } else { by.insert(key.clone(), name.clone()) });
             SHARED.with_borrow_mut(|m| if value.is_null() { m.remove(&key) } else { m.insert(key, value) });
             Ok(HostValue::Null)
@@ -175,35 +184,6 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             Ok(HostValue::Null)
         })
         .function("windowEngineStatus", |_| Ok(crate::background::wm_status().map(HostValue::Str).unwrap_or(HostValue::Null)))
-        .function("managed", |_| Ok(HostValue::Bool(crate::wm::managed_now())))
-        .function("setManaged", |a| {
-            crate::wm::set_managed(a.boolean(0)?);
-            Ok(HostValue::Null)
-        })
-        .function("switchSpace", |a| {
-            let index = a.number(0)? as usize;
-            crate::wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::SwitchToWorkspace(index)));
-            Ok(HostValue::Null)
-        })
-        .function("moveWindowToSpace", |a| {
-            let (server_id, index) = (a.number(0)? as u32, a.number(1)? as usize);
-            crate::wm::command(rift_client::RiftCommand::Layout(rift_client::LayoutCommand::MoveWindowToWorkspace {
-                workspace: rift_client::WorkspaceSelector::Index(index),
-                follow: false,
-                window_id: Some(server_id),
-            }));
-            Ok(HostValue::Null)
-        })
-        .function("focusWindow", |a| {
-            // A window from spaces(): its id ({pid, idx}) and server id.
-            let w = a.value(0)?;
-            let id = w.get("id").ok_or_else(|| HostError::new("focusWindow needs a window from spaces()"))?;
-            let n = |k: &str| id.get(k).and_then(|v| v.as_number()).ok_or_else(|| HostError::new(format!("the window's id needs {k}")));
-            let window_id = rift_client::WindowId { pid: n("pid")? as i32, idx: n("idx")? as u32 };
-            let window_server_id = w.get("window_server_id").and_then(|v| v.as_number()).map(|v| v as u32);
-            crate::wm::command(rift_client::RiftCommand::Reactor(rift_client::ReactorCommand::FocusWindow { window_id, window_server_id }));
-            Ok(HostValue::Null)
-        })
         .function("moveWindow", |_| {
             herdr_shell::with_current(|window, _| window.start_window_move());
             Ok(HostValue::Null)
@@ -227,6 +207,13 @@ mod tests {
     fn put(key: &str, by: &str) {
         SHARED.with_borrow_mut(|m| m.insert(key.into(), serde_json::json!({ "index": 1 })));
         SHARED_BY.with_borrow_mut(|m| m.insert(key.into(), by.into()));
+    }
+
+    #[test]
+    fn providers_keys_are_reserved() {
+        assert_eq!(reserved_kind("spaces.current"), Some("spaces"));
+        assert_eq!(reserved_kind("spacesx"), None);
+        assert_eq!(reserved_kind("lit"), None);
     }
 
     #[test]

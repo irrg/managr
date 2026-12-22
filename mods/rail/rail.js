@@ -178,8 +178,9 @@ export function inPairs(list) {
   return out;
 }
 
-// With `spaces` false (the spaces mod switched off), no spaces and no
-// line before them.
+// `spaces` is the spaces provider's mod, drawn after the apps (true: the
+// `spaces` mod); null or false (no provider on), no spaces and no line
+// before them: the rail is a Dock.
 export function sections(frame, icon, side = "left", wide = false, sizes = {}, rail = frame, small = "row", spaces = true) {
   const props = { frame, rail, width: wide && side !== "bottom" ? EXPANDED : thickness(icon), icon, side, wide };
   const size = (v) => (typeof v === "number" && v > 0 ? v : null);
@@ -192,17 +193,20 @@ export function sections(frame, icon, side = "left", wide = false, sizes = {}, r
           { line: true, key: "line-spaces" },
           // The spaces always show whole (their swipe switches spaces, so
           // they can't scroll): no size, no scroll box.
-          { mod: "spaces", key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
+          { mod: spaces === true ? "spaces" : spaces, key: "spaces", props: { ...props, icon: glyphSize(icon, wide), small }, clips: true },
         ]
       : []),
   ];
 }
 
 // The rail's mods that are switched on (`on` answers for a name, as
-// modEnabled does): whether the spaces show, and the items left at the end.
-export function switchedOn(items, on) {
+// modEnabled does): the spaces provider's mod (`provider`, as
+// provider("spaces") answers; null: no spaces), and the items left at the
+// end.
+export function switchedOn(items, on, provider = null) {
   const yes = (name) => on(name) !== false;
-  return { spaces: yes("spaces"), items: (Array.isArray(items) ? items : []).filter((name) => typeof name === "string" && name && yes(name)) };
+  const spaces = typeof provider === "string" && provider && yes(provider) ? provider : null;
+  return { spaces, items: (Array.isArray(items) ? items : []).filter((name) => typeof name === "string" && name && yes(name)) };
 }
 
 // The `items` setting (mods' names, for the rail's end) as mods drawn in

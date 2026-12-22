@@ -67,6 +67,10 @@ function defaults() {
     pointer: () => ({ x: 0, y: 0 }),
     openSurfaceKey: () => null,
     spaces: () => [],
+    // No spaces provider unless a test says so; a provider's requests
+    // never come.
+    provider: () => null,
+    nextRequest: () => new Promise(() => {}),
     apps: () => [],
     screens: () => [],
     signals: () => [],
@@ -141,7 +145,10 @@ export async function mount(mod, { props = {}, settings = {}, shared = {}, fakes
 
   // Waits for spawned work (and the work it spawns).
   async function settle() {
-    for (let i = 0; i < 50 && pending.size; i++) await Promise.allSettled([...pending]);
+    // Work that waits on the host for good (a provider's nextRequest())
+    // is left waiting: each round ends after a turn of the event loop.
+    const turn = () => new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 50 && pending.size; i++) await Promise.race([Promise.allSettled([...pending]), turn()]);
     await new Promise((r) => setImmediate(r));
   }
 

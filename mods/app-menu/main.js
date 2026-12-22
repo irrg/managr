@@ -15,12 +15,9 @@ import {
   hideApp,
   quitApp,
   revealApp,
-  spaces,
   windows,
   raiseWindow,
-  moveWindowToSpace,
-  focusWindow,
-  switchSpace,
+  request,
   settings,
   setSetting,
   route,
@@ -29,7 +26,7 @@ import {
   shared,
   share,
 } from "managr";
-import { menuItems, menuEffect, outside, menuRect, ROW, PAD } from "./menu.js";
+import { menuItems, menuEffect, outside, menuRect, spacesFrom, SPACE_KEY, ROW, PAD } from "./menu.js";
 
 // Closes this window, and the row it lit stops being lit.
 function closeWindow() {
@@ -50,14 +47,14 @@ export default class AppMenu extends View {
     });
   }
 
-  // What the menu works from: the window engine's spaces and the windows
-  // mod's settings.
+  // What the menu works from: the spaces provider's spaces (none without
+  // one) and the windows mod's settings.
   state() {
     const w = settings("windows");
     // Its own mod (Music, Calendar) can be a tile; the window picture can't.
     const own = route(props().bundle, "popover");
     return {
-      spaces: spaces() ?? [],
+      spaces: spacesFrom(shared(SPACE_KEY)),
       defs: w.spaces ?? [],
       pinned: w.pinned ?? [],
       allSpaces: w.all_spaces ?? [],
@@ -70,21 +67,19 @@ export default class AppMenu extends View {
     const { bundle } = props();
     const id = item.id;
     if (item.window && item.space == null) raiseWindow(item.window.id);
-    else if (item.window) {
-      const active = state.spaces.find((s) => s.is_active);
-      if (active && item.space !== active.index) switchSpace(item.space);
-      focusWindow(item.window);
-    } else if (id === "open") activateApp(bundle);
+    // Through the spaces provider, which shows its space first.
+    else if (item.window) request("spaces", "focus", { window: item.window.id });
+    else if (id === "open") activateApp(bundle);
     else if (id === "hide") hideApp(bundle);
     else if (id === "quit") quitApp(bundle);
     else if (id === "reveal") revealApp(bundle);
     else if (id === "close-tile" && props().tile) closeTile(props().tile.pid);
     else if (id === "tile" && state.tile) openTile(state.tile);
     else {
-      const active = state.spaces.find((s) => s.is_active)?.index ?? 0;
+      const active = state.spaces.find((s) => s.active)?.index ?? 0;
       const { set, moves } = menuEffect(id, bundle, state, active);
       for (const [key, value] of Object.entries(set)) setSetting(key, value, "windows");
-      for (const m of moves) moveWindowToSpace(m.id, m.to);
+      for (const m of moves) request("spaces", "moveWindow", { window: m.id, index: m.to });
     }
     closeWindow();
   }

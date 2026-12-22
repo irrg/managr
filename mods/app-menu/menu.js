@@ -1,42 +1,44 @@
 // Pure logic for the app menu, testable in Node.
 
-// What the menu offers for an app: its windows
-// (click to bring one forward; those on other spaces say which), Open when
-// it isn't running, Pin or Unpin, Show on All Spaces, Show as Tile (when it
-// has a mod of its own), a move to each other space (which pins it there;
-// not the space it's pinned to), Show in Finder, then Hide and Quit while
-// it runs. `state` is { spaces (the window engine's), defs (the windows
-// mod's spaces), pinned, allSpaces, tile (its own mod, or null), windows
-// (Managr's own reader's, used while the engine shows no spaces) }.
+// What the menu offers for an app: its windows (click to bring one
+// forward), Open when it isn't running, Pin or Unpin, Show as Tile (when it
+// has a mod of its own), Show in Finder, then Hide and Quit while it runs.
+// With a spaces provider, also: windows on other spaces say which, Show on
+// All Spaces, and a move to each other space (which pins it there; not the
+// space it's pinned to). `state` is { spaces (the provider's, each { index,
+// name, active, windows }; empty without one), defs (the windows mod's
+// spaces), pinned, allSpaces, tile (its own mod, or null), windows
+// (Managr's own reader's, used without spaces) }.
 export function menuItems(app, state) {
   // A tile (Managr's own window): only Close.
   if (app.tile) return [{ id: "close-tile", title: "Close" }];
   const { spaces = [], defs = [], pinned = [], allSpaces = [], tile = null, windows = [] } = state;
   const { bundle, name, running } = app;
-  const nameOf = (i) => defs[i]?.name ?? spaces.find((s) => s.index === i)?.name ?? `Space ${i + 1}`;
+  const spaced = spaces.length > 0;
+  const nameOf = (i) => defs[i]?.name ?? (spaces.find((s) => s.index === i)?.name || `Space ${i + 1}`);
   const items = [];
   for (const s of spaces) {
     for (const w of s.windows) {
-      if (w.bundle_id !== bundle) continue;
-      items.push({ id: `window:${s.index}:${w.id.pid}:${w.id.idx}`, title: w.title?.trim() || "Untitled", detail: s.is_active ? null : nameOf(s.index), window: w, space: s.index });
+      if (w.bundle !== bundle) continue;
+      items.push({ id: `window:${s.index}:${w.id}`, title: w.title?.trim() || "Untitled", detail: s.active ? null : nameOf(s.index), window: w, space: s.index });
     }
   }
-  if (!spaces.length) {
+  if (!spaced) {
     for (const w of windows) {
       if (w.bundle !== bundle) continue;
       items.push({ id: `window:${w.id}`, title: w.title?.trim() || "Untitled", detail: w.minimized ? "Minimized" : null, window: w, space: null });
     }
   }
   if (!running) items.push({ id: "open", title: `Open ${name}` });
-  const assigned = defs.findIndex((d) => (d.apps ?? []).includes(bundle));
+  const assigned = spaced ? defs.findIndex((d) => (d.apps ?? []).includes(bundle)) : -1;
   const pinnedAll = pinned.includes(bundle);
   const isPinned = pinnedAll || assigned >= 0;
   const everywhere = pinnedAll || allSpaces.includes(bundle);
   items.push(isPinned ? { id: "unpin", title: "Unpin Application" } : { id: "pin", title: "Pin Application" });
-  items.push({ id: "all-spaces", title: "Show on All Spaces", checked: everywhere });
+  if (spaced) items.push({ id: "all-spaces", title: "Show on All Spaces", checked: everywhere });
   if (tile) items.push({ id: "tile", title: "Show as Tile" });
   for (const s of spaces) {
-    if (s.is_active || s.index === assigned) continue;
+    if (s.active || s.index === assigned) continue;
     items.push({ id: `move:${s.index}`, title: `Move to ${nameOf(s.index)}` });
   }
   items.push({ id: "reveal", title: "Show in Finder" });
@@ -50,17 +52,23 @@ export function menuItems(app, state) {
 // What a pin, unpin, all-spaces or move does to the windows mod's
 // settings: { pinned, all_spaces, spaces } (the
 // ones that change) and the windows to move ({ id, to }, by window server
-// id). `active` is the current space's index.
+// id). `active` is the current space's index. Without spaces (no
+// provider: `state.spaces` empty), pinning is the rail's pinned apps only.
 export function menuEffect(id, bundle, state, active) {
   const { spaces = [], defs = [], pinned = [], allSpaces = [] } = state;
   const out = { set: {}, moves: [] };
   const without = (list) => list.filter((b) => b !== bundle);
+  if (!spaces.length) {
+    if (id === "pin" && !pinned.includes(bundle)) out.set.pinned = [...pinned, bundle];
+    else if (id === "unpin" && pinned.includes(bundle)) out.set.pinned = without(pinned);
+    return out;
+  }
   // Pinned to one space: its icon stays there, its windows go there.
   const assign = (to) => {
     out.set.spaces = defs.map((d, i) => ({ ...d, apps: i === to ? [...without(d.apps ?? []), bundle] : without(d.apps ?? []) }));
     for (const s of spaces) {
       if (s.index === to) continue;
-      for (const w of s.windows) if (w.bundle_id === bundle && w.window_server_id != null) out.moves.push({ id: w.window_server_id, to });
+      for (const w of s.windows) if (w.bundle === bundle && w.id != null) out.moves.push({ id: w.id, to });
     }
   };
   const unassign = () => {
@@ -95,6 +103,16 @@ export function menuEffect(id, bundle, state, active) {
     assign(Number(id.slice(5)));
   }
   return out;
+}
+
+// The spaces provider's spaces, from what it shares under "spaces.current"
+// (`current`); empty without one, or once its value is 3 s old (as
+// mods/apps/apps.js decides).
+export const SPACE_KEY = "spaces.current";
+export function spacesFrom(current, now = Date.now()) {
+  if (current == null || typeof current.index !== "number") return [];
+  if (typeof current.at === "number" && now - current.at > 3000) return [];
+  return Array.isArray(current.spaces) ? current.spaces : [];
 }
 
 // Whether a point is outside a rect (a press there closes the menu).

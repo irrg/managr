@@ -169,6 +169,30 @@ pub fn names() -> Vec<String> {
     out
 }
 
+/// What providers can provide (`"provides"` in mod.json).
+pub const KINDS: &[&str] = &["spaces"];
+
+/// What a mod provides (`"provides"` in its mod.json), if it's a kind
+/// Managr knows.
+pub fn provides(name: &str) -> Option<String> {
+    manifest(name).get("provides").and_then(|p| p.as_str()).filter(|p| KINDS.contains(p)).map(String::from)
+}
+
+/// The switched-on mod providing `kind`, or None: with more than one on,
+/// the first by name.
+pub fn provider(kind: &str) -> Option<String> {
+    first_provider(kind, names().into_iter().map(|n| {
+        let p = provides(&n);
+        let on = p.is_some() && is_enabled(&n);
+        (n, p, on)
+    }))
+}
+
+/// The rule: the first (by name, as listed) that's on and provides `kind`.
+pub(super) fn first_provider(kind: &str, mods: impl IntoIterator<Item = (String, Option<String>, bool)>) -> Option<String> {
+    mods.into_iter().find(|(_, p, on)| *on && p.as_deref() == Some(kind)).map(|(n, _, _)| n)
+}
+
 /// Where a mod can go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Place {
@@ -289,7 +313,7 @@ pub fn is_host(name: &str) -> bool {
 
 /// The mod spec this Managr implements (mods/README.md). 0.x may break
 /// between versions; from 1.0, every 1.x only adds.
-pub const SPEC: (u32, u32) = (0, 5);
+pub const SPEC: (u32, u32) = (0, 6);
 
 /// A spec version, "0.1" → (0, 1).
 pub(super) fn parse_spec(v: &str) -> Option<(u32, u32)> {
@@ -409,10 +433,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_first_switched_on_provider_wins() {
+        let m = |n: &str, p: Option<&str>, on: bool| (n.to_string(), p.map(String::from), on);
+        assert_eq!(first_provider("spaces", [m("aerospace", Some("spaces"), false), m("rail", None, true), m("spaces", Some("spaces"), true)]), Some("spaces".into()));
+        assert_eq!(first_provider("spaces", [m("spaces", Some("spaces"), false)]), None);
+        assert_eq!(first_provider("spaces", [m("a", Some("spaces"), true), m("b", Some("spaces"), true)]), Some("a".into()));
+    }
+
+    #[test]
     fn spec_versions_compare() {
         assert_eq!(parse_spec("0.1"), Some((0, 1)));
         assert_eq!(parse_spec("1"), Some((1, 0)));
-        assert!(parse_spec("0.6").unwrap() > SPEC);
+        assert!(parse_spec("0.7").unwrap() > SPEC);
         assert!(parse_spec("0.5").unwrap() <= SPEC);
         assert_eq!(parse_spec("x"), None);
     }

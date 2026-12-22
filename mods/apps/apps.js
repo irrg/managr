@@ -29,7 +29,9 @@ export const STALE_MS = 3000;
 // What's here, from that shared value (`current`) and Managr's own window
 // reader (`windows`, windows()): { spaces (whether a provider said), index,
 // apps (bundle ids, in order), windows (reader windows here, in order),
-// elsewhere }. Without a provider: every app with a standard window.
+// elsewhere, list (the provider's spaces, each { index, name, active,
+// windows }) }. Without a provider: every app with a standard window, and
+// no spaces at all.
 export function hereFrom(current, windows = [], now = Date.now()) {
   const fresh = current != null && typeof current.index === "number" && !(typeof current.at === "number" && now - current.at > STALE_MS);
   if (fresh) {
@@ -40,11 +42,12 @@ export function hereFrom(current, windows = [], now = Date.now()) {
       apps: current.apps ?? [],
       windows: (current.windows ?? []).map((id) => byId.get(id)).filter(Boolean),
       elsewhere: current.elsewhere ?? [],
+      list: Array.isArray(current.spaces) ? current.spaces : [],
     };
   }
   const apps = [];
   for (const w of windows) if (w.bundle && !apps.includes(w.bundle)) apps.push(w.bundle);
-  return { spaces: false, index: 0, apps, windows, elsewhere: [] };
+  return { spaces: false, index: 0, apps, windows, elsewhere: [], list: [] };
 }
 
 // What redraws "here": the space, its apps, and its windows' focus and
@@ -116,27 +119,28 @@ export function menuFrame(anchor, side = "left") {
 
 // What clicking an app does: its window here
 // comes forward; else a pinned app's window from another space is brought
-// here, an unpinned one's space is switched to; with no window, the app
-// opens (or reopens, which opens a window). Steps: { focus: window,
-// switchTo?: index } | { bring: window, to: index } | { open: bundle }.
-// Without the window engine's spaces, from Managr's own reader (`windows`):
-// its focused window, else one not minimized, else any, is raised
-// ({ raise: window }).
+// here, an unpinned one's space is shown; with no window, the app opens (or
+// reopens, which opens a window). `spaces` is the spaces provider's list
+// (hereFrom()'s `list`), its windows as windows() has them; through it:
+// { focus: window id, switchTo?: index } | { bring: window id, to: index }.
+// Without a provider, from Managr's own reader (`windows`): its focused
+// window, else one not minimized, else any, is raised ({ raise: window });
+// else { open: bundle }.
 export function clickPlan(bundle, spaces = [], pinned = false, windows = []) {
   if (!spaces.length) {
     const mine = windows.filter((w) => w.bundle === bundle);
     const w = mine.find((x) => x.focused) ?? mine.find((x) => !x.minimized) ?? mine[0];
     return w ? { raise: w } : { open: bundle };
   }
-  const active = spaces.find((s) => s.is_active);
-  const mine = (w) => w.bundle_id === bundle;
+  const active = spaces.find((s) => s.active);
+  const mine = (w) => w.bundle === bundle;
   const here = active?.windows.find(mine);
-  if (here) return { focus: here };
+  if (here) return { focus: here.id };
   for (const s of spaces) {
     const w = s.windows.find(mine);
     if (!w) continue;
-    if (pinned && w.window_server_id != null && active) return { bring: w, to: active.index };
-    return { focus: w, switchTo: s.index };
+    if (pinned && active) return { bring: w.id, to: active.index };
+    return { focus: w.id, switchTo: s.index };
   }
   return { open: bundle };
 }

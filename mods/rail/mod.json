@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "title": "Rail",
   "icon": "panel-right",
   "host": true,
@@ -76,7 +76,7 @@
       "type": "number",
       "default": null,
       "unit": "pt",
-      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them. Wide, it applies only when showing them all would leave this space's apps fewer than three rows",
+      "title": "Size of the pinned apps' section along the rail. Unset (null), it fits them. Wide, it applies only when showing them all would leave the apps after them fewer than three rows",
       "example": 160
     },
     "items": {
@@ -95,7 +95,7 @@
         "storeys"
       ],
       "default": "row",
-      "title": "How the spaces and the items at the end lie when the rail is thick enough for two across (icon size 56 and up, not wide): row, along the rail; wrap, each set in twos across the rail; storeys, the spaces and the items side by side across the rail, sharing one stretch of it"
+      "title": "How the small icons at the rail's end lie when the rail is thick enough for two across (icon size 56 and up, not wide): row, along the rail; wrap, in twos across the rail; storeys, two sets side by side across the rail (with only one set, a row)"
     },
     "routes": {
       "type": "list",

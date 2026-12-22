@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "capabilities": [
     {"name": "screenRecording", "why": "Window preview mod: shows a picture of each window in popovers."}
   ],

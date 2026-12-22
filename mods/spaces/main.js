@@ -6,14 +6,16 @@
 // `props().icon` (the icon size): a column on a side, a row on the bottom,
 // rows of four when `wide`; with `props().small` "wrap", two across the
 // rail (columns of two on the bottom, rows of two on a side). Always every space: it never clips or scrolls.
-// It's also the rail's spaces provider: it shares the space shown under
-// `spaces.current` (current.js), so the rail's "here" apps are that space's.
+// It's also the spaces provider ("provides": "spaces"): it shares the
+// space shown under `spaces.current` (current.js), so the rail's "here"
+// apps are that space's, and does what others ask through
+// request("spaces", …): switch, moveWindow, focus.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, spaces, switchSpace, managed, setManaged, settings, hasIcon, openSurface, share } from "managr";
+import { theme, props, spaces, switchSpace, moveWindowToSpace, focusWindow, managed, setManaged, settings, hasIcon, openSurface, share, nextRequest, provider } from "managr";
 import { Swipe, target, spaceTag, tagFrame, TAG_WIDTH } from "./swipe.js";
 import { inPairs } from "./layout.js";
-import { current, shouldShare, SPACE_KEY } from "./current.js";
+import { current, shouldShare, steps, SPACE_KEY } from "./current.js";
 
 // How long the pointer rests on a space before its tag shows.
 const HOVER = 150;
@@ -22,7 +24,12 @@ const WIDE_FIT = 4;
 
 // The spaces, for drawing: index, name, whether current (empty while the
 // window engine isn't running).
+// Only while it's the spaces provider: the engine's calls are refused
+// otherwise.
+const providing = () => provider("spaces") === "spaces";
+
 function spaceList() {
+  if (!providing()) return [];
   return (spaces() ?? []).map((s) => ({ index: s.index, name: s.name, active: s.is_active }));
 }
 
@@ -38,6 +45,19 @@ export default class Spaces extends View {
     this.shared = null;
     this.provide();
     cx.timer.every(50, () => this.provide());
+    // What other mods ask of the spaces.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const r = await nextRequest();
+        try {
+          this.run(r);
+        } catch (e) {
+          console.error(`spaces: ${r.verb} from ${r.from} failed: ${e}`);
+        }
+        this.provide();
+        cx.notify();
+      }
+    });
     cx.timer.every(250, (cx) => {
       this.manage();
       const now = JSON.stringify(spaceList());
@@ -48,7 +68,18 @@ export default class Spaces extends View {
     });
   }
 
+  // A request, done through the window engine.
+  run(r) {
+    if (!providing()) return;
+    for (const step of steps(r.verb, r.args, spaces() ?? [])) {
+      if (step.switch != null) switchSpace(step.switch);
+      else if (step.move != null) moveWindowToSpace(step.move, step.to);
+      else if (step.focus) focusWindow(step.focus);
+    }
+  }
+
   provide() {
+    if (!providing()) return;
     const now = Date.now();
     const next = current(spaces() ?? [], now);
     if (!shouldShare(this.shared, next, now)) return;

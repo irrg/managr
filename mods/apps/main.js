@@ -8,7 +8,7 @@
 // `wide` (names beside the icons).
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, apps, appIcon, activateApp, settings, openSurface, spaces, windows, raiseWindow, signals, route, lastSpaces, focusWindow, switchSpace, moveWindowToSpace, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
+import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, lastSpaces, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
 import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, inserted, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick } from "./apps.js";
 
@@ -206,16 +206,14 @@ export default class Apps extends View {
     // A tile: its window comes forward.
     if (a.tile) return raiseWindow(a.window.id);
     const pinned = (settings("windows").pinned ?? []).includes(a.bundle);
-    const plan = clickPlan(a.bundle, spaces() ?? [], pinned, windows() ?? []);
+    const plan = clickPlan(a.bundle, here().list, pinned, windows() ?? []);
     if (plan.open) activateApp(plan.open);
     else if (plan.raise) raiseWindow(plan.raise.id);
-    else if (plan.bring) {
-      moveWindowToSpace(plan.bring.window_server_id, plan.to);
-      focusWindow(plan.bring);
-    } else {
-      if (plan.switchTo != null) switchSpace(plan.switchTo);
-      focusWindow(plan.focus);
-    }
+    else if (plan.bring != null) {
+      // Through the spaces provider: here, then forward.
+      request("spaces", "moveWindow", { window: plan.bring, index: plan.to });
+      request("spaces", "focus", { window: plan.bring });
+    } else request("spaces", "focus", { window: plan.focus });
   }
 
   app(a, t, sigs) {
@@ -355,7 +353,10 @@ export default class Apps extends View {
     const t = theme();
     const w = settings("windows");
     const pinned = w.pinned ?? [];
-    const where = { here: here(), spaceApps: (w.spaces ?? []).map((s) => s.apps ?? []), allSpaces: w.all_spaces ?? [], lastSpaces: lastSpaces(), tileOf };
+    // Apps pinned to a space or shown on every space mean something only
+    // with a spaces provider.
+    const h = here();
+    const where = { here: h, spaceApps: h.spaces ? (w.spaces ?? []).map((s) => s.apps ?? []) : [], allSpaces: h.spaces ? w.all_spaces ?? [] : [], lastSpaces: lastSpaces(), tileOf };
     // Icons drawn at the rail's icon size, so they stay sharp.
     const size = props().icon ?? 40;
     const list = appsFor(props().holds ?? "running", JSON.parse(this.running), pinned, [], (b) => appIcon(b, size), where).map((a) => ({

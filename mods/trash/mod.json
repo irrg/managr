@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "capabilities": [
     {"name": "automation:com.apple.finder", "why": "Trash mod: counts what's in the Trash and empties it when you ask."}
   ],

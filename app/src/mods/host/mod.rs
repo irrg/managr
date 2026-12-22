@@ -4,10 +4,12 @@
 mod app;
 mod helpers;
 mod preferences;
+mod provider;
 mod signals;
 mod surfaces;
 mod windows;
 
+pub use provider::send as send_request;
 pub use windows::{shared, unshare_from};
 
 use super::*;
@@ -74,9 +76,16 @@ pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc
     let m = signals::register(m);
     let m = surfaces::register(m);
     let m = windows::register(m, name.clone());
+    let m = provider::register(m, name.clone());
+    // The embedded window engine's calls: the built-in spaces provider's.
+    let engine = provider::gets_engine(&name, caller.trusted);
+    let m = if engine { provider::register_engine(m, name.clone()) } else { m };
     let m = helpers::register(m, caller);
     let m = if preferences { preferences::register(m) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
+    if engine && let Some(end) = declarations.rfind('}') {
+        declarations.insert_str(end, ENGINE_DECLARATIONS);
+    }
     if preferences {
         // Inside the module's braces: before its last closing one.
         if let Some(end) = declarations.rfind('}') {
@@ -84,4 +93,35 @@ pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc
         }
     }
     m.declarations(declarations)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn built(name: &str, trusted: bool) -> HostModule {
+        let caller = crate::privileged::Caller { name: name.into(), trusted, dir: dir(name) };
+        module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)))
+    }
+
+    #[test]
+    fn declarations_match_registrations_for_every_kind_of_mod() {
+        for (name, trusted) in [("rail", true), ("spaces", true), ("spaces", false), (PREFERENCES, true), ("not-a-mod", false)] {
+            let m = built(name, trusted);
+            m.validate().unwrap_or_else(|e| panic!("{name} (trusted {trusted}): {e}"));
+            assert!(m.has("request") && m.has("provider") && m.has("nextRequest"), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_built_in_spaces_provider_gets_the_engine() {
+        assert!(built("spaces", true).has("switchSpace"));
+        assert!(built("spaces", true).has("spaces"));
+        // A copy of yours, or any other mod: none of the engine's calls.
+        for m in [built("spaces", false), built("rail", true), built("apps", true)] {
+            for f in ["spaces", "switchSpace", "moveWindowToSpace", "focusWindow", "managed", "setManaged"] {
+                assert!(!m.has(f), "{f}");
+            }
+        }
+    }
 }

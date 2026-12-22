@@ -1,5 +1,5 @@
 {
-  "spec": "0.5",
+  "spec": "0.6",
   "title": "Windows",
   "icon": "app-window-mac",
   "host": true,
@@ -7,6 +7,7 @@
   "settings": {
     "spaces": {
       "type": "list",
+      "needs": "spaces",
       "default": [
         {
           "name": "Home",
@@ -31,7 +32,7 @@
     "pinned": {
       "type": "list",
       "default": [],
-      "title": "Apps pinned on every space, by bundle id, in order: shown whether or not they're running. Default: none",
+      "title": "Apps pinned to the rail, by bundle id, in order: shown whether or not they're running. Default: none",
       "example": [
         "com.apple.MobileSMS",
         "com.apple.Music"
@@ -39,6 +40,7 @@
     },
     "all_spaces": {
       "type": "list",
+      "needs": "spaces",
       "default": [],
       "title": "Apps shown on every space while they run, without being pinned, by bundle id. Default: none",
       "example": [

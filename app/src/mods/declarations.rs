@@ -46,6 +46,28 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function deleteHelper(app: string): string | null;
 "#;
 
+/// What only the built-in spaces provider sees: the embedded window
+/// engine's own calls.
+pub(super) const ENGINE_DECLARATIONS: &str = r#"
+  /** The spaces and their windows, from the window engine (Rift), in order;
+   * null while it isn't running or hasn't answered yet. A window's `id` and
+   * `window_server_id` are what focusWindow and moveWindowToSpace take. */
+  export function spaces(): null | {
+    index: number; name: string; is_active: boolean; window_count: number;
+    windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
+  }[];
+  /** Whether the window engine manages windows now (⌥Z): when off, it
+   * watches windows but moves none, and switching spaces shows nothing. */
+  export function managed(): boolean;
+  /** Turns managing windows on or off, as ⌥Z does. */
+  export function setManaged(on: boolean): null;
+  export function switchSpace(index: number): null;
+  /** Moves a window (by its window_server_id) to a space, staying here. */
+  export function moveWindowToSpace(windowServerId: number, index: number): null;
+  /** Brings a window from spaces() forward. */
+  export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
+"#;
+
 /// What a mod sees of the `managr` module, for editors.
 pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
@@ -121,17 +143,10 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** The badges the Dock shows, by the Dock item's title (usually the app's
    * name). Needs Accessibility, which Managr has. */
   export function dockBadges(): Promise<{ name: string; badge: string }[]>;
-  /** The spaces and their windows, from the window engine (Rift), in order;
-   * null while it isn't running or hasn't answered yet. A window's `id` and
-   * `window_server_id` are what focusWindow and moveWindowToSpace take. */
-  export function spaces(): null | {
-    index: number; name: string; is_active: boolean; window_count: number;
-    windows: { id: { pid: number; idx: number }; window_server_id?: number; title: string; bundle_id?: string; app_name?: string; is_focused: boolean; is_floating: boolean }[];
-  }[];
   /** Every regular app's standard windows, read by Managr itself through
    * Accessibility (no window engine): apps in launch order, each app's
-   * windows front to back. `id` is the window server id (spaces()'s
-   * `window_server_id`, what windowImage and raiseWindow take); `frame` in
+   * windows front to back. `id` is the window server id (what windowImage
+   * and raiseWindow take, and a spaces provider's window ids); `frame` in
    * the same points as screens(); `focused` is the front app's main window.
    * Kept live as windows open, close, move, retitle and minimize. Only the
    * current macOS Space's windows; empty without Accessibility, and in tiles. */
@@ -141,16 +156,18 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function raiseWindow(id: number): boolean;
   /** Why the window engine isn't answering, while it isn't; else null. */
   export function windowEngineStatus(): string | null;
-  /** Whether the window engine manages windows now (⌥Z): when off, it
-   * watches windows but moves none, and switching spaces shows nothing. */
-  export function managed(): boolean;
-  /** Turns managing windows on or off, as ⌥Z does. */
-  export function setManaged(on: boolean): null;
-  export function switchSpace(index: number): null;
-  /** Moves a window (by its window_server_id) to a space, staying here. */
-  export function moveWindowToSpace(windowServerId: number, index: number): null;
-  /** Brings a window from spaces() forward. */
-  export function focusWindow(window: { id: { pid: number; idx: number }; window_server_id?: number }): null;
+  /** The switched-on mod that provides `kind` ("spaces"), by name; null
+   * when none is on (then there are no spaces: the rail is a Dock). */
+  export function provider(kind: string): string | null;
+  /** Asks the switched-on provider of `kind` to do something: for
+   * "spaces", `switch {index}`, `moveWindow {window, index}` (a window
+   * server id), `focus {window}`. Resolves nothing; returns the provider's
+   * name. Throws when no provider is on, or it isn't taking requests. */
+  export function request(kind: string, verb: string, args?: any): string;
+  /** For a mod with `"provides"` in its mod.json: the next request for it,
+   * `{ verb, args, from, at }` (`from` the asking mod). Loop on it in
+   * cx.spawn. Requests older than 2 s are dropped. */
+  export function nextRequest(): Promise<{ verb: string; args: any; from: string; at: number }>;
   /** Brings an app forward, opening it (or a window of it) if needed. */
   export function activateApp(bundle: string): null;
   /** An app's name, from where it's installed (its bundle id if it isn't). */
@@ -205,7 +222,7 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function openPreferences(): null;
   /** The mods that open as tiles, by folder name and title. */
   export function tiles(): Array<{ name: string; title: string }>;
-  /** Opens a mod (by folder name) as a tile in the current space. */
+  /** Opens a mod (by folder name) as a tile. */
   export function openTile(name: string): null;
   /** The Wi-Fi network's name; null when Location isn't allowed, Wi-Fi
    * isn't connected, or macOS won't say. macOS asks for Location the first

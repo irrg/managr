@@ -212,9 +212,10 @@ test("the menu opens beside the icon, growing away from the rail's end", () => {
   assert.equal(menuRect({ x: 10, y: 1050, width: 220, height: 40 }, { width: 220, height: 300 }, "start", visible).y, 817);
 });
 
+// The spaces provider's spaces (spaces.current's `spaces`).
 const MENU_SPACES = [
-  { index: 0, name: "S0", is_active: true, windows: [{ id: { pid: 1, idx: 1 }, window_server_id: 11, title: "Inbox", bundle_id: "com.fastmail" }] },
-  { index: 1, name: "S1", is_active: false, windows: [{ id: { pid: 1, idx: 2 }, window_server_id: 12, title: "", bundle_id: "com.fastmail" }] },
+  { index: 0, name: "S0", active: true, windows: [{ id: 11, pid: 1, title: "Inbox", bundle: "com.fastmail" }] },
+  { index: 1, name: "S1", active: false, windows: [{ id: 12, pid: 1, title: "", bundle: "com.fastmail" }] },
 ];
 const DEFS = [{ name: "Home", icon: "house" }, { name: "Code", icon: "code", apps: ["com.microsoft.VSCode"] }];
 
@@ -228,7 +229,7 @@ test("menu: windows, then what you can do", () => {
   const off = menuItems({ bundle: "com.microsoft.VSCode", name: "Code", running: false }, { spaces: MENU_SPACES, defs: DEFS, tile: "x" });
   assert.deepEqual(off.map((i) => i.title), ["Open Code", "Unpin Application", "Show on All Spaces", "Show as Tile", "Show in Finder"]);
   // On all spaces: checked.
-  assert.equal(menuItems({ bundle: "a", running: true }, { allSpaces: ["a"] }).find((i) => i.id === "all-spaces").checked, true);
+  assert.equal(menuItems({ bundle: "a", running: true }, { spaces: MENU_SPACES, allSpaces: ["a"] }).find((i) => i.id === "all-spaces").checked, true);
 });
 
 test("menu: pin, unpin, all spaces and move", () => {
@@ -256,11 +257,23 @@ test("menu: pin, unpin, all spaces and move", () => {
 });
 
 test("a click: the window here, else bring or switch, else open", () => {
-  assert.equal(clickPlan("com.fastmail", MENU_SPACES).focus.window_server_id, 11);
+  assert.deepEqual(clickPlan("com.fastmail", MENU_SPACES), { focus: 11 });
   const away = [{ ...MENU_SPACES[0], windows: [] }, MENU_SPACES[1]];
-  assert.deepEqual(clickPlan("com.fastmail", away), { focus: MENU_SPACES[1].windows[0], switchTo: 1 });
-  assert.deepEqual(clickPlan("com.fastmail", away, true), { bring: MENU_SPACES[1].windows[0], to: 0 });
+  assert.deepEqual(clickPlan("com.fastmail", away), { focus: 12, switchTo: 1 });
+  assert.deepEqual(clickPlan("com.fastmail", away, true), { bring: 12, to: 0 });
   assert.deepEqual(clickPlan("com.other", MENU_SPACES), { open: "com.other" });
+});
+
+test("menu without spaces: no space items, and pinning is the rail's", () => {
+  const items = menuItems({ bundle: "com.fastmail", name: "Fastmail", running: true }, { defs: DEFS, allSpaces: ["com.fastmail"], windows: [{ id: 5, bundle: "com.fastmail", title: "Inbox" }] });
+  assert.deepEqual(items.map((i) => [i.title, i.detail ?? null]), [["Inbox", null], ["Pin Application", null], ["Show in Finder", null], ["Hide", null], ["Quit", null]]);
+  // An app pinned to a space isn't pinned without spaces.
+  assert.equal(menuItems({ bundle: "com.microsoft.VSCode", name: "Code", running: true }, { defs: DEFS }).find((i) => i.id.endsWith("pin")).id, "pin");
+  for (const i of items) assert.doesNotMatch(`${i.title} ${i.detail ?? ""}`, /space/i);
+  const state = { defs: DEFS, pinned: ["p"], allSpaces: ["e"] };
+  assert.deepEqual(menuEffect("pin", "com.fastmail", state, 0), { set: { pinned: ["p", "com.fastmail"] }, moves: [] });
+  assert.deepEqual(menuEffect("unpin", "p", state, 0), { set: { pinned: [] }, moves: [] });
+  assert.deepEqual(menuEffect("move:1", "p", state, 0), { set: {}, moves: [] });
 });
 
 test("a press outside the menu is outside", () => {
@@ -433,10 +446,19 @@ test("storeys need the spaces too; wrap folds the items alone", () => {
   assert.equal(smallLayout("wrap", 64, false, "left", 2, false), "wrap");
 });
 
-test("switchedOn: the spaces and the items whose mods are on", () => {
-  const off = new Set(["spaces", "trash"]);
-  assert.deepEqual(switchedOn(["trash", "preferences", "", 3], (n) => !off.has(n)), { spaces: false, items: ["preferences"] });
+test("switchedOn: the spaces provider and the items whose mods are on", () => {
+  const off = new Set(["trash"]);
+  assert.deepEqual(switchedOn(["trash", "preferences", "", 3], (n) => !off.has(n)), { spaces: null, items: ["preferences"] });
+  assert.deepEqual(switchedOn(["trash"], () => true, "spaces"), { spaces: "spaces", items: ["trash"] });
   // An answer that isn't false (an older host) counts as on.
-  assert.deepEqual(switchedOn(["trash"], () => undefined), { spaces: true, items: ["trash"] });
-  assert.deepEqual(switchedOn(null, () => true), { spaces: true, items: [] });
+  assert.deepEqual(switchedOn(["trash"], () => undefined, "spaces"), { spaces: "spaces", items: ["trash"] });
+  assert.deepEqual(switchedOn(null, () => true), { spaces: null, items: [] });
+  // A provider whose mod reads as off: no spaces.
+  assert.equal(switchedOn([], () => false, "spaces").spaces, null);
+});
+
+test("the provider's mod is the one drawn in the spaces' place", () => {
+  const frame = { x: 0, y: 0, width: 62, height: 600 };
+  assert.equal(sections(frame, 40, "left", false, {}, frame, "row", "aerospace").at(-1).mod, "aerospace");
+  assert.equal(sections(frame, 40, "left", false, {}, frame, "row", null).at(-1).key, "space");
 });
