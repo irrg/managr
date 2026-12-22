@@ -349,6 +349,8 @@ unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
     // Private, long-standing and widely used: the window server connection.
     fn _CGSDefaultConnection() -> i32;
+    // Private, long-standing: the macOS Space shown (on the main display).
+    fn CGSGetActiveSpace(cid: i32) -> u64;
     fn CGSSetConnectionProperty(cid: i32, target: i32, key: *const AnyObject, value: *const AnyObject) -> i32;
 }
 
@@ -425,6 +427,11 @@ pub fn on_screen_windows() -> std::collections::HashSet<u32> {
         let _: () = msg_send![list, release];
     }
     out
+}
+
+/// The macOS Space shown now, as the window server numbers it. Any thread.
+pub fn active_space() -> u64 {
+    unsafe { CGSGetActiveSpace(_CGSDefaultConnection()) }
 }
 
 /// The pid of the app in front, if any.

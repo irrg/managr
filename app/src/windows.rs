@@ -258,6 +258,8 @@ struct Reader {
     ticks: u32,
     trusted: Option<bool>,
     last: Option<Vec<Window>>,
+    /// The macOS Space shown at the last look.
+    space: Option<u64>,
 }
 
 impl Reader {
@@ -271,14 +273,25 @@ impl Reader {
             ticks: 0,
             trusted: None,
             last: None,
+            space: None,
         }
     }
 
     fn tick(&mut self, now: Instant) {
         let first = self.ticks == 0;
         self.ticks = self.ticks.wrapping_add(1);
-        if first || self.ticks % APPS_EVERY == 0 || self.launched.swap(false, Ordering::Relaxed) {
-            self.sync_apps(now);
+        let launched = self.launched.swap(false, Ordering::Relaxed);
+        if launched {
+            // An app finished launching: read the ones waiting on that now.
+            for w in self.waiting.values_mut() {
+                if w.launch.is_some() {
+                    w.next = now;
+                }
+            }
+        }
+        let mut all = false;
+        if first || self.ticks % APPS_EVERY == 0 || launched {
+            all = self.sync_apps(now);
         }
         let due: Vec<pid_t> = self.waiting.iter().filter(|(_, w)| w.next <= now).map(|(p, _)| *p).collect();
         for pid in due {
@@ -286,6 +299,9 @@ impl Reader {
         }
         let noted = std::mem::take(&mut *self.noted.borrow_mut());
         let mut apps = noted.apps;
+        if all {
+            apps.extend(self.apps.keys().copied());
+        }
         for (pid, app) in &mut self.apps {
             let due = app.rechecks.partition_point(|t| *t <= now);
             if due > 0 {
@@ -337,8 +353,13 @@ impl Reader {
         }
     }
 
-    /// Follows apps launching and quitting.
-    fn sync_apps(&mut self, now: Instant) {
+    /// Follows apps launching and quitting. True when the macOS Space
+    /// changed: `AXWindows` lists only the current Space's windows, so every
+    /// app is read again.
+    fn sync_apps(&mut self, now: Instant) -> bool {
+        let space = crate::pin::active_space();
+        let switched = self.space.is_some() && self.space != Some(space);
+        self.space = Some(space);
         let trusted = rift_sys::accessibility::ax_is_trusted();
         if self.trusted != Some(trusted) {
             if !trusted {
@@ -369,6 +390,7 @@ impl Reader {
             }
         }
         self.order = running;
+        switched
     }
 
     /// Starts following an app, or waits longer for it.
@@ -510,7 +532,8 @@ impl Reader {
 }
 
 impl App {
-    /// After a read that found `unreadable` listed windows it couldn't read:
+    /// After a read that found `unreadable` listed windows it couldn't read
+    /// (or that weren't on screen yet):
     /// another read soon, backing off, at most six in a row.
     fn note_unreadable(&mut self, unreadable: usize, now: Instant) {
         if unreadable == 0 {
@@ -544,7 +567,11 @@ fn list_windows(app: &mut App, pid: pid_t, on_screen: &mut Option<HashSet<u32>>)
     if !chosen.is_empty() {
         let hidden = NSRunningApplication::with_process_id(pid).is_some_and(|r| r.isHidden());
         let shown = on_screen.get_or_insert_with(crate::pin::on_screen_windows);
+        let before = chosen.len();
         chosen.retain(|(s, _)| shows(s, shown.contains(&s.id), hidden));
+        // A window created before it's ordered in (an animated open, a slow
+        // app): read again soon, as for one that couldn't be read.
+        unreadable += before - chosen.len();
     }
     let mut old: Vec<Tracked> = std::mem::take(&mut app.windows);
     for (seen, element) in chosen {
