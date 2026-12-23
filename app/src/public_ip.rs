@@ -119,28 +119,31 @@ fn judge(o: &Outcome) -> Result<IpAddr, Failure> {
     parse(&o.body).ok_or(Failure::Unreadable)
 }
 
-/// When the last ask started; held while one is in flight, so asks never
+/// When the last ask ended; held while one is in flight, so asks never
 /// overlap.
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Whether an ask may start at `now`, after one that started at `last`.
+/// Whether an ask may start at `now`, after one that ended at `last`.
 fn may_ask(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|l| now.duration_since(l) >= SPACING)
 }
 
 /// Asks Cloudflare once. Blocks for up to about 5 s; call it off the main
-/// thread. An ask while another is in flight waits for it, then counts as
-/// too soon.
+/// thread. An ask while another is in flight, or under a second after the
+/// last one ended, is refused at once (no thread waits its turn).
 pub fn ask() -> Result<IpAddr, Failure> {
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let now = Instant::now();
-    if !may_ask(*last, now) {
+    let mut last = match LAST.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return Err(Failure::TooSoon),
+    };
+    if !may_ask(*last, Instant::now()) {
         return Err(Failure::TooSoon);
     }
-    *last = Some(now);
-    let outcome = request()?;
+    let outcome = request();
+    *last = Some(Instant::now());
     drop(last);
-    judge(&outcome)
+    judge(&outcome?)
 }
 
 pub struct Ivars {
