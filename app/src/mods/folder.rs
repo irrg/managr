@@ -180,6 +180,36 @@ pub fn write_guide_now() {
     }
 }
 
+/// Writes, into every mod in `mods` (a folder with a `main.js`), the editor
+/// files herdr's runtime writes beside a mod when it loads it
+/// (`gpui-kit.d.ts`: this Managr's elements and the modules the mod's policy
+/// gives it, so Preferences' differs; `jsconfig.json`), through the very
+/// function the runtime calls, and returns what it wrote. The runtime leaves
+/// a `gpui-kit.d.ts` alone when it already says the same and a
+/// `jsconfig.json` alone once there is one, so after this a load writes
+/// nothing: `bundle.sh` runs it (`managr --bundle-types`) on the built-in
+/// mods before signing, and the signed bundle stays sealed when they load.
+pub fn write_editor_files(mods: &Path) -> Result<Vec<PathBuf>, String> {
+    let components = crate::embed::components();
+    let mut written = Vec::new();
+    let entries = std::fs::read_dir(mods).map_err(|e| format!("cannot read {}: {e}", mods.display()))?;
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|d| d.join("main.js").is_file())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // The runtime reads the modules from the policy the mod loads with.
+        herdr_shell::policy::set_default(editor_policy(&name).map_err(|e| format!("{name}: {e}"))?);
+        let made = herdr_shell::write_type_declarations_with_components(&dir, &components).map_err(|e| format!("cannot write editor files in {}: {e}", dir.display()))?;
+        written.extend(made);
+    }
+    Ok(written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +332,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), format!("{CLAUDE_MARK}\nkeep\n"));
         assert!(std::fs::symlink_metadata(mods.join("CLAUDE.md")).unwrap().file_type().is_symlink());
         assert!(std::fs::symlink_metadata(mods.join("AGENTS.md")).unwrap().file_type().is_file());
+    }
+
+    #[test]
+    fn after_the_editor_files_are_written_loading_a_built_in_writes_nothing() {
+        // Every built-in mod, copied as bundle.sh copies them.
+        let d = temp("editor-files");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
+        for e in std::fs::read_dir(&root).unwrap().flatten() {
+            if e.path().join("main.js").is_file() {
+                let to = d.join(e.file_name());
+                crate::mods::copy_dir(&e.path(), &to).unwrap();
+                let _ = std::fs::remove_file(to.join("gpui-kit.d.ts"));
+                let _ = std::fs::remove_file(to.join("jsconfig.json"));
+            }
+        }
+        let first = write_editor_files(&d).unwrap();
+        assert!(first.iter().any(|p| p.ends_with("rail/gpui-kit.d.ts")), "{first:?}");
+        assert!(first.iter().any(|p| p.ends_with("rail/jsconfig.json")), "{first:?}");
+        // What herdr's runtime does on each load, with the elements Managr
+        // gives it (mods/mod.rs, Mods::new): nothing left to write.
+        // The policy decides the modules: Preferences' has its own functions.
+        let components = crate::embed::components();
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            herdr_shell::policy::set_default(editor_policy(&name).unwrap());
+            let again = herdr_shell::write_type_declarations_with_components(&e.path(), &components).unwrap();
+            assert!(again.is_empty(), "loading {} would write {again:?}", e.path().display());
+            let types = std::fs::read_to_string(e.path().join("gpui-kit.d.ts")).unwrap();
+            assert!(types.contains("declare module \"managr\"") && types.contains("export function checking()"), "{name}");
+            assert_eq!(types.contains("export function setModEnabled"), name == PREFERENCES, "{name}");
+        }
+        assert!(write_editor_files(&d).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

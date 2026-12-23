@@ -104,6 +104,26 @@ fn main() {
     {
         std::process::exit(check::run(rest));
     }
+    // `managr --bundle-types <mods folder>`: bundle.sh, before signing,
+    // writes the editor files herdr's runtime would write into each built-in
+    // mod on load, so loading them never writes into the signed app
+    // (mods/folder.rs, write_editor_files).
+    if let [_, flag, dir] = std::env::args().collect::<Vec<_>>().as_slice()
+        && flag == "--bundle-types"
+    {
+        match mods::write_editor_files(std::path::Path::new(dir)) {
+            Ok(written) => {
+                for p in written {
+                    println!("{}", p.display());
+                }
+                return;
+            }
+            Err(e) => {
+                eprintln!("managr: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // `managr --skill`: the guide for an agent writing mods (SKILL.md).
     if std::env::args().nth(1).as_deref() == Some("--skill") {
         print!("{}", include_str!("SKILL.md"));

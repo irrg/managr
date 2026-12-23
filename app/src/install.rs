@@ -140,7 +140,7 @@ pub fn link_path(home: &Path) -> PathBuf {
 }
 
 /// Managr's program, for the command's link to point at: the one in the
-/// Managr.app this runs from (a tile's helper app only links to it).
+/// Managr.app this runs from (for a tile, the one it was made from).
 pub fn program() -> Result<PathBuf, String> {
     let bundle = crate::pin::app_bundle().ok_or("Managr isn't running from an app")?;
     program_in(&bundle)

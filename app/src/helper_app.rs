@@ -42,7 +42,12 @@ const ENTITLEMENTS: &str = include_str!("../Managr.entitlements");
 
 /// The helper's Info.plist: named `title` (escaped), with `bundle_id`, in
 /// the background (no window or Dock icon) or as an agent app.
-fn info_plist(title: &str, bundle_id: &str, background: bool) -> String {
+/// The key in a helper's Info.plist naming the Managr.app it was made
+/// from: a tile finds the built-in mods there (mods::builtin_dir). Sealed
+/// with the rest of the helper by its signature.
+pub const MANAGR_APP_KEY: &str = "ManagrApp";
+
+fn info_plist(title: &str, bundle_id: &str, background: bool, managr: &std::path::Path) -> String {
     let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let kind = if background { "LSBackgroundOnly" } else { "LSUIElement" };
     format!(
@@ -53,6 +58,7 @@ fn info_plist(title: &str, bundle_id: &str, background: bool) -> String {
   <key>CFBundleName</key><string>{name}</string>
   <key>CFBundleDisplayName</key><string>{name}</string>
   <key>CFBundleExecutable</key><string>managr</string>
+  <key>{MANAGR_APP_KEY}</key><string>{managr}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>{kind}</key><true/>
@@ -63,7 +69,8 @@ fn info_plist(title: &str, bundle_id: &str, background: bool) -> String {
   <key>NSLocationWhenInUseUsageDescription</key><string>{name} shows your Wi-Fi network's name. macOS only gives an app the network's name with Location access. It doesn't use or store your location.</string>
 </dict></plist>
 "#,
-        name = esc(title)
+        name = esc(title),
+        managr = esc(&managr.to_string_lossy())
     )
 }
 
@@ -85,7 +92,7 @@ pub fn helper_app(dir: &str, folder: &str, title: &str, bundle_id: &str, backgro
     let _building = crate::pin::lock_file(&mods::support().join(dir).join(format!("{folder}.lock")), true);
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).ok()?;
-    let plist = info_plist(title, bundle_id, background);
+    let plist = info_plist(title, bundle_id, background, managr);
     // Written (and so signed again) only when it changes.
     let info = app.join("Contents/Info.plist");
     let fresh = std::fs::read_to_string(&info).ok().as_deref() != Some(plist.as_str());
@@ -144,12 +151,13 @@ mod tests {
 
     #[test]
     fn plists_escape_the_title_and_say_how_it_runs() {
-        let p = info_plist("Managr A&B <x>", "dev.irrg.managr.mod.ab", true);
+        let p = info_plist("Managr A&B <x>", "dev.irrg.managr.mod.ab", true, std::path::Path::new("/Applications/Managr.app"));
+        assert!(p.contains("<key>ManagrApp</key><string>/Applications/Managr.app</string>"), "{p}");
         assert!(p.contains("<string>Managr A&amp;B &lt;x&gt;</string>"), "{p}");
         assert!(!p.contains("A&B") && !p.contains("<x>"), "{p}");
         assert!(p.contains("<key>CFBundleIdentifier</key><string>dev.irrg.managr.mod.ab</string>"));
         assert!(p.contains("<key>LSBackgroundOnly</key>") && !p.contains("LSUIElement"));
-        let p = info_plist("Tile", "dev.irrg.managr.tile.x", false);
+        let p = info_plist("Tile", "dev.irrg.managr.tile.x", false, std::path::Path::new("/Applications/Managr.app"));
         assert!(p.contains("<key>LSUIElement</key>") && !p.contains("LSBackgroundOnly"));
         assert!(p.contains("<key>NSLocationUsageDescription</key>") && p.contains("<key>NSLocationWhenInUseUsageDescription</key>"));
     }

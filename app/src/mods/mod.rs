@@ -250,6 +250,18 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
         .with_application(format!("managr.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(is_trusted(name)))
         .with_shared_storage_path(store)
-        // Trusted or yours, decided now, for as long as it stays loaded.
-        .with_host_module(module("managr", crate::privileged::Caller { name: name.to_string(), trusted: is_trusted(name), dir: dir(name) }, props))
+        .with_host_module(load_module(name, props))
+}
+
+/// The `managr` module a mod gets when it loads in Managr. Trusted or
+/// yours, decided now, for as long as it stays loaded.
+fn load_module(name: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
+    module("managr", crate::privileged::Caller { name: name.to_string(), trusted: is_trusted(name), dir: dir(name) }, props)
+}
+
+/// The policy herdr's runtime describes a mod's modules from when it writes
+/// the mod's `gpui-kit.d.ts`: the same `managr` module it gets in Managr
+/// (Preferences' has more in it), without its folder or storage.
+pub(super) fn editor_policy(name: &str) -> Result<Policy, HostError> {
+    Policy::new().with_host_module(load_module(name, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null))))
 }

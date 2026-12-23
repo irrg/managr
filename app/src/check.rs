@@ -12,8 +12,10 @@
 //! mod's storage is a throwaway file. Nothing reads or writes settings.json
 //! or state.json, and nothing asks macOS for a permission. (herdr's runtime
 //! writes `gpui-kit.d.ts` and `jsconfig.json` into the mod's folder on load,
-//! as it does in Managr.) A check that hasn't finished in 20 seconds (a mod
-//! that loops for ever) fails.
+//! as it does in Managr, unless they're already there and current. A mod
+//! inside an app, such as Managr.app's built-ins, is checked from a copy, so
+//! a check never writes into a signed bundle.) A check that hasn't finished
+//! in 20 seconds (a mod that loops for ever) fails.
 
 use std::path::{Path, PathBuf};
 
@@ -137,11 +139,37 @@ pub fn run(args: &[String]) -> i32 {
         }
         p.extend(extra);
     }
-    render(folder, name, props)
+    // The mod's storage, for this check only, and the copy it runs from
+    // when it's inside an app.
+    let scratch = std::env::temp_dir().join(format!("managr-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    if let Err(e) = std::fs::create_dir_all(&scratch) {
+        return fail(&folder, &[format!("cannot make {}: {e}", scratch.display())]);
+    }
+    let shown = folder.clone();
+    let folder = if in_app(&folder) {
+        let copy = scratch.join(&name);
+        if let Err(e) = mods::copy_dir(&folder, &copy) {
+            let _ = std::fs::remove_dir_all(&scratch);
+            return fail(&folder, &[format!("cannot copy it to check: {e}")]);
+        }
+        copy
+    } else {
+        folder
+    };
+    render(folder, shown, name, props, scratch)
+}
+
+/// Whether a folder is inside an app bundle (`….app/Contents/…`), where
+/// nothing may be written: the seal would break.
+fn in_app(folder: &Path) -> bool {
+    folder.ancestors().any(|a| a.extension().is_some_and(|e| e == "app") && folder.starts_with(a.join("Contents")))
 }
 
 /// Loads the mod and renders it once in a hidden window, then exits.
-fn render(folder: PathBuf, name: String, props: serde_json::Value) -> ! {
+/// `shown` is the folder as asked for, for what the check prints (`folder`
+/// may be a copy of it).
+fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf) -> ! {
     mods::start_checking();
     // A mod that never returns (a loop at the top level or in render).
     std::thread::spawn(move || {
@@ -149,9 +177,6 @@ fn render(folder: PathBuf, name: String, props: serde_json::Value) -> ! {
         eprintln!("the mod didn't finish loading and rendering within {} seconds (a loop that never ends?)", TIMEOUT.as_secs());
         std::process::exit(1);
     });
-    // The mod's storage, for this check only.
-    let scratch = std::env::temp_dir().join(format!("managr-check-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&scratch);
     let store = scratch.join("storage.json");
     gpui_platform::application()
         // No Dock icon, no menu bar, never frontmost.
@@ -180,10 +205,10 @@ fn render(folder: PathBuf, name: String, props: serde_json::Value) -> ! {
             let _ = std::fs::remove_dir_all(&scratch);
             let status = match result {
                 Ok(()) => {
-                    println!("check passed: {}", folder.display());
+                    println!("check passed: {}", shown.display());
                     0
                 }
-                Err(e) => fail(&folder, &[e]),
+                Err(e) => fail(&shown, &[e]),
             };
             std::process::exit(status);
         });
@@ -209,6 +234,14 @@ mod tests {
         assert!(parse(&args(&["m", "n"])).is_err());
         assert!(parse(&args(&["m", "--place", "dock"])).is_err());
         assert!(parse(&args(&["--force"])).is_err());
+    }
+
+    #[test]
+    fn a_mod_inside_an_app_is_checked_from_a_copy() {
+        assert!(in_app(Path::new("/Applications/Managr.app/Contents/Resources/mods/rail")));
+        assert!(!in_app(Path::new("/Users/me/Library/Application Support/Managr/mods/clock")));
+        assert!(!in_app(Path::new("/Users/me/src/managr/mods/rail")));
+        assert!(!in_app(Path::new("/Users/me/odd.app")));
     }
 
     #[test]

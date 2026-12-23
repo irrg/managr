@@ -35,8 +35,11 @@ else
   icon_file=AppIcon
 fi
 cp target/release/managr "$app/Contents/MacOS/managr"
-# The built-in mods, without the type files herdr writes for editors.
+# The built-in mods, without the repo's type files for editors: this
+# program writes its own, exactly what herdr's runtime writes beside a mod
+# when it loads it. Then a load writes nothing, and the app stays sealed.
 rsync -a --delete --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' ../mods/ "$app/Contents/Resources/mods/"
+target/release/managr --bundle-types "$app/Contents/Resources/mods" >/dev/null
 # The managr Agent Skill for Claude Code, which Preferences installs on a
 # click (the program carries the same text; this copy is for reading).
 mkdir -p "$app/Contents/Resources/skill"
@@ -71,6 +74,11 @@ PLIST
 # Managr.entitlements lists: Apple Events, calendars and Location.
 codesign --force --options runtime --entitlements Managr.entitlements \
   --sign "${MANAGR_SIGN:-futureproof-dev}" --identifier dev.irrg.managr "$app"
+# Loading the built-ins must write nothing into the signed app (it would
+# break the seal): write the editor files again, which writes nothing when
+# they're current, and check the seal.
+target/release/managr --bundle-types "$app/Contents/Resources/mods" | grep . && { echo "bundle.sh: loading built-in mods would write into the app" >&2; exit 1; }
+codesign --verify --deep --strict "$app"
 echo "built $PWD/$app"
 # Installed in Applications: on macOS 27 the menu bar only fully handles
 # apps run from there (an app run from elsewhere gets a menu bar item that

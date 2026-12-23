@@ -14,7 +14,9 @@ pub fn user_dir() -> PathBuf {
 }
 
 /// The built-in mods: the repo's `mods/` for a build run from the repo
-/// (so edits reload live), else the copy inside the app.
+/// (so edits reload live), else the copy inside the app. A tile or helper
+/// app (in Application Support) has none of its own: it uses the copy in
+/// the Managr.app it was made from, which its Info.plist names.
 pub fn builtin_dir() -> PathBuf {
     let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
     let repo = exe.as_ref().and_then(|exe| exe.ancestors().find(|a| a.join("mods").is_dir() && a.join("app").is_dir()).map(|a| a.join("mods")));
@@ -22,7 +24,29 @@ pub fn builtin_dir() -> PathBuf {
         exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.join("Contents/Resources/mods"))
     });
     repo.or(bundled.filter(|d| d.is_dir()))
+        .or_else(|| helpers_managr().map(|app| app.join("Contents/Resources/mods")).filter(|d| d.is_dir()))
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods"))
+}
+
+/// In a tile or helper app, the Managr.app it was made from, which its
+/// Info.plist names (helper_app.rs). None in Managr itself.
+pub fn helpers_managr() -> Option<PathBuf> {
+    managr_named(own_info(crate::helper_app::MANAGR_APP_KEY)).filter(|app| app.is_dir())
+}
+
+/// An app a helper's Info.plist names: an absolute path to an app, with
+/// no `..`, nothing else.
+pub(super) fn managr_named(managr: Option<String>) -> Option<PathBuf> {
+    let app = PathBuf::from(managr?);
+    let plain = app.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+    (app.is_absolute() && plain && app.extension().is_some_and(|e| e == "app")).then_some(app)
+}
+
+/// A string from this process's own bundle's Info.plist.
+fn own_info(key: &str) -> Option<String> {
+    use objc2_foundation::{NSBundle, NSString};
+    let value = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(key))?;
+    value.downcast::<NSString>().ok().map(|s| s.to_string())
 }
 
 /// The size a mod's tile opens at, when its mod.json says (`"tile":
@@ -94,7 +118,7 @@ pub fn drop_copy(name: &str) -> Result<(), String> {
     std::fs::rename(&dir, &to).map_err(|e| format!("cannot move {name} to the Trash: {e}"))
 }
 
-pub(super) fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
@@ -651,6 +675,17 @@ mod tests {
         assert!(!trusted_by("nothing", false, false));
         // Preferences never loads your copy.
         assert!(trusted_by(PREFERENCES, true, true));
+    }
+
+    #[test]
+    fn a_helper_uses_the_built_ins_of_the_managr_it_names() {
+        assert_eq!(managr_named(Some("/Applications/Managr.app".into())), Some(PathBuf::from("/Applications/Managr.app")));
+        for bad in ["", "Managr.app", "/Applications/../tmp/Managr.app", "/tmp/mods", "/Applications/Managr"] {
+            assert_eq!(managr_named(Some(bad.into())), None, "{bad:?}");
+        }
+        assert_eq!(managr_named(None), None);
+        // A test isn't a helper.
+        assert_eq!(helpers_managr(), None);
     }
 
     #[test]

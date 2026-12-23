@@ -131,11 +131,14 @@ stuck is what step 3 still needs.
 
 ## 5. Installable by someone else
 
-- [ ] Built-in mods must not be written to at runtime: herdr's runtime
+- [x] Built-in mods must not be written to at runtime: herdr's runtime
       writes `gpui-kit.d.ts` and `jsconfig.json` into every mod folder it
       loads, including those inside the signed app, which breaks the seal
       (`codesign --verify --deep --strict` fails after any launch). Blocks
-      notarization.
+      notarization. (0032: bundle.sh writes them before signing, as the
+      runtime would, so a load writes nothing; `check` checks a copy of a
+      mod inside an app; tiles find Managr.app's built-ins from their
+      Info.plist, not the repo path compiled in.)
 - [ ] Developer ID signing and notarization; helpers signed at build time.
 - [ ] A release on GitHub (zip or DMG) and a README that starts there,
       with a Permissions section: Managr's grants and what each is for;

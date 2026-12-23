@@ -510,9 +510,13 @@ pub fn set_icon(icon: &str) {
     }
 }
 
-/// Managr.app: the bundle the running executable is really in (a tile's
-/// helper app only links to it).
+/// Managr.app: the bundle the running executable is in, or for a tile or
+/// helper (its own app in Application Support, running a signed copy of
+/// Managr's program), the Managr.app its Info.plist names.
 pub fn app_bundle() -> Option<std::path::PathBuf> {
+    if let Some(managr) = crate::mods::helpers_managr() {
+        return Some(managr);
+    }
     let exe = std::env::current_exe().ok()?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf())
