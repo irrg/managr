@@ -67,15 +67,32 @@ test("a slower refresh means fewer, wider bars", async () => {
 
 test("a card opening later picks up the rail item's history", async () => {
   const history = Array.from({ length: 20 }, (_, i) => ({ at: 1_000_000 - (20 - i) * 2000, up: 1, down: 1 }));
-  const m = await wifi({ shared: { "wifi.history": { at: 1_000_000 - 1500, by: -1, history, rates: { up: 1, down: 1 } } } });
-  // It follows the copy that's sampling, without a sample of its own.
+  const first = { interface: "en0", up: null, down: null };
+  let calls = 0;
+  const m = await wifi({
+    shared: { "wifi.history": { at: 1_000_000 - 1500, history, rates: { up: 7, down: 9 } } },
+    fakes: { networkRates: () => (calls++ === 0 ? first : { interface: "en0", up: 2000, down: 1_500_000 }) },
+  });
+  // Its first reading has no rates yet: it shows the shared history and
+  // rates, without adding a sample of its own.
+  assert.equal(m.called("networkRates").length, 1);
   assert.equal(m.view.history.length, 20);
-  assert.equal(m.called("networkRates").length, 0);
-  // Once that copy stops, it samples itself, from that history.
-  await m.advance(4000);
-  assert.ok(m.called("networkRates").length >= 1);
+  assert.equal(m.view.rates.down, 9);
+  // Then it samples itself (its own reading in Managr), from that history.
+  await m.advance(2000);
   assert.ok(m.view.history.length > 20);
-  assert.equal(m.state.shared["wifi.history"].by, m.view.me);
+  assert.equal(m.view.rates.down, 1_500_000);
+  assert.equal(m.state.shared["wifi.history"].history.length, m.view.history.length);
+  m.unmount();
+});
+
+test("a copy samples itself even while another shares fresh rates", async () => {
+  const fresh = () => ({ at: Date.now(), history: [], rates: { up: 7, down: 9 } });
+  const m = await wifi({ place: "rail", shared: { "wifi.history": fresh() } });
+  m.state.shared["wifi.history"] = fresh();
+  await m.advance(4000);
+  assert.ok(m.called("networkRates").length >= 3);
+  assert.equal(m.view.rates.down, 1_500_000);
   m.unmount();
 });
 

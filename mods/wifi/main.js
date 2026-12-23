@@ -6,13 +6,13 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, props, settings, checking, hasIcon, wifiInfo, wifiName, networkRates, publicIP, shared, share } from "managr";
-import { interval, due, follow, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "./wifi.js";
+import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "./wifi.js";
 import { PUBLIC_HIDDEN, netOf, askPublic, gotPublic, hidePublic, onNet } from "./wifi.js";
 
 // The rate history lives in memory, shared between this mod's copies (the
 // rail item stays loaded; a card opening later picks up its history).
+// Each copy reads its own rates: networkRates() keeps a reading per copy.
 const KEY = "wifi.history";
-let copies = 0;
 
 export default class Wifi extends View {
   init(_props, cx) {
@@ -25,7 +25,7 @@ export default class Wifi extends View {
     this.copied = null;
     // The public IP: this copy's only, never shared or stored.
     this.pub = PUBLIC_HIDDEN;
-    this.me = ++copies;
+    this.seeded = false;
     this.asked = null;
     if (checking()) return;
     this.read(cx);
@@ -83,33 +83,33 @@ export default class Wifi extends View {
     });
   }
 
-  // One rates sample, unless another copy of this mod is the one sampling
-  // (follow()): then use its history rather than splitting the counters'
-  // interval. The rail item stays loaded and keeps the history, so a card
-  // opens with the last minute already drawn; that costs a read every
-  // refresh while the item is in the rail.
+  // One rates sample. A copy's first starts from the history another copy
+  // shared, and shows its rates until this copy has its own (its first
+  // reading has nothing to compare with), so a card opens with the last
+  // minute already drawn.
   sample() {
     const now = Date.now();
-    const theirs = shared(KEY);
-    const ours = follow(theirs, this.me, now, interval(settings().refresh));
-    if (ours) {
-      this.history = theirs.history;
-      this.rates = theirs.rates;
-      return;
-    }
     let r = null;
     try {
       r = networkRates();
     } catch (_e) {
       r = null;
     }
-    // Whichever history reaches back further: a card opening late starts
-    // from the rail item's.
-    const valid = Array.isArray(theirs?.history) && typeof theirs.at === "number" && theirs.at <= now;
-    const base = valid && theirs.history.length >= this.history.length ? theirs.history : this.history;
+    let base = this.history;
+    if (!this.seeded) {
+      this.seeded = true;
+      const s = seed(shared(KEY), now, interval(settings().refresh));
+      base = s.history;
+      if (s.rates && (typeof r?.up !== "number" || typeof r?.down !== "number")) {
+        this.history = base;
+        this.rates = { ...r, up: s.rates.up, down: s.rates.down };
+        share(KEY, { at: now, history: this.history, rates: this.rates });
+        return;
+      }
+    }
     this.history = push(base, { at: now, up: r?.up ?? null, down: r?.down ?? null }, now);
     this.rates = r;
-    share(KEY, { at: now, by: this.me, history: this.history, rates: r });
+    share(KEY, { at: now, history: this.history, rates: r });
   }
 
   copy(cx, id, text) {

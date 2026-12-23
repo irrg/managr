@@ -266,16 +266,16 @@ pub fn step(last: &mut Option<Last>, now: Sample) -> Option<(f64, f64)> {
     rates
 }
 
-static LAST: Mutex<Option<Last>> = Mutex::new(None);
-
 /// Traffic on the primary interface: (interface, up, down), bytes a
-/// second; the rates are None on the first call, and right after the
-/// interface changes. None without a default route.
-pub fn rates() -> Option<(String, Option<(f64, f64)>)> {
+/// second since the reading kept in `last` (each caller keeps its own, so
+/// two callers never split one interval); the rates are None on a
+/// caller's first call, and right after the interface changes. None
+/// without a default route.
+pub fn rates(last: &Mutex<Option<Last>>) -> Option<(String, Option<(f64, f64)>)> {
     let index = primary(&routes())?;
     let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, libc::NET_RT_IFLIST2, 0];
     let (down, up) = counters(&sysctl(&mut mib)?, index)?;
-    let rates = step(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), Sample { at: Instant::now(), index, down, up });
+    let rates = step(&mut last.lock().unwrap_or_else(|e| e.into_inner()), Sample { at: Instant::now(), index, down, up });
     Some((name_of(index).unwrap_or_default(), rates))
 }
 
@@ -396,6 +396,14 @@ mod tests {
         // Another interface, however soon: starts over.
         assert_eq!(step(&mut last, s(1200, 2, 0, 0)), None);
         assert_eq!(step(&mut last, s(2200, 2, 500, 50)), Some((50.0, 500.0)));
+
+        // Two callers, each with its own reading: one calling between the
+        // other's calls doesn't shorten the other's interval.
+        let (mut a, mut b) = (None, None);
+        step(&mut a, s(0, 1, 0, 0));
+        step(&mut b, s(1000, 1, 1000, 1000));
+        assert_eq!(step(&mut a, s(2000, 1, 2000, 2000)), Some((1000.0, 1000.0)));
+        assert_eq!(step(&mut b, s(3000, 1, 3000, 3000)), Some((1000.0, 1000.0)));
     }
 
     #[test]
@@ -417,7 +425,7 @@ mod tests {
             let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, libc::NET_RT_IFLIST2, 0];
             let (down, _) = counters(&sysctl(&mut mib).unwrap(), i).expect("the primary interface's counters");
             assert!(down > 0);
-            assert!(rates().is_some());
+            assert!(rates(&Mutex::new(None)).is_some());
         }
         assert_eq!(ipv4_of("lo0"), Some(Ipv4Addr::LOCALHOST));
         assert_eq!(index_of("no-such-interface"), None);

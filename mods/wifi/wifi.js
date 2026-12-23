@@ -54,15 +54,18 @@ export function dbm(v) {
   return typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)} dBm` : "–";
 }
 
-// Whether to use another copy's shared sample instead of taking one: the
-// copy that sampled last keeps sampling, and the others follow it while
-// it's fresh, so two copies never split the counters' interval or double
-// the history. A value that isn't one of ours (any mod can share under
-// the key), or is dated in the future, is ignored.
-export function follow(theirs, me, now, ms) {
-  if (!theirs || typeof theirs !== "object" || !Array.isArray(theirs.history)) return false;
-  if (typeof theirs.at !== "number" || theirs.at > now) return false;
-  return theirs.by !== me && now - theirs.at < ms * 1.5;
+// What a copy opening late (a card) starts from: the history another copy
+// of this mod shared (the rail item keeps one), and its rates while fresh
+// (within 1.5 refreshes), until this copy has its own. A value that isn't
+// one of ours (any mod can share under the key), or is dated in the
+// future, gives nothing.
+export function seed(theirs, now, ms) {
+  const none = { history: [], rates: null };
+  if (!theirs || typeof theirs !== "object" || !Array.isArray(theirs.history)) return none;
+  if (typeof theirs.at !== "number" || theirs.at > now) return none;
+  const r = theirs.rates;
+  const fresh = now - theirs.at < ms * 1.5 && r && typeof r.up === "number" && typeof r.down === "number";
+  return { history: push(theirs.history, { at: now, up: null, down: null }, now), rates: fresh ? r : null };
 }
 
 // Whether a read should also ask wifiName(): only where the name shows

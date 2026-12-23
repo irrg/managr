@@ -130,12 +130,14 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             }
         })
         // Bytes a second up and down on the primary interface, from its
-        // counters: the difference since the last call (kept in Rust).
+        // counters: the difference since this copy's last call (kept in
+        // Rust, one reading per loaded copy of the mod).
         .function("networkRates", {
             let who = name.clone();
+            let last = std::sync::Arc::new(std::sync::Mutex::new(None));
             move |_| {
                 network_allowed(&who, "networkRates")?;
-                Ok(json_to_host(&match crate::network::rates() {
+                Ok(json_to_host(&match crate::network::rates(&last) {
                     Some((interface, rates)) => serde_json::json!({
                         "interface": interface,
                         "up": rates.map(|r| r.0),
