@@ -85,6 +85,8 @@ Run `managr check \"{dir}\"` after every edit, and fix what it says until it pas
 
 The mod only gets the capabilities it declares in mod.json, each with a \"why\" that Managr shows me in Preferences › Permissions. Declare only what it needs, and say plainly why.
 
+If what follows is empty or unclear, ask me before you build anything.
+
 What the mod should do:
 ",
         dir = dir.display(),

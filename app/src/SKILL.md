@@ -25,6 +25,13 @@ mods facts and verbs through the `managr` module.
 use the full path, `/Applications/Managr.app/Contents/MacOS/managr` (the
 person can put `managr` on PATH from Preferences › Mods › New Mod with AI…).
 
+## Before you start
+
+Know what the person wants before writing anything. If they haven't said
+what the mod should do, or it's unclear (what it shows, where it goes:
+rail, section, popover or tile), ask them. Don't guess from the folder's
+name. Ask too before declaring a capability they might not expect.
+
 ## The loop
 
 1. Edit the mod.
