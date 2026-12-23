@@ -1,9 +1,10 @@
 # Managr: write the person's mods
 
 Managr is signal management for macOS: it shows what's going on in the
-person's apps and what wants them. Everything visible (the rail at the
-screen's edge, its popovers, tiles) is a mod: a folder with a `mod.json`
-and a `main.js` exporting a `View`, run on herdr's mod runtime. Managr gives
+person's apps and what wants them. Everything visible is a mod: a folder
+with a `mod.json` and a `main.js` exporting a `View`, run on herdr's mod
+runtime. A mod appears in a window of its own or inside another mod, its
+host; the rail at the screen's edge is the host Managr ships. Managr gives
 mods facts and verbs through the `managr` module.
 
 ## Where things live
@@ -27,10 +28,19 @@ person can put `managr` on PATH from Preferences › Mods › New Mod with AI…
 
 ## Before you start
 
-Know what the person wants before writing anything. If they haven't said
-what the mod should do, or it's unclear (what it shows, where it goes:
-rail, section, popover or tile), ask them. Don't guess from the folder's
-name. Ask too before declaring a capability they might not expect.
+Know what the person wants before writing anything. A mod draws
+something, and a host decides where it appears; settle both:
+
+- What it shows.
+- Where it should appear: a window of its own (a tile, `"launch": true`),
+  or a host's place. Today that's the rail's spots (in place of an app's
+  icon, a section along the rail, or an item) or a card (an app's, when
+  you hover it, or an item's).
+
+If they haven't said what the mod should do, or either is unclear, ask
+them. Don't guess from the folder's name. Ask too before declaring a
+capability they might not expect. `AGENTS.md` opens with which kind of
+mod to make for each.
 
 ## The loop
 
