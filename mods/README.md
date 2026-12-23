@@ -25,7 +25,7 @@ Kinds go by role, not by location: the same view can be an app's icon in the rai
 
 | Kind | What it does | How `mod.json` marks it | Examples |
 | --- | --- | --- | --- |
-| **view** | Draws. Any host can place it. | The default: a `main.js` exporting a `View` (section 3). `launch` lets it open as a tile, `tile` sets that window's size, `length` sizes it as a rail section, `card: false` shows a rail item's title on hover instead of its card (section 2). | `calendar`, `music`, `trash`, `pomodoro` (section 10) |
+| **view** | Draws. Any host can place it. | The default: a `main.js` exporting a `View` (section 3). `launch` lets it open as a tile, `tile` sets that window's size, `length` sizes it as a rail section, `card: false` shows a rail item's title on hover instead of its card (section 2). | `calendar`, `music`, `trash`, `wifi`, `pomodoro` (section 10) |
 | **host** | Embeds views and decides their places, sizes and props, possibly through routes. | A view whose `main.js` draws other mods with `Mod()` (section 8b); routes, if it has them, are a `routes` setting. Managr's own hosts also say `"host": true`: always on, listed in Preferences as "A place mods go". | `rail`, `popover` (section 8) |
 | **service** | No view: facts, settings or a provider other mods ask. | `"service": true` (Managr's own; no `main.js`, always on), or `"provides": "spaces"` for a spaces provider (section 6a), which may draw as well. | `windows` (its `pinned` setting); a spaces provider you add |
 | **stack** | Views shown together, top to bottom in one tile. | `"stack": [names]`; needs no `main.js`; usually with `launch`. | `desk` (`titlebar`, `music`, `herdr:asks`) |
@@ -159,6 +159,8 @@ A mod declares what it uses that macOS asks permission for, and network facts (w
 | `screenRecording` | `windowImage()` | Screen Recording |
 | `location` | `wifiName()` | Location (macOS gives an app the Wi-Fi network's name only with it) |
 | `network` | `wifiInfo()`, `networkRates()` | None (Preferences shows it as sensitive: your IP address, router and traffic) |
+
+The built-in `wifi` mod declares `network` and `location` and is the example to read for both (section 8, Rail items).
 
 `appleScript()` scripts must name every app they talk to, as `application "Name"` or `application id "bundle id"` (`app` works too; "System Events" is `com.apple.systemevents`), and each must be declared as `automation:<bundle id>`. Managr refuses, before running anything:
 
@@ -480,7 +482,7 @@ Routes decide which mod an app gets in each place. They're settings of the place
 
 ### Rail items
 
-Some mods don't belong to an app: Trash, Preferences. They're placed in an items section of the rail (section 8a), `{ "items": ["trash", "preferences"] }`; that's the default rail's last section. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. An item appears once, in the first items section that lists it. While the `rail` block has no `sections`, the items are the superseded `rail.items`: to add one, write the default rail out as `sections` first (section 8a, as the rail's Add Section does, keeping the pinned apps and `size` from `pinned_size`), then add it; or ask the person to add it in Preferences › Mods.
+Some mods don't belong to an app: Trash, Preferences. They're placed in an items section of the rail (section 8a), `{ "items": ["trash", "preferences"] }`; that's the default rail's last section. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. An item appears once, in the first items section that lists it. The built-in `wifi` mod is a worked example (`Managr.app/Contents/Resources/mods/wifi/`): one view that draws a rail item (signal bars), its card and, with `"launch": true`, a tile, branching on `props().place`; it declares `network` (`wifiInfo()`, `networkRates()`) and `location` (`wifiName()`) with a `why` each, keeps a rate history shared between its copies with `share()`, and keeps its pure logic in `wifi.js`. While the `rail` block has no `sections`, the items are the superseded `rail.items`: to add one, write the default rail out as `sections` first (section 8a, as the rail's Add Section does, keeping the pinned apps and `size` from `pinned_size`), then add it; or ask the person to add it in Preferences › Mods.
 
 ### The popover
 

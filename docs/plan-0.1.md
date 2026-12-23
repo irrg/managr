@@ -122,14 +122,27 @@ Gaps the AI loop found:
       from macOS's tz database.
 - [ ] Mods you add can't write the clipboard: consider a `clipboard`
       capability.
+- [ ] `networkRates()` is one counter for every caller ("since the last
+      call by any mod"), so two mods polling it split each other's
+      intervals; the Wi-Fi agent worked around it by sharing one history
+      between its copies through `share()`. Consider rates kept per caller,
+      or a short history kept by Managr.
+- [ ] `managr check` renders only what a mod draws before its first read
+      (`checking()` skips the reads), so the agent never saw its card with
+      data until `managr shot`. Consider fixtures for the network facts in
+      a check (`--props` covers only props).
 
 ## 4. The Wi-Fi panel, written with step 3's tools only
 
 A fresh agent, given one sentence and the mods folder. Where it gets
 stuck is what step 3 still needs.
 
-- [ ] Network name (Location, asked only then), signal and noise, channel
+- [x] Network name (Location, asked only then), signal and noise, channel
       and band, local IP and router, up/down rates with a short history.
+      (Written by an agent as a mod of Robb's, then brought into core as
+      the built-in `wifi`: a rail item, its card and a tile; pure logic in
+      `wifi.js`; one bar per sample across the minute; Copy for the local
+      IP. Not in the default rail: add `wifi` to the rail's `items`.)
 - [ ] Public IP, hidden until asked: one request per click to a fixed
       service (Cloudflare's `1.1.1.1/cdn-cgi/trace`), shown until hidden
       or the network changes, never saved. `publicIP()` behind a
