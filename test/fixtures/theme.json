@@ -1,0 +1,210 @@
+{
+  "light": {
+    "dark": false,
+    "rail": "#edebe9ff",
+    "column": "#ffffffff",
+    "fg": "#111111ff",
+    "muted": "#5a5854ff",
+    "dim": "#8a8682ff",
+    "border": "#d4d4d2ff",
+    "tile": "#00000029",
+    "alert": "#e5484d",
+    "quiet": "#636366",
+    "onAlert": "#ffffff",
+    "surface": "#ffffffff",
+    "raised": "#00000012",
+    "hover": "#d4d4d2ff",
+    "selected": "#00000029",
+    "input": "#d4d4d2ff",
+    "accent": "#4f8ef7ff",
+    "onAccent": "#ffffffff",
+    "solid": "#111111ff",
+    "onSolid": "#ffffffff",
+    "selection": "#0000002e",
+    "working": "#4f8ef7ff",
+    "blocked": "#e5484dff",
+    "done": "#30a46cff",
+    "idle": "#8a8682ff",
+    "name": "managr",
+    "font": ".SystemUIFont",
+    "type": {
+      "title": {
+        "size": 17,
+        "weight": 600
+      },
+      "headline": {
+        "size": 13,
+        "weight": 600
+      },
+      "body": {
+        "size": 13,
+        "weight": 400
+      },
+      "label": {
+        "size": 12,
+        "weight": 400
+      },
+      "footnote": {
+        "size": 11,
+        "weight": 400
+      },
+      "caption": {
+        "size": 10,
+        "weight": 400
+      }
+    },
+    "radius": {
+      "xs": 2,
+      "sm": 4,
+      "md": 6,
+      "lg": 8,
+      "xl": 10,
+      "2xl": 12,
+      "3xl": 14
+    },
+    "space": {
+      "1": 2,
+      "2": 4,
+      "3": 6,
+      "4": 8,
+      "5": 10,
+      "6": 12,
+      "8": 16,
+      "12": 24
+    },
+    "component": {
+      "row": {
+        "height": 28,
+        "radius": 6,
+        "paddingX": 8,
+        "gap": 8
+      },
+      "button": {
+        "height": 26,
+        "radius": 6,
+        "paddingX": 10
+      },
+      "menu": {
+        "width": 220,
+        "padding": 6,
+        "radius": 10
+      },
+      "card": {
+        "width": 300,
+        "radius": 14,
+        "paddingX": 12,
+        "paddingY": 10
+      },
+      "section": {
+        "gap": 12
+      },
+      "tile": {
+        "padding": 24
+      }
+    }
+  },
+  "dark": {
+    "dark": true,
+    "rail": "#272524ff",
+    "column": "#403e3bff",
+    "fg": "#ece9e4ff",
+    "muted": "#bbb7afff",
+    "dim": "#7a7670ff",
+    "border": "#4a4743ff",
+    "tile": "#ffffff2e",
+    "alert": "#e5484d",
+    "quiet": "#636366",
+    "onAlert": "#ffffff",
+    "surface": "#403e3bff",
+    "raised": "#ffffff14",
+    "hover": "#4a4743ff",
+    "selected": "#ffffff2e",
+    "input": "#4a4743ff",
+    "accent": "#4f8ef7ff",
+    "onAccent": "#ffffffff",
+    "solid": "#ece9e4ff",
+    "onSolid": "#403e3bff",
+    "selection": "#ffffff33",
+    "working": "#4f8ef7ff",
+    "blocked": "#e5484dff",
+    "done": "#30a46cff",
+    "idle": "#7a7670ff",
+    "name": "managr",
+    "font": ".SystemUIFont",
+    "type": {
+      "title": {
+        "size": 17,
+        "weight": 600
+      },
+      "headline": {
+        "size": 13,
+        "weight": 600
+      },
+      "body": {
+        "size": 13,
+        "weight": 400
+      },
+      "label": {
+        "size": 12,
+        "weight": 400
+      },
+      "footnote": {
+        "size": 11,
+        "weight": 400
+      },
+      "caption": {
+        "size": 10,
+        "weight": 400
+      }
+    },
+    "radius": {
+      "xs": 2,
+      "sm": 4,
+      "md": 6,
+      "lg": 8,
+      "xl": 10,
+      "2xl": 12,
+      "3xl": 14
+    },
+    "space": {
+      "1": 2,
+      "2": 4,
+      "3": 6,
+      "4": 8,
+      "5": 10,
+      "6": 12,
+      "8": 16,
+      "12": 24
+    },
+    "component": {
+      "row": {
+        "height": 28,
+        "radius": 6,
+        "paddingX": 8,
+        "gap": 8
+      },
+      "button": {
+        "height": 26,
+        "radius": 6,
+        "paddingX": 10
+      },
+      "menu": {
+        "width": 220,
+        "padding": 6,
+        "radius": 10
+      },
+      "card": {
+        "width": 300,
+        "radius": 14,
+        "paddingX": 12,
+        "paddingY": 10
+      },
+      "section": {
+        "gap": 12
+      },
+      "tile": {
+        "padding": 24
+      }
+    }
+  }
+}

@@ -66,7 +66,7 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         "asksWaiting" => HostValue::Bool(false),
         // Icons aren't drawn in a check; null means "no icon" to a mod.
         // Network facts too: no addresses or traffic reach a mod in a check.
-        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "wifiInfo" | "networkRates" => HostValue::Null,
+        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" | "wifiInfo" | "networkRates" => HostValue::Null,
         // Preferences' reads, as a fresh Managr with nothing set.
         "modSettings" => HostValue::Str(String::new()),
         "settingsChanged" => HostValue::Number(0.),

@@ -97,6 +97,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
             Ok(HostValue::from(ms))
         })
         .function("settingsProblem", |_| Ok(crate::settings::problem().map_or(HostValue::Null, HostValue::Str)))
+        .function("themeProblem", |_| Ok(crate::theme::problem().map_or(HostValue::Null, HostValue::Str)))
         .function("copyMod", |a| {
             Ok(match copy_builtin(a.string(0)?) {
                 Ok(dir) => {

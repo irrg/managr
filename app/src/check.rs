@@ -1,3 +1,7 @@
+//! `Managr check <theme.json>` checks a theme file instead (theme.rs:
+//! unknown keys, bad colours, references to nothing), without running
+//! anything.
+//!
 //! `Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json>]`: checks a
 //! mod the way Managr would load it, without Managr running. First its
 //! `mod.json` (the rules mods/manifest.rs reads it by) and files, then the
@@ -26,7 +30,7 @@ use crate::mods;
 /// How long a check may take before it fails.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-const USAGE: &str = "usage: Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json object>]";
+const USAGE: &str = "usage: Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json object>]\n       Managr check <theme.json>";
 
 /// What `props()` says in each place, as Managr gives it (mods/README.md,
 /// "props() in each place").
@@ -77,6 +81,21 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(Args { folder, place: place.unwrap_or_default(), props })
 }
 
+/// `Managr check <theme.json>`: the theme's unknown keys, bad colours and
+/// references to nothing (theme.rs), as Managr would find them reading it
+/// over its own. Exits 0 when Managr would use it.
+fn check_theme(file: &Path) -> i32 {
+    let (errors, warnings) = crate::theme::check_file(file);
+    for w in &warnings {
+        eprintln!("warning: {w}");
+    }
+    if !errors.is_empty() {
+        return fail(file, &errors);
+    }
+    println!("check passed: {} (a theme)", file.display());
+    0
+}
+
 fn fail(folder: &Path, errors: &[String]) -> i32 {
     for e in errors {
         eprintln!("{e}");
@@ -88,6 +107,12 @@ fn fail(folder: &Path, errors: &[String]) -> i32 {
 /// Runs `Managr check …` and returns the exit status (the render step exits
 /// the process itself, from inside GPUI's loop).
 pub fn run(args: &[String]) -> i32 {
+    // A theme file: checked as Managr would read it, nothing run.
+    if let [file] = args
+        && file.ends_with(".json")
+    {
+        return check_theme(Path::new(file));
+    }
     let Args { folder, place, props: extra } = match parse(args) {
         Ok(p) => p,
         Err(e) => {

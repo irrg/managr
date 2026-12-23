@@ -1,7 +1,7 @@
 //! Where Managr's files are (decision 0034). Each path is defined here once.
 //!
 //! - **Yours**, in `~/.config/managr/`: `settings.json`, `state.json`,
-//!   `signals.json`, `mods/` (your mods), the guide (`AGENTS.md`,
+//!   `signals.json`, `mods/` (your mods), `themes/` (your themes), the guide (`AGENTS.md`,
 //!   `CLAUDE.md`, `gpui-kit.d.ts`, `managr.d.ts`, rewritten on every start),
 //!   your own `AGENTS.local.md`, which Managr never writes, and `storage/`
 //!   (what mods save, Managr's to write).
@@ -62,6 +62,12 @@ pub fn config() -> PathBuf {
 /// Your mods: `~/.config/managr/mods/`.
 pub fn mods_dir() -> PathBuf {
     config().join("mods")
+}
+
+/// Your themes: `~/.config/managr/themes/<name>.json` (theme.rs). Read
+/// through a link; `.error` files are never written through one.
+pub fn themes_dir() -> PathBuf {
+    config().join("themes")
 }
 
 /// What mods save (herdr's storage, one file per loaded copy):

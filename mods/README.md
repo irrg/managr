@@ -262,7 +262,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
+| `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert, …, font, type, radius, space, component }` | The theme in use (section 6b), for the current appearance. Colors are hex strings: `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either; more roles (`surface`, `hover`, `accent`…), the font, the type scale, the radius and space scales and component tokens are in section 6b. Use these, never hard-coded colors, so light and dark, and every theme, work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `checking()` | `boolean` | True while `managr check` loads the mod (section 9), false in Managr. Skip side effects with `if (checking()) return;`. During a check, verbs that act on the world do nothing and warn, and `settings()` gives the defaults. |
 | `props()` | `{ place, size?, width, height, icon?, app?, name?, window?, title?, surface?, length?, side?, small?, frame?, rail? }` | Where this copy of the mod is, and how big. `icon` is the app icon's shape (`{ size, radius, inset }`) in the rail, and the small icons' size (a number) in a section; `window` a popover's window; `surface` a surface's id; `length`, `side`, `small`, `frame` and `rail` a section's, with the section's own `props` merged in. See section 8, "`props()` in each place". Call it in `render`: it changes as the rail or window resizes. |
@@ -352,7 +352,7 @@ The full API, every method with its documentation, is in `gpui-kit.d.ts`. The ru
 Mods should look like part of Managr:
 
 - **Colors only from `theme()`.** The rail and popovers already have a background, so a mod has none of its own unless it needs one (a progress track, a hovered button).
-- **Text:** 13 for primary text in popovers, 12 for secondary, 11 and 10 in the rail. `font_weight(600)` for titles only. The system font is San Francisco; don't set a font.
+- **Text:** 13 for primary text in popovers, 12 for secondary, 11 and 10 in the rail. `font_weight(600)` for titles only. The system font is San Francisco; don't set a font. The same sizes are `theme().type` (`body`, `label`, `footnote`, `caption`, `headline`; section 6b); a mod may use those instead of numbers.
 - **The rail is small.** At 40 × 40, show one glyph or one button, centered.
 - **Popovers:** padding `px(12)`, `py(10)`. Never wider than `props().width`. Let height follow your content.
 - **Tiles:** pad your content (24 works) and give it a natural size when first drawn, because the window fits itself to that. After the tile settles, fill `props().width` and `props().height`.
@@ -418,6 +418,111 @@ cx.spawn(async (cx) => {
 ```
 
 Only the switched-on provider receives requests, and `spaces.current` reads only as it shared it. With more than one on, a built-in one wins, then the first by name. Preferences › Mods notes which mod gives the rail its spaces. Any mod may `request()`; the provider decides what to do. To show it in the rail, place it as a section (`{ "mod": "<its name>" }`, section 8a); the default rail, with no `sections` set, places it after the apps. It's drawn as any section mod, with the icon size of the items (`props().small` says how the small icons lie); it reads windows with `windows()` and talks to its window manager itself.
+
+## 6b. Themes
+
+Managr's look is a **theme**: a JSON file of tokens in three tiers, the way design systems such as PrimeVue's are built.
+
+1. **`primitive`**: the raw values. Colour groups (`"gray": { "900": "#272524" }`, or one colour, `"white": "#ffffff"`), `font` (`family`), `type` (the type scale), and the `radius` and `space` scales, in points. Only literal values here.
+2. **`semantic`**: what each colour is for, in light and dark. A role is a colour or a reference to a primitive (`"{gray.900}"`), one value for both appearances, or `{ "light": …, "dark": … }`.
+3. **`component`**: sizes of the things mods draw, as numbers or references to numeric primitives (`"{space.4}"`).
+
+A reference is the whole value, `"{group.step}"`, and always names a primitive: roles and tokens never refer to each other, so changing a primitive changes everything built on it. Colours are `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`. A theme file may have `//` and `/* */` comments, like settings.json, and a `description`.
+
+Managr's own theme, `managr`, ships in the app (`app/theme/managr.json` in the repo); its values are what Managr drew before themes. **A theme may be partial**: it's laid over Managr's, object by object, so anything it leaves out is Managr's. A role given as one value sets both appearances; `{ "dark": … }` alone keeps Managr's light. A primitive changed in your theme moves every one of Managr's roles and tokens that refer to it.
+
+### Picking one
+
+Your themes are `~/.config/managr/themes/<name>.json` (letters, digits, `-` and `_` in the name). The `theme` setting in settings.json's `managr` block picks one; unset, it's `managr`:
+
+```json
+{ "managr": { "theme": "ocean" } }
+```
+
+It's the `managr` block, not a mod's, because a theme is all of Managr's look, its own windows too, with or without the rail. Changes to the setting or the file apply within a second. A file of yours called `managr.json` isn't used: that name is Managr's own theme.
+
+A theme Managr can't use (an unknown key, a bad colour, a reference to nothing, JSON that doesn't read) isn't used at all: Managr uses its own, writes `<name>.error` beside the file saying why (gone once it's fixed), says so in its log and shows it in Preferences › Mods. A theme named by the setting that isn't there is shown the same way. Managr reads a linked `themes/` folder or file but never writes through a link: then there's no `.error`, only the log and Preferences.
+
+Check a theme before you pick it: `managr check ~/.config/managr/themes/<name>.json` (section 9) reports unknown keys, bad colours and references to nothing, and exits 0 when Managr would use it.
+
+### What a theme has
+
+Semantic roles, each in `theme()` under the same name:
+
+| Role | For | Managr's |
+| --- | --- | --- |
+| `rail` | The rail's fill | warm grey |
+| `column` | A popover's or card's fill | white, dark grey |
+| `fg` | Main text | near-black, near-white |
+| `muted` | Secondary text | |
+| `dim` | Hints, placeholders | |
+| `border` | Lines, tracks, hover fills | |
+| `tile` | A see-through wash behind the current icon | |
+| `alert` | What needs attention | red |
+| `quiet` | A count that isn't urgent | cool grey |
+| `onAlert` | Text on `alert` or `quiet` | white |
+| `surface` | A card's fill | `column` |
+| `raised` | A fill a step up from its surface | a faint wash |
+| `hover` | A hovered row | `border` |
+| `selected` | The current row | `tile` |
+| `input` | A field's border | `border` |
+| `accent` | A highlight that isn't an alert | blue |
+| `onAccent` | Text on `accent` | white |
+| `solid` | A primary button's fill | `fg` |
+| `onSolid` | Text on `solid` | `column` |
+| `selection` | Selected text | a wash |
+| `working` | Something running | blue |
+| `blocked` | Something waiting on you | red |
+| `done` | Something finished | green |
+| `idle` | Something resting | `dim` |
+
+The type scale, `primitive.type` (`theme().type`), each `{ size, weight }`: `title` (17, 600), `headline` (13, 600), `body` (13, 400), `label` (12, 400), `footnote` (11, 400), `caption` (10, 400). The font is `primitive.font.family` (`theme().font`), `".SystemUIFont"` (San Francisco). The scales `primitive.radius` (`xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `2xl` 12, `3xl` 14) and `primitive.space` (`"1"` 2, `"2"` 4, `"3"` 6, `"4"` 8, `"5"` 10, `"6"` 12, `"8"` 16, `"12"` 24) may have more steps than these; the type scale's steps are fixed.
+
+Component tokens (`theme().component`), in points:
+
+| Token | Managr's | |
+| --- | --- | --- |
+| `row.height`, `row.radius`, `row.paddingX`, `row.gap` | 28, 6, 8, 8 | A row in a menu or popover |
+| `button.height`, `button.radius`, `button.paddingX` | 26, 6, 10 | A button |
+| `menu.width`, `menu.padding`, `menu.radius` | 220, 6, 10 | A menu |
+| `card.width`, `card.radius`, `card.paddingX`, `card.paddingY` | 300, 14, 12, 10 | A popover's card |
+| `section.gap` | 12 | Between sections of a page |
+| `tile.padding` | 24 | Around a tile's content |
+
+Managr's built-in mods and its own windows take every colour from the theme now. The font, type scale and sizes are there for mods to read; the built-in mods still draw their own numbers (the same values), and move onto the tokens later, so for now changing a size changes only mods that read it.
+
+A complete theme, showing all three tiers:
+
+```json
+{
+  // A cooler, bluer Managr.
+  "description": "Slate greys and a teal accent.",
+  "primitive": {
+    "gray": { "50": "#eef1f4", "800": "#2f3a45", "900": "#1d252d" },
+    "teal": { "500": "#14b8a6" },
+    "font": { "family": ".SystemUIFont" },
+    "type": { "body": { "size": 14, "weight": 400 } },
+    "radius": { "md": 8 },
+    "space": { "4": 8 }
+  },
+  "semantic": {
+    "accent": "{teal.500}",
+    "border": { "light": "#d0d7de", "dark": "{gray.800}" }
+  },
+  "component": {
+    "row": { "height": 30, "radius": "{radius.md}" },
+    "menu": { "width": 240 }
+  }
+}
+```
+
+In a mod, read the tokens from `theme()`:
+
+```js
+const t = theme();
+div().h(t.component.row.height).px(t.component.row.paddingX).rounded(t.component.row.radius)
+  .text_size(t.type.body.size).text_color(t.fg).hover((s) => s.bg(t.hover));
+```
 
 ## 7. Rules that bite
 
@@ -656,6 +761,8 @@ A check keeps the mod from the world: `checking()` is true, every call that acts
 
 In the running app, a mod in your mods folder that fails to load or throws while drawing gets `<name>.error` in the mods folder, saying why; it goes once the mod loads cleanly.
 
+`managr check <file>.json` checks a theme instead (section 6b): unknown keys, bad colours and references to nothing, each with where it is (`semantic.fg.dark: …`). It exits 0 with `check passed` when Managr would use the theme.
+
 To see it in the running app:
 
 ```sh
@@ -809,7 +916,7 @@ To use it: copy the folder into `~/.config/managr/mods/pomodoro/`, then add it t
 
 | Version | Changes |
 | --- | --- |
-| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). Later in 0.6, adds only: the rail's section menu (Add Section, Remove Section) and empty sections' drop zones (section 8a); a kept apps section's `props()` has `running`. Later in 0.6, adds only: `managr shot` (section 9). Later in 0.6, docs: reorganised around mods and hosts; no API change. Later in 0.6, adds only: `publicIP()` and the `publicIP` capability, which Preferences shows as sensitive. |
+| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). Later in 0.6, adds only: the rail's section menu (Add Section, Remove Section) and empty sections' drop zones (section 8a); a kept apps section's `props()` has `running`. Later in 0.6, adds only: `managr shot` (section 9). Later in 0.6, docs: reorganised around mods and hosts; no API change. Later in 0.6, adds only: `publicIP()` and the `publicIP` capability, which Preferences shows as sensitive. Later in 0.6, adds only: themes (section 6b); `theme()` keeps every field it had, with the same values, and adds roles (`surface`, `raised`, `hover`, `selected`, `input`, `accent`, `onAccent`, `solid`, `onSolid`, `selection`, `working`, `blocked`, `done`, `idle`), `name`, `font`, `type`, `radius`, `space` and `component`; `managr check <theme.json>`. |
 | 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a); `modEnabled()`, and switched-off mods no longer load embedded. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |

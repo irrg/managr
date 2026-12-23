@@ -20,6 +20,7 @@ import {
   checkSettings,
   settingsChanged,
   settingsProblem,
+  themeProblem,
   copyMod,
   dropModCopy,
   removeMod,
@@ -369,6 +370,7 @@ export default class Preferences extends View {
     const m = this.mods.find((x) => x.name === this.selected);
     if (!m) return div();
     const problem = settingsProblem();
+    const themeTrouble = themeProblem();
     // Keep in Rail, for a launchable mod that's on (its app exists then).
     const keep = m.launch && m.enabled ? railKeep(settings("rail").sections, settings("windows").pinned, m.app) : null;
     const note = this.note?.saved
@@ -392,6 +394,11 @@ export default class Preferences extends View {
             .text_color(t.alert)
             .child(`${problem}. Until it's fixed, every setting counts as unset; Managr won't write to it.`),
         ),
+      )
+      // The theme you picked can't be used (it says why, and that Managr's
+      // own is used meanwhile).
+      .when(Boolean(themeTrouble), (el) =>
+        el.child(div().id("theme-problem").p(8).rounded(6).bg(t.tile).text_size(11).text_color(t.alert).child(themeTrouble)),
       )
       .child(div().text_size(17).font_weight(600).text_color(t.fg).child(m.title))
       .child(

@@ -1,0 +1,85 @@
+{
+  // Managr's own theme, "managr": the look every theme falls back to
+  // (decision 0036). Its values are what Managr drew before themes; the
+  // format is in mods/README.md, "Themes".
+  "description": "Managr's own look: warm stone greys, light and dark.",
+
+  // Tier 1: the raw values. Roles and component tokens refer to them as
+  // "{group.step}".
+  "primitive": {
+    // The warm greys, light to dark.
+    "gray": {
+      "50": "#edebe9",
+      "100": "#ece9e4",
+      "200": "#d4d4d2",
+      "300": "#bbb7af",
+      "400": "#8a8682",
+      "500": "#7a7670",
+      "600": "#5a5854",
+      "700": "#4a4743",
+      "800": "#403e3b",
+      "900": "#272524",
+      "950": "#111111"
+    },
+    "white": "#ffffff",
+    "red": { "500": "#e5484d" },
+    "blue": { "500": "#4f8ef7" },
+    "green": { "500": "#30a46c" },
+    // A cool grey, for a count that isn't urgent.
+    "slate": { "600": "#636366" },
+    // See-through washes, by opacity in percent: black on light, white on dark.
+    "blackA": { "7": "#00000012", "16": "#00000029", "18": "#0000002e" },
+    "whiteA": { "8": "#ffffff14", "18": "#ffffff2e", "20": "#ffffff33" },
+
+    // San Francisco, the system font.
+    "font": { "family": ".SystemUIFont" },
+    "type": {
+      "title": { "size": 17, "weight": 600 },
+      "headline": { "size": 13, "weight": 600 },
+      "body": { "size": 13, "weight": 400 },
+      "label": { "size": 12, "weight": 400 },
+      "footnote": { "size": 11, "weight": 400 },
+      "caption": { "size": 10, "weight": 400 }
+    },
+    "radius": { "xs": 2, "sm": 4, "md": 6, "lg": 8, "xl": 10, "2xl": 12, "3xl": 14 },
+    "space": { "1": 2, "2": 4, "3": 6, "4": 8, "5": 10, "6": 12, "8": 16, "12": 24 }
+  },
+
+  // Tier 2: what each colour is for, in light and dark.
+  "semantic": {
+    "rail": { "light": "{gray.50}", "dark": "{gray.900}" },
+    "column": { "light": "{white}", "dark": "{gray.800}" },
+    "fg": { "light": "{gray.950}", "dark": "{gray.100}" },
+    "muted": { "light": "{gray.600}", "dark": "{gray.300}" },
+    "dim": { "light": "{gray.400}", "dark": "{gray.500}" },
+    "border": { "light": "{gray.200}", "dark": "{gray.700}" },
+    "tile": { "light": "{blackA.16}", "dark": "{whiteA.18}" },
+    "alert": "{red.500}",
+    "quiet": "{slate.600}",
+    "onAlert": "{white}",
+    "surface": { "light": "{white}", "dark": "{gray.800}" },
+    "raised": { "light": "{blackA.7}", "dark": "{whiteA.8}" },
+    "hover": { "light": "{gray.200}", "dark": "{gray.700}" },
+    "selected": { "light": "{blackA.16}", "dark": "{whiteA.18}" },
+    "input": { "light": "{gray.200}", "dark": "{gray.700}" },
+    "accent": "{blue.500}",
+    "onAccent": "{white}",
+    "solid": { "light": "{gray.950}", "dark": "{gray.100}" },
+    "onSolid": { "light": "{white}", "dark": "{gray.800}" },
+    "selection": { "light": "{blackA.18}", "dark": "{whiteA.20}" },
+    "working": "{blue.500}",
+    "blocked": "{red.500}",
+    "done": "{green.500}",
+    "idle": { "light": "{gray.400}", "dark": "{gray.500}" }
+  },
+
+  // Tier 3: sizes of the things mods draw, in points.
+  "component": {
+    "row": { "height": 28, "radius": "{radius.md}", "paddingX": "{space.4}", "gap": "{space.4}" },
+    "button": { "height": 26, "radius": "{radius.md}", "paddingX": "{space.5}" },
+    "menu": { "width": 220, "padding": "{space.3}", "radius": "{radius.xl}" },
+    "card": { "width": 300, "radius": "{radius.3xl}", "paddingX": "{space.6}", "paddingY": "{space.5}" },
+    "section": { "gap": "{space.6}" },
+    "tile": { "padding": "{space.12}" }
+  }
+}

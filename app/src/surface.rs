@@ -269,6 +269,12 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 cx.notify();
             })
             .detach();
+            // The theme changed (ui::watch_theme).
+            cx.observe_global::<ui::ThemeChanged>(|s: &mut Surface, cx| {
+                s.mods.refresh_all(cx);
+                cx.notify();
+            })
+            .detach();
             Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None, fit, fitted: Default::default(), shown: Default::default() }
         })
     });

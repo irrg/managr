@@ -313,6 +313,8 @@ pub fn run(plugin: String) {
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
+        // The theme, followed live in this process too.
+        crate::ui::watch_theme(cx);
         let title = mods::title(&plugin).unwrap_or_else(|| plugin.clone());
         if let Some(icon) = mods::icon(&plugin) {
             crate::pin::set_icon(&icon);
@@ -360,6 +362,11 @@ pub fn run(plugin: String) {
                         mods::apply_theme(cx);
                         tile.mods.refresh_all(cx);
                         cx.refresh_windows();
+                    })
+                    .detach();
+                    cx.observe_global::<crate::ui::ThemeChanged>(|tile: &mut Tile, cx| {
+                        tile.mods.refresh_all(cx);
+                        cx.notify();
                     })
                     .detach();
                     Tile {

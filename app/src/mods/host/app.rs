@@ -34,20 +34,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
             request(Request::Quit);
             Ok(HostValue::Null)
         })
-        .function("theme", |_| {
-            let p = palette::p();
-            Ok(HostObject::new()
-                .field("dark", p.dark)
-                .field("rail", hex(p.rail))
-                .field("column", hex(p.column))
-                .field("fg", hex(p.fg))
-                .field("muted", hex(p.muted))
-                .field("dim", hex(p.dim))
-                .field("border", hex(p.border))
-                .field("tile", hex(crate::ui::tile_current()))
-                .field("alert", format!("#{:06x}", crate::ui::ALERT))
-                .field("quiet", format!("#{:06x}", crate::ui::QUIET_BADGE))
-                .field("onAlert", "#ffffff")
-                .into())
-        })
+        // Every field theme() gave before themes keeps its value (0036);
+        // the rest is added (theme::for_mods).
+        .function("theme", |_| Ok(json_to_host(&crate::theme::for_mods(&crate::theme::current(), palette::p().dark))))
 }

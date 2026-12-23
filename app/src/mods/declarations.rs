@@ -24,6 +24,9 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function settingsChanged(): number;
   /** Why settings.json can't be read, if it can't. */
   export function settingsProblem(): string | null;
+  /** Why the theme you picked (settings.json's `managr.theme`) isn't
+   * used, if it isn't: Managr's own is used meanwhile. */
+  export function themeProblem(): string | null;
   /** Makes your copy of a built-in mod and shows it in Finder: null, or why not. */
   export function copyMod(name: string): string | null;
   /** Removes your copy, so the built-in one is used again: null, or why not. */
@@ -186,10 +189,39 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function revealApp(bundle: string): null;
   export function hideApp(bundle: string): null;
   export function quitApp(bundle: string): null;
-  /** Managr's colors, as hex strings, for the current appearance. `alert` is for what needs
-   * attention (today's date, an event about to start); `quiet` is a badge
-   * that isn't urgent, and `onAlert` the text on either. */
-  export function theme(): { dark: boolean; rail: string; column: string; fg: string; muted: string; dim: string; border: string; tile: string; alert: string; quiet: string; onAlert: string };
+  /** The theme in use (mods/README.md, "Themes"), for the current
+   * appearance: colours as hex strings (`#rrggbbaa`; `alert`, `quiet` and
+   * `onAlert` are `#rrggbb` while opaque), then the font, the type scale,
+   * the radius and space scales and component tokens, in points. `alert`
+   * is for what needs attention (today's date, an event about to start);
+   * `quiet` is a badge that isn't urgent, and `onAlert` the text on either. */
+  export function theme(): Theme;
+  export type TypeStyle = { size: number; weight: number };
+  export type Theme = {
+    dark: boolean;
+    rail: string; column: string; fg: string; muted: string; dim: string; border: string;
+    tile: string; alert: string; quiet: string; onAlert: string;
+    surface: string; raised: string; hover: string; selected: string; input: string;
+    accent: string; onAccent: string; solid: string; onSolid: string; selection: string;
+    working: string; blocked: string; done: string; idle: string;
+    /** The theme's name: "managr", or your file's. */
+    name: string;
+    /** The font family (".SystemUIFont" is San Francisco). */
+    font: string;
+    type: { title: TypeStyle; headline: TypeStyle; body: TypeStyle; label: TypeStyle; footnote: TypeStyle; caption: TypeStyle };
+    /** Corner radii: xs, sm, md, lg, xl, 2xl, 3xl, and any a theme adds. */
+    radius: Record<string, number>;
+    /** Spacing: "1" (2 points) to "12" (24), and any a theme adds. */
+    space: Record<string, number>;
+    component: {
+      row: { height: number; radius: number; paddingX: number; gap: number };
+      button: { height: number; radius: number; paddingX: number };
+      menu: { width: number; padding: number; radius: number };
+      card: { width: number; radius: number; paddingX: number; paddingY: number };
+      section: { gap: number };
+      tile: { padding: number };
+    };
+  };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
    * before Managr may control it. Needs an `automation:` capability. */
   export function appleScript(source: string): Promise<string>;

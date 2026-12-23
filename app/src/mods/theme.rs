@@ -8,13 +8,13 @@ pub fn apply_theme(cx: &mut App) {
     let p = palette::p();
     let tokens = serde_json::json!({
         "background": hex(p.rail), "foreground": hex(p.fg),
-        "surface": hex(p.column), "surface_foreground": hex(p.fg),
+        "surface": hex(p.surface), "surface_foreground": hex(p.fg),
         "primary": hex(p.fg), "primary_foreground": hex(p.rail),
         "secondary": hex(p.wash(0.08)), "secondary_foreground": hex(p.fg),
         "muted": hex(p.wash(0.08)), "muted_foreground": hex(p.muted),
         "accent": hex(p.wash(0.12)), "accent_foreground": hex(p.fg),
-        "destructive": "#e5484d", "destructive_foreground": "#ffffff",
-        "border": hex(p.border), "input": hex(p.border), "ring": hex(p.muted),
+        "destructive": crate::theme::css(p.alert), "destructive_foreground": crate::theme::css(p.on_alert),
+        "border": hex(p.border), "input": hex(p.input), "ring": hex(p.muted),
         "selection": hex(p.wash(0.2)),
     });
     match serde_json::from_value::<gpui_base::ColorTokens>(tokens) {

@@ -241,17 +241,19 @@ fn focused(layout: &Value) -> Value {
     })
 }
 
-/// herdr's theme names, in Managr's colors.
+/// herdr's theme names, in Managr's colors: the theme's roles where herdr
+/// has one of the same meaning. herdr's hover and selected stay its own
+/// washes, a step apart from Managr's (a line's colour, the current tile).
 fn theme() -> Value {
     let p = crate::palette::p();
-    let hex = crate::mods::hex;
+    let (hex, css) = (crate::mods::hex, crate::theme::css);
     json!({
-        "background": hex(p.column), "surface": hex(p.column), "canvas": hex(p.rail), "chrome": hex(p.rail),
-        "popover": hex(p.column), "raised": hex(p.wash(0.08)), "hover": hex(p.wash(0.1)), "selected": hex(p.wash(0.16)),
-        "border": hex(p.border), "input": hex(p.border), "foreground": hex(p.fg), "muted": hex(p.muted), "dim": hex(p.dim),
-        "accent": "#4f8ef7", "accent_foreground": "#ffffff", "solid": hex(p.fg), "solid_foreground": hex(p.column),
-        "selection": hex(p.wash(0.2)), "working": "#4f8ef7", "blocked": "#e5484d", "done": "#30a46c",
-        "idle": hex(p.dim), "unknown": hex(p.dim),
+        "background": hex(p.column), "surface": hex(p.surface), "canvas": hex(p.rail), "chrome": hex(p.rail),
+        "popover": hex(p.column), "raised": hex(p.raised), "hover": hex(p.wash(0.1)), "selected": hex(p.wash(0.16)),
+        "border": hex(p.border), "input": hex(p.input), "foreground": hex(p.fg), "muted": hex(p.muted), "dim": hex(p.dim),
+        "accent": css(p.accent), "accent_foreground": css(p.on_accent), "solid": hex(p.solid), "solid_foreground": hex(p.on_solid),
+        "selection": hex(p.selection), "working": css(p.working), "blocked": css(p.blocked), "done": css(p.done),
+        "idle": hex(p.idle), "unknown": hex(p.dim),
     })
 }
 
@@ -379,6 +381,22 @@ pub fn module() -> HostModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn herdrs_theme_names_keep_their_colours() {
+        // As before themes, with Managr's own theme.
+        let p = crate::palette::p();
+        let hex = crate::mods::hex;
+        let before = json!({
+            "background": hex(p.column), "surface": hex(p.column), "canvas": hex(p.rail), "chrome": hex(p.rail),
+            "popover": hex(p.column), "raised": hex(p.wash(0.08)), "hover": hex(p.wash(0.1)), "selected": hex(p.wash(0.16)),
+            "border": hex(p.border), "input": hex(p.border), "foreground": hex(p.fg), "muted": hex(p.muted), "dim": hex(p.dim),
+            "accent": "#4f8ef7", "accent_foreground": "#ffffff", "solid": hex(p.fg), "solid_foreground": hex(p.column),
+            "selection": hex(p.wash(0.2)), "working": "#4f8ef7", "blocked": "#e5484d", "done": "#30a46c",
+            "idle": hex(p.dim), "unknown": hex(p.dim),
+        });
+        assert_eq!(theme(), before);
+    }
 
     #[test]
     fn asks_waiting_only_for_open_cards() {

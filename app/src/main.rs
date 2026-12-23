@@ -21,7 +21,6 @@ mod icons;
 mod order;
 mod palette;
 mod paths;
-use palette::p;
 mod permissions;
 mod prefs;
 mod pin;
@@ -31,6 +30,7 @@ mod tile;
 mod state;
 mod settings;
 mod tabs;
+mod theme;
 mod menubar;
 mod privileged;
 mod public_ip;
@@ -54,6 +54,7 @@ const USAGE: &str = "Managr: signal management for macOS.
 usage:
   managr                       start Managr (open /Applications/Managr.app instead)
   managr check <mod folder>    check a mod: load and render it once (--place, --props)
+  managr check <theme.json>    check a theme file
   managr shot [file.png]       save a PNG of what the running Managr draws (--mod <name>)
   managr open <mod>            open a launchable mod's tile (as managr://open/<mod> does)
   managr signal put|done|ls    send signals to the running Managr
@@ -276,6 +277,8 @@ fn main() {
         // What Managr does whatever draws: the menu bar, mods' requests,
         // signals settling.
         background::start(cx);
+        // The theme in use, followed live (its setting and file).
+        ui::watch_theme(cx);
         // The rail: a mod in a window of its own, that places itself.
         surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
         // Any other mods in windows of their own (named in MANAGR_SURFACES).

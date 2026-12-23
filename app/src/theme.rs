@@ -1,0 +1,903 @@
+//! Themes (decision 0036): Managr's look as tokens in three tiers, read
+//! from a JSON file (comments allowed).
+//!
+//! - `primitive`: the raw values. Colour groups (`"gray": { "900": "#272524" }`,
+//!   or one colour, `"white": "#ffffff"`), `font` (`family`), `type` (the
+//!   type scale: `title`, `headline`, `body`, `label`, `footnote`,
+//!   `caption`, each `{ size, weight }`), and the `radius` and `space`
+//!   scales (points). Literal values only.
+//! - `semantic`: what each colour is for (`ROLES`), as a colour or a
+//!   reference to a primitive (`"{gray.900}"`), one for both appearances
+//!   or `{ "light": …, "dark": … }`.
+//! - `component`: sizes of the things mods draw (`COMPONENTS`), as numbers
+//!   or references to numeric primitives (`"{space.4}"`).
+//!
+//! Managr's own theme, `managr`, is `app/theme/managr.json`, built in. A
+//! theme of yours is `~/.config/managr/themes/<name>.json`, picked by the
+//! `theme` setting in settings.json's `managr` block, and may be partial:
+//! what it leaves out is Managr's. One that can't be used (unknown keys,
+//! bad colours, references to nothing) is skipped whole: Managr's own is
+//! used, `<name>.error` beside the file says why (never through a linked
+//! `themes/`), and Preferences shows it.
+//!
+//! `current()` is the theme in use, which `palette::p()` and mods'
+//! `theme()` read; `poll()`, run each second in Managr and in each tile,
+//! notices a changed setting or file (ui::watch_theme redraws then).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::SystemTime;
+
+use gpui::{Hsla, Rgba};
+use serde_json::{Map, Value};
+
+use crate::palette::Palette;
+
+/// Managr's own theme's name: the setting's default, and never a file.
+pub const DEFAULT_NAME: &str = "managr";
+const DEFAULT_TEXT: &str = include_str!("../theme/managr.json");
+
+/// Every semantic role, in the order `theme()` gives them. The first ten
+/// are the ones `theme()` gave before themes.
+pub use crate::palette::ROLES;
+
+/// The roles `theme()` has always given as `#rrggbb`: they stay so while
+/// opaque. Every other colour is `#rrggbbaa`.
+const SHORT_HEX: &[&str] = &["alert", "quiet", "onAlert"];
+
+/// The type scale's steps.
+pub const TYPE_STYLES: &[&str] = &["title", "headline", "body", "label", "footnote", "caption"];
+
+/// Component tokens: each component and its sizes.
+pub const COMPONENTS: &[(&str, &[&str])] = &[
+    ("row", &["height", "radius", "paddingX", "gap"]),
+    ("button", &["height", "radius", "paddingX"]),
+    ("menu", &["width", "padding", "radius"]),
+    ("card", &["width", "radius", "paddingX", "paddingY"]),
+    ("section", &["gap"]),
+    ("tile", &["padding"]),
+];
+
+const TOP: &[&str] = &["description", "primitive", "semantic", "component"];
+/// Primitive groups that aren't colours.
+const SCALES: &[&str] = &["radius", "space"];
+
+/// A theme, resolved: every reference followed, every value checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    /// The name it was picked by (`managr`, or its file's name).
+    pub name: String,
+    pub light: Palette,
+    pub dark: Palette,
+    pub font: String,
+    /// The type scale, radius and space scales, and component tokens, as
+    /// `theme()` gives them (numbers only).
+    pub type_scale: Value,
+    pub radius: Value,
+    pub space: Value,
+    pub component: Value,
+}
+
+impl Theme {
+    pub fn palette(&self, dark: bool) -> Palette {
+        if dark { self.dark } else { self.light }
+    }
+}
+
+/// Whether `name` can name a theme file: letters, digits, `-` and `_`.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A colour as written in a theme: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+pub fn parse_colour(s: &str) -> Option<Rgba> {
+    let hex = s.strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let digits: Vec<u8> = match hex.len() {
+        3 | 4 => hex.chars().map(|c| c.to_digit(16).unwrap() as u8 * 17).collect(),
+        6 | 8 => (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect(),
+        _ => return None,
+    };
+    let f = |v: u8| v as f32 / 255.;
+    Some(Rgba { r: f(digits[0]), g: f(digits[1]), b: f(digits[2]), a: digits.get(3).map_or(1., |&a| f(a)) })
+}
+
+/// A colour as `#rrggbb` when opaque, else `#rrggbbaa`.
+pub fn css(c: Hsla) -> String {
+    let full = crate::mods::hex(c);
+    if full.ends_with("ff") { full[..7].to_string() } else { full }
+}
+
+/// A reference's path (`"{gray.900}"` → `gray.900`), if it is one.
+fn reference(s: &str) -> Option<&str> {
+    s.strip_prefix('{')?.strip_suffix('}')
+}
+
+fn is_number(v: &Value, min: f64) -> bool {
+    v.as_f64().is_some_and(|n| n.is_finite() && n >= min)
+}
+
+/// What's wrong with a theme file's object as written, before it's merged
+/// over Managr's: unknown keys, values of the wrong kind, bad colours.
+/// References are followed later, once merged.
+fn check_shape(theme: &Map<String, Value>, errors: &mut Vec<String>) {
+    for (key, value) in theme {
+        match key.as_str() {
+            "description" if !value.is_string() => errors.push("description: has to be text".into()),
+            "description" => {}
+            "primitive" => check_primitives(value, errors),
+            "semantic" => check_semantic(value, errors),
+            "component" => check_components(value, errors),
+            _ => errors.push(format!("{key}: not part of a theme (it has {})", TOP.join(", "))),
+        }
+    }
+}
+
+fn object<'a>(at: &str, v: &'a Value, errors: &mut Vec<String>) -> Option<&'a Map<String, Value>> {
+    let o = v.as_object();
+    if o.is_none() {
+        errors.push(format!("{at}: has to be an object {{ … }}"));
+    }
+    o
+}
+
+fn check_primitives(v: &Value, errors: &mut Vec<String>) {
+    let Some(groups) = object("primitive", v, errors) else { return };
+    for (group, v) in groups {
+        let at = format!("primitive.{group}");
+        if group.is_empty() || group.contains('.') {
+            errors.push(format!("{at}: a name can't be empty or have a dot in it"));
+            continue;
+        }
+        match group.as_str() {
+            "font" => {
+                let Some(font) = object(&at, v, errors) else { continue };
+                for (k, v) in font {
+                    match k.as_str() {
+                        "family" if v.as_str().is_some_and(|s| !s.trim().is_empty()) => {}
+                        "family" => errors.push(format!("{at}.family: has to be a font's name")),
+                        _ => errors.push(format!("{at}.{k}: not part of font (it has family)")),
+                    }
+                }
+            }
+            "type" => {
+                let Some(styles) = object(&at, v, errors) else { continue };
+                for (style, v) in styles {
+                    let at = format!("{at}.{style}");
+                    if !TYPE_STYLES.contains(&style.as_str()) {
+                        errors.push(format!("{at}: not a step of the type scale (they're {})", TYPE_STYLES.join(", ")));
+                        continue;
+                    }
+                    let Some(fields) = object(&at, v, errors) else { continue };
+                    for (k, v) in fields {
+                        match k.as_str() {
+                            "size" if is_number(v, 1.) => {}
+                            "size" => errors.push(format!("{at}.size: has to be a number of points, 1 or more")),
+                            "weight" if v.as_f64().is_some_and(|w| (1. ..=1000.).contains(&w)) => {}
+                            "weight" => errors.push(format!("{at}.weight: has to be a font weight, 1 to 1000 (400 regular, 600 semibold)")),
+                            _ => errors.push(format!("{at}.{k}: not part of a type style (it has size, weight)")),
+                        }
+                    }
+                }
+            }
+            g if SCALES.contains(&g) => {
+                let Some(steps) = object(&at, v, errors) else { continue };
+                for (step, v) in steps {
+                    if step.is_empty() || step.contains('.') {
+                        errors.push(format!("{at}.{step}: a name can't be empty or have a dot in it"));
+                    } else if !is_number(v, 0.) {
+                        errors.push(format!("{at}.{step}: has to be a number of points, 0 or more"));
+                    }
+                }
+            }
+            _ => match v {
+                Value::String(s) => check_literal_colour(&at, s, errors),
+                Value::Object(steps) => {
+                    for (step, v) in steps {
+                        let at = format!("{at}.{step}");
+                        match v {
+                            _ if step.is_empty() || step.contains('.') => errors.push(format!("{at}: a name can't be empty or have a dot in it")),
+                            Value::String(s) => check_literal_colour(&at, s, errors),
+                            _ => errors.push(format!("{at}: has to be a colour, such as \"#272524\"")),
+                        }
+                    }
+                }
+                _ => errors.push(format!("{at}: has to be a colour, or an object of colours")),
+            },
+        }
+    }
+}
+
+/// A primitive colour: a literal, never a reference.
+fn check_literal_colour(at: &str, s: &str, errors: &mut Vec<String>) {
+    if reference(s).is_some() {
+        errors.push(format!("{at}: primitives are values, not references"));
+    } else if parse_colour(s).is_none() {
+        errors.push(format!("{at}: {s:?} isn't a colour (#rgb, #rrggbb or #rrggbbaa)"));
+    }
+}
+
+/// A role's or token's value: a reference, or a literal checked by `ok`.
+fn check_value(at: &str, v: &Value, ok: impl Fn(&Value) -> bool, what: &str, errors: &mut Vec<String>) {
+    match v.as_str().and_then(reference) {
+        Some(path) if path.is_empty() || path.split('.').any(str::is_empty) => errors.push(format!("{at}: {v} isn't a reference such as \"{{gray.900}}\"")),
+        Some(_) => {}
+        None if ok(v) => {}
+        None => errors.push(format!("{at}: {v} isn't {what}, or a reference such as \"{{gray.900}}\"")),
+    }
+}
+
+fn check_semantic(v: &Value, errors: &mut Vec<String>) {
+    let Some(roles) = object("semantic", v, errors) else { return };
+    let colour = |v: &Value| v.as_str().and_then(parse_colour).is_some();
+    for (role, v) in roles {
+        let at = format!("semantic.{role}");
+        if !ROLES.contains(&role.as_str()) {
+            errors.push(format!("{at}: no such role (mods/README.md, Themes, lists them)"));
+            continue;
+        }
+        match v {
+            Value::Object(sides) => {
+                for (side, v) in sides {
+                    match side.as_str() {
+                        "light" | "dark" => check_value(&format!("{at}.{side}"), v, colour, "a colour", errors),
+                        _ => errors.push(format!("{at}.{side}: a role has light and dark, nothing else")),
+                    }
+                }
+            }
+            v => check_value(&at, v, colour, "a colour", errors),
+        }
+    }
+}
+
+fn check_components(v: &Value, errors: &mut Vec<String>) {
+    let Some(groups) = object("component", v, errors) else { return };
+    for (group, v) in groups {
+        let at = format!("component.{group}");
+        let Some((_, tokens)) = COMPONENTS.iter().find(|(g, _)| g == group) else {
+            let names: Vec<&str> = COMPONENTS.iter().map(|(g, _)| *g).collect();
+            errors.push(format!("{at}: no such component (they're {})", names.join(", ")));
+            continue;
+        };
+        let Some(values) = object(&at, v, errors) else { continue };
+        for (token, v) in values {
+            let at = format!("{at}.{token}");
+            if tokens.contains(&token.as_str()) {
+                check_value(&at, v, |v| is_number(v, 0.), "a number of points", errors);
+            } else {
+                errors.push(format!("{at}: not one of {group}'s tokens ({})", tokens.join(", ")));
+            }
+        }
+    }
+}
+
+/// `over` merged into `base`: objects key by key, anything else replaced.
+fn merge(base: &mut Value, over: &Value) {
+    match (base, over) {
+        (Value::Object(b), Value::Object(o)) => {
+            for (k, v) in o {
+                match b.get_mut(k) {
+                    Some(slot) => merge(slot, v),
+                    None => {
+                        b.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o.clone(),
+    }
+}
+
+/// Managr's own theme as written, with each role as `{ light, dark }` (so a
+/// theme giving only one side keeps Managr's other).
+fn default_map() -> &'static Map<String, Value> {
+    static MAP: OnceLock<Map<String, Value>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = crate::settings::parse(DEFAULT_TEXT).expect("app/theme/managr.json reads");
+        if let Some(Value::Object(roles)) = map.get_mut("semantic") {
+            for v in roles.values_mut() {
+                if !v.is_object() {
+                    *v = serde_json::json!({ "light": v.clone(), "dark": v.clone() });
+                }
+            }
+        }
+        map
+    })
+}
+
+/// A theme file's object, checked, laid over Managr's and resolved.
+pub fn resolve(name: &str, theme: &Map<String, Value>) -> Result<Theme, Vec<String>> {
+    let mut errors = Vec::new();
+    check_shape(theme, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let mut merged = Value::Object(default_map().clone());
+    merge(&mut merged, &Value::Object(theme.clone()));
+    build(name, &merged)
+}
+
+/// Follows every reference of a merged theme (already checked).
+fn build(name: &str, merged: &Value) -> Result<Theme, Vec<String>> {
+    let mut errors = Vec::new();
+    let primitive = &merged["primitive"];
+    let lookup = |path: &str| path.split('.').try_fold(primitive, |v, part| v.as_object()?.get(part));
+    let colour = |at: &str, v: &Value, errors: &mut Vec<String>| -> Hsla {
+        let s = v.as_str().unwrap_or_default();
+        let found = match reference(s) {
+            Some(path) => match lookup(path) {
+                Some(Value::String(c)) => parse_colour(c).ok_or_else(|| format!("{at}: {s} isn't a colour")),
+                Some(_) => Err(format!("{at}: {s} isn't a colour, it's a group or a size")),
+                None => Err(format!("{at}: {s} isn't one of the theme's primitives")),
+            },
+            None => parse_colour(s).ok_or_else(|| format!("{at}: {s:?} isn't a colour")),
+        };
+        found.map(Hsla::from).unwrap_or_else(|e| {
+            errors.push(e);
+            Hsla::default()
+        })
+    };
+    let side = |dark: bool, errors: &mut Vec<String>| {
+        let key = if dark { "dark" } else { "light" };
+        Palette::from_roles(dark, |role| {
+            let at = format!("semantic.{role}.{key}");
+            match &merged["semantic"][role] {
+                Value::Object(sides) => colour(&at, &sides[key], errors),
+                v => colour(&format!("semantic.{role}"), v, errors),
+            }
+        })
+    };
+    let light = side(false, &mut errors);
+    let dark = side(true, &mut errors);
+    let mut component = Map::new();
+    for (group, tokens) in COMPONENTS {
+        let mut out = Map::new();
+        for token in *tokens {
+            let at = format!("component.{group}.{token}");
+            let v = &merged["component"][group][token];
+            let n = match v.as_str().and_then(reference) {
+                Some(path) => match lookup(path) {
+                    Some(n) if is_number(n, 0.) => Some(n.clone()),
+                    Some(_) => {
+                        errors.push(format!("{at}: {v} isn't a size"));
+                        None
+                    }
+                    None => {
+                        errors.push(format!("{at}: {v} isn't one of the theme's primitives"));
+                        None
+                    }
+                },
+                None => Some(v.clone()),
+            };
+            out.insert(token.to_string(), n.unwrap_or(Value::Null));
+        }
+        component.insert(group.to_string(), Value::Object(out));
+    }
+    if !errors.is_empty() {
+        // A role written once is used by both appearances: said once.
+        let mut said = std::collections::HashSet::new();
+        errors.retain(|e| said.insert(e.clone()));
+        return Err(errors);
+    }
+    Ok(Theme {
+        name: name.to_string(),
+        light,
+        dark,
+        font: primitive["font"]["family"].as_str().unwrap_or_default().to_string(),
+        type_scale: primitive["type"].clone(),
+        radius: primitive["radius"].clone(),
+        space: primitive["space"].clone(),
+        component: Value::Object(component),
+    })
+}
+
+/// Managr's own theme, resolved.
+pub fn default_theme() -> Arc<Theme> {
+    static THEME: OnceLock<Arc<Theme>> = OnceLock::new();
+    THEME.get_or_init(|| Arc::new(build(DEFAULT_NAME, &Value::Object(default_map().clone())).expect("app/theme/managr.json resolves"))).clone()
+}
+
+/// What `theme()` gives a mod, for one appearance: the colours, then the
+/// font, type scale, radius and space scales and component tokens.
+pub fn for_mods(theme: &Theme, dark: bool) -> Value {
+    let p = theme.palette(dark);
+    let mut o = Map::new();
+    o.insert("dark".into(), dark.into());
+    for role in ROLES {
+        let c = p.role(role).unwrap_or_default();
+        o.insert(role.to_string(), if SHORT_HEX.contains(role) { css(c) } else { crate::mods::hex(c) }.into());
+    }
+    o.insert("name".into(), theme.name.clone().into());
+    o.insert("font".into(), theme.font.clone().into());
+    o.insert("type".into(), theme.type_scale.clone());
+    o.insert("radius".into(), theme.radius.clone());
+    o.insert("space".into(), theme.space.clone());
+    o.insert("component".into(), theme.component.clone());
+    Value::Object(o)
+}
+
+/// A theme as picked: the theme to use, what's wrong (for the log and
+/// Preferences), and the `.error` file to write or clear (the theme's
+/// name, and why it can't be used or None).
+pub struct Loaded {
+    pub theme: Arc<Theme>,
+    pub problem: Option<String>,
+    pub report: Option<(String, Option<String>)>,
+}
+
+impl Loaded {
+    fn fallback(problem: String, report: Option<(String, Option<String>)>) -> Loaded {
+        Loaded { theme: default_theme(), problem: Some(problem), report }
+    }
+}
+
+/// What the `theme` setting names, if it names a file of yours.
+fn file_name(setting: Option<&Value>) -> Option<&str> {
+    setting.and_then(Value::as_str).filter(|n| *n != DEFAULT_NAME && valid_name(n))
+}
+
+/// The theme the `theme` setting picks, from `dir` (your themes folder).
+pub fn load(dir: &Path, setting: Option<&Value>) -> Loaded {
+    let name = match setting {
+        None | Some(Value::Null) => return Loaded { theme: default_theme(), problem: None, report: None },
+        Some(Value::String(n)) if n == DEFAULT_NAME => return Loaded { theme: default_theme(), problem: None, report: None },
+        Some(Value::String(n)) if valid_name(n) => n.clone(),
+        Some(Value::String(n)) => return Loaded::fallback(format!("settings.json: managr.theme: {n:?} isn't a theme's name (letters, digits, - and _), so Managr uses its own"), None),
+        Some(_) => return Loaded::fallback("settings.json: managr.theme has to be a theme's name, such as \"managr\", so Managr uses its own".into(), None),
+    };
+    let file = dir.join(format!("{name}.json"));
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Loaded::fallback(format!("There's no theme called {name:?} (themes/{name}.json in ~/.config/managr), so Managr uses its own"), None);
+        }
+        Err(e) => return Loaded::fallback(format!("Theme {name:?} can't be read ({e}), so Managr uses its own"), None),
+    };
+    let resolved = crate::settings::parse(&text).map_err(|e| vec![e]).and_then(|map| resolve(&name, &map));
+    match resolved {
+        Ok(theme) => Loaded { theme: Arc::new(theme), problem: None, report: Some((name, None)) },
+        Err(errors) => {
+            let more = match errors.len() {
+                1 => String::new(),
+                n => format!(" (and {} more)", n - 1),
+            };
+            let problem = format!("Theme {name:?} can't be used, so Managr uses its own: {}{more}. See themes/{name}.error", errors[0]);
+            Loaded::fallback(problem, Some((name, Some(errors.join("\n")))))
+        }
+    }
+}
+
+/// When a file last changed, as far as a poll can tell.
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Watches one themes folder: loads the theme again when the setting or
+/// its file changes, writing or clearing the file's `.error`.
+pub struct Watch {
+    dir: PathBuf,
+    seen: Option<(Option<Value>, Option<(SystemTime, u64)>)>,
+    errors: crate::mods::ErrorFiles,
+}
+
+impl Watch {
+    pub fn new(dir: PathBuf) -> Watch {
+        Watch { errors: crate::mods::ErrorFiles::new(dir.clone()), dir, seen: None }
+    }
+
+    /// The theme again, if the setting or its file changed since the last
+    /// poll (always, the first time).
+    pub fn poll(&mut self, setting: Option<Value>) -> Option<Loaded> {
+        let file = file_name(setting.as_ref()).and_then(|n| stamp(&self.dir.join(format!("{n}.json"))));
+        let seen = (setting, file);
+        if self.seen.as_ref() == Some(&seen) {
+            return None;
+        }
+        let loaded = load(&self.dir, seen.0.as_ref());
+        // Only beside a file that's there: the folder isn't made for it,
+        // and a linked one isn't written through (ErrorFiles, real_dir).
+        if let Some((name, error)) = &loaded.report
+            && let Err(e) = self.errors.report(name, error.as_deref())
+        {
+            eprintln!("managr: {e}");
+        }
+        self.seen = Some(seen);
+        Some(loaded)
+    }
+}
+
+/// The theme in use, once picked.
+static CURRENT: RwLock<Option<Arc<Theme>>> = RwLock::new(None);
+/// What's wrong with the theme setting or file, if anything.
+static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+
+/// Puts a theme in use; true when it isn't the one in use already.
+fn install(loaded: Loaded) -> bool {
+    let mut problem = PROBLEM.lock().unwrap_or_else(|e| e.into_inner());
+    if loaded.problem != *problem
+        && let Some(p) = &loaded.problem
+    {
+        eprintln!("managr: {p}");
+    }
+    *problem = loaded.problem;
+    let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
+    let changed = current.as_ref() != Some(&loaded.theme);
+    *current = Some(loaded.theme);
+    changed
+}
+
+/// The theme in use: the setting's, read the first time it's asked for (a
+/// test gets Managr's own, never your settings).
+pub fn current() -> Arc<Theme> {
+    if let Some(t) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return t.clone();
+    }
+    #[cfg(test)]
+    let loaded = Loaded { theme: default_theme(), problem: None, report: None };
+    #[cfg(not(test))]
+    let loaded = load(&crate::paths::themes_dir(), crate::settings::get("managr", "theme").as_ref());
+    let theme = loaded.theme.clone();
+    install(loaded);
+    theme
+}
+
+/// What's wrong with the theme you picked, for Preferences, or None.
+pub fn problem() -> Option<String> {
+    current();
+    PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Looks at the setting and the theme's file again; true when the theme in
+/// use changed (redraw everything then). Writes or clears the `.error`.
+pub fn poll() -> bool {
+    static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+    let setting = crate::settings::get("managr", "theme");
+    let mut watch = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+    let watch = watch.get_or_insert_with(|| Watch::new(crate::paths::themes_dir()));
+    match watch.poll(setting) {
+        Some(loaded) => install(loaded),
+        None => false,
+    }
+}
+
+/// `managr check <theme.json>`: what's wrong with a theme file (errors),
+/// and what may surprise (warnings).
+pub fn check_file(path: &Path) -> (Vec<String>, Vec<String>) {
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut warnings = Vec::new();
+    if name == DEFAULT_NAME {
+        warnings.push(format!("a theme of yours called {DEFAULT_NAME} isn't used: that name is Managr's own theme. Call it something else"));
+    } else if !valid_name(&name) {
+        warnings.push(format!("{name:?} can't be picked by the theme setting: name the file with letters, digits, - and _"));
+    }
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return (vec![format!("{}: {e}", path.display())], warnings),
+    };
+    let errors = match crate::settings::parse(&text).map_err(|e| vec![e]).and_then(|map| resolve(&name, &map)) {
+        Ok(_) => Vec::new(),
+        Err(errors) => errors,
+    };
+    (errors, warnings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(text: &str) -> Map<String, Value> {
+        crate::settings::parse(text).unwrap()
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("managr-theme-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// theme() before themes, as app.rs and palette.rs computed it.
+    fn old_theme(dark: bool) -> Value {
+        let hex = |c: u32| crate::mods::hex(gpui::rgb(c).into());
+        let wash = |a: f32| crate::mods::hex(if dark { gpui::hsla(0., 0., 1., a) } else { gpui::hsla(0., 0., 0., a * 0.9) });
+        let (rail, column, fg, muted, dim, border) =
+            if dark { (0x272524, 0x403e3b, 0xece9e4, 0xbbb7af, 0x7a7670, 0x4a4743) } else { (0xedebe9, 0xffffff, 0x111111, 0x5a5854, 0x8a8682, 0xd4d4d2) };
+        serde_json::json!({
+            "dark": dark, "rail": hex(rail), "column": hex(column), "fg": hex(fg), "muted": hex(muted), "dim": hex(dim),
+            "border": hex(border), "tile": wash(0.18), "alert": format!("#{:06x}", 0xe5484d), "quiet": format!("#{:06x}", 0x636366), "onAlert": "#ffffff",
+        })
+    }
+
+    #[test]
+    fn theme_keeps_every_old_field_with_the_same_value() {
+        for dark in [false, true] {
+            let new = for_mods(&default_theme(), dark);
+            for (k, v) in old_theme(dark).as_object().unwrap() {
+                assert_eq!(&new[k], v, "{k} ({})", if dark { "dark" } else { "light" });
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_reproduces_herdrs_names_and_the_new_roles() {
+        // Roles that stand for what Managr already drew: surface is the
+        // column, hover a line's colour, selected the current item's tile,
+        // raised and selection herdr's washes, input the border.
+        for dark in [false, true] {
+            let t = for_mods(&default_theme(), dark);
+            let wash = |a: f32| crate::mods::hex(if dark { gpui::hsla(0., 0., 1., a) } else { gpui::hsla(0., 0., 0., a * 0.9) });
+            assert_eq!(t["surface"], t["column"]);
+            assert_eq!(t["hover"], t["border"]);
+            assert_eq!(t["selected"], t["tile"]);
+            assert_eq!(t["input"], t["border"]);
+            assert_eq!(t["solid"], t["fg"]);
+            assert_eq!(t["onSolid"], t["column"]);
+            assert_eq!(t["idle"], t["dim"]);
+            assert_eq!(t["raised"], wash(0.08));
+            assert_eq!(t["selection"], wash(0.2));
+            assert_eq!(t["accent"], "#4f8ef7ff");
+            assert_eq!(t["working"], "#4f8ef7ff");
+            assert_eq!(t["blocked"], "#e5484dff");
+            assert_eq!(t["done"], "#30a46cff");
+            assert_eq!(t["onAccent"], "#ffffffff");
+        }
+    }
+
+    #[test]
+    fn theme_gives_the_type_scale_and_tokens() {
+        let t = for_mods(&default_theme(), true);
+        assert_eq!(t["name"], "managr");
+        assert_eq!(t["font"], ".SystemUIFont");
+        assert_eq!(t["type"]["body"], serde_json::json!({ "size": 13, "weight": 400 }));
+        assert_eq!(t["type"]["title"]["weight"], 600);
+        assert_eq!(t["radius"]["md"], 6);
+        assert_eq!(t["space"]["4"], 8);
+        assert_eq!(t["component"]["row"], serde_json::json!({ "height": 28, "radius": 6, "paddingX": 8, "gap": 8 }));
+        assert_eq!(t["component"]["menu"], serde_json::json!({ "width": 220, "padding": 6, "radius": 10 }));
+        assert_eq!(t["component"]["card"]["radius"], 14);
+        assert_eq!(t["component"]["tile"]["padding"], 24);
+        for role in ROLES {
+            assert!(t[role].as_str().is_some_and(|s| s.starts_with('#')), "{role}");
+        }
+        for (group, tokens) in COMPONENTS {
+            for token in *tokens {
+                assert!(t["component"][group][token].is_number(), "{group}.{token}");
+            }
+        }
+    }
+
+    #[test]
+    fn references_resolve_to_primitives() {
+        let t = resolve("x", &map(r##"{
+            "primitive": { "gray": { "900": "#000000" }, "space": { "9": 18 } },
+            "semantic": { "fg": "{gray.900}", "border": { "dark": "#ff000080" } },
+            "component": { "row": { "gap": "{space.9}", "height": 30 } }
+        }"##)).unwrap();
+        let (light, dark) = (for_mods(&t, false), for_mods(&t, true));
+        assert_eq!(light["fg"], "#000000ff");
+        assert_eq!(dark["fg"], "#000000ff");
+        // The rail refers to gray.900 too: changing the primitive moves it.
+        assert_eq!(dark["rail"], "#000000ff");
+        assert_eq!(light["rail"], for_mods(&default_theme(), false)["rail"]);
+        assert_eq!(dark["border"], "#ff000080");
+        assert_eq!(light["border"], for_mods(&default_theme(), false)["border"]);
+        assert_eq!(dark["component"]["row"], serde_json::json!({ "height": 30, "radius": 6, "paddingX": 8, "gap": 18 }));
+        assert_eq!(dark["space"]["9"], 18);
+    }
+
+    #[test]
+    fn a_partial_theme_falls_back_to_managrs() {
+        let t = resolve("x", &map(r##"{ "semantic": { "alert": "#ff0000" } }"##)).unwrap();
+        for dark in [false, true] {
+            let (mine, managr) = (for_mods(&t, dark), for_mods(&default_theme(), dark));
+            assert_eq!(mine["alert"], "#ff0000");
+            for (k, v) in managr.as_object().unwrap() {
+                if k != "alert" && k != "name" {
+                    assert_eq!(&mine[k], v, "{k}");
+                }
+            }
+        }
+        assert_eq!(resolve("managr", &Map::new()).unwrap(), *default_theme());
+        // One side given: the other stays Managr's, for a role written once.
+        let t = resolve("x", &map(r##"{ "semantic": { "quiet": { "dark": "#222" } } }"##)).unwrap();
+        assert_eq!(for_mods(&t, true)["quiet"], "#222222");
+        assert_eq!(for_mods(&t, false)["quiet"], "#636366");
+    }
+
+    #[test]
+    fn broken_themes_say_what_is_wrong() {
+        let wrong = |text: &str| resolve("x", &map(text)).unwrap_err().join("\n");
+        assert!(wrong(r##"{ "semantic": { "fg": "{gray.1000}" } }"##).contains("semantic.fg: {gray.1000} isn't one of the theme's primitives"));
+        // Said once, though both appearances use it.
+        assert_eq!(resolve("x", &map(r##"{ "semantic": { "fg": "{gray.1000}" } }"##)).unwrap_err().len(), 1);
+        assert!(wrong(r##"{ "semantic": { "fg": "{gray}" } }"##).contains("isn't a colour, it's a group"));
+        assert!(wrong(r##"{ "semantic": { "fg": "blue" } }"##).contains("semantic.fg"));
+        assert!(wrong(r##"{ "semantic": { "fg": { "dark": "#12" } } }"##).contains("semantic.fg.dark"));
+        assert!(wrong(r##"{ "semantic": { "fg": { "dim": "#123" } } }"##).contains("light and dark, nothing else"));
+        assert!(wrong(r##"{ "semantic": { "forground": "#123" } }"##).contains("semantic.forground: no such role"));
+        assert!(wrong(r##"{ "colours": {} }"##).contains("colours: not part of a theme"));
+        assert!(wrong(r##"{ "primitive": { "gray": { "50": "#xyz" } } }"##).contains("primitive.gray.50"));
+        assert!(wrong(r##"{ "primitive": { "gray": { "50": "{red.500}" } } }"##).contains("primitives are values"));
+        assert!(wrong(r##"{ "primitive": { "type": { "huge": { "size": 40 } } } }"##).contains("not a step of the type scale"));
+        assert!(wrong(r##"{ "primitive": { "type": { "body": { "size": 0 } } } }"##).contains("primitive.type.body.size"));
+        assert!(wrong(r##"{ "primitive": { "font": { "name": "Inter" } } }"##).contains("primitive.font.name"));
+        assert!(wrong(r##"{ "primitive": { "radius": { "md": -1 } } }"##).contains("primitive.radius.md"));
+        assert!(wrong(r##"{ "component": { "row": { "hieght": 4 } } }"##).contains("component.row.hieght: not one of row's tokens"));
+        assert!(wrong(r##"{ "component": { "rows": {} } }"##).contains("component.rows: no such component"));
+        assert!(wrong(r##"{ "component": { "row": { "height": "{gray.50}" } } }"##).contains("component.row.height: \"{gray.50}\" isn't a size"));
+        assert!(wrong(r##"{ "component": { "row": { "height": "tall" } } }"##).contains("isn't a number of points"));
+        // A group replaced by one colour leaves the default's references
+        // to its steps with nothing.
+        assert!(wrong(r##"{ "primitive": { "red": "#f00" } }"##).contains("semantic.alert.light: {red.500}"));
+    }
+
+    #[test]
+    fn colours_take_three_four_six_or_eight_digits() {
+        assert_eq!(parse_colour("#fff"), Some(Rgba { r: 1., g: 1., b: 1., a: 1. }));
+        assert_eq!(parse_colour("#0000"), Some(Rgba { r: 0., g: 0., b: 0., a: 0. }));
+        assert!(parse_colour("#272524").is_some() && parse_colour("#27252480").is_some());
+        for bad in ["272524", "#27252", "#ggg", "", "#", "#272524801"] {
+            assert_eq!(parse_colour(bad), None, "{bad}");
+        }
+        assert_eq!(css(Hsla::from(parse_colour("#e5484d").unwrap())), "#e5484d");
+        assert_eq!(css(Hsla::from(parse_colour("#e5484d80").unwrap())), "#e5484d80");
+    }
+
+    #[test]
+    fn the_setting_picks_a_file_and_falls_back() {
+        let dir = scratch("pick");
+        std::fs::write(dir.join("ocean.json"), r##"{ // comments are fine
+            "semantic": { "alert": "#0000ff" } }"##).unwrap();
+        let alert = |l: &Loaded| for_mods(&l.theme, true)["alert"].clone();
+        let l = load(&dir, Some(&"ocean".into()));
+        assert_eq!((alert(&l), l.problem.is_none()), ("#0000ff".into(), true));
+        for managrs in [None, Some(Value::Null), Some("managr".into())] {
+            let l = load(&dir, managrs.as_ref());
+            assert!(l.problem.is_none() && l.report.is_none() && *l.theme == *default_theme());
+        }
+        for (setting, says) in [
+            (Value::from("nope"), "no theme called \"nope\""),
+            (Value::from("../ocean"), "isn't a theme's name"),
+            (Value::from(3), "has to be a theme's name"),
+        ] {
+            let l = load(&dir, Some(&setting));
+            assert!(*l.theme == *default_theme() && l.problem.as_deref().is_some_and(|p| p.contains(says)), "{setting}: {:?}", l.problem);
+            assert!(l.report.is_none());
+        }
+    }
+
+    #[test]
+    fn a_broken_file_writes_an_error_and_a_fixed_one_clears_it() {
+        let dir = scratch("error");
+        let file = dir.join("ocean.json");
+        std::fs::write(&file, r##"{ "semantic": { "fg": "{nope.1}" } }"##).unwrap();
+        let mut watch = Watch::new(dir.clone());
+        let l = watch.poll(Some("ocean".into())).unwrap();
+        assert!(*l.theme == *default_theme());
+        assert!(l.problem.unwrap().contains("ocean.error"));
+        let error = std::fs::read_to_string(dir.join("ocean.error")).unwrap();
+        assert!(error.contains("semantic.fg: {nope.1}"), "{error}");
+        // Unchanged: nothing to load again.
+        assert!(watch.poll(Some("ocean".into())).is_none());
+        std::fs::write(&file, r##"{ "semantic": { "fg": "#00ff00" } }"##).unwrap();
+        let l = watch.poll(Some("ocean".into())).unwrap();
+        assert_eq!(for_mods(&l.theme, false)["fg"], "#00ff00ff");
+        assert!(!dir.join("ocean.error").exists());
+        // Broken JSON too.
+        std::fs::write(&file, "{ \"semantic\": ").unwrap();
+        let l = watch.poll(Some("ocean".into())).unwrap();
+        assert!(l.problem.is_some() && dir.join("ocean.error").is_file());
+    }
+
+    #[test]
+    fn a_linked_themes_folder_is_read_but_never_written_through() {
+        let root = scratch("link");
+        let real = root.join("elsewhere");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("ocean.json"), r##"{ "semantic": { "fg": 7 } }"##).unwrap();
+        let linked = root.join("themes");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let l = Watch::new(linked.clone()).poll(Some("ocean".into())).unwrap();
+        assert!(l.problem.is_some());
+        assert!(!real.join("ocean.error").exists(), "wrote through the link");
+        // A good one is read through the link.
+        std::fs::write(real.join("ocean.json"), r##"{ "semantic": { "fg": "#010203" } }"##).unwrap();
+        let l = Watch::new(linked).poll(Some("ocean".into())).unwrap();
+        assert_eq!(for_mods(&l.theme, true)["fg"], "#010203ff");
+        // A link named like the .error file is replaced, not followed.
+        let dir = scratch("link-error");
+        let target = root.join("target.txt");
+        std::fs::write(&target, "mine").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("ocean.error")).unwrap();
+        std::fs::write(dir.join("ocean.json"), r##"{ "nope": 1 }"##).unwrap();
+        Watch::new(dir.clone()).poll(Some("ocean".into())).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
+        assert!(!std::fs::symlink_metadata(dir.join("ocean.error")).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn switching_the_setting_switches_the_theme_live() {
+        let dir = scratch("switch");
+        std::fs::write(dir.join("a.json"), r##"{ "semantic": { "fg": "#aa0000" } }"##).unwrap();
+        std::fs::write(dir.join("b.json"), r##"{ "semantic": { "fg": "#00bb00" } }"##).unwrap();
+        let mut watch = Watch::new(dir.clone());
+        let fg = |l: Option<Loaded>| for_mods(&l.expect("loaded again").theme, true)["fg"].clone();
+        assert_eq!(fg(watch.poll(Some("a".into()))), "#aa0000ff");
+        assert_eq!(fg(watch.poll(Some("b".into()))), "#00bb00ff");
+        assert_eq!(fg(watch.poll(None)), for_mods(&default_theme(), true)["fg"]);
+        // An edit to the file in use (a new size, so the stamp changes
+        // within the same second).
+        assert!(watch.poll(Some("b".into())).is_some());
+        std::fs::write(dir.join("b.json"), r##"{ "semantic": { "fg": "#0000cc" } }   "##).unwrap();
+        assert_eq!(fg(watch.poll(Some("b".into()))), "#0000ccff");
+    }
+
+    #[test]
+    fn check_file_reports_errors_and_warnings() {
+        let dir = scratch("check");
+        std::fs::write(dir.join("good.json"), r##"{ "semantic": { "fg": "#fff" } }"##).unwrap();
+        std::fs::write(dir.join("bad.json"), r##"{ "semantic": { "fg": "{x.y}" }, "extra": 1 }"##).unwrap();
+        std::fs::write(dir.join("managr.json"), "{}").unwrap();
+        assert_eq!(check_file(&dir.join("good.json")), (vec![], vec![]));
+        let (errors, _) = check_file(&dir.join("bad.json"));
+        assert!(errors.iter().any(|e| e.contains("extra")), "{errors:?}");
+        let (errors, warnings) = check_file(&dir.join("managr.json"));
+        assert!(errors.is_empty() && warnings[0].contains("Managr's own"));
+        assert!(!check_file(&dir.join("missing.json")).0.is_empty());
+    }
+
+    #[test]
+    fn the_shipped_theme_needs_nothing_from_a_fallback() {
+        // Every role, type step and token is in managr.json itself.
+        let m = default_map();
+        for role in ROLES {
+            assert!(m["semantic"].get(*role).is_some(), "{role}");
+        }
+        for style in TYPE_STYLES {
+            assert!(m["primitive"]["type"].get(*style).is_some(), "{style}");
+        }
+        for (group, tokens) in COMPONENTS {
+            for token in *tokens {
+                assert!(m["component"][group].get(*token).is_some(), "{group}.{token}");
+            }
+        }
+        let mut errors = Vec::new();
+        check_shape(m, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn the_harness_theme_is_the_default() {
+        // test/fixtures/theme.json is what mods' theme() gives with
+        // Managr's theme, for the Node harness (`defaultTheme()`). Write it
+        // again with MANAGR_WRITE_THEME_FIXTURE=1 cargo test.
+        let want = serde_json::json!({ "light": for_mods(&default_theme(), false), "dark": for_mods(&default_theme(), true) });
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/fixtures/theme.json");
+        if std::env::var_os("MANAGR_WRITE_THEME_FIXTURE").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+        }
+        let have: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("test/fixtures/theme.json")).unwrap();
+        assert_eq!(have, want, "test/fixtures/theme.json is out of date: MANAGR_WRITE_THEME_FIXTURE=1 cargo test");
+    }
+
+    #[test]
+    fn the_readme_example_theme_checks() {
+        // mods/README.md, "Themes": its example is a theme that passes.
+        let readme = include_str!("../../mods/README.md");
+        let section = readme.split("## 6b. Themes").nth(1).and_then(|s| s.split("\n## 7.").next()).expect("a Themes section");
+        let complete = section.split("A complete theme").nth(1).expect("a complete theme");
+        let example = complete.split("```json").nth(1).and_then(|s| s.split("```").next()).expect("an example");
+        resolve("example", &map(example)).unwrap();
+        for role in ROLES {
+            assert!(section.contains(&format!("`{role}`")), "README's Themes doesn't list {role}");
+        }
+        for (group, tokens) in COMPONENTS {
+            for token in *tokens {
+                assert!(section.contains(&format!("`{group}.{token}`")), "README's Themes doesn't list {group}.{token}");
+            }
+        }
+    }
+}

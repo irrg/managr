@@ -91,7 +91,8 @@ During a check `checking()` (from `"managr"`) is true: skip side effects with
   click) needs an entry in `capabilities` in `mod.json`,
   each with a `why`: one plain sentence saying what the mod does with it.
   Undeclared calls, and capabilities without a `why`, are refused.
-- Colours come from `theme()`. Never hard-code them: light and dark both
-  have to work.
+- Colours come from `theme()`. Never hard-code them: light and dark, and
+  every theme, have to work. `theme()` also has the type scale, radii,
+  spacing and component sizes (the spec's "Themes").
 - Don't stop, restart or relaunch Managr, and don't edit `state.json`.
   Mods reload when saved.

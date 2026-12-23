@@ -57,6 +57,14 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 
 import { Element } from "./harness-ui.js";
 
+// What theme() gives with Managr's own theme, light or dark: written by
+// app/src/theme.rs's tests (test/fixtures/theme.json), so it's the real
+// thing. Pass it as a fake: `fakes: { theme: () => defaultTheme() }`.
+export function defaultTheme(dark = true) {
+  const both = JSON.parse(readFileSync(join(here, "fixtures", "theme.json"), "utf8"));
+  return both[dark ? "dark" : "light"];
+}
+
 // Sensible defaults for the host's facts; anything else returns undefined.
 function defaults() {
   return {
@@ -143,7 +151,9 @@ export async function mount(mod, { props = {}, settings = {}, shared = {}, fakes
     },
   };
 
-  const { default: View } = await import(pathToFileURL(join(root, "mods", mod, "main.js")).href);
+  // A built-in mod by name, or a folder of the repo by path (a fixture).
+  const folder = mod.includes("/") ? join(root, mod) : join(root, "mods", mod);
+  const { default: View } = await import(pathToFileURL(join(folder, "main.js")).href);
   const view = new View();
   view.init(state.props, cx);
   await settle();

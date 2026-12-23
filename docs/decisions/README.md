@@ -45,3 +45,4 @@ Managr is; these say why the code looks like it does.
 | 0033 | [Public IP: one request on a click, to Cloudflare](0033-public-ip-from-cloudflare.md) | 2026-12-23 |
 | 0034 | [Everything of yours is in ~/.config/managr](0034-everything-of-yours-in-config.md) | 2026-12-23 |
 | 0035 | [Launchable mods are apps in ~/Applications/Managr](0035-launchable-mods-are-apps.md) | 2026-12-23 |
+| 0036 | [Themes: three tiers of tokens, Managr's look as the default preset](0036-themes.md) | 2026-12-23 |
