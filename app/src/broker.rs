@@ -466,6 +466,24 @@ pub fn helper_of(brokers: &std::path::Path, name: &str) -> Option<PathBuf> {
     })
 }
 
+/// What mod `name`'s helper leaves in `brokers` besides its app: its
+/// socket and its locks. None for a name no helper is made for.
+pub fn notes_of(brokers: &std::path::Path, name: &str) -> Option<Vec<PathBuf>> {
+    let id = safe(name)?;
+    Some(["sock", "run.lock", "start.lock"].iter().map(|e| brokers.join(format!("{id}.{e}"))).collect())
+}
+
+/// Quits mod `name`'s helper if it's running (only one Managr made, in
+/// `brokers/`).
+pub fn quit_helper(name: &str) {
+    if let Some(id) = safe(name) {
+        let n = crate::pin::force_quit_in(&format!("dev.irrg.managr.mod.{id}"), &dir());
+        if n > 0 {
+            eprintln!("managr: quit {name}'s helper");
+        }
+    }
+}
+
 /// Asks a helper that's already running; None when it isn't (nothing is
 /// started for it).
 pub fn ask_running(id: &str, request: Value) -> Option<Value> {

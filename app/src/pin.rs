@@ -589,6 +589,56 @@ pub fn activate_bundle(bundle_id: &str) -> bool {
     }
 }
 
+/// Ends every running app with this bundle id whose bundle is inside
+/// `dir` (one Managr made there), at once, and waits up to 2 s for each to
+/// go. How many there were.
+pub fn force_quit_in(bundle_id: &str, dir: &std::path::Path) -> usize {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let mut ended = Vec::new();
+    unsafe {
+        let id = objc2_foundation::NSString::from_str(bundle_id);
+        let apps: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id];
+        let n: usize = msg_send![apps, count];
+        for i in 0..n {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            let url: *mut AnyObject = msg_send![app, bundleURL];
+            if url.is_null() {
+                continue;
+            }
+            let path: *mut AnyObject = msg_send![url, path];
+            if path.is_null() {
+                continue;
+            }
+            let utf8: *const std::ffi::c_char = msg_send![path, UTF8String];
+            if utf8.is_null() {
+                continue;
+            }
+            let at = std::path::PathBuf::from(std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned());
+            if !at.starts_with(&dir) {
+                continue;
+            }
+            let pid: i32 = msg_send![app, processIdentifier];
+            let _: bool = msg_send![app, forceTerminate];
+            ended.push(pid);
+        }
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    // By pid: NSRunningApplication's own state changes only on the main
+    // thread's run loop, and this may run elsewhere.
+    for &pid in &ended {
+        while std::time::Instant::now() < until {
+            if pid <= 0 || unsafe { kill(pid, 0) } != 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    ended.len()
+}
+
 /// Whether an app with this bundle id is running.
 pub fn is_running(bundle_id: &str) -> bool {
     unsafe {
