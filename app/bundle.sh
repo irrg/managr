@@ -85,7 +85,20 @@ echo "built $PWD/$app"
 # apps run from there (an app run from elsewhere gets a menu bar item that
 # other tools, like Bartender, can't see). Set MANAGR_NO_INSTALL to skip.
 if [ -z "$MANAGR_NO_INSTALL" ]; then
+  # A running Managr (or its helpers) would write into the new bundle as it
+  # loads mods from there, breaking the seal: quit them first. Relaunching
+  # is the caller's job.
+  if pgrep -x managr >/dev/null || pgrep -f -- "--broker" >/dev/null; then
+    echo "quitting Managr and its helpers before installing (relaunch it afterwards)"
+    pkill -x managr || true
+    pkill -f -- "--broker" || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      pgrep -x managr >/dev/null || break
+      sleep 0.5
+    done
+  fi
   rm -rf /Applications/Managr.app
   ditto "$app" /Applications/Managr.app
-  echo "installed /Applications/Managr.app"
+  codesign --verify --deep --strict /Applications/Managr.app
+  echo "installed /Applications/Managr.app (signature verified)"
 fi
