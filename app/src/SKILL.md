@@ -74,7 +74,8 @@ mod to make for each.
    menu, laid out as on screen) and prints its absolute path; `--mod <name>`
    takes only that mod's window. Managr draws its windows again into the
    picture, so it needs no Screen Recording permission and shows nothing
-   but Managr. Managr must be running; tiles aren't in it. To open a
+   but Managr. Managr must be running. A tile (an app of its own) is in it
+   only with `--mod <name>`, while the tile is open. To open a
    launchable mod's tile (`"launch": true`, switched on), run
    `managr open <name>` (the same as the link `managr://open/<name>`).
 

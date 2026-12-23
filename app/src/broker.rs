@@ -158,7 +158,19 @@ pub fn serve_managr() {
                     }
                 };
                 let Ok(mut writer) = stream.try_clone() else { return };
+                let Ok(kept) = stream.try_clone() else { return };
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    // A tile offering to draw itself for `managr shot`
+                    // (shot.rs): kept, and asked over this connection from
+                    // now on. Only for the mod the tile runs.
+                    if let Some(name) = crate::shot::offered(&line) {
+                        if safe(&name).is_none() || tile_id(&name) != tile {
+                            eprintln!("managr: the {tile} tile offered shots of mod {name:?}");
+                            return;
+                        }
+                        crate::shot::keep_tile(tile, kept);
+                        return;
+                    }
                     // Managr never leaves over a refusal.
                     let (answer, _) = answer(&line, |r| for_tile(&tile, r, &peer::DECLARED).and_then(|()| handle(r)), |_| true);
                     if writeln!(writer, "{answer}").is_err() {
@@ -170,8 +182,17 @@ pub fn serve_managr() {
     });
 }
 
+/// In a tile: a connection to Managr's socket for `managr shot`, once the
+/// process on the other end is Managr's own program (caller_is_managr), so
+/// a tile's picture goes to Managr and nothing else.
+pub fn managr_for_shots() -> Result<UnixStream, String> {
+    let stream = UnixStream::connect(managr_socket()).map_err(|_| "Managr isn't running".to_string())?;
+    caller_is_managr(&stream)?;
+    Ok(stream)
+}
+
 /// A tile's id from its mod's name, as tile.rs names its helper app.
-fn tile_id(mod_name: &str) -> String {
+pub fn tile_id(mod_name: &str) -> String {
     mod_name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
 }
 

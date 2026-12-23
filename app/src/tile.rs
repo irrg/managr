@@ -411,6 +411,8 @@ pub fn run(plugin: String) {
             })
             .detach();
         }
+        // `managr shot --mod <plugin>` reaches this window through Managr.
+        crate::shot::serve_tile(plugin.clone(), handle.into(), cx);
         // One window per tile process: closing it ends the tile.
         cx.on_window_closed(|_, _| crate::pin::exit_now()).detach();
         cx.activate(true);

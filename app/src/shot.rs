@@ -5,8 +5,15 @@
 //! Managr draws each of its windows again into an image (GPUI's
 //! render-to-image, as `herdr-app shot` does): nothing is read from the
 //! screen, so it needs no Screen Recording permission, and it shows only
-//! Managr's own windows, never what's under or over them. Tiles (their own
-//! processes) aren't in it.
+//! Managr's own windows, never what's under or over them.
+//!
+//! Tiles are processes of their own, so `--mod <name>` for a tile asks the
+//! tile: each tile, once open, connects to Managr's socket (broker.rs),
+//! checks that Managr's own program is on the other end, and offers
+//! (`{"op":"tileShots","mod":…}`); Managr checks the tile is one it made,
+//! for that mod (peer::tile_of), and keeps the connection. When no window
+//! of Managr's own is that mod's, Managr asks the tile, which draws its
+//! window with the same render-to-image and answers with the PNG.
 //!
 //! The command asks the running Managr over the bus socket
 //! (`{"op":"shot","mod":…}`); Managr answers only its own program, signed
@@ -33,7 +40,7 @@ const USAGE: &str = "usage: managr shot [file.png] [--mod <name>]
 
 Saves a PNG of what Managr draws (the rail and any open popover or menu, as
 on screen; with --mod, only that mod's window) and prints its absolute path.
-Default file: managr-shot.png in the current folder. Managr must be running.";
+Default file: managr-shot.png in the current folder. Managr must be running. A tile (its own app) is in it with --mod <name>.";
 
 /// A shot asked for over the bus, answered on the UI thread.
 pub struct Request {
@@ -59,7 +66,8 @@ pub fn serve(cx: &mut App) {
     .detach();
 }
 
-/// From the bus's thread: asks the UI thread for a shot and waits for it.
+/// From the bus's thread: asks the UI thread for a shot and waits for it;
+/// for one mod that has no window of Managr's, asks its tile.
 pub fn ask(msg: &Value) -> Value {
     let only = match msg.get("mod") {
         None | Some(Value::Null) => None,
@@ -67,10 +75,132 @@ pub fn ask(msg: &Value) -> Value {
         Some(_) => return json!({ "error": "mod is a mod's name" }),
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    if queue().0.send_blocking(Request { only, reply: tx }).is_err() {
+    if queue().0.send_blocking(Request { only: only.clone(), reply: tx }).is_err() {
         return json!({ "error": "Managr can't take shots now" });
     }
-    rx.recv_timeout(WAIT - Duration::from_secs(5)).unwrap_or_else(|_| json!({ "error": "Managr didn't draw in time" }))
+    let answer = rx.recv_timeout(WAIT - Duration::from_secs(10)).unwrap_or_else(|_| json!({ "error": "Managr didn't draw in time" }));
+    match only {
+        Some(m) if answer.get("error").is_some() => match from_tile(&m) {
+            Ok(a) => a,
+            Err(None) => answer,
+            Err(Some(e)) => json!({ "error": format!("{} (its tile: {e})", answer["error"].as_str().unwrap_or_default()) }),
+        },
+        _ => answer,
+    }
+}
+
+/// The tiles that offered to draw themselves, by tile id (broker::tile_id),
+/// each with its connection to Managr's socket.
+static TILES: std::sync::Mutex<Option<std::collections::HashMap<String, std::os::unix::net::UnixStream>>> = std::sync::Mutex::new(None);
+
+/// How long Managr waits for a tile's picture.
+const TILE_WAIT: Duration = Duration::from_secs(5);
+
+/// The longest answer Managr reads from a tile, in bytes.
+const TILE_MAX: u64 = 64 << 20;
+
+/// The mod a tile's line offers shots of, if it's such an offer.
+pub fn offered(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    (v.get("op")?.as_str()? == "tileShots").then(|| v.get("mod")?.as_str().map(String::from))?
+}
+
+/// Keeps a tile's connection (its id checked by the caller), replacing an
+/// older one of the same tile.
+pub fn keep_tile(tile: String, stream: std::os::unix::net::UnixStream) {
+    TILES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(tile, stream);
+}
+
+/// Mod `name`'s tile's picture. Err(None): no tile of it offered.
+fn from_tile(name: &str) -> Result<Value, Option<String>> {
+    let id = crate::broker::tile_id(name);
+    let mut tiles = TILES.lock().unwrap_or_else(|e| e.into_inner());
+    let stream = tiles.get_or_insert_default().get(&id).ok_or(None)?;
+    let got = (|| -> Result<Value, String> {
+        stream.set_read_timeout(Some(TILE_WAIT)).map_err(|e| e.to_string())?;
+        let mut writer = stream;
+        writeln!(writer, "{}", json!({ "op": "shot" })).map_err(|e| e.to_string())?;
+        // At most TILE_MAX: a tile's answer can't grow Managr without bound.
+        let mut line = String::new();
+        BufReader::new(std::io::Read::take(stream, TILE_MAX)).read_line(&mut line).map_err(|e| e.to_string())?;
+        if line.is_empty() {
+            return Err("it has closed".into());
+        }
+        if !line.ends_with('\n') {
+            return Err("its picture was too big".into());
+        }
+        serde_json::from_str::<Value>(&line).map_err(|e| e.to_string())
+    })();
+    match got {
+        // A closed or stuck tile is forgotten; it offers again when it can.
+        Err(e) => {
+            tiles.get_or_insert_default().remove(&id);
+            Err(Some(e))
+        }
+        Ok(answer) if answer.get("error").is_some() => Err(Some(answer["error"].as_str().unwrap_or("it refused").to_string())),
+        Ok(answer) => {
+            png_from(&answer).map_err(Some)?;
+            Ok(json!({ "ok": true, "png": answer["png"], "width": answer["width"], "height": answer["height"], "windows": [format!("{name} (tile)")] }))
+        }
+    }
+}
+
+/// In a tile: offers Managr to draw `window` for `managr shot --mod`, over
+/// a connection to Managr's socket, made again whenever Managr restarts.
+pub fn serve_tile(plugin: String, window: gpui::AnyWindowHandle, cx: &mut App) {
+    let (tx, rx) = async_channel::unbounded::<std::sync::mpsc::Sender<Value>>();
+    std::thread::spawn(move || {
+        loop {
+            if let Ok(stream) = crate::broker::managr_for_shots() {
+                let _ = offer(stream, &plugin, &tx);
+            }
+            if tx.is_closed() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+    cx.spawn(async move |cx| {
+        while let Ok(reply) = rx.recv().await {
+            let answer = cx.update(|cx| own(window, cx));
+            let _ = reply.send(answer);
+        }
+    })
+    .detach();
+}
+
+/// Offers, then answers Managr's asks until the connection ends.
+fn offer(stream: std::os::unix::net::UnixStream, plugin: &str, ui: &async_channel::Sender<std::sync::mpsc::Sender<Value>>) -> Result<(), String> {
+    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
+    writeln!(writer, "{}", json!({ "op": "tileShots", "mod": plugin })).map_err(|e| e.to_string())?;
+    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        let asked: Value = serde_json::from_str(&line).unwrap_or_default();
+        let answer = if asked.get("op").and_then(Value::as_str) == Some("shot") {
+            let (tx, rx) = std::sync::mpsc::channel();
+            ui.send_blocking(tx).map_err(|e| e.to_string())?;
+            rx.recv_timeout(TILE_WAIT).unwrap_or_else(|_| json!({ "error": "the tile didn't draw in time" }))
+        } else {
+            json!({ "error": "a tile only draws itself" })
+        };
+        writeln!(writer, "{answer}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// A tile's own window, as a PNG answer.
+fn own(window: gpui::AnyWindowHandle, cx: &mut App) -> Value {
+    match window.render_current_to_image(cx) {
+        Ok(image) => match png(&image) {
+            Ok(bytes) => json!({
+                "ok": true,
+                "png": base64::engine::general_purpose::STANDARD.encode(bytes),
+                "width": image.width(),
+                "height": image.height(),
+            }),
+            Err(e) => json!({ "error": format!("cannot make the PNG: {e}") }),
+        },
+        Err(e) => json!({ "error": format!("{e:#}") }),
+    }
 }
 
 /// One window's picture and where it is, in points from the main screen's
@@ -284,6 +414,17 @@ mod tests {
         assert!(parse(&args(&["--mod", "--x"])).is_err());
         assert!(parse(&args(&["--force"])).is_err());
         assert_eq!(parse(&args(&["--help"])), Err(String::new()));
+    }
+
+    #[test]
+    fn a_tile_offers_shots_of_its_mod_only_by_that_line() {
+        assert_eq!(offered(r#"{"op":"tileShots","mod":"wifi"}"#).as_deref(), Some("wifi"));
+        assert_eq!(offered(r#"{"op":"shot","mod":"wifi"}"#), None);
+        assert_eq!(offered(r#"{"op":"tileShots"}"#), None);
+        assert_eq!(offered(r#"{"op":"tileShots","mod":3}"#), None);
+        assert_eq!(offered("not json"), None);
+        // No tile offered: Managr's own answer stands.
+        assert!(matches!(from_tile("no-such-tile"), Err(None)));
     }
 
     #[test]
