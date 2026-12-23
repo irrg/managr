@@ -143,7 +143,7 @@ stuck is what step 3 still needs.
       the built-in `wifi`: a rail item, its card and a tile; pure logic in
       `wifi.js`; one bar per sample across the minute; Copy for the local
       IP. Not in the default rail: add `wifi` to the rail's `items`.)
-- [ ] Public IP, hidden until asked: one request per click to a fixed
+- [x] Public IP, hidden until asked: one request per click to a fixed
       service (Cloudflare's `1.1.1.1/cdn-cgi/trace`), shown until hidden
       or the network changes, never saved. `publicIP()` behind a
       `publicIP` capability; a decision record and a security review.

@@ -1,6 +1,6 @@
 # 0025. Menu bar items take mods through routes; network facts without a permission
 
-Status: menu bar item routes parked on branch menubar-manager, removed from main 2026-12-22, see 0027. The network facts (`wifiInfo()`, `networkRates()`, the `network` capability) stay in main as general facts.
+Status: menu bar item routes parked on branch menubar-manager, removed from main 2026-12-22, see 0027. The network facts (`wifiInfo()`, `networkRates()`, the `network` capability) stay in main as general facts. The public IP left out here came later, on a click (0033).
 
 2026-12-20. Accepted.
 
