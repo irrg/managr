@@ -103,6 +103,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
             })
         })
         .function("dropModCopy", |a| Ok(drop_copy(a.string(0)?).err().map_or(HostValue::Null, HostValue::Str)))
+        .function("removeMod", |a| Ok(remove_mod(a.string(0)?).err().map_or(HostValue::Null, HostValue::Str)))
         .function("revealMod", |a| {
             let dir = match a.string(0) {
                 Ok(name) if !name.is_empty() => user_dir().join(name),

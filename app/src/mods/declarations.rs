@@ -28,6 +28,10 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function copyMod(name: string): string | null;
   /** Removes your copy, so the built-in one is used again: null, or why not. */
   export function dropModCopy(name: string): string | null;
+  /** Moves a mod you made (not a copy of a built-in) to the Trash, with its
+   * helper apps, and takes it out of the rail's items and sections: null,
+   * or why not. */
+  export function removeMod(name: string): string | null;
   /** Shows your copy of a mod, or the mods folder, in Finder. */
   export function revealMod(name?: string): null;
   /** Managr's permissions, each with the built-in mods using it (from

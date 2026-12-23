@@ -154,6 +154,10 @@ stuck is what step 3 still needs.
 - [ ] The rail's check for tile windows matches `dev.irrg.managr`, but
       tiles run as `dev.irrg.managr.tile.<id>`: they may show as ordinary
       apps (found in review, unconfirmed).
+- [x] Preferences › Mods › Remove, for mods you made (copies keep Use
+      Built-in): asks once, moves the folder and its helper apps
+      (`brokers/`, `Tiles/`) to the Trash, and takes it out of the rail's
+      `items` and `sections`. (`remove_mod` in mods/manifest.rs.)
 - [ ] (add as they come)
 
 ## Not in 0.1

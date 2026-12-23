@@ -424,21 +424,21 @@ pub fn trash_helper(app: &str) -> Result<(), String> {
         return Err(format!("no helper app named {app:?}"));
     }
     let path = dir().join(format!("{app}.app"));
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::NSString;
-    let ns = NSString::from_str(&path.to_string_lossy());
-    let ok: bool = unsafe {
-        let url: *mut AnyObject = msg_send![objc2::class!(NSURL), fileURLWithPath: &*ns];
-        let fm: *mut AnyObject = msg_send![objc2::class!(NSFileManager), defaultManager];
-        let none: *mut AnyObject = std::ptr::null_mut();
-        msg_send![fm, trashItemAtURL: url, resultingItemURL: none, error: none]
-    };
-    if !ok {
-        return Err(format!("couldn't move {} to the Trash", path.display()));
-    }
+    crate::pin::trash(&path)?;
     let _ = std::fs::remove_file(path.with_extension("stamp"));
     Ok(())
+}
+
+/// The helper app made for mod `name` in `brokers` (a brokers folder), by
+/// the bundle id in its Info.plist, if there is one.
+pub fn helper_of(brokers: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let id = safe(name)?;
+    let want = format!("<string>dev.irrg.managr.mod.{id}</string>");
+    std::fs::read_dir(brokers).ok()?.flatten().map(|e| e.path()).find(|path| {
+        path.extension().is_some_and(|e| e == "app")
+            && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+            && std::fs::read_to_string(path.join("Contents/Info.plist")).is_ok_and(|p| p.contains(&want))
+    })
 }
 
 /// Asks a helper that's already running; None when it isn't (nothing is

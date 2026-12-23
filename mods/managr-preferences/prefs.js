@@ -156,3 +156,9 @@ export function cliView(s, confirming) {
   else if (s.state === "current" && s.onPath == null) pathHelp = { text: `If a new terminal can't find managr, add this line to ${s.rcFile}:`, line: s.line };
   return { ...view, pathHelp };
 }
+
+// Whether Preferences offers Remove for a mod: one you made, not a copy of
+// a built-in (that has Use Built-in) and not one of Managr's own.
+export function canRemove(m) {
+  return Boolean(m?.yours && !m.builtIn && !m.fixed);
+}

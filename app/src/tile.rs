@@ -231,8 +231,13 @@ fn helper(plugin: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> 
         return None;
     }
     let title = mods::title(plugin).unwrap_or_else(|| plugin.to_string());
-    let id: String = plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    let id = tile_id(plugin);
     helper_app::helper_app("Tiles", &id, &title, &format!("dev.irrg.managr.tile.{id}"), false, managr)
+}
+
+/// A tile's helper app's name in `Tiles/` and the end of its bundle id.
+pub fn tile_id(plugin: &str) -> String {
+    plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
 }
 
 /// Runs the tile app for `plugin` (a folder in `mods/`).

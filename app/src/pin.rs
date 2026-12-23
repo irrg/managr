@@ -522,6 +522,22 @@ pub fn app_bundle() -> Option<std::path::PathBuf> {
     exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.to_path_buf())
 }
 
+/// Moves `path` to the Trash (NSFileManager: on its own volume's, and
+/// Finder can put it back). Never deletes.
+pub fn trash(path: &std::path::Path) -> Result<(), String> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+    let ns = NSString::from_str(&path.to_string_lossy());
+    let ok: bool = unsafe {
+        let url: *mut AnyObject = msg_send![objc2::class!(NSURL), fileURLWithPath: &*ns];
+        let fm: *mut AnyObject = msg_send![objc2::class!(NSFileManager), defaultManager];
+        let none: *mut AnyObject = std::ptr::null_mut();
+        msg_send![fm, trashItemAtURL: url, resultingItemURL: none, error: none]
+    };
+    if ok { Ok(()) } else { Err(format!("couldn't move {} to the Trash", path.display())) }
+}
+
 /// Ends this process at once, skipping the teardown of per-thread storage:
 /// herdr's runtime touches storage already gone while it's dropped there,
 /// and the process aborts ("quit unexpectedly"). For tiles and Preferences,

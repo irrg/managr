@@ -22,6 +22,7 @@ import {
   settingsProblem,
   copyMod,
   dropModCopy,
+  removeMod,
   revealMod,
   permissions,
   openSystemSettings,
@@ -34,7 +35,7 @@ import {
   newMod,
   openInTerminal,
 } from "managr";
-import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS, validModName, skillView, cliView } from "./prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS, validModName, skillView, cliView, canRemove } from "./prefs.js";
 
 const SECTIONS = [
   { id: "mods", title: "Mods", icon: "blocks" },
@@ -80,6 +81,8 @@ export default class Preferences extends View {
     this.loadedAt = 0;
     this.drafts = {};
     this.note = null;
+    // The mod Remove is asking about (null: not asking).
+    this.removing = null;
     this.load(this.selected);
     // New Mod with AI…: shown in place of a mod's settings. The skill's and
     // the command's state (null until asked), which of them asks whether to
@@ -161,6 +164,20 @@ export default class Preferences extends View {
     this.force = false;
     const problem = checkSettings(text, name ?? this.editing);
     this.note = problem ? { error: problem } : null;
+  }
+
+  // Remove, once asked: the mod goes, and the list shows what's left.
+  remove(name) {
+    this.removing = null;
+    const why = removeMod(name);
+    this.mods = modList();
+    if (!this.mods.some((x) => x.name === name)) {
+      delete this.drafts[name];
+      this.editing = null;
+      this.selected = pickSelected(this.mods, "rail");
+      this.load(this.selected);
+    }
+    if (why) this.note = { error: why };
   }
 
   save() {
@@ -295,6 +312,7 @@ export default class Preferences extends View {
             .on_click((_e, cx) => {
               this.selected = m.name;
               this.ai = false;
+              this.removing = null;
               this.load(m.name);
               cx.notify();
             })
@@ -397,7 +415,40 @@ export default class Preferences extends View {
                 this.mods = modList();
               }),
             ),
+          )
+          // A mod you made goes to the Trash, asked once first.
+          .when(canRemove(m) && this.removing !== m.name, (el) =>
+            el.child(
+              this.button("remove-mod", "Remove", t, () => {
+                this.removing = m.name;
+              }),
+            ),
           ),
+      )
+      .when(canRemove(m) && this.removing === m.name, (el) =>
+        el.child(
+          h_flex()
+            .id("remove-confirm")
+            .gap(8)
+            .items_center()
+            .p(8)
+            .rounded(6)
+            .bg(t.tile)
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .text_size(12)
+                .text_color(t.fg)
+                .child(`Move ${m.name} to the Trash? Its helper apps go too, and it leaves the rail.`),
+            )
+            .child(
+              this.button("remove-cancel", "Cancel", t, () => {
+                this.removing = null;
+              }),
+            )
+            .child(this.button("remove-ok", "Move to Trash", t, () => this.remove(m.name))),
+        ),
       )
       .child(
         div()
