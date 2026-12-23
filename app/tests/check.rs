@@ -57,6 +57,70 @@ fn a_good_mod_passes_and_its_verbs_do_nothing() {
     assert_eq!(files_under(&r.home), Vec::<PathBuf>::new());
 }
 
+fn check_at(folder: &Path, tag: &str, home: Option<&Path>) -> Run {
+    let home = home.map(Path::to_path_buf).unwrap_or_else(|| {
+        let h = std::env::temp_dir().join(format!("managr-check-home-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        std::fs::create_dir_all(&h).unwrap();
+        h
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(folder).env("HOME", &home).output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        home,
+    }
+}
+
+/// `import … from "managr/ui"` resolves to the copy Managr puts beside the
+/// mod. A folder outside your mods folder is checked from a scratch copy
+/// and never written to.
+#[test]
+fn a_mod_importing_managr_ui_checks_without_writing_outside_your_mods() {
+    let _ = std::fs::remove_dir_all(fixture("ui-import").join("managr"));
+    let r = check("ui-import");
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    assert!(!fixture("ui-import").join("managr").exists(), "the fixture was written to");
+}
+
+/// One of yours gets this Managr's copy in place, as a load would give it.
+#[test]
+fn a_mod_of_yours_importing_managr_ui_gets_this_managrs_copy() {
+    let home = std::env::temp_dir().join(format!("managr-check-home-ui-yours-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mine = home.join(".config/managr/mods/ui-import");
+    std::fs::create_dir_all(&mine).unwrap();
+    for f in ["main.js", "mod.json"] {
+        std::fs::copy(fixture("ui-import").join(f), mine.join(f)).unwrap();
+    }
+    // A stale copy is rewritten.
+    std::fs::create_dir_all(mine.join("managr")).unwrap();
+    std::fs::write(mine.join("managr/ui.js"), "export const old = 1;").unwrap();
+    let r = check_at(&mine, "ui-yours", Some(&home));
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    let copy = std::fs::read_to_string(mine.join("managr/ui.js")).unwrap();
+    assert_eq!(copy, include_str!("../ui/ui.js"));
+}
+
+/// A linked mod folder in your mods folder isn't written through.
+#[test]
+fn a_linked_mod_importing_managr_ui_is_not_written_through() {
+    let home = std::env::temp_dir().join(format!("managr-check-home-ui-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mods = home.join(".config/managr/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let elsewhere = home.join("elsewhere/ui-import");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    for f in ["main.js", "mod.json"] {
+        std::fs::copy(fixture("ui-import").join(f), elsewhere.join(f)).unwrap();
+    }
+    std::os::unix::fs::symlink(&elsewhere, mods.join("ui-import")).unwrap();
+    let r = check_at(&mods.join("ui-import"), "ui-link", Some(&home));
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    assert!(!elsewhere.join("managr").exists(), "written through the link");
+}
+
 #[test]
 fn a_syntax_error_fails_with_its_file_and_line() {
     let r = check("syntax-error");

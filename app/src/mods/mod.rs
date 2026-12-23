@@ -111,6 +111,13 @@ impl Mods {
         if let Some(v) = newer_spec(name) {
             eprintln!("managr: mod {name} is written for spec {v}, newer than this Managr's {}.{}", SPEC.0, SPEC.1);
         }
+        // Yours that import `managr/ui` get this Managr's copy beside them
+        // (folder.rs, place_ui); built-ins have it from bundle.sh.
+        if is_yours(name)
+            && let Err(e) = place_ui_if_yours(&dir(name))
+        {
+            eprintln!("managr: mod {name}: {e}");
+        }
         // One whose app id another mod has isn't used (id_clash).
         let clash = id_clash(name).map(|other| id_clash_message(name, &other));
         let loaded = match clash {

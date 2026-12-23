@@ -6,3 +6,5 @@ mods/*/jsconfig.json
 app/tests/fixtures/*/gpui-kit.d.ts
 app/tests/fixtures/*/jsconfig.json
 .claude/
+mods/*/managr/
+app/tests/fixtures/*/managr/

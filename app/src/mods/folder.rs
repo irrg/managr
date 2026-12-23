@@ -51,6 +51,98 @@ pub fn write_in(dir: &Path, file: &str, text: &str) -> Result<(), String> {
     })
 }
 
+/// `managr/ui`: optional building blocks for mods, drawn from theme()
+/// tokens (MAN-27; early: the set and its API wait on the design work).
+pub const UI_JS: &str = include_str!("../../ui/ui.js");
+
+/// The folder, beside a mod's files, that holds Managr's copy. herdr's
+/// runtime can't serve JavaScript a host provides, but a bare specifier
+/// that's neither a built-in nor a HostModule resolves to the mod's own
+/// files: `managr/ui` is `<mod>/managr/ui.js`. So Managr puts a copy there.
+/// The watcher (watch.rs) doesn't look in it.
+pub const UI_FOLDER: &str = "managr";
+
+/// Whether any of a mod's own `.js`/`.mjs` files (outside `managr/`,
+/// hidden entries, links and `node_modules`, eight folders deep, as the
+/// watcher looks) imports
+/// `managr/ui`.
+pub fn imports_ui(dir: &Path) -> bool {
+    let mut pending = vec![(dir.to_path_buf(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((d, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else { continue };
+            if name.starts_with('.') || kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                let skip = name == "node_modules" || (depth == 0 && name == UI_FOLDER);
+                if depth < 8 && !skip {
+                    pending.push((entry.path(), depth + 1));
+                }
+                continue;
+            }
+            let source = name.rsplit_once('.').is_some_and(|(_, e)| e == "js" || e == "mjs");
+            if !kind.is_file() || !source {
+                continue;
+            }
+            seen += 1;
+            if seen > 512 {
+                return false;
+            }
+            if std::fs::read_to_string(entry.path()).is_ok_and(|s| s.contains("\"managr/ui\"") || s.contains("'managr/ui'")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Puts this Managr's `managr/ui.js` in a mod's folder when the mod imports
+/// `managr/ui`, rewriting a copy that differs (so a mod always runs against
+/// the Managr it runs in). True when it wrote. Nothing is written through a
+/// link: a linked mod folder or `managr/` is refused, and the file is
+/// written as write_in writes. Callers choose the folder: one of yours
+/// (place_ui_if_yours), the bundle's at build time (write_editor_files) or
+/// a check's scratch copy.
+pub fn place_ui(dir: &Path) -> Result<bool, String> {
+    if !imports_ui(dir) {
+        return Ok(false);
+    }
+    crate::paths::real_dir(dir)?;
+    let folder = dir.join(UI_FOLDER);
+    crate::paths::real_dir(&folder)?;
+    let file = folder.join("ui.js");
+    let same = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) && std::fs::read_to_string(&file).is_ok_and(|s| s == UI_JS);
+    if same {
+        return Ok(false);
+    }
+    write_in(&folder, "ui.js", UI_JS)?;
+    Ok(true)
+}
+
+/// Whether `dir` is a mod folder directly in your mods folder (a real one,
+/// not a link to elsewhere, in a mods folder that isn't a link either).
+pub fn in_your_mods(dir: &Path) -> bool {
+    let mods = user_dir();
+    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real(&mods) || !real(dir) {
+        return false;
+    }
+    let (Ok(mods), Some(parent)) = (std::fs::canonicalize(&mods), dir.parent()) else { return false };
+    std::fs::canonicalize(parent).is_ok_and(|p| p == mods)
+}
+
+/// place_ui, for a mod in your mods folder only; anywhere else, nothing.
+pub fn place_ui_if_yours(dir: &Path) -> Result<bool, String> {
+    if !in_your_mods(dir) {
+        return Ok(false);
+    }
+    place_ui(dir)
+}
+
 /// Removes `dir/file` if it's there (a link is removed, not followed).
 pub(super) fn remove_in(dir: &Path, file: &str) -> Result<(), String> {
     plain_name(file)?;
@@ -221,6 +313,10 @@ pub fn write_editor_files(mods: &Path) -> Result<Vec<PathBuf>, String> {
     dirs.sort();
     for dir in dirs {
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // Before signing, like the type files, so a load writes nothing.
+        if place_ui(&dir)? {
+            written.push(dir.join("managr/ui.js"));
+        }
         // The runtime reads the modules from the policy the mod loads with.
         herdr_shell::policy::set_default(editor_policy(&name).map_err(|e| format!("{name}: {e}"))?);
         let made = herdr_shell::write_type_declarations_with_components(&dir, &components).map_err(|e| format!("cannot write editor files in {}: {e}", dir.display()))?;

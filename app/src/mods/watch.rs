@@ -29,7 +29,10 @@ pub(super) struct Stamp {
 
 /// Scans `dir` for `.js` and `.mjs` files, skipping hidden entries, links,
 /// `node_modules` and `target`, at most MAX_DEPTH deep and MAX_FILES files
-/// (as herdr-shell's watcher does). A missing folder is an empty tree.
+/// (as herdr-shell's watcher does), and the mod's top-level `managr/`:
+/// Managr writes that copy of `managr/ui` itself (folder.rs, place_ui), so
+/// writing it is never an edit to reload for, as herdr's watcher passes
+/// over the files herdr writes. A missing folder is an empty tree.
 pub(super) fn scan(dir: &Path) -> Stamp {
     let mut stamp = Stamp::default();
     let mut pending = vec![(dir.to_path_buf(), 0usize)];
@@ -42,7 +45,8 @@ pub(super) fn scan(dir: &Path) -> Stamp {
             }
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                if depth < MAX_DEPTH && name != "node_modules" && name != "target" {
+                let managed = depth == 0 && name == super::UI_FOLDER;
+                if depth < MAX_DEPTH && name != "node_modules" && name != "target" && !managed {
                     pending.push((entry.path(), depth + 1));
                 }
                 continue;
@@ -101,7 +105,7 @@ pub(super) fn start(name: &str, dir: PathBuf, runtime: &Rc<ShellRuntime>, root: 
     let runtime = Rc::downgrade(runtime);
     let root = root.downgrade();
     let name = name.to_string();
-    let mut sources = Sources::new(dir);
+    let mut sources = Sources::new(dir.clone());
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(POLL).await;
@@ -116,6 +120,11 @@ pub(super) fn start(name: &str, dir: PathBuf, runtime: &Rc<ShellRuntime>, root: 
             let (Some(runtime), Some(root)) = (runtime.upgrade(), root.upgrade()) else { break };
             if !changed {
                 continue;
+            }
+            // An import of `managr/ui` added since it loaded needs the copy
+            // before the reload.
+            if let Err(e) = super::place_ui_if_yours(&dir) {
+                eprintln!("managr: mod {name}: {e}");
             }
             let reached = handle.update(cx, |_, window, cx| match runtime.reload_now(&root, window, cx) {
                 Ok(()) => {
@@ -164,9 +173,19 @@ mod tests {
         assert!(!s.settled(t + Duration::from_millis(5100)));
         assert!(!s.settled(t + Duration::from_millis(5250)));
         assert!(s.settled(t + Duration::from_millis(5400)));
+        // Managr's copy of `managr/ui` isn't an edit (no reload loop), but
+        // the same name deeper down is the mod's own.
+        std::fs::create_dir_all(dir.join("managr")).unwrap();
+        std::fs::write(dir.join("managr/ui.js"), "export {}").unwrap();
+        assert!(!s.settled(t + Duration::from_millis(5500)));
+        assert!(!s.settled(t + Duration::from_millis(5800)));
+        std::fs::create_dir_all(dir.join("lib/managr")).unwrap();
+        std::fs::write(dir.join("lib/managr/x.js"), "x").unwrap();
+        assert!(!s.settled(t + Duration::from_millis(5850)));
+        assert!(s.settled(t + Duration::from_millis(6100)));
         // The folder gone: an empty tree, one change.
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(!s.settled(t + Duration::from_secs(6)));
+        assert!(!s.settled(t + Duration::from_millis(6500)));
         assert!(s.settled(t + Duration::from_secs(7)));
         assert_eq!(scan(&dir), Stamp::default());
     }

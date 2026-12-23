@@ -176,7 +176,11 @@ pub fn run(args: &[String]) -> i32 {
         return fail(&folder, &[format!("cannot make {}: {e}", scratch.display())]);
     }
     let shown = folder.clone();
-    let folder = if in_app(&folder) {
+    // A mod that imports `managr/ui` gets the copy it would get when it
+    // loads: in place when it's one of yours, else (Managr writes into no
+    // other folder) in a scratch copy it's checked from.
+    let ui_elsewhere = mods::imports_ui(&folder) && !mods::in_your_mods(&folder);
+    let folder = if in_app(&folder) || ui_elsewhere {
         let copy = scratch.join(&name);
         if let Err(e) = mods::copy_dir(&folder, &copy) {
             let _ = std::fs::remove_dir_all(&scratch);
@@ -186,6 +190,10 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         folder
     };
+    if let Err(e) = mods::place_ui(&folder) {
+        let _ = std::fs::remove_dir_all(&scratch);
+        return fail(&shown, &[e]);
+    }
     render(folder, shown, name, props, scratch)
 }
 
