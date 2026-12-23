@@ -12,7 +12,7 @@ Mods run in herdr's mod runtime: QuickJS driving GPUI, Zed's native UI framework
 
 **A mod draws something, and a host decides where it appears.** Managr gives every mod two homes:
 
-- **A window of its own:** a tile, among your other windows (`"launch": true`; opened from Managr's menu bar item, or by another mod with `openTile()`), or a pop-up over them that another mod opens (`openSurface()`, section 4a).
+- **A window of its own:** a tile, among your other windows (`"launch": true`; opened from Managr's menu bar item, or by another mod with `openTile()`), or a pop-up surface over them, opened by Managr (the rail is one) or by another mod (`openSurface()`, section 4a).
 - **Embedded by another mod,** its host: the host draws it with `Mod()` and gives it a `place`, a size and props (section 8b).
 
 A host is a mod too. The rail, the thin bar at the screen's edge that Managr ships with, is a mod that holds mods: its sections, the apps' icons in them (or the mods routed in their place), items such as Trash, and the cards they open. It's a case study, not the centre: section 8 walks through it and the other hosts Managr ships, and any mod can be a host.
@@ -28,13 +28,13 @@ Kinds go by role, not by location: the same view can be an app's icon in the rai
 | **view** | Draws. Any host can place it. | The default: a `main.js` exporting a `View` (section 3). `launch` lets it open as a tile, `tile` sets that window's size, `length` sizes it as a rail section, `card: false` shows a rail item's title on hover instead of its card (section 2). | `calendar`, `music`, `trash`, `pomodoro` (section 10) |
 | **host** | Embeds views and decides their places, sizes and props, possibly through routes. | A view whose `main.js` draws other mods with `Mod()` (section 8b); routes, if it has them, are a `routes` setting. Managr's own hosts also say `"host": true`: always on, listed in Preferences as "A place mods go". | `rail`, `popover` (section 8) |
 | **service** | No view: facts, settings or a provider other mods ask. | `"service": true` (Managr's own; no `main.js`, always on), or `"provides": "spaces"` for a spaces provider (section 6a), which may draw as well. | `windows` (its `pinned` setting); a spaces provider you add |
-| **stack** | Views shown together, top to bottom in one tile. | `"stack": [names]` and no `main.js`; usually with `launch`. | `desk` (`titlebar`, `music`, `herdr:asks`) |
+| **stack** | Views shown together, top to bottom in one tile. | `"stack": [names]`; needs no `main.js`; usually with `launch`. | `desk` (`titlebar`, `music`, `herdr:asks`) |
 
 ### Which do I make?
 
 | The person wants | Make | Where it goes, and how it gets placed |
 | --- | --- | --- |
-| Something to glance at, in the rail | a view | As a rail section: `{ "mod": "<name>" }` in the rail's `sections`, with a `length` in `mod.json` (section 8a). Or as a small item, with a card on hover: its name in an `{ "items": [...] }` section (section 8). |
+| Something to glance at, in the rail | a view | As a rail section: `{ "mod": "<name>" }` in the rail's `sections`, with a `length` in `mod.json` if it has a fixed size (section 8a). Or as a small item, with a card on hover: its name in an `{ "items": [...] }` section (section 8). |
 | A panel of details opened from the rail | a view | A rail item: its name in an `{ "items": [...] }` section. The same mod draws its icon in the rail (`place: "rail"`) and its card (`place: "popover"`) on hover or click (section 8). |
 | To replace how an app shows | a view | Routed by the app's bundle id (section 8): `routes` in the `rail` block puts it in place of the app's icon (`place: "rail"`), `routes` in the `popover` block makes it the card hovering the app shows (`place: "popover"`). |
 | A window they open | a view with `"launch": true` | A tile, from Managr's menu bar item (section 8). |
@@ -436,7 +436,7 @@ Managr's own hosts are mods written with the same `managr` module as yours, as c
 | `section` | the rail | A section of the rail, along it (section 8a) |
 | `popover` | the popover | The card that opens when you hover an app in the rail, or a rail item |
 | `tile` | Managr's window | A window of its own, among your other windows |
-| `surface` | the mod that opened it | A pop-up over other windows (`openSurface()`, section 4a) |
+| `surface` | Managr (the rail), or the mod that opened it | A pop-up over other windows (`openSurface()`, section 4a) |
 | `embedded`, or what the host passes | any mod | Inside another mod (section 8b) |
 
 Beside the hosts, the `windows` mod is a service (`"service": true`) that draws nothing; its one setting, the apps pinned to the rail (`pinned`), is superseded by the rail's `sections` (section 8a) and read only while those aren't set. Windows come from `windows()`, Managr's own reader; spaces only from a provider (section 6a).
@@ -480,7 +480,7 @@ Routes decide which mod an app gets in each place. They're settings of the place
 
 ### Rail items
 
-Some mods don't belong to an app: Trash, Preferences. They're placed in an items section of the rail (section 8a), `{ "items": ["trash", "preferences"] }`; that's the default rail's last section. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. An item appears once, in the first items section that lists it.
+Some mods don't belong to an app: Trash, Preferences. They're placed in an items section of the rail (section 8a), `{ "items": ["trash", "preferences"] }`; that's the default rail's last section. An item is drawn in the rail like a mod in place of an app's icon (`props()` has `place: "rail"`, no `app`) and may handle its own clicks (call `cx.stop_propagation()`); otherwise a click opens its card at once. Hovering it shows its card (`place: "popover"`), or just its title when its `mod.json` says `"card": false`. An item appears once, in the first items section that lists it. While the `rail` block has no `sections`, the items are the superseded `rail.items`: to add one, write the default rail out as `sections` first (section 8a, as the rail's Add Section does, keeping the pinned apps and `size` from `pinned_size`), then add it; or ask the person to add it in Preferences › Mods.
 
 ### The popover
 
@@ -579,7 +579,7 @@ The rules:
 
 Without `sections` (or with an empty list), the rail is built from the settings before them: `[{ "apps": <windows.pinned>, "running": true, "size": <rail.pinned_size> }, { "items": <rail.items> }]`, and while a spaces provider is on, its mod between the two. Those three settings are superseded: once `sections` is set, they're no longer read, and Keep, Remove and dragging write `sections` instead of `windows.pinned`. The rail's own Add Section and Remove Section write that default out as `sections` first (as shown, `size` from `pinned_size`), then make their change; the three old settings are left as they were.
 
-A section mod gets `place: "section"` in `props()` (section 4), with its section's `props` beside Managr's own (Managr's win where both name a key). Writing to `sections` from a mod needs `"rail"` in its `writes`.
+A section mod gets `place: "section"` in `props()` (section 8, "`props()` in each place"), with its section's `props` beside Managr's own (Managr's win where both name a key). Writing to `sections` from a mod needs `"rail"` in its `writes`.
 
 ## 8b. Writing your own host
 
@@ -654,7 +654,7 @@ It saves a PNG of what Managr draws, the rail and any open popover or menu laid 
 
 So the loop, for a person or a coding agent: edit, `managr check`, fix until it passes, then look for `<name>.error` once Managr has picked the change up, and look at it with `managr shot`. `managr --skill` prints this loop as an Agent Skill for coding agents; Preferences › Mods › New Mod with AI… installs the `managr` skill for Claude Code, which points there, and starts a mod for an agent to write.
 
-To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), place it as a rail section (section 8a), or set `"launch": true` and open it as a tile. Managr's log is at `/tmp/managr.log` when it's started with `open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`; load errors appear there and in place of the mod.
+To try a mod: save it into your mods folder, then route an app to it (`routes` in the `rail` or `popover` block, in Preferences › Mods), add it to an items section (section 8), place it as a rail section (section 8a), or set `"launch": true` and open it as a tile. Managr's log is at `/tmp/managr.log` when it's started with `open --stdout /tmp/managr.log --stderr /tmp/managr.log /Applications/Managr.app`; load errors appear there and in place of the mod.
 
 ## 10. A complete example
 
@@ -767,7 +767,7 @@ export default class Pomodoro extends View {
 }
 ```
 
-To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomodoro/`, then add a route to it in the `rail` or `popover` block (Preferences › Mods), or open it from Managr's menu bar item.
+To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomodoro/`, then add it to an items section of the rail (section 8) or place it as a section (section 8a), in Preferences › Mods, or open it from Managr's menu bar item.
 
 ## 11. Checklist before you're done
 
@@ -786,8 +786,7 @@ To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomod
 
 | Version | Changes |
 | --- | --- |
-| 0.6 (docs) | Docs: reorganised around mods and hosts; no API change. |
-| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). Later in 0.6, adds only: the rail's section menu (Add Section, Remove Section) and empty sections' drop zones (section 8a); a kept apps section's `props()` has `running`. Later in 0.6, adds only: `managr shot` (section 9). |
+| 0.6 | Spaces providers (section 6a): `provides` in `mod.json`, `provider()`, `request()` and `nextRequest()`, the provider's `spaces` list in `spaces.current`, and `needs` on settings. Breaks mods that call `spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()` or `setManaged()`: they're the built-in spaces provider's now; ask with `request("spaces", …)` and read `spaces.current`. Only the provider may share `spaces.*` keys. Later in 0.6, removed with the built-in spaces mod and the embedded window engine (0.1 ships without spaces): `lastSpaces()`, `setGaps()`, `windowEngineStatus()`, the built-in provider's engine calls (`spaces()`, `switchSpace()`, `moveWindowToSpace()`, `focusWindow()`, `managed()`, `setManaged()`), and the `windows` mod's `spaces` and `all_spaces` settings. Later in 0.6, adds only: the rail's `sections` (section 8a), which supersede `windows.pinned`, `rail.items` and `rail.pinned_size`; the `section` place; `length` in `mod.json` and `modLength()`; embedding documented (section 8b). The rail's `small_icons` loses `"storeys"` (it lies in a row). Later in 0.6, the rail's `wide` setting is gone (it's ignored if set), and with it the `wide` prop sections got; a mod that read it sees what it saw when the rail wasn't wide. Later in 0.6, adds only: `checking()` and `managr check` (section 9). Later in 0.6, adds only: the rail's section menu (Add Section, Remove Section) and empty sections' drop zones (section 8a); a kept apps section's `props()` has `running`. Later in 0.6, adds only: `managr shot` (section 9). Later in 0.6, docs: reorganised around mods and hosts; no API change. |
 | 0.5 | `capabilities` in `mod.json`, each with a `why` (section 2b). Breaks mods that call `appleScript()`, `tabs()`, `focusTab()`, `events()` or `windowImage()` without declaring them; a mod you add also needs a `why` for each. `openFullDiskAccessSettings()` is gone. Built-in mods use Managr's permissions; mods you add keep their helper apps. Later in 0.5, adds only: `wifiName()` and the `location` capability, which Preferences shows as sensitive; `wifiInfo()`, `networkRates()` and the `network` capability; `windows()` and `raiseWindow()`, Managr's own window reader; the `spaces.current` key for spaces providers (section 6a); `modEnabled()`, and switched-off mods no longer load embedded. |
 | 0.4 | `props().icon`, the app icon's shape in the rail, and `theme().tile`. Rail mods draw their own icon background, and rail items get the same `props()` as other rail mods. Section 4a lists the calls built-in mods use; `setSetting()` and `writes`. The `"sidestep"` module name is gone: import `managr`. Breaks two things: the old `"sidestep"` module is gone (import `"managr"`), and a rail item's `props().icon` is the icon object, as for any rail mod, not a number. Otherwise adds only. |
 | 0.3 | The signal bus: `signals()`, `openSignal()` and `dismissSignal()`. The host module is `managr` (the app was Sidestep; 0.4 dropped the old `"sidestep"` name). Adds only; 0.2 mods work unchanged. |
