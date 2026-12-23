@@ -49,6 +49,10 @@ pub(super) fn register(m: HostModule) -> HostModule {
                         "enabled": is_enabled(name),
                         "builtIn": built_in,
                         "yours": is_yours(name),
+                        // Its own app in ~/Applications/Managr (launchable.rs),
+                        // by the bundle id the rail keeps it by.
+                        "launch": name != PREFERENCES && manifest(name).get("launch").and_then(|x| x.as_bool()) == Some(true),
+                        "app": crate::tile::bundle_id(name),
                         "notes": notes,
                     })
                 })

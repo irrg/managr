@@ -42,7 +42,9 @@ mod windows;
 mod ui;
 mod shot;
 mod install;
+mod launchable;
 mod new_mod;
+mod open_url;
 
 use gpui::App;
 
@@ -53,6 +55,7 @@ usage:
   managr                       start Managr (open /Applications/Managr.app instead)
   managr check <mod folder>    check a mod: load and render it once (--place, --props)
   managr shot [file.png]       save a PNG of what the running Managr draws (--mod <name>)
+  managr open <mod>            open a launchable mod's tile (as managr://open/<mod> does)
   managr signal put|done|ls    send signals to the running Managr
   managr --skill               the guide for a coding agent writing mods
   managr help                  this";
@@ -163,6 +166,27 @@ fn main() {
     {
         std::process::exit(bus::command(rest));
     }
+    // `managr open <mod>`: a launchable mod's tile, through the running
+    // Managr (started if it isn't), as managr://open/<mod> (open_url.rs).
+    if let [_, verb, rest @ ..] = std::env::args().collect::<Vec<_>>().as_slice()
+        && verb == "open"
+    {
+        std::process::exit(open_url::command(rest));
+    }
+    // A tile's app opened with no arguments (Spotlight, Finder, the rail):
+    // the mod its Info.plist names, never a second Managr.
+    if std::env::args().skip(1).all(|a| a.starts_with("-psn_"))
+        && let Some(plugin) = tile::launched()
+    {
+        tile::run_launched(plugin);
+        return;
+    }
+    // Any other helper app opened by hand (a mod's helper, double-clicked)
+    // isn't Managr either: it quits.
+    if mods::helpers_managr().is_some() {
+        eprintln!("managr: this helper app opens only from Managr: quitting");
+        return;
+    }
     move_old_config();
     // The rail's settings moved from state.json to settings.json (spec 0.2).
     settings::migrate();
@@ -233,13 +257,15 @@ fn main() {
     // Built-in mods' calls from tiles, made with Managr's permissions.
     broker::serve_managr();
     dock::probe();
+    // Launchable mods' apps in ~/Applications/Managr, kept in step.
+    launchable::start();
     // An accessory app: no Dock icon, not in ⌘-Tab (GPUI would make it a
     // regular one as launch finishes). Tiles and Preferences, their own
     // processes, are regular apps under their own names and icons.
-    gpui_platform::application()
-        .with_activation_policy(gpui::ActivationPolicy::Accessory)
-        .with_assets(assets::Assets)
-        .run(|cx: &mut App| {
+    let app = gpui_platform::application().with_activation_policy(gpui::ActivationPolicy::Accessory).with_assets(assets::Assets);
+    // managr://open/<mod> links (open_url.rs: that, and nothing else).
+    app.on_open_urls(open_url::handle);
+    app.run(|cx: &mut App| {
         // Pinned apps, the first time: from the Dock (or pinned.toml).
         pinned::load();
         // Resize arrows and the like over the rail, though Managr is never

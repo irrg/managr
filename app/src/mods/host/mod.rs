@@ -28,6 +28,12 @@ pub(super) fn request(r: Request) {
     REQUESTS.lock().unwrap().push(r);
 }
 
+/// Opens a tile on Managr's next tick, as a mod's openTile() does: for
+/// what isn't a mod (a managr:// link, open_url.rs).
+pub fn open_tile_later(name: String) {
+    request(Request::OpenTile(name));
+}
+
 /// What mods asked for since the last time this was asked.
 pub fn take_requests() -> Vec<Request> {
     std::mem::take(&mut *REQUESTS.lock().unwrap())

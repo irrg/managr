@@ -4,6 +4,7 @@
   "icon": "settings",
   "fixed": true,
   "launch": true,
+  "writes": ["rail", "windows"],
   "tile": {
     "width": 980,
     "height": 680

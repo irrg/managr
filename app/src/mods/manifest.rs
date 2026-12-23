@@ -56,7 +56,7 @@ pub(super) fn managr_named(managr: Option<String>) -> Option<PathBuf> {
 }
 
 /// A string from this process's own bundle's Info.plist.
-fn own_info(key: &str) -> Option<String> {
+pub fn own_info(key: &str) -> Option<String> {
     use objc2_foundation::{NSBundle, NSString};
     let value = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(key))?;
     value.downcast::<NSString>().ok().map(|s| s.to_string())
@@ -135,12 +135,13 @@ pub fn drop_copy(name: &str) -> Result<(), String> {
 
 /// Moves a mod you made (not a copy of a built-in: that's drop_copy) to
 /// the Trash, with the helper apps made for it (its permissions helper in
-/// `brokers/`, its tile's in `Tiles/`), and takes it out of the rail's
-/// `items` and `sections` in settings.json. Its settings block and storage
-/// stay, for if it comes back.
+/// `brokers/`, its tile's in `Tiles/`, its app in ~/Applications/Managr),
+/// and takes it out of the rail's `items`, `sections` and kept apps in
+/// settings.json. Its settings block and storage stay, for if it comes
+/// back.
 pub fn remove_mod(name: &str) -> Result<(), String> {
     let builtin = |n: &str| builtin_dir().join(n).join("mod.json").is_file();
-    remove_mod_in(&user_dir(), &support(), name, &builtin, &crate::pin::trash)
+    remove_mod_in(&user_dir(), &support(), &crate::launchable::dir(), name, &builtin, &crate::pin::trash)
 }
 
 /// A name Remove takes: letters, digits and dashes, starting with a letter
@@ -155,9 +156,16 @@ pub(super) fn removable_name(name: &str) -> Result<(), String> {
 }
 
 /// remove_mod with your mods folder (`mods`), Managr's folder in
-/// Application Support (`support`, its helper apps), the built-ins and the
-/// Trash given.
-pub(super) fn remove_mod_in(mods: &std::path::Path, support: &std::path::Path, name: &str, builtin: &dyn Fn(&str) -> bool, trash: &dyn Fn(&std::path::Path) -> Result<(), String>) -> Result<(), String> {
+/// Application Support (`support`, its helper apps), ~/Applications/Managr
+/// (`apps`, launchable mods' apps), the built-ins and the Trash given.
+pub(super) fn remove_mod_in(
+    mods: &std::path::Path,
+    support: &std::path::Path,
+    apps: &std::path::Path,
+    name: &str,
+    builtin: &dyn Fn(&str) -> bool,
+    trash: &dyn Fn(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
     removable_name(name)?;
     if name == PREFERENCES || builtin(name) {
         return Err(format!("{name} is built in: Use Built-in drops your copy"));
@@ -178,7 +186,9 @@ pub(super) fn remove_mod_in(mods: &std::path::Path, support: &std::path::Path, n
     };
     let broker = crate::broker::helper_of(&support.join("brokers"), name);
     let tile = support.join("Tiles").join(format!("{}.app", crate::tile::tile_id(name)));
-    let tile = made_for(&tile, &format!("dev.irrg.managr.tile.{}", crate::tile::tile_id(name))).then_some(tile);
+    let tile = made_for(&tile, &crate::tile::bundle_id(name)).then_some(tile);
+    // Only an app Managr made for this mod (launchable::ours).
+    let launchable = crate::launchable::app_in(apps, name);
     trash(&dir).map_err(|e| format!("cannot move {name} to the Trash: {e}"))?;
     let mut problems = Vec::new();
     for app in broker.into_iter().chain(tile) {
@@ -186,6 +196,15 @@ pub(super) fn remove_mod_in(mods: &std::path::Path, support: &std::path::Path, n
             // Its stamp, beside it, is Managr's note of what it was made from.
             Ok(()) => {
                 let _ = std::fs::remove_file(app.with_extension("stamp"));
+            }
+            Err(e) => problems.push(e),
+        }
+    }
+    if let Some(app) = launchable {
+        match trash(&app) {
+            // Its stamp is in Application Support's Apps/.
+            Ok(()) => {
+                let _ = std::fs::remove_file(support.join("Apps").join(format!("{}.stamp", crate::tile::tile_id(name))));
             }
             Err(e) => problems.push(e),
         }
@@ -210,6 +229,12 @@ pub(super) fn forget_in_rail(name: &str) -> Result<(), String> {
     {
         crate::settings::try_set("rail", "sections", kept)?;
     }
+    // The default rail's kept apps, while `sections` isn't set.
+    if let Some(pinned) = crate::settings::get("windows", "pinned")
+        && let Some(kept) = list_without(&pinned, &crate::tile::bundle_id(name))
+    {
+        crate::settings::try_set("windows", "pinned", kept)?;
+    }
     Ok(())
 }
 
@@ -221,7 +246,8 @@ pub(super) fn list_without(list: &serde_json::Value, name: &str) -> Option<serde
 }
 
 /// The rail's sections without mod `name`, if it was in them: its `{ mod }`
-/// sections go, and it leaves `{ items }` sections (one left empty goes).
+/// sections go, it leaves `{ items }` sections (one left empty goes), and
+/// its app (its tile's bundle id) leaves kept apps.
 pub(super) fn sections_without(sections: &serde_json::Value, name: &str) -> Option<serde_json::Value> {
     let all = sections.as_array()?;
     let mut changed = false;
@@ -238,6 +264,26 @@ pub(super) fn sections_without(sections: &serde_json::Value, name: &str) -> Opti
             }
             let mut section = section.clone();
             section["items"] = kept;
+            out.push(section);
+            continue;
+        }
+        // Its app, kept in an apps section (`{ apps }`, or the apps mod
+        // with `props.apps`): the section stays, even empty.
+        let app = crate::tile::bundle_id(name);
+        let kept_in = |s: &serde_json::Value| s.get("apps").and_then(|a| list_without(a, &app));
+        if let Some(kept) = kept_in(section) {
+            changed = true;
+            let mut section = section.clone();
+            section["apps"] = kept;
+            out.push(section);
+            continue;
+        }
+        if section.get("mod").and_then(|m| m.as_str()) == Some("apps")
+            && let Some(kept) = section.get("props").and_then(kept_in)
+        {
+            changed = true;
+            let mut section = section.clone();
+            section["props"]["apps"] = kept;
             out.push(section);
             continue;
         }
@@ -488,7 +534,7 @@ pub fn newer_spec(name: &str) -> Option<String> {
     (parse_spec(&v)? > SPEC).then_some(v)
 }
 
-/// A tile's mod, from its window title ("Managr · Desk" → "desk"): the
+/// A tile's mod, from its window title ("Managr · Wi-Fi" → "wifi"): the
 /// mod whose `mod.json` title matches, else none.
 pub fn by_tile_title(window_title: &str) -> Option<String> {
     let title = window_title.strip_prefix("Managr · ")?;
@@ -825,7 +871,20 @@ mod tests {
         app("brokers", "Managr World Clock", "dev.irrg.managr.mod.world-clock");
         app("brokers", "Managr World Clock 2", "dev.irrg.managr.mod.world-clock-2");
         app("Tiles", "world-clock", "dev.irrg.managr.tile.world-clock");
+        // Its app in ~/Applications/Managr, as Managr makes one, and one
+        // that only says so in its name.
+        let apps = home.join("Applications/Managr");
+        let spec = crate::tile::spec("world-clock", "World Clock", "dev.irrg.managr.tile.world-clock", None);
+        std::fs::create_dir_all(apps.join("World Clock.app/Contents")).unwrap();
+        std::fs::write(apps.join("World Clock.app/Contents/Info.plist"), crate::helper_app::info_plist(&spec, std::path::Path::new("/Applications/Managr.app"))).unwrap();
+        std::fs::create_dir_all(apps.join("World Clock 2.app/Contents")).unwrap();
+        std::fs::write(apps.join("World Clock 2.app/Contents/Info.plist"), "<key>CFBundleIdentifier</key><string>dev.irrg.managr.tile.world-clock</string>").unwrap();
         (mods, support)
+    }
+
+    /// The fixture's ~/Applications/Managr (support is in its home).
+    fn apps_of(support: &std::path::Path) -> PathBuf {
+        support.ancestors().nth(3).unwrap().join("Applications/Managr")
     }
 
     /// Moves into the fixture's own Trash, noting what went.
@@ -845,7 +904,7 @@ mod tests {
   // My rail.
   "rail": {
     "items": ["trash", "world-clock"],
-    "sections": [{ "apps": ["com.apple.finder"] }, { "mod": "world-clock" }, { "items": ["world-clock"] }, { "items": ["trash", "world-clock", "preferences"] }]
+    "sections": [{ "apps": ["com.apple.finder", "dev.irrg.managr.tile.world-clock"] }, { "mod": "world-clock" }, { "items": ["world-clock"] }, { "items": ["trash", "world-clock", "preferences"] }, { "mod": "apps", "props": { "apps": ["dev.irrg.managr.tile.world-clock"] } }]
   },
   "world-clock": { "zone": "Asia/Tokyo" }
 }
@@ -853,12 +912,14 @@ mod tests {
         );
         let went = std::cell::RefCell::new(Vec::new());
         let trash = |p: &std::path::Path| fake_trash(&support, &went, p);
-        remove_mod_in(&mods, &support, "world-clock", &|n| n == "rail", &trash).unwrap();
+        remove_mod_in(&mods, &support, &apps_of(&support), "world-clock", &|n| n == "rail", &trash).unwrap();
         let went = went.into_inner();
         assert_eq!(went[0], mods.join("world-clock"));
         assert!(went.contains(&support.join("brokers/Managr World Clock.app")));
         assert!(went.contains(&support.join("Tiles/world-clock.app")));
-        assert_eq!(went.len(), 3, "{went:?}");
+        assert!(went.contains(&apps_of(&support).join("World Clock.app")));
+        assert_eq!(went.len(), 4, "{went:?}");
+        assert!(apps_of(&support).join("World Clock 2.app").is_dir());
         // Another mod's helper, and nothing deleted outright but stamps.
         assert!(support.join("brokers/Managr World Clock 2.app").is_dir());
         assert!(support.join("brokers/Managr World Clock 2.stamp").is_file());
@@ -871,7 +932,7 @@ mod tests {
         assert_eq!(crate::settings::get("rail", "items"), Some(serde_json::json!(["trash"])));
         assert_eq!(
             crate::settings::get("rail", "sections"),
-            Some(serde_json::json!([{ "apps": ["com.apple.finder"] }, { "items": ["trash", "preferences"] }]))
+            Some(serde_json::json!([{ "apps": ["com.apple.finder"] }, { "items": ["trash", "preferences"] }, { "mod": "apps", "props": { "apps": [] } }]))
         );
     }
 
@@ -882,23 +943,23 @@ mod tests {
         let went = std::cell::RefCell::new(Vec::new());
         let trash = |p: &std::path::Path| fake_trash(&support, &went, p);
         for bad in ["", ".", "..", "../mods", "a/b", ".hidden", "-x", "World Clock", "clock\n", "ok;rm"] {
-            assert!(remove_mod_in(&mods, &support, bad, &|_| false, &trash).is_err(), "{bad:?}");
+            assert!(remove_mod_in(&mods, &support, &apps_of(&support), bad, &|_| false, &trash).is_err(), "{bad:?}");
         }
         // A built-in's name (your copy is dropped with Use Built-in), Preferences.
         std::fs::create_dir_all(mods.join("rail")).unwrap();
         std::fs::write(mods.join("rail/mod.json"), "{}").unwrap();
-        assert!(remove_mod_in(&mods, &support, "rail", &|n| n == "rail", &trash).unwrap_err().contains("Use Built-in"));
-        assert!(remove_mod_in(&mods, &support, PREFERENCES, &|_| false, &trash).is_err());
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), "rail", &|n| n == "rail", &trash).unwrap_err().contains("Use Built-in"));
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), PREFERENCES, &|_| false, &trash).is_err());
         // None of that name; a folder without mod.json; a link to a folder.
-        assert!(remove_mod_in(&mods, &support, "nothing", &|_| false, &trash).is_err());
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), "nothing", &|_| false, &trash).is_err());
         std::fs::create_dir_all(mods.join("notes")).unwrap();
-        assert!(remove_mod_in(&mods, &support, "notes", &|_| false, &trash).is_err());
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), "notes", &|_| false, &trash).is_err());
         std::os::unix::fs::symlink(mods.join("world-clock"), mods.join("linked")).unwrap();
-        assert!(remove_mod_in(&mods, &support, "linked", &|_| false, &trash).is_err());
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), "linked", &|_| false, &trash).is_err());
         assert!(went.borrow().is_empty());
         // The Trash refusing the folder: nothing else is touched.
         let refuse = |_: &std::path::Path| Err("no Trash".to_string());
-        assert!(remove_mod_in(&mods, &support, "world-clock", &|_| false, &refuse).is_err());
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), "world-clock", &|_| false, &refuse).is_err());
         assert!(mods.join("world-clock/mod.json").is_file());
         assert!(support.join("Tiles/world-clock.app").is_dir());
         assert_eq!(crate::settings::get("rail", "items"), Some(serde_json::json!(["world-clock"])));
@@ -946,7 +1007,7 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, &mods).unwrap();
         let went = std::cell::RefCell::new(Vec::new());
         let trash = |p: &std::path::Path| fake_trash(&support, &went, p);
-        assert!(remove_mod_in(&mods, &support, "world-clock", &|_| false, &trash).is_err());
+        assert!(remove_mod_in(&mods, &support, &apps_of(&support), "world-clock", &|_| false, &trash).is_err());
         assert!(went.borrow().is_empty() && elsewhere.join("world-clock/mod.json").is_file());
     }
 
@@ -1057,7 +1118,7 @@ mod tests {
 
     #[test]
     fn stacks_list_their_plugins() {
-        let m = serde_json::json!({"title": "Desk", "stack": ["titlebar", "music", "herdr:asks"]});
+        let m = serde_json::json!({"title": "Panel", "stack": ["titlebar", "music", "herdr:asks"]});
         assert_eq!(stack_of(&m), Some(vec!["titlebar".to_string(), "music".into(), "herdr:asks".into()]));
         assert_eq!(stack_of(&serde_json::json!({"title": "Music"})), None);
         assert_eq!(stack_of(&serde_json::json!({"stack": []})), None);

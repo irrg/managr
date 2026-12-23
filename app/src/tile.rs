@@ -211,12 +211,22 @@ impl Render for Tile {
     }
 }
 
-/// Opens `plugin` as a tile: a new Managr process in tile mode.
+/// Opens `plugin` as a tile: a new Managr process in tile mode. A
+/// launchable mod (`"launch": true`, switched on) opens through its app in
+/// ~/Applications/Managr, or comes forward if it's open already.
 pub fn open(plugin: &str) {
     let Some(app) = crate::pin::app_bundle() else {
         eprintln!("managr: cannot find Managr.app to open a tile");
         return;
     };
+    if let Some(own) = crate::launchable::app_for(plugin) {
+        // Like opening it from Finder: one copy, and its mod from its
+        // Info.plist (launched()).
+        if !crate::pin::activate_bundle(&bundle_id(plugin)) {
+            let _ = helper_app::open(&[], &own, &[]).spawn();
+        }
+        return;
+    }
     // Through a helper app of its own, so ⌘-Tab and the Dock (which read
     // only a bundle's name) call it by the mod's title. Else as Managr.
     let launch = helper(plugin, &app).unwrap_or(app);
@@ -224,20 +234,75 @@ pub fn open(plugin: &str) {
 }
 
 /// A tile's helper app (`Tiles/<mod>.app` in Application Support): its
-/// own name (the mod's title) and bundle id, and as its program a link to
-/// Managr's own. Made or brought up to date each time the tile opens.
+/// own name (the mod's title), bundle id and icon, and as its program a
+/// signed copy of Managr's. Made or brought up to date each time the tile
+/// opens. Launchable mods' apps are in ~/Applications/Managr instead
+/// (launchable.rs).
 fn helper(plugin: &str, managr: &std::path::Path) -> Option<std::path::PathBuf> {
     if plugin.is_empty() || plugin.contains('/') || plugin.starts_with('.') {
         return None;
     }
     let title = mods::title(plugin).unwrap_or_else(|| plugin.to_string());
     let id = tile_id(plugin);
-    helper_app::helper_app("Tiles", &id, &title, &format!("dev.irrg.managr.tile.{id}"), false, managr)
+    let (bundle, icon) = (bundle_id(plugin), icon_of(plugin));
+    helper_app::helper_app_in("Tiles", &id, &spec(plugin, &title, &bundle, icon.as_deref()), managr)
+}
+
+/// What a tile's app is: named `title`, an agent app (made regular as the
+/// tile opens), showing `plugin`, with `icon` (icon_of) drawn as its own.
+pub fn spec<'a>(plugin: &'a str, title: &'a str, bundle_id: &'a str, icon: Option<&'a str>) -> helper_app::Spec<'a> {
+    helper_app::Spec { title, bundle_id, background: false, mod_name: Some(plugin), icon }
+}
+
+/// A mod's icon for its app, when it's one Managr ships.
+pub fn icon_of(plugin: &str) -> Option<String> {
+    mods::icon(plugin).filter(|i| crate::assets::has_icon(i))
 }
 
 /// A tile's helper app's name in `Tiles/` and the end of its bundle id.
 pub fn tile_id(plugin: &str) -> String {
     plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
+}
+
+/// A tile's bundle id, whichever folder its app is in: what the Dock,
+/// ⌘-Tab, the window reader and the rail know it by.
+pub fn bundle_id(plugin: &str) -> String {
+    format!("{TILE_PREFIX}{}", tile_id(plugin))
+}
+
+/// What every tile's bundle id starts with.
+pub const TILE_PREFIX: &str = "dev.irrg.managr.tile.";
+
+/// The mod a tile app shows when it's opened with no arguments (from
+/// Spotlight, Finder, Launchpad or the rail): the one its Info.plist
+/// names, when its bundle id is that mod's tile's. None for anything else.
+pub fn launched_from(bundle_id: Option<&str>, mod_name: Option<&str>) -> Option<String> {
+    let (bundle_id, name) = (bundle_id?, mod_name?);
+    let plain = !name.is_empty() && name.len() <= 64 && !name.starts_with('.') && !name.contains(['/', '\\']);
+    (plain && bundle_id == self::bundle_id(name)).then(|| name.to_string())
+}
+
+/// launched_from for this process's own bundle.
+pub fn launched() -> Option<String> {
+    launched_from(mods::own_info("CFBundleIdentifier").as_deref(), mods::own_info(helper_app::MOD_KEY).as_deref())
+}
+
+/// Opened with no arguments, as an app: Managr started first if it isn't
+/// running (in the background: only the tile comes forward), then the tile,
+/// if its mod is still launchable and on. Otherwise it quits, said in
+/// Managr's helpers' log.
+pub fn run_launched(plugin: String) {
+    if !mods::launchable().iter().any(|(n, _)| *n == plugin) {
+        eprintln!("managr: {plugin} doesn't open as a tile now (switched off, or no \"launch\"): quitting");
+        return;
+    }
+    if !crate::pin::is_running(crate::pin::MANAGR)
+        && let Some(managr) = mods::helpers_managr()
+    {
+        // Logging where Managr does when started by hand (CLAUDE.md).
+        let _ = std::process::Command::new("open").args(["-g", "--stdout", "/tmp/managr.log", "--stderr", "/tmp/managr.log"]).arg(&managr).spawn();
+    }
+    run(plugin);
 }
 
 /// Runs the tile app for `plugin` (a folder in `mods/`).
@@ -339,4 +404,40 @@ pub fn run(plugin: String) {
         cx.on_window_closed(|_, _| crate::pin::exit_now()).detach();
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_are_known_by_their_own_bundle_id() {
+        // MAN-6: a tile runs as its helper app, `dev.irrg.managr.tile.<id>`,
+        // never as Managr's `dev.irrg.managr`: the rail treats it as the app
+        // it is (its icon from its bundle, keepable by that id).
+        assert_eq!(bundle_id("wifi"), "dev.irrg.managr.tile.wifi");
+        assert_eq!(bundle_id("my mod"), "dev.irrg.managr.tile.my-mod");
+        assert_ne!(bundle_id("wifi"), crate::pin::MANAGR);
+        assert!(bundle_id("wifi").starts_with(TILE_PREFIX));
+        // Every tile's app names its mod and carries its icon.
+        let spec = spec("wifi", "Wi-Fi", "dev.irrg.managr.tile.wifi", Some("wifi"));
+        let plist = helper_app::info_plist(&spec, std::path::Path::new("/Applications/Managr.app"));
+        assert_eq!(helper_app::plist_string(&plist, helper_app::MOD_KEY).as_deref(), Some("wifi"));
+        assert_eq!(helper_app::plist_string(&plist, "CFBundleIconFile").as_deref(), Some("AppIcon"));
+        assert_eq!(helper_app::plist_string(&plist, "CFBundleIdentifier").as_deref(), Some("dev.irrg.managr.tile.wifi"));
+    }
+
+    #[test]
+    fn an_app_opened_alone_shows_only_its_own_mod() {
+        assert_eq!(launched_from(Some("dev.irrg.managr.tile.wifi"), Some("wifi")).as_deref(), Some("wifi"));
+        // Another mod's name in its Info.plist, Managr itself, a broker.
+        assert_eq!(launched_from(Some("dev.irrg.managr.tile.wifi"), Some("calendar")), None);
+        assert_eq!(launched_from(Some("dev.irrg.managr"), Some("wifi")), None);
+        assert_eq!(launched_from(Some("dev.irrg.managr.mod.wifi"), Some("wifi")), None);
+        assert_eq!(launched_from(None, Some("wifi")), None);
+        assert_eq!(launched_from(Some("dev.irrg.managr.tile.wifi"), None), None);
+        for odd in ["", ".wifi", "a/b", "..", "a\\b"] {
+            assert_eq!(launched_from(Some(&bundle_id(odd)), Some(odd)), None, "{odd:?}");
+        }
+    }
 }

@@ -130,14 +130,14 @@ test("initials for an app with no icon", () => {
   assert.equal(initials(""), "?");
 });
 
-test("tiles here are listed among this space's apps; Managr itself isn't", () => {
-  const spaces = [{ index: 0, is_active: true, windows: [{ bundle_id: "dev.irrg.managr", title: "Managr · Desk", is_focused: true, id: { pid: 9, idx: 1 }, window_server_id: 5 }] }];
+test("tiles run as Managr itself (no app of their own) are listed among this space's apps; Managr isn't", () => {
+  const spaces = [{ index: 0, is_active: true, windows: [{ bundle_id: "dev.irrg.managr", title: "Managr · Wi-Fi", is_focused: true, id: { pid: 9, idx: 1 }, window_server_id: 5 }] }];
   // The same window, as Managr's own reader has it.
-  const read = [{ id: 5, pid: 9, bundle: "dev.irrg.managr", app: "Managr", title: "Managr · Desk", focused: true, minimized: false }];
+  const read = [{ id: 5, pid: 9, bundle: "dev.irrg.managr", app: "Managr", title: "Managr · Wi-Fi", focused: true, minimized: false }];
   const running = [{ name: "Managr", bundle: "dev.irrg.managr", helper: false }];
-  const tileOf = (t) => (t === "Managr · Desk" ? { name: "desk", title: "Desk", icon: "layout" } : null);
+  const tileOf = (t) => (t === "Managr · Wi-Fi" ? { name: "wifi", title: "Wi-Fi", icon: "wifi" } : null);
   const got = appsFor2("space", running, [], [], (b) => b, { here: hereFrom(current(spaces, 0), read, 0), tileOf });
-  assert.deepEqual(got.map((a) => [a.bundle, a.name, a.tile, a.active]), [["tile:desk", "Desk", true, true]]);
+  assert.deepEqual(got.map((a) => [a.bundle, a.name, a.tile, a.active]), [["tile:wifi", "Wi-Fi", true, true]]);
   assert.deepEqual(appsFor2("running", running, [], [], (b) => b), []);
 });
 

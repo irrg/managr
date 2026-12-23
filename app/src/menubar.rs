@@ -1,5 +1,5 @@
 //! Managr in the menu bar: a way in that doesn't depend on the rail.
-//! Preferences…, Show/Hide Rail, the mods that open as tiles (Open Desk),
+//! Preferences…, Show/Hide Rail, the mods that open as tiles (Open Wi-Fi),
 //! Quit.
 //!
 //! AppKit sends menu clicks to an Objective-C object; this one forwards them

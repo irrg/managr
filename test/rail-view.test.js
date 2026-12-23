@@ -515,3 +515,58 @@ test("right-click on an item cancels its pending card; a mod section that fits w
   assert.equal(section.remove, null);
   c.unmount();
 });
+
+// A launchable mod's app (its tile's bundle id) kept in a section, as any
+// app is: its own icon from its bundle, a running dot while its tile is
+// open, a click opening it (or bringing its window forward).
+const MOD_APP = "dev.irrg.managr.tile.wifi";
+const modAppIn = (props, { running = false, sections = [{ apps: [MOD_APP] }, { apps: [], running: true }] } = {}) =>
+  mount("apps", {
+    props: { icon: 40, side: "left", frame: { x: 0, y: 0, width: 100, height: 900 }, ...props },
+    settings: { rail: { sections }, windows: {} },
+    fakes: {
+      apps: () => (running ? [{ name: "Wi-Fi", bundle: MOD_APP, helper: false, active: false, hidden: false }] : []),
+      windows: () => (running ? [{ id: 7, pid: 70, bundle: MOD_APP, app: "Wi-Fi", title: "Managr · Wi-Fi", focused: false, minimized: false }] : []),
+      appIcon: (b, size) => `app-icons/${b}@${size}.png`,
+      appName: () => "Wi-Fi",
+      appOrder: () => [],
+      route: () => null,
+      tileOf: () => {
+        throw new Error("a tile's app is an app: no window-title lookup");
+      },
+    },
+  });
+
+test("view: a kept mod app shows its own icon, opens on a click, and has a dot while its tile is open", async () => {
+  let m = await modAppIn({ holds: "kept", section: 0, apps: [MOD_APP] });
+  let el = m.render().find(`app-${MOD_APP}`);
+  assert.ok(el, "shown though not running");
+  assert.deepEqual(el.findAll((e) => e.kind === "image").map((e) => e.path), [`app-icons/${MOD_APP}@40.png`]);
+  assert.equal(el.kids.length, 1, "no running dot");
+  await m.fire(`app-${MOD_APP}`, "click");
+  assert.deepEqual(m.called("activateApp"), [[MOD_APP]]);
+  m.unmount();
+
+  m = await modAppIn({ holds: "kept", section: 0, apps: [MOD_APP] }, { running: true });
+  el = m.render().find(`app-${MOD_APP}`);
+  assert.equal(el.kids.length, 2, "the running dot");
+  await m.fire(`app-${MOD_APP}`, "click");
+  assert.deepEqual(m.called("raiseWindow"), [[7]]);
+  assert.deepEqual(m.called("activateApp"), []);
+  // Its menu offers Remove from Rail, as for any kept app.
+  await m.fire(`app-${MOD_APP}`, "mouse_down:right", { bounds: { x: 0, y: 0, width: 40, height: 40 } });
+  assert.equal(m.called("openSurface")[0][1].props.keep.id, "remove");
+  m.unmount();
+});
+
+test("view: a running tile's app shows once, in the section that keeps it, not among the running apps", async () => {
+  const m = await modAppIn({ holds: "space", section: 1, claimed: [MOD_APP] }, { running: true });
+  assert.equal(m.render().find(`app-${MOD_APP}`), null);
+  m.unmount();
+  // Not kept: it's among the running apps, by its bundle id, keepable.
+  const r = await modAppIn({ holds: "space", section: 1, claimed: [] }, { running: true, sections: [{ apps: [] }, { apps: [], running: true }] });
+  assert.ok(r.render().find(`app-${MOD_APP}`));
+  await r.fire(`app-${MOD_APP}`, "mouse_down:right", { bounds: { x: 0, y: 0, width: 40, height: 40 } });
+  assert.equal(r.called("openSurface")[0][1].props.keep.id, "keep");
+  r.unmount();
+});

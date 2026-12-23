@@ -1,6 +1,11 @@
 // Pure logic for the app container, testable in Node.
 
-// Managr's own bundle id: its windows are tiles, not an app.
+// Managr's own bundle id. A tile runs as an app of its own
+// (`dev.irrg.managr.tile.<id>`, in ~/Applications/Managr for a launchable
+// mod): that's an app here like any other, with its mod's icon in its
+// bundle, kept by that id. Only a tile that couldn't get its app runs as
+// Managr itself; Managr's windows are those tiles, named by their title
+// (`tileOf`), never an app.
 export const MANAGR = "dev.irrg.managr";
 
 // The "here" provider. A mod that knows spaces (a spaces provider you add,
@@ -105,8 +110,9 @@ export function appsFor(holds, running, keep, badges, iconOf, where = {}) {
       list.push(a);
     };
     for (const w of here.windows) {
-      // Managr's own windows here are tiles, listed among the apps
-      // (`tileOf` names their mod).
+      // Managr's own windows here are tiles run as Managr (their app
+      // couldn't be made), listed among the apps (`tileOf` names their
+      // mod). Tiles in apps of their own come through as apps, below.
       if (w.bundle === MANAGR) {
         const tile = where.tileOf?.(w.title);
         if (tile) add({ tile: true, bundle: `tile:${tile.name}`, name: tile.title, icon: tile.icon, window: w, running: true, active: Boolean(w.focused) });

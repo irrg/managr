@@ -171,3 +171,40 @@ export function cliView(s, confirming) {
 export function canRemove(m) {
   return Boolean(m?.yours && !m.builtIn && !m.fixed);
 }
+
+// Keep in Rail for a launchable mod's app (its tile's bundle id, `bundle`),
+// as the app menu's Keep in Rail does for a running app: into the section
+// that takes in running apps (the first apps section with `running`; the
+// windows mod's `pinned` while the rail's `sections` isn't set), else the
+// first apps section. Once kept by its exact id, Remove from Rail takes it
+// out of the section that keeps it. { id: "keep" | "remove", edit: { block,
+// key, value } }, or null when there's no apps section. Mods can't import
+// each other: keptOf and withKept are mods/apps/apps.js's, and
+// test/managr-preferences-keep.test.js checks they agree.
+export function keptOf(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  if (typeof entry.mod === "string") return entry.mod === "apps" ? (Array.isArray(entry.props?.apps) ? entry.props.apps : []) : null;
+  if ("apps" in entry || entry.running === true) return Array.isArray(entry.apps) ? entry.apps : [];
+  return null;
+}
+
+export function withKept(entry, list) {
+  if (typeof entry.mod === "string") return { ...entry, props: { ...(entry.props ?? {}), apps: list } };
+  return { ...entry, apps: list };
+}
+
+export function railKeep(rawSections, pinned, bundle) {
+  if (typeof bundle !== "string" || !bundle) return null;
+  const sections = Array.isArray(rawSections) && rawSections.length > 0 ? rawSections : null;
+  const strings = (l) => (Array.isArray(l) ? l.filter((p) => typeof p === "string" && p) : null);
+  const lists = sections ? sections.map((e) => strings(keptOf(e))) : [strings(pinned) ?? []];
+  const same = (p) => !p.includes("*") && p.toLowerCase() === bundle.toLowerCase();
+  const write = (i, list) => (sections ? { block: "rail", key: "sections", value: sections.map((e, j) => (j === i ? withKept(e, list) : e)) } : { block: "windows", key: "pinned", value: list });
+  const at = lists.findIndex((l) => l?.some(same));
+  if (at >= 0) return { id: "remove", edit: write(at, lists[at].filter((p) => !same(p))) };
+  const takesRunning = (e) => keptOf(e) !== null && (e.running === true || e.props?.running === true);
+  let i = sections ? sections.findIndex(takesRunning) : 0;
+  if (i < 0) i = lists.findIndex((l) => l !== null);
+  if (i < 0) return null;
+  return { id: "keep", edit: write(i, [...lists[i], bundle]) };
+}

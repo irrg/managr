@@ -34,8 +34,10 @@ import {
   installCli,
   newMod,
   openInTerminal,
+  settings,
+  setSetting,
 } from "managr";
-import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS, validModName, skillView, cliView, canRemove } from "./prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS, validModName, skillView, cliView, canRemove, railKeep } from "./prefs.js";
 
 const SECTIONS = [
   { id: "mods", title: "Mods", icon: "blocks" },
@@ -367,6 +369,8 @@ export default class Preferences extends View {
     const m = this.mods.find((x) => x.name === this.selected);
     if (!m) return div();
     const problem = settingsProblem();
+    // Keep in Rail, for a launchable mod that's on (its app exists then).
+    const keep = m.launch && m.enabled ? railKeep(settings("rail").sections, settings("windows").pinned, m.app) : null;
     const note = this.note?.saved
       ? div().text_size(11).text_color(t.fg).child("Saved. Changes apply within a second.")
       : this.note?.error
@@ -403,6 +407,20 @@ export default class Preferences extends View {
                 const why = copyMod(m.name);
                 this.note = why ? { error: why } : null;
                 this.mods = modList();
+              }),
+            ),
+          )
+          // A launchable mod's app (in ~/Applications/Managr) kept in the
+          // rail like any app, as the app menu's Keep in Rail does.
+          .when(Boolean(keep), (el) =>
+            el.child(
+              this.button("keep-mod", keep?.id === "remove" ? "Remove from Rail" : "Keep in Rail", t, () => {
+                try {
+                  setSetting(keep.edit.key, keep.edit.value, keep.edit.block);
+                  this.note = null;
+                } catch (e) {
+                  this.note = { error: String(e?.message ?? e) };
+                }
               }),
             ),
           )

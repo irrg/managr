@@ -4,7 +4,7 @@
 
 /// Opens Preferences, or brings the open one forward.
 pub fn show() {
-    if crate::pin::activate_bundle(&format!("dev.irrg.managr.tile.{}", crate::mods::PREFERENCES)) {
+    if crate::pin::activate_bundle(&crate::tile::bundle_id(crate::mods::PREFERENCES)) {
         return;
     }
     crate::tile::open(crate::mods::PREFERENCES);

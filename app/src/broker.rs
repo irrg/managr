@@ -282,12 +282,22 @@ mod peer {
     }
 
     /// The peer's id as a tile (its helper's `dev.irrg.managr.tile.<id>`),
-    /// when it is a tile helper Managr made: in Tiles/, with a valid
+    /// when it is a tile helper Managr made: in Tiles/ or
+    /// ~/Applications/Managr (a launchable mod's app), with a valid
     /// signature by Managr's own certificate.
     pub fn tile_of(stream: &UnixStream) -> Result<String, String> {
         let c = caller(stream)?;
-        let tiles = crate::mods::support().join("Tiles").canonicalize().map_err(|e| e.to_string())?;
-        verdict(&c, &tiles)
+        verdict(&c, &tile_dirs())
+    }
+
+    /// Where tiles' apps are, as real paths (those that exist).
+    pub fn tile_dirs() -> Vec<std::path::PathBuf> {
+        // Real folders only: a linked ~/Applications/Managr isn't one Managr makes apps in.
+        [crate::mods::support().join("Tiles"), crate::launchable::dir()]
+            .iter()
+            .filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+            .filter_map(|d| d.canonicalize().ok())
+            .collect()
     }
 
     /// The process on the other end of `stream`, with a valid signature.
@@ -364,11 +374,11 @@ mod peer {
         signed_like_managr(c)
     }
 
-    /// The rule, apart from macOS: an app right in `tiles`, signed like
-    /// Managr, as a tile helper.
-    pub(super) fn verdict(c: &Caller, tiles: &std::path::Path) -> Result<String, String> {
+    /// The rule, apart from macOS: an app right in one of `tiles` (real
+    /// paths), signed like Managr, as a tile helper.
+    pub(super) fn verdict(c: &Caller, tiles: &[std::path::PathBuf]) -> Result<String, String> {
         let canonical = c.path.canonicalize().map_err(|e| e.to_string())?;
-        if canonical.parent() != Some(tiles) || canonical.extension().is_none_or(|e| e != "app") {
+        if !canonical.parent().is_some_and(|p| tiles.iter().any(|t| t == p)) || canonical.extension().is_none_or(|e| e != "app") {
             return Err(format!("{} isn't one of Managr's tiles", c.path.display()));
         }
         signed_like_managr(c)?;
@@ -379,7 +389,7 @@ mod peer {
     /// `managr`, its identifier, an app outside the folders `not_in`:
     /// managrs_place) or the tile of the helper's mod `tile`, signed like
     /// Managr either way.
-    pub(super) fn helper_verdict(c: &Caller, managr: i32, not_in: &[std::path::PathBuf], tiles: &std::path::Path, tile: &str) -> Result<(), String> {
+    pub(super) fn helper_verdict(c: &Caller, managr: i32, not_in: &[std::path::PathBuf], tiles: &[std::path::PathBuf], tile: &str) -> Result<(), String> {
         if c.id == "dev.irrg.managr" {
             // Another copy (an old build, one in Downloads) isn't this one.
             if c.pid != managr {
@@ -404,7 +414,15 @@ mod peer {
 pub fn caller_is_managr(stream: &UnixStream) -> Result<(), String> {
     let c = peer::caller(stream)?;
     let support = crate::mods::support().canonicalize().map_err(|e| e.to_string())?;
-    peer::cli_verdict(&c, &[support, crate::paths::config()])
+    peer::cli_verdict(&c, &not_managrs(support))
+}
+
+/// Folders no app in is Managr itself: Application Support's (tiles and
+/// mods' helpers), your folder, and ~/Applications/Managr (launchable
+/// mods' apps).
+fn not_managrs(support: PathBuf) -> Vec<PathBuf> {
+    let apps = crate::launchable::dir();
+    vec![support, crate::paths::config(), apps.canonicalize().unwrap_or(apps)]
 }
 
 /// Every mod helper app made so far: (its mod's id, its name).
@@ -535,8 +553,7 @@ pub fn run(id: &str, parent: i32) {
 fn helper_answers(stream: &UnixStream, id: &str, managr: i32) -> Result<(), String> {
     let c = peer::caller(stream)?;
     let support = crate::mods::support().canonicalize().map_err(|e| e.to_string())?;
-    let tiles = support.join("Tiles");
-    peer::helper_verdict(&c, managr, &[support, crate::paths::config()], &tiles, &tile_id(id))
+    peer::helper_verdict(&c, managr, &not_managrs(support), &peer::tile_dirs(), &tile_id(id))
 }
 
 /// What the mod with id `id` declares, as its mod.json in your mods folder
@@ -703,7 +720,11 @@ mod tests {
         let app = tiles.join("music.app");
         std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir_all(tmp.join("brokers/x.app")).unwrap();
-        let tiles = tiles.canonicalize().unwrap();
+        // A launchable mod's app, in ~/Applications/Managr.
+        let apps = tmp.join("Applications/Managr");
+        std::fs::create_dir_all(apps.join("Music.app")).unwrap();
+        std::fs::create_dir_all(tmp.join("Applications/Other/Music.app")).unwrap();
+        let tiles = vec![tiles.canonicalize().unwrap(), apps.canonicalize().unwrap()];
         let id = "dev.irrg.managr.tile.music";
         let c = |path: &std::path::Path, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path: path.to_path_buf(), id: id.into(), pid: 1, leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
         assert_eq!(peer::verdict(&c(&app, id, b"me", true), &tiles).as_deref(), Ok("music"));
@@ -711,7 +732,10 @@ mod tests {
         assert!(peer::verdict(&c(&app, id, b"me", false), &tiles).is_err());
         assert!(peer::verdict(&c(&app, "dev.irrg.managr.mod.music", b"me", true), &tiles).is_err());
         assert!(peer::verdict(&c(&tmp.join("brokers/x.app"), id, b"me", true), &tiles).is_err());
-        assert!(peer::verdict(&c(&tiles.join("../Tiles/../brokers/x.app"), id, b"me", true), &tiles).is_err());
+        assert!(peer::verdict(&c(&tiles[0].join("../Tiles/../brokers/x.app"), id, b"me", true), &tiles).is_err());
+        assert_eq!(peer::verdict(&c(&apps.join("Music.app"), id, b"me", true), &tiles).as_deref(), Ok("music"));
+        assert!(peer::verdict(&c(&apps.join("Music.app"), id, b"other", true), &tiles).is_err());
+        assert!(peer::verdict(&c(&tmp.join("Applications/Other/Music.app"), id, b"me", true), &tiles).is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -727,6 +751,7 @@ mod tests {
         let c = |path: std::path::PathBuf, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path, id: id.into(), pid: 1, leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
         let managr = tmp.join("Applications/Managr.app");
         let config = tmp.join("config").canonicalize().unwrap();
+        let tiles = vec![tiles];
         let ok = |x: peer::Caller| peer::helper_verdict(&x, 1, &[support.clone(), config.clone()], &tiles, "music").is_ok();
         assert!(ok(c(managr.clone(), "dev.irrg.managr", b"me", true)));
         assert!(!ok(c(managr.clone(), "dev.irrg.managr", b"other", true)));
@@ -738,18 +763,18 @@ mod tests {
         assert!(!ok(c(support.join("brokers/x.app"), "dev.irrg.managr", b"me", true)));
         // Nor a copy in your folder (~/.config/managr).
         assert!(!ok(c(config.join("mods/x/Managr.app"), "dev.irrg.managr", b"me", true)));
-        assert!(ok(c(tiles.join("music.app"), "dev.irrg.managr.tile.music", b"me", true)));
-        assert!(!ok(c(tiles.join("calendar.app"), "dev.irrg.managr.tile.calendar", b"me", true)));
+        assert!(ok(c(tiles[0].join("music.app"), "dev.irrg.managr.tile.music", b"me", true)));
+        assert!(!ok(c(tiles[0].join("calendar.app"), "dev.irrg.managr.tile.calendar", b"me", true)));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn only_managrs_own_program_may_ask_for_a_shot() {
         let tmp = std::env::temp_dir().join(format!("managr-cli-peer-{}", std::process::id()));
-        for d in ["Support/Tiles/music.app", "Support/brokers/x.app", "Applications/Managr.app", "bin", "config/Managr.app"] {
+        for d in ["Support/Tiles/music.app", "Support/brokers/x.app", "Applications/Managr.app", "Applications/Managr/Managr.app", "bin", "config/Managr.app"] {
             std::fs::create_dir_all(tmp.join(d)).unwrap();
         }
-        let support = [tmp.join("Support").canonicalize().unwrap(), tmp.join("config").canonicalize().unwrap()];
+        let support = [tmp.join("Support").canonicalize().unwrap(), tmp.join("config").canonicalize().unwrap(), tmp.join("Applications/Managr").canonicalize().unwrap()];
         let c = |path: std::path::PathBuf, id: &str, leaf: &[u8], runtime: bool| peer::Caller { path, id: id.into(), pid: 7, leaf: leaf.to_vec(), runtime, mine: b"me".to_vec() };
         let managr = tmp.join("Applications/Managr.app");
         assert!(peer::cli_verdict(&c(managr.clone(), "dev.irrg.managr", b"me", true), &support).is_ok());
@@ -759,6 +784,8 @@ mod tests {
         // A tile or a mod's helper, even with Managr's identifier: no.
         assert!(peer::cli_verdict(&c(support[0].join("Tiles/music.app"), "dev.irrg.managr.tile.music", b"me", true), &support).is_err());
         assert!(peer::cli_verdict(&c(support[0].join("brokers/x.app"), "dev.irrg.managr", b"me", true), &support).is_err());
+        // An app in ~/Applications/Managr, where launchable mods' apps are.
+        assert!(peer::cli_verdict(&c(tmp.join("Applications/Managr/Managr.app"), "dev.irrg.managr", b"me", true), &support).is_err());
         // A loose program, not an app.
         assert!(peer::cli_verdict(&c(tmp.join("bin"), "dev.irrg.managr", b"me", true), &support).is_err());
         // A copy of Managr in your folder (~/.config/managr): no.

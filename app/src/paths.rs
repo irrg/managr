@@ -6,7 +6,9 @@
 //!   your own `AGENTS.local.md`, which Managr never writes, and `storage/`
 //!   (what mods save, Managr's to write).
 //! - **Plumbing**, in `~/Library/Application Support/Managr/`: helper apps
-//!   (`brokers/`, `Tiles/`), the bus socket, locks and caches.
+//!   (`brokers/`, `Tiles/`), the stamps of launchable mods' apps (`Apps/`;
+//!   the apps themselves are in `~/Applications/Managr`, launchable.rs), the
+//!   bus socket, locks and caches.
 //!
 //! `~/.config/managr` may itself be a link (a dotfile manager's): it's
 //! resolved once, and the real folder is the root. Below the root Managr

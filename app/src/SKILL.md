@@ -70,7 +70,9 @@ mod to make for each.
    menu, laid out as on screen) and prints its absolute path; `--mod <name>`
    takes only that mod's window. Managr draws its windows again into the
    picture, so it needs no Screen Recording permission and shows nothing
-   but Managr. Managr must be running; tiles aren't in it.
+   but Managr. Managr must be running; tiles aren't in it. To open a
+   launchable mod's tile (`"launch": true`, switched on), run
+   `managr open <name>` (the same as the link `managr://open/<name>`).
 
 Never call a mod done without a passing check. A check renders only the
 first frame: later async states, clicks and embedded `Mod()`s don't run, so

@@ -62,6 +62,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <!-- An agent: no Dock icon and not in ⌘-Tab, even during launch (main.rs
        keeps it one; tiles and Preferences become regular apps of their own). -->
   <key>LSUIElement</key><true/>
+  <!-- managr://open/<mod>: a launchable mod's tile, and nothing else
+       (open_url.rs; decision 0035). -->
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>dev.irrg.managr.open</string>
+    <key>CFBundleURLSchemes</key><array><string>managr</string></array>
+  </dict></array>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Managr shows today's events from your calendars.</string>
   <key>NSAppleEventsUsageDescription</key><string>Managr reads your browser tabs so you can jump to one from the rail.</string>
   <!-- Location only for the Wi-Fi network's name (macOS hides it

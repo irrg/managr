@@ -483,21 +483,26 @@ pub fn frontmost_pid() -> Option<i32> {
     }
 }
 
+/// A mod's icon as a 1024-point SVG: its Lucide glyph, light, on Managr's
+/// dark rounded square (the size and corner of a macOS app icon). For the
+/// Dock while a tile runs (set_icon) and the .icns of its app
+/// (icons::mod_icns). None for an icon Managr doesn't ship.
+pub fn icon_picture(icon: &str) -> Option<String> {
+    let svg = crate::assets::icon_svg(icon)?;
+    // The glyph's own shapes, between its <svg …> and </svg>.
+    let body = svg.split_once('>').and_then(|(_, rest)| rest.split_once("<svg").map(|(_, r)| r)).and_then(|r| r.split_once('>')).map(|(_, r)| r.rsplit_once("</svg>").map_or(r, |(b, _)| b))?;
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="#2d3135"/><g transform="translate(272 272) scale(20)" fill="none" stroke="#f6f3eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>"##
+    ))
+}
+
 /// Gives this process its own icon in ⌘-Tab and the Dock (a tile,
 /// Preferences): a Lucide glyph on Managr's dark rounded square. Its name
 /// stays the bundle's ("Managr"): ⌘-Tab reads only that. Set once it's a
 /// regular app (becoming one resets it).
 pub fn set_icon(icon: &str) {
     unsafe {
-        let Some(svg) = crate::assets::icon_svg(icon) else { return };
-        // The glyph's own shapes, between its <svg …> and </svg>.
-        let Some(body) = svg.split_once('>').and_then(|(_, rest)| rest.split_once("<svg").map(|(_, r)| r)).and_then(|r| r.split_once('>')).map(|(_, r)| r.rsplit_once("</svg>").map_or(r, |(b, _)| b))
-        else {
-            return;
-        };
-        let picture = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="#2d3135"/><g transform="translate(272 272) scale(20)" fill="none" stroke="#f6f3eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>"##
-        );
+        let Some(picture) = icon_picture(icon) else { return };
         let data = objc2_foundation::NSData::with_bytes(picture.as_bytes());
         let image: *mut AnyObject = msg_send![objc2::class!(NSImage), alloc];
         let image: *mut AnyObject = msg_send![image, initWithData: &*data];

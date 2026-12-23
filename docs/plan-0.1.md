@@ -59,16 +59,24 @@ so that adding Rift in 0.2 means only placing a mod in the rail.
 
 ## 2. Mods that are apps of their own
 
-Desk shows a mod needn't belong to an app icon, but nothing can launch it
-except Managr's menu bar item.
+Desk showed a mod needn't belong to an app icon, but nothing could launch
+it except Managr's menu bar item.
 
-- [ ] MAN-1: Launchable mods (`"launch": true`) install their app (today's
+- [x] MAN-1: Launchable mods (`"launch": true`) install their app (today's
       `Tiles/` clone, signed) into `~/Applications/Managr/`, a real app,
       not a symlink, so Spotlight, Raycast and Finder find it.
-- [ ] MAN-1: `managr://open/<mod>` for Shortcuts and launchers.
-- [ ] MAN-1: Pin a mod's app in the rail like any app: running dot, ⌘-Tab, its
-      own icon; Preferences › Mods › Pin to Rail.
-- [ ] MAN-1: Retire Desk; the Wi-Fi panel is the example (the Rift panel, in 0.2).
+      (`launchable.rs`, 0035: the tile's own app moved there, with the
+      mod's title and its Lucide icon drawn into an .icns; kept in step
+      every few seconds, made, updated, and moved to the Trash when the mod
+      is off, removed or not launchable; only apps marked as Managr's are
+      touched. Opened alone, it shows its mod and starts Managr first.)
+- [x] MAN-1: `managr://open/<mod>` for Shortcuts and launchers. (`open_url.rs`:
+      that verb only, plain names, launchable mods that are on; anything
+      else refused with a log line; also `managr open <mod>`.)
+- [x] MAN-1: Pin a mod's app in the rail like any app: running dot, ⌘-Tab, its
+      own icon; Preferences › Mods › Keep in Rail. (By its tile's bundle id,
+      as any app; Keep in Rail picks the section the app menu would.)
+- [x] MAN-1: Retire Desk; the Wi-Fi panel is the example (the Rift panel, in 0.2).
 
 ## 3. Writing mods with an AI agent (herdr's way)
 
@@ -156,7 +164,7 @@ stuck is what step 3 still needs.
       service (Cloudflare's `1.1.1.1/cdn-cgi/trace`), shown until hidden
       or the network changes, never saved. `publicIP()` behind a
       `publicIP` capability; a decision record and a security review.
-- [ ] MAN-1: Launchable and pinnable (step 2).
+- [x] MAN-1: Launchable and pinnable (step 2).
 
 ## 5. Installable by someone else
 
@@ -180,9 +188,12 @@ stuck is what step 3 still needs.
 
 ## 6. Bugs found in everyday use
 
-- [ ] MAN-6: The rail's check for tile windows matches `dev.irrg.managr`, but
+- [x] MAN-6: The rail's check for tile windows matches `dev.irrg.managr`, but
       tiles run as `dev.irrg.managr.tile.<id>`: they may show as ordinary
-      apps (found in review, unconfirmed).
+      apps (found in review, unconfirmed). (Confirmed: they showed as apps
+      with a generic icon. A tile is an app now: every tile app carries
+      its mod's icon, and the rail keeps it by its bundle id like any app;
+      the Managr check is only for a tile that had to run as Managr itself.)
 - [x] Preferences › Mods › Remove, for mods you made (copies keep Use
       Built-in): asks once, moves the folder and its helper apps
       (`brokers/`, `Tiles/`) to the Trash, and takes it out of the rail's

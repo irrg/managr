@@ -12,7 +12,7 @@ Mods run in herdr's mod runtime: QuickJS driving GPUI, Zed's native UI framework
 
 **A mod draws something, and a host decides where it appears.** Managr gives every mod two homes:
 
-- **A window of its own:** a tile, among your other windows (`"launch": true`; opened from Managr's menu bar item, or by another mod with `openTile()`), or a pop-up surface over them, opened by Managr (the rail is one) or by another mod (`openSurface()`, section 4a).
+- **A window of its own:** a tile, among your other windows (`"launch": true`: an app of its own in `~/Applications/Managr`, opened from Spotlight, Finder, the rail, `managr://open/<name>`, Managr's menu bar item, or by another mod with `openTile()`), or a pop-up surface over them, opened by Managr (the rail is one) or by another mod (`openSurface()`, section 4a).
 - **Embedded by another mod,** its host: the host draws it with `Mod()` and gives it a `place`, a size and props (section 8b).
 
 A host is a mod too. The rail, the thin bar at the screen's edge that Managr ships with, is a mod that holds mods: its sections, the apps' icons in them (or the mods routed in their place), items such as Trash, and the cards they open. It's a case study, not the centre: section 8 walks through it and the other hosts Managr ships, and any mod can be a host.
@@ -28,7 +28,7 @@ Kinds go by role, not by location: the same view can be an app's icon in the rai
 | **view** | Draws. Any host can place it. | The default: a `main.js` exporting a `View` (section 3). `launch` lets it open as a tile, `tile` sets that window's size, `length` sizes it as a rail section, `card: false` shows a rail item's title on hover instead of its card (section 2). | `calendar`, `music`, `trash`, `wifi`, `pomodoro` (section 10) |
 | **host** | Embeds views and decides their places, sizes and props, possibly through routes. | A view whose `main.js` draws other mods with `Mod()` (section 8b); routes, if it has them, are a `routes` setting. Managr's own hosts also say `"host": true`: always on, listed in Preferences as "A place mods go". | `rail`, `popover` (section 8) |
 | **service** | No view: facts, settings or a provider other mods ask. | `"service": true` (Managr's own; no `main.js`, always on), or `"provides": "spaces"` for a spaces provider (section 6a), which may draw as well. | `windows` (its `pinned` setting); a spaces provider you add |
-| **stack** | Views shown together, top to bottom in one tile. | `"stack": [names]`; needs no `main.js`; usually with `launch`. | `desk` (`titlebar`, `music`, `herdr:asks`) |
+| **stack** | Views shown together, top to bottom in one tile. | `"stack": [names]`; needs no `main.js`; usually with `launch`. | none built in; `["titlebar", "music"]` makes one |
 
 ### Which do I make?
 
@@ -37,7 +37,7 @@ Kinds go by role, not by location: the same view can be an app's icon in the rai
 | Something to glance at, in the rail | a view | As a rail section: `{ "mod": "<name>" }` in the rail's `sections`, with a `length` in `mod.json` if it has a fixed size (section 8a). Or as a small item, with a card on hover: its name in an `{ "items": [...] }` section (section 8). |
 | A panel of details opened from the rail | a view | A rail item: its name in an `{ "items": [...] }` section. The same mod draws its icon in the rail (`place: "rail"`) and its card (`place: "popover"`) on hover or click (section 8). |
 | To replace how an app shows | a view | Routed by the app's bundle id (section 8): `routes` in the `rail` block puts it in place of the app's icon (`place: "rail"`), `routes` in the `popover` block makes it the card hovering the app shows (`place: "popover"`). |
-| A window they open | a view with `"launch": true` | A tile, from Managr's menu bar item (section 8). |
+| A window they open | a view with `"launch": true` | A tile, and an app of its own that Spotlight finds and the rail can keep (section 8). |
 | Several views together | a stack | `"stack"` lists them; with `"launch": true` it opens as one tile. |
 | A surface that holds other mods | a host | Its `main.js` places them with `Mod()` (section 8b); the host itself goes anywhere a view goes. |
 | Spaces, from a window manager | a service | `"provides": "spaces"` (section 6a); placed as a rail section to show them. |
@@ -93,7 +93,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `title` | yes | Shown in Preferences and on tiles. Use sentence case: "Next meeting", not "Next Meeting". |
 | `icon` | yes | A [Lucide](https://lucide.dev/icons) icon name, such as `timer`, `music` or `calendar`. Shown in Preferences and wherever the mod is listed. |
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
-| `launch` | no | `true` if the mod can be opened by itself as a tile (Managr's menu bar item offers to open it). |
+| `launch` | no | `true` if the mod can be opened by itself as a tile. While it's switched on, Managr makes it an app in `~/Applications/Managr`, named by `title` with `icon` as its icon, and its menu bar item offers to open it (section 8). |
 | `length` | no | For a mod placed as a rail section (section 8a): how long it is along the rail, in points at the standard icon size (40). Managr scales it with the icon size in use (1.2 times at 48, 0.8 times at 32); a section's `size` in the rail's settings overrides it. Without it, the section is as long as the mod draws. |
 | `tile` | no | `{ "width", "height" }` in points, each 200 or more: the size its tile opens at. `managr check` refuses a smaller one, and Managr ignores it. Without it, a new tile fits what the mod draws (468 wide). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
@@ -497,7 +497,15 @@ The window preview (`window`, popovers' default content) has `"fixed": true`: pa
 
 ### Managr's window: tiles
 
-A mod with `"launch": true` opens as a tile, a window of its own among your other windows, from Managr's menu bar item (Open Desk) or `openTile(name)`. Tiles don't need a route. A new tile opens at its `mod.json`'s `tile` size, or else fits what the mod draws (468 wide); after that it's whatever size the window is resized to. A stack (`"stack"`) draws its mods top to bottom in one tile, `titlebar` first for a strip to drag it by; in a tile, `closeWindow()` and `moveWindow()` act on its window.
+A mod with `"launch": true` opens as a tile, a window of its own among your other windows. Tiles don't need a route. The built-in `wifi` mod is the example: its view draws a rail item, its card and, with `props().place` `"tile"`, its tile.
+
+While a launchable mod is switched on, Managr makes it an app of its own, `~/Applications/Managr/<title>.app`, with the mod's `icon` drawn as its icon: Spotlight, Raycast, Launchpad and Finder find it, and ⌘-Tab and the Dock show its name and icon while its tile is open. Opening the app opens the tile, or brings it forward, starting Managr first if it isn't running. Managr keeps the folder in step: the app goes (to the Trash) when the mod is switched off, removed or loses `launch`, it's made again when the title or icon changes, and it's brought up to date when Managr is. Managr only touches apps it made there. Preferences is launchable too, but has its own place (Managr's menu bar item) and no app there.
+
+Other ways to open one: Managr's menu bar item (Open Wi-Fi), `openTile(name)` from a mod, `managr open <name>` in a terminal, and the link `managr://open/<name>` (for Shortcuts, Raycast and the like). The link does that and nothing else: any page or app can send it, so it takes no other verb and passes nothing to the mod, and a name that isn't a launchable mod that's on is refused, with a line in Managr's log.
+
+The app's bundle id is `dev.irrg.managr.tile.<name>` (characters other than letters, digits and `-` become `-`). Keep that id in a rail section, as any app's (`{ "apps": ["dev.irrg.managr.tile.wifi"] }`, or Keep in Rail from its right-click menu while it's open, or Preferences › Mods › Keep in Rail), and the rail shows the mod's icon, a running dot while its tile is open, and opens or brings it forward on a click.
+
+A new tile opens at its `mod.json`'s `tile` size, or else fits what the mod draws (468 wide); after that it's whatever size the window is resized to. A stack (`"stack"`) draws its mods top to bottom in one tile, `titlebar` first for a strip to drag it by; in a tile, `closeWindow()` and `moveWindow()` act on its window.
 
 ### `props()` in each place
 
