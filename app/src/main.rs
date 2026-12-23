@@ -55,7 +55,7 @@ const USAGE: &str = "Managr: signal management for macOS.
 
 usage:
   managr                       start Managr (open /Applications/Managr.app instead)
-  managr check <mod folder>    check a mod: load and render it once (--place, --props)
+  managr check <mod folder>    check a mod: load and render it once (--place, --props, --wait)
   managr check <theme.json>    check a theme file
   managr shot [file.png]       save a PNG of what the running Managr draws (--mod <name>)
   managr open <mod>            open a launchable mod's tile (as managr://open/<mod> does)

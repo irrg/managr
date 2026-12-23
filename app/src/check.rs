@@ -2,12 +2,18 @@
 //! unknown keys, bad colours, references to nothing), without running
 //! anything.
 //!
-//! `Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json>]`: checks a
+//! `Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json>] [--wait <ms>]`: checks a
 //! mod the way Managr would load it, without Managr running. First its
 //! `mod.json` (the rules mods/manifest.rs reads it by) and files, then the
 //! mod itself on herdr's runtime, with the `managr` module, rendered once in
 //! a hidden window. Exits 0 when it passes; else 1 with each error (file,
 //! line where known, message) on stderr. 2 for a wrong command line.
+//!
+//! `--wait <ms>` (at most MAX_WAIT): then the mod is loaded again, drawn,
+//! left to run that long (its first async reads settle: facts answer with
+//! samples, mods::host SAMPLED) and drawn again; a view that throws then
+//! fails the check, and what it describes is printed, so an agent sees the
+//! card filled in.
 //!
 //! A check runs the mod's code, so it's kept from the world: `checking()` is
 //! true, every host verb that acts (scripts, windows, surfaces, settings,
@@ -30,7 +36,10 @@ use crate::mods;
 /// How long a check may take before it fails.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-const USAGE: &str = "usage: Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json object>]\n       Managr check <theme.json>";
+const USAGE: &str = "usage: Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json object>] [--wait <ms>]\n       Managr check <theme.json>";
+
+/// The longest `--wait`, in milliseconds.
+const MAX_WAIT: u64 = 5000;
 
 /// What `props()` says in each place, as Managr gives it (mods/README.md,
 /// "props() in each place").
@@ -58,10 +67,12 @@ struct Args {
     place: String,
     /// Merged over the place's props (`--props '{"name": "Music"}'`).
     props: serde_json::Map<String, serde_json::Value>,
+    /// `--wait`: how long to let it run before drawing it again (0: once).
+    wait: u64,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let (mut folder, mut place, mut props) = (None, None, serde_json::Map::new());
+    let (mut folder, mut place, mut props, mut wait) = (None, None, serde_json::Map::new(), 0);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -73,12 +84,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 Some(Ok(serde_json::Value::Object(o))) => props = o,
                 _ => return Err("--props takes a JSON object, such as '{\"name\": \"Music\"}'".into()),
             },
+            "--wait" => match it.next().map(|w| w.parse::<u64>()) {
+                Some(Ok(ms)) if ms <= MAX_WAIT => wait = ms,
+                _ => return Err(format!("--wait takes milliseconds, at most {MAX_WAIT}, such as --wait 1000")),
+            },
             f if !f.starts_with('-') && folder.is_none() => folder = Some(PathBuf::from(f)),
             other => return Err(format!("unexpected {other:?}")),
         }
     }
     let folder = folder.ok_or("which mod folder?")?;
-    Ok(Args { folder, place: place.unwrap_or_default(), props })
+    Ok(Args { folder, place: place.unwrap_or_default(), props, wait })
 }
 
 /// `Managr check <theme.json>`: the theme's unknown keys, bad colours and
@@ -113,7 +128,7 @@ pub fn run(args: &[String]) -> i32 {
     {
         return check_theme(Path::new(file));
     }
-    let Args { folder, place, props: extra } = match parse(args) {
+    let Args { folder, place, props: extra, wait } = match parse(args) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("Managr check: {e}\n{USAGE}");
@@ -194,7 +209,7 @@ pub fn run(args: &[String]) -> i32 {
         let _ = std::fs::remove_dir_all(&scratch);
         return fail(&shown, &[e]);
     }
-    render(folder, shown, name, props, scratch)
+    render(folder, shown, name, props, scratch, wait)
 }
 
 /// Whether a folder is inside an app bundle (`….app/Contents/…`), where
@@ -206,7 +221,7 @@ fn in_app(folder: &Path) -> bool {
 /// Loads the mod and renders it once in a hidden window, then exits.
 /// `shown` is the folder as asked for, for what the check prints (`folder`
 /// may be a copy of it).
-fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf) -> ! {
+fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf, wait: u64) -> ! {
     mods::start_checking();
     // A mod that never returns (a loop at the top level or in render).
     std::thread::spawn(move || {
@@ -220,7 +235,8 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
         .with_activation_policy(gpui::ActivationPolicy::Prohibited)
         .with_assets(crate::assets::Assets)
         .run(move |cx| {
-            let result = (|| -> Result<(), String> {
+            type LiveCheck = (gpui::AnyWindowHandle, gpui::Entity<herdr_shell::ShellRoot>, std::rc::Rc<herdr_shell::ShellRuntime>);
+            let result = (|| -> Result<Option<LiveCheck>, String> {
                 herdr_shell::init(cx);
                 mods::apply_theme(cx);
                 let runtime = herdr_shell::ShellRuntime::new_with_components(cx, crate::embed::components()).map_err(|e| format!("{e:#}"))?;
@@ -232,24 +248,83 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                     window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(320.), px(240.)), cx))),
                     ..Default::default()
                 };
-                let window = cx.open_window(options, |_, cx| cx.new(|_| gpui::Empty)).map_err(|e| format!("{e:#}"))?;
+                // Untyped: the check, then the live pass, each replace its root view.
+                let window: gpui::AnyWindowHandle = cx.open_window(options, |_, cx| cx.new(|_| gpui::Empty)).map_err(|e| format!("{e:#}"))?.into();
                 window
                     .update(cx, |_, window, cx| runtime.check(&folder, window, cx))
                     .map_err(|e| format!("{e:#}"))?
-                    .map(drop)
-                    .map_err(|e| format!("{e:#}"))
-            })();
-            let _ = std::fs::remove_dir_all(&scratch);
-            let status = match result {
-                Ok(()) => {
-                    println!("check passed: {}", shown.display());
-                    0
+                    .map_err(|e| format!("{e:#}"))?;
+                if wait == 0 {
+                    return Ok(None);
                 }
-                Err(e) => fail(&shown, &[e]),
+                // Again, live this time: loaded, drawn, left to run.
+                let root = window
+                    .update(cx, |_, window, cx| -> Result<_, String> {
+                        let root = runtime.try_load(&folder, window, cx).map_err(|e| format!("{e:#}"))?;
+                        let shown = root.clone();
+                        window.replace_root(cx, |_, _| Live(shown));
+                        window.draw(cx).clear(cx);
+                        Ok(root)
+                    })
+                    .map_err(|e| format!("{e:#}"))??;
+                Ok(Some((window, root, runtime)))
+            })();
+            let (window, root, runtime) = match result {
+                Ok(None) => finish(&scratch, &shown, Ok(None)),
+                Ok(Some(live)) => live,
+                Err(e) => finish(&scratch, &shown, Err(e)),
             };
-            std::process::exit(status);
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+                let settled = window
+                    .update(cx, |_, window, cx| {
+                        cx.refresh_windows();
+                        window.draw(cx).clear(cx);
+                        settled(&root, cx)
+                    })
+                    .map_err(|e| format!("{e:#}"))
+                    .and_then(|r| r);
+                drop(runtime);
+                finish(&scratch, &shown, settled.map(|tree| Some((wait, tree))));
+            })
+            .detach();
         });
     unreachable!("the check exits from inside GPUI's loop")
+}
+
+/// Shows the live mod in the check's window.
+struct Live(gpui::Entity<herdr_shell::ShellRoot>);
+
+impl gpui::Render for Live {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        self.0.clone()
+    }
+}
+
+/// What the live mod describes once it has run, or why its view failed.
+fn settled(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &gpui::App) -> Result<String, String> {
+    let view = root.read(cx).content().clone().downcast::<herdr_shell::ScriptView>().map_err(|_| "the mod didn't load as a view".to_string())?;
+    let view = view.read(cx);
+    if let Some(e) = view.build_error() {
+        return Err(format!("after the wait, the view threw: {e}"));
+    }
+    view.snapshot().map(|s| s.debug_tree()).ok_or_else(|| "after the wait, the view had drawn nothing".to_string())
+}
+
+/// Clears the scratch folder, says how the check went, and exits.
+fn finish(scratch: &Path, shown: &Path, result: Result<Option<(u64, String)>, String>) -> ! {
+    let _ = std::fs::remove_dir_all(scratch);
+    let status = match result {
+        Ok(tree) => {
+            if let Some((wait, tree)) = tree {
+                println!("after {wait} ms (facts are samples, marked sample: true):\n{}", tree.trim_end());
+            }
+            println!("check passed: {}", shown.display());
+            0
+        }
+        Err(e) => fail(shown, &[e]),
+    };
+    std::process::exit(status);
 }
 
 #[cfg(test)]
@@ -262,7 +337,12 @@ mod tests {
 
     #[test]
     fn the_command_line_takes_a_folder_and_a_place() {
-        assert_eq!(parse(&args(&["m"])).unwrap(), Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default() });
+        assert_eq!(parse(&args(&["m"])).unwrap(), Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default(), wait: 0 });
+        assert_eq!(parse(&args(&["m", "--wait", "1500"])).unwrap().wait, 1500);
+        assert_eq!(parse(&args(&["m", "--wait", "5000"])).unwrap().wait, 5000);
+        assert!(parse(&args(&["m", "--wait", "5001"])).is_err());
+        assert!(parse(&args(&["m", "--wait", "soon"])).is_err());
+        assert!(parse(&args(&["m", "--wait"])).is_err());
         assert_eq!(parse(&args(&["m", "--place", "rail"])).unwrap().place, "rail");
         assert_eq!(parse(&args(&["m", "--place", "section"])).unwrap().place, "section");
         assert_eq!(parse(&args(&["m", "--props", r#"{"name":"Music"}"#])).unwrap().props["name"], "Music");

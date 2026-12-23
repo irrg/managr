@@ -27,8 +27,9 @@ export default class Wifi extends View {
     this.pub = PUBLIC_HIDDEN;
     this.seeded = false;
     this.asked = null;
-    if (checking()) return;
+    // In a check, one read of the sample facts (managr check --wait).
     this.read(cx);
+    if (checking()) return;
     // Checked each second against the setting as it is now, so a change
     // applies without reloading.
     cx.timer.every(1000, (cx) => {

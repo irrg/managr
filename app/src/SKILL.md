@@ -57,6 +57,10 @@ mod to make for each.
    It checks `mod.json` and loads and renders the view once, without
    Managr running. It exits nonzero with the exact error (file, line,
    message). `--place rail|section|popover|tile|surface` picks what `props()` says.
+   For a mod that reads data asynchronously (events, Wi-Fi, anything in
+   `cx.spawn`), add `--wait 1000` (at most 5000 ms): the check then lets
+   it run that long, draws it again, fails if it throws, and prints what
+   it describes, filled in with sample facts.
 3. Look for `<name>.error` in `~/.config/managr/mods/`: Managr writes it when your
    mod fails to load or its view throws in the running app, and deletes it
    once the mod loads cleanly.
@@ -74,15 +78,19 @@ mod to make for each.
    launchable mod's tile (`"launch": true`, switched on), run
    `managr open <name>` (the same as the link `managr://open/<name>`).
 
-Never call a mod done without a passing check. A check renders only the
-first frame: later async states, clicks and embedded `Mod()`s don't run, so
-look with `managr shot` once the mod is placed, and say what you haven't
-seen on screen.
+Never call a mod done without a passing check. A plain check renders only
+the first frame; `--wait <ms>` adds a second, after async reads settle.
+Clicks and embedded `Mod()`s still don't run, so look with `managr shot`
+once the mod is placed, and say what you haven't seen on screen.
 
 During a check `checking()` (from `"managr"`) is true: skip side effects with
 `if (checking()) return;`. Verbs that act (`appleScript`, `raiseWindow`,
 `openSurface`, `setSetting`, `request`…) do nothing then and warn, and
-`settings()` gives the schema's defaults.
+`settings()` gives the schema's defaults. `apps()`, `windows()`,
+`wifiInfo()`, `networkRates()` and `events()` answer with small fixed
+samples, each marked `sample: true` (never this Mac's data), and are
+refused without their capability, as in Managr. Read once in a check
+rather than skipping the read, so `--wait` shows the mod with data.
 
 ## Rules
 

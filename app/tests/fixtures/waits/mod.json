@@ -1,0 +1,6 @@
+{
+  "spec": "0.6",
+  "title": "Waits",
+  "icon": "calendar",
+  "capabilities": [{ "name": "calendar", "why": "Shows the next event." }]
+}

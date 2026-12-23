@@ -46,9 +46,62 @@ pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc
 /// In a check, what mods may still call as they would in Managr: facts
 /// that ask no permission and write nothing.
 const CHECK_SAFE: &[&str] = &[
-    "checking", "props", "theme", "screens", "pointer", "surface", "modTitle", "modLength", "hasIcon", "zoneTime", "appName", "apps", "tileOf", "windows",
-    "openSurfaceKey", "checkSettings",
+    "checking", "props", "theme", "screens", "pointer", "surface", "modTitle", "modLength", "hasIcon", "zoneTime", "appName", "tileOf", "openSurfaceKey",
+    "checkSettings",
 ];
+
+/// The facts that answer with samples in a check (mods/README.md section
+/// 9): small fixed values, each object marked `sample: true`, never what's
+/// on this Mac. One that needs a capability is refused without it, as in
+/// Managr.
+pub const SAMPLED: &[&str] = &["apps", "windows", "wifiInfo", "networkRates", "events"];
+
+/// A sampled fact's answer in a check, for a mod declaring `declared`
+/// (privileged::declared). None for a fact that isn't sampled.
+fn sample(name: &str, args: &herdr_shell::HostArguments, mod_name: &str, declared: &[String]) -> Option<Result<HostValue, HostError>> {
+    use serde_json::json;
+    if !SAMPLED.contains(&name) {
+        return None;
+    }
+    if let Err(e) = crate::privileged::check(mod_name, declared, &json!({ "op": name })) {
+        return Some(Err(HostError::new(e)));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
+    let value = match name {
+        "apps" => json!([
+            { "name": "Finder", "bundle": "com.apple.finder", "icon": "", "active": false, "hidden": false, "helper": false, "sample": true },
+            { "name": "Safari", "bundle": "com.apple.Safari", "icon": "", "active": true, "hidden": false, "helper": false, "sample": true },
+            { "name": "Music", "bundle": "com.apple.Music", "icon": "", "active": false, "hidden": false, "helper": false, "sample": true },
+        ]),
+        "windows" => json!([
+            { "id": 101, "pid": 501, "bundle": "com.apple.Safari", "app": "Safari", "title": "Sample page", "frame": { "x": 120, "y": 80, "width": 1200, "height": 800 }, "minimized": false, "focused": true, "sample": true },
+            { "id": 102, "pid": 502, "bundle": "com.apple.finder", "app": "Finder", "title": "Sample folder", "frame": { "x": 200, "y": 160, "width": 800, "height": 500 }, "minimized": false, "focused": false, "sample": true },
+        ]),
+        // Addresses from the documentation range (RFC 5737). No name: a
+        // mod you add never gets one (privileged::gets_wifi_name).
+        "wifiInfo" => json!({
+            "ssid": null, "rssi": -52, "noise": -90, "channel": 149, "band": "5", "width": 80, "txRate": 864, "security": "WPA3 Personal",
+            "interface": "en0", "ip": "192.0.2.10", "router": "192.0.2.1", "sample": true,
+        }),
+        "networkRates" => json!({ "interface": "en0", "up": 12_000, "down": 250_000, "sample": true }),
+        // Two meetings in the next hours and an all-day event at the start
+        // of the range, those overlapping [from, to).
+        "events" => {
+            let from = args.number(0).unwrap_or(now);
+            let to = args.number(1).unwrap_or(from + 86_400.);
+            let hour = (now / 3600.).floor() * 3600.;
+            let all = [
+                json!({ "title": "Sample holiday", "start": from, "end": from + 86_400., "allDay": true, "calendar": "Sample", "color": "#34C759", "location": null, "sample": true }),
+                json!({ "title": "Sample design review", "start": hour + 3600., "end": hour + 5400., "allDay": false, "calendar": "Sample", "color": "#0A84FF", "location": "Room 1", "sample": true }),
+                json!({ "title": "Sample one-to-one", "start": hour + 3. * 3600., "end": hour + 4. * 3600., "allDay": false, "calendar": "Sample", "color": "#FF9F0A", "location": null, "sample": true }),
+            ];
+            let overlapping: Vec<_> = all.into_iter().filter(|e| e["start"].as_f64().unwrap_or(0.) < to && e["end"].as_f64().unwrap_or(0.) > from).collect();
+            serde_json::Value::Array(overlapping)
+        }
+        _ => return None,
+    };
+    Some(Ok(json_to_host(&value)))
+}
 
 /// In a check, what reads Managr's state (settings.json, state.json, other
 /// mods) answers as a fresh Managr would, without reading it: settings are
@@ -65,8 +118,8 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         "appOrder" | "tiles" | "signals" | "modList" | "agents" => HostValue::Array(Vec::new()),
         "asksWaiting" => HostValue::Bool(false),
         // Icons aren't drawn in a check; null means "no icon" to a mod.
-        // Network facts too: no addresses or traffic reach a mod in a check.
-        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" | "wifiInfo" | "networkRates" => HostValue::Null,
+        // (Network facts, apps, windows and events have samples: sample().)
+        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" => HostValue::Null,
         // Preferences' reads, as a fresh Managr with nothing set.
         "modSettings" => HostValue::Str(String::new()),
         "settingsChanged" => HostValue::Number(0.),
@@ -80,11 +133,24 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
 /// read of Managr's state answers as a fresh Managr; anything else (scripts,
 /// raising windows, opening surfaces, writing settings, requests, helpers)
 /// does nothing, says so on stderr, and returns null.
-fn inert(m: HostModule, schema: serde_json::Value) -> HostModule {
+fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>) -> HostModule {
     let names: Vec<(String, bool)> = m.function_names().into_iter().map(|n| (n.to_string(), m.is_async(n))).collect();
     let mut m = m;
+    let declared = std::sync::Arc::new(declared);
     for (name, is_async) in names {
         if CHECK_SAFE.contains(&name.as_str()) {
+            continue;
+        }
+        if SAMPLED.contains(&name.as_str()) {
+            let (fact, who, declared) = (name.clone(), mod_name.to_string(), declared.clone());
+            m = if is_async {
+                m.async_function(name, move |a| {
+                    let got = sample(&fact, a, &who, &declared).unwrap_or(Ok(HostValue::Null));
+                    Ok(async move { got })
+                })
+            } else {
+                m.function(name, move |a| sample(&fact, a, &who, &declared).unwrap_or(Ok(HostValue::Null)))
+            };
             continue;
         }
         if let Some(answer) = check_answer(&name, &schema) {
@@ -131,6 +197,8 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     let name = caller.name.clone();
     // A check reads the checked folder's schema, not an installed mod's.
     let schema = checking.then(|| settings_schema_in(&caller.dir)).unwrap_or_default();
+    // And what it declares, which samples are refused without (as yours).
+    let declared = if checking { crate::privileged::declared(false, &capabilities_with_why_in(&caller.dir)) } else { Vec::new() };
     // Preferences' functions (other mods' settings, switches, copies,
     // relaunching) are only Preferences': any other mod could misuse them.
     let preferences = name == PREFERENCES;
@@ -176,7 +244,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     let m = provider::register(m, name.clone());
     let m = helpers::register(m, caller);
     let m = if preferences { preferences::register(m) } else { m };
-    let m = if checking { inert(m, schema) } else { m };
+    let m = if checking { inert(m, schema, &name, declared) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
     if preferences {
         // Inside the module's braces: before its last closing one.
@@ -231,7 +299,7 @@ mod tests {
         let m = checked(PREFERENCES);
         let none = herdr_shell::HostArguments::new([]);
         for name in m.function_names() {
-            if CHECK_SAFE.contains(&name) {
+            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) {
                 continue;
             }
             if m.is_async(name) {
@@ -269,6 +337,46 @@ mod tests {
         let none = herdr_shell::HostArguments::new([]);
         let got = ready(m.begin("publicIP", &none).unwrap_or_else(|e| panic!("{}", e.message())));
         assert!(matches!(got, Ok(HostValue::Null)));
+    }
+
+    #[test]
+    fn in_a_check_facts_answer_with_samples_marked_as_such() {
+        let dir = std::env::temp_dir().join(format!("managr-samples-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let why = |n: &str| serde_json::json!({ "name": n, "why": "x" });
+        std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [why("network"), why("calendar")] }).to_string()).unwrap();
+        let caller = crate::privileged::Caller { name: "sampled".into(), trusted: false, dir: dir.clone() };
+        let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
+        let none = herdr_shell::HostArguments::new([]);
+        let json = |v: HostValue| host_to_json(&v);
+        for name in ["apps", "windows"] {
+            let got = json(m.call(name, &none).unwrap_or_else(|e| panic!("{name}: {}", e.message())));
+            let list = got.as_array().unwrap();
+            assert!(!list.is_empty() && list.iter().all(|i| i["sample"] == true), "{name}: {got}");
+        }
+        let rates = json(m.call("networkRates", &none).unwrap());
+        assert_eq!(rates["sample"], true);
+        let info = json(ready(m.begin("wifiInfo", &none).unwrap()).unwrap());
+        assert_eq!(info["sample"], true);
+        assert!(info["ssid"].is_null(), "a mod you add never gets the name");
+        assert!(info["ip"].as_str().unwrap().starts_with("192.0.2."), "documentation addresses only");
+        // Events in the range asked for, and only those.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        let day = herdr_shell::HostArguments::new([HostValue::Number(now - 3600.), HostValue::Number(now + 86_400.)]);
+        let events = json(ready(m.begin("events", &day).unwrap()).unwrap());
+        assert_eq!(events.as_array().unwrap().len(), 3, "{events}");
+        assert!(events.as_array().unwrap().iter().all(|e| e["sample"] == true));
+        let past = herdr_shell::HostArguments::new([HostValue::Number(now - 10. * 86_400.), HostValue::Number(now - 9.5 * 86_400.)]);
+        let events = json(ready(m.begin("events", &past).unwrap()).unwrap());
+        assert_eq!(events.as_array().unwrap().len(), 1, "only the all-day one: {events}");
+        // Undeclared, refused as in Managr.
+        let bare = crate::privileged::Caller { name: "bare".into(), trusted: false, dir: dir.join("none") };
+        let m = build("managr", bare, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
+        let e = m.call("networkRates", &none).err().expect("refused");
+        assert!(e.message().contains("\"network\""), "{}", e.message());
+        assert!(m.begin("events", &day).err().is_some() || ready(m.begin("events", &day).unwrap()).is_err());
+        assert!(m.call("apps", &none).is_ok(), "apps needs nothing");
     }
 
     #[test]

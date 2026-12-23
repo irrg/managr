@@ -121,6 +121,25 @@ fn a_linked_mod_importing_managr_ui_is_not_written_through() {
     assert!(!elsewhere.join("managr").exists(), "written through the link");
 }
 
+/// `--wait` draws the mod again after its async reads, which a check
+/// answers with samples.
+#[test]
+fn waiting_shows_what_async_reads_bring() {
+    let home = std::env::temp_dir().join(format!("managr-check-home-waits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(fixture("waits")).args(["--wait", "500"]).env("HOME", &home).output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("Sample holiday") && stdout.contains("after 500 ms"), "{stdout}");
+    // Without it, one draw: the placeholder only, nothing printed.
+    let r = check("waits");
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.stdout.contains("Sample"), "{}", r.stdout);
+    let wide = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(fixture("waits")).args(["--wait", "6000"]).env("HOME", &home).output().unwrap();
+    assert_eq!(wide.status.code(), Some(2));
+}
+
 #[test]
 fn a_syntax_error_fails_with_its_file_and_line() {
     let r = check("syntax-error");
