@@ -215,7 +215,7 @@ fn cli_status_now() -> serde_json::Value {
         Ok(program) => {
             let status = link_status(&home, &program);
             let target = match &status {
-                Link::Elsewhere(t) => Some(t.display().to_string()),
+                Link::Elsewhere(t) | Link::Stale(t) => Some(t.display().to_string()),
                 _ => None,
             };
             serde_json::json!({ "state": status.key(), "path": path, "target": target, "program": program.display().to_string(), "onPath": on, "rcFile": rc, "line": line })

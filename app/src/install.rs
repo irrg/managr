@@ -164,6 +164,10 @@ pub enum Link {
     Missing,
     /// A link to this Managr's program.
     Current,
+    /// A link Managr made to another copy of its program (a tile's or a
+    /// helper's in Application Support, or another Managr.app): Managr's
+    /// own, so it's updated without asking.
+    Stale(PathBuf),
     /// A link to something else: replaced only if you say so.
     Elsewhere(PathBuf),
     /// A file or folder of yours: never replaced.
@@ -175,6 +179,7 @@ impl Link {
         match self {
             Link::Missing => "missing",
             Link::Current => "current",
+            Link::Stale(_) => "stale",
             Link::Elsewhere(_) => "elsewhere",
             Link::Yours => "file",
         }
@@ -187,11 +192,20 @@ pub fn link_status(home: &Path, program: &Path) -> Link {
         Err(_) => Link::Missing,
         Ok(m) if m.file_type().is_symlink() => match std::fs::read_link(&link) {
             Ok(target) if target == program => Link::Current,
+            Ok(target) if is_managrs(&target, &crate::paths::support_in(home)) => Link::Stale(target),
             Ok(target) => Link::Elsewhere(target),
             Err(_) => Link::Yours,
         },
         Ok(_) => Link::Yours,
     }
+}
+
+/// Whether a link's target is a copy of Managr's program: inside
+/// Application Support/Managr (a tile's or a helper's app), or the program
+/// of an app called Managr.app.
+fn is_managrs(target: &Path, support: &Path) -> bool {
+    let program = target.ends_with("Contents/MacOS/managr");
+    program && (target.starts_with(support) || target.components().any(|c| c.as_os_str() == "Managr.app"))
 }
 
 /// Makes `~/.local/bin/managr` a link to `program`, making the folder if
@@ -209,7 +223,7 @@ pub fn install_link(home: &Path, program: &Path, replace: bool) -> Result<(), St
             // Fails if anything has appeared there since.
             std::os::unix::fs::symlink(program, &link).map_err(|e| format!("cannot make {shown}: {e}"))
         }
-        Link::Elsewhere(_) => {
+        Link::Elsewhere(_) | Link::Stale(_) => {
             // A fresh link beside it, renamed over the old link (rename(2)
             // replaces the link, never what it points to).
             let temp = bin.join(format!(".managr.{}.link", std::process::id()));
@@ -426,6 +440,19 @@ mod tests {
         assert_eq!(std::fs::read_link(link_path(&home)).unwrap(), program);
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "other");
         assert_eq!(std::fs::read_dir(home.join(".local/bin")).unwrap().count(), 1);
+        // A link Managr made to a tile's copy of its program: Managr's own,
+        // updated without asking.
+        let tile = crate::paths::support_in(&home).join("Tiles/managr-preferences.app/Contents/MacOS/managr");
+        std::fs::remove_file(link_path(&home)).unwrap();
+        symlink(&tile, link_path(&home)).unwrap();
+        assert_eq!(link_status(&home, &program), Link::Stale(tile.clone()));
+        install_link(&home, &program, false).unwrap();
+        assert_eq!(std::fs::read_link(link_path(&home)).unwrap(), program);
+        // Another Managr.app's program: the same.
+        std::fs::remove_file(link_path(&home)).unwrap();
+        let other_app = PathBuf::from("/Volumes/Old/Managr.app/Contents/MacOS/managr");
+        symlink(&other_app, link_path(&home)).unwrap();
+        assert_eq!(link_status(&home, &program), Link::Stale(other_app));
     }
 
     #[test]

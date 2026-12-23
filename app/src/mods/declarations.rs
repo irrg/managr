@@ -63,7 +63,7 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * (never replaced), or `unavailable` (`why`). `onPath`: whether a new
    * terminal finds ~/.local/bin (null: couldn't tell); else add `line` to
    * `rcFile`. */
-  export function cliStatus(): Promise<{ state: "missing" | "current" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; onPath: boolean | null; rcFile: string; line: string }>;
+  export function cliStatus(): Promise<{ state: "missing" | "current" | "stale" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; onPath: boolean | null; rcFile: string; line: string }>;
   /** Makes the command's link: null, or why not. `replace`: you said to
    * replace a link that points elsewhere. */
   export function installCli(replace?: boolean): string | null;

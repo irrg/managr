@@ -140,17 +140,19 @@ export function cliView(s, confirming) {
     case "current":
       view = { text: `Added: ${s.path} links to Managr.`, buttons: [] };
       break;
+    case "stale":
+      view = { text: `Added, but ${s.path} points to an older copy of Managr. Update it to this one.`, buttons: [{ id: "cli-install", label: "Update", action: "install" }] };
+      break;
     case "elsewhere":
       view = confirming
         ? {
-            text: `Replace the link at ${s.path} (to ${s.target}) with one to this Managr? Only the link changes.`,
-            tone: "alert",
+            text: `${s.path} already points to another program. Point it to Managr instead? The other program isn't touched.`,
             buttons: [
               { id: "cli-replace", label: "Replace", action: "replace" },
               { id: "cli-cancel", label: "Cancel", action: "cancel" },
             ],
           }
-        : { text: `${s.path} links to ${s.target}, not this Managr.`, buttons: [{ ...install, action: "confirm" }] };
+        : { text: `${s.path} already points to another program (${s.target}).`, buttons: [{ ...install, action: "confirm" }] };
       break;
     case "file":
       view = { text: `${s.path} is a file of yours, so Managr leaves it alone. Rename or remove it to add Managr's.`, tone: "alert", buttons: [] };

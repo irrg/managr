@@ -107,7 +107,7 @@ test("the command: added, then the PATH line when a new terminal won't find it",
 
 test("a link elsewhere is replaced only after asking; a file of yours never", async () => {
   let { m } = await openAI({ cli: { ...CLI, state: "elsewhere", target: "/old/managr" } });
-  assert.match(m.render().find("ai-cli").text(), /links to \/old\/managr/);
+  assert.match(m.render().find("ai-cli").text(), /already points to another program \(\/old\/managr\)/);
   await m.fire("cli-install", "click");
   assert.deepEqual(m.called("installCli"), []);
   await m.fire("cli-replace", "click");
@@ -157,4 +157,14 @@ test("mod names, and the rows' words", () => {
   assert.equal(cliView({ ...CLI, state: "current", onPath: true }).pathHelp, null);
   assert.match(cliView({ ...CLI, state: "current", onPath: null }).pathHelp.text, /If a new terminal can't find managr/);
   assert.match(cliView({ ...CLI, state: "unavailable", why: "move it to Applications first" }).text, /move it to Applications first/);
+});
+
+test("a link to an older copy of Managr is updated without asking, and nothing is shown as an alert", () => {
+  const stale = cliView({ ...CLI, state: "stale", target: "/x/Tiles/managr-preferences.app/Contents/MacOS/managr" });
+  assert.match(stale.text, /older copy of Managr/);
+  assert.deepEqual(stale.buttons.map((b) => [b.label, b.action]), [["Update", "install"]]);
+  assert.notEqual(stale.tone, "alert");
+  const asking = cliView({ ...CLI, state: "elsewhere", target: "/opt/other/managr" }, "cli");
+  assert.notEqual(asking.tone, "alert");
+  assert.doesNotMatch(asking.text, /Replace the link/);
 });
