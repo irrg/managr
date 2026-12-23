@@ -43,8 +43,9 @@ const ENTITLEMENTS: &str = include_str!("../Managr.entitlements");
 /// The helper's Info.plist: named `title` (escaped), with `bundle_id`, in
 /// the background (no window or Dock icon) or as an agent app.
 /// The key in a helper's Info.plist naming the Managr.app it was made
-/// from: a tile finds the built-in mods there (mods::builtin_dir). Sealed
-/// with the rest of the helper by its signature.
+/// from: a tile finds the built-in mods there (mods::builtin_dir). Only an
+/// app whose bundle id is Managr's is taken (mods::helpers_managr): the
+/// running helper's signature check doesn't cover its Info.plist.
 pub const MANAGR_APP_KEY: &str = "ManagrApp";
 
 fn info_plist(title: &str, bundle_id: &str, background: bool, managr: &std::path::Path) -> String {

@@ -532,7 +532,8 @@ pub fn trash(path: &std::path::Path) -> Result<(), String> {
     let ok: bool = unsafe {
         let url: *mut AnyObject = msg_send![objc2::class!(NSURL), fileURLWithPath: &*ns];
         let fm: *mut AnyObject = msg_send![objc2::class!(NSFileManager), defaultManager];
-        let none: *mut AnyObject = std::ptr::null_mut();
+        // NSURL ** and NSError **: neither wanted.
+        let none: *mut *mut AnyObject = std::ptr::null_mut();
         msg_send![fm, trashItemAtURL: url, resultingItemURL: none, error: none]
     };
     if ok { Ok(()) } else { Err(format!("couldn't move {} to the Trash", path.display())) }

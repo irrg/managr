@@ -77,7 +77,8 @@ codesign --force --options runtime --entitlements Managr.entitlements \
 # Loading the built-ins must write nothing into the signed app (it would
 # break the seal): write the editor files again, which writes nothing when
 # they're current, and check the seal.
-target/release/managr --bundle-types "$app/Contents/Resources/mods" | grep . && { echo "bundle.sh: loading built-in mods would write into the app" >&2; exit 1; }
+again=$(target/release/managr --bundle-types "$app/Contents/Resources/mods") || { echo "bundle.sh: --bundle-types failed" >&2; exit 1; }
+[ -z "$again" ] || { echo "bundle.sh: loading built-in mods would write into the app: $again" >&2; exit 1; }
 codesign --verify --deep --strict "$app"
 echo "built $PWD/$app"
 # Installed in Applications: on macOS 27 the menu bar only fully handles

@@ -29,9 +29,10 @@ pub fn builtin_dir() -> PathBuf {
 }
 
 /// In a tile or helper app, the Managr.app it was made from, which its
-/// Info.plist names (helper_app.rs). None in Managr itself.
+/// Info.plist names (helper_app.rs), when that's an app with Managr's
+/// bundle id. None in Managr itself.
 pub fn helpers_managr() -> Option<PathBuf> {
-    managr_named(own_info(crate::helper_app::MANAGR_APP_KEY)).filter(|app| app.is_dir())
+    managr_named(own_info(crate::helper_app::MANAGR_APP_KEY)).filter(|app| crate::script_check::bundle_id(&app.to_string_lossy()).as_deref() == Some("dev.irrg.managr"))
 }
 
 /// An app a helper's Info.plist names: an absolute path to an app, with
@@ -177,7 +178,8 @@ pub(super) fn remove_mod_in(support: &std::path::Path, name: &str, builtin: &dyn
 }
 
 /// Takes a mod out of the rail's `items` and `sections`, where they're
-/// set, through settings.json's syntax tree (comments kept).
+/// set, through settings.json's syntax tree: comments elsewhere in the
+/// file are kept; those inside the list changed are written fresh.
 pub(super) fn forget_in_rail(name: &str) -> Result<(), String> {
     if let Some(items) = crate::settings::get("rail", "items")
         && let Some(kept) = list_without(&items, name)
