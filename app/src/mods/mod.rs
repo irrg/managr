@@ -271,12 +271,14 @@ fn build_error(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &App) -> Option<
 
 /// What a mod may do: read its own folder, keep its own storage, and use
 /// the `managr` module. No network, no running programs. Built-in mods may
-/// also write the clipboard (Preferences' Copy buttons); mods you add may not.
+/// also write the clipboard (Preferences' Copy buttons), and so may a mod
+/// you add that declares "clipboard" with a `why`, decided when it loads.
+/// No mod may read it.
 fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
     let store = crate::paths::storage_for_writes().join(format!("{}.json", key.replace(':', "-")));
     Policy::new()
         .with_application(format!("managr.{}", key.replace(':', ".")))
-        .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(is_trusted(name)))
+        .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(crate::privileged::may_write_clipboard(is_trusted(name), &capabilities_with_why_in(&dir(name)))))
         .with_shared_storage_path(store)
         .with_host_module(load_module(name, props))
 }

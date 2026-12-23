@@ -6,7 +6,8 @@
   "capabilities": [
     { "name": "network", "why": "Wi-Fi mod: shows your Wi-Fi signal, channel, security, local IP address, router and how fast data is moving, read from this Mac only." },
     { "name": "location", "why": "Wi-Fi mod: macOS only tells apps the Wi-Fi network's name when Location is allowed; the mod uses it for the name and nothing else." },
-    { "name": "publicIP", "why": "Wi-Fi mod: when you click Show beside Public IP, asks Cloudflare (1.1.1.1) once for the address the internet sees for you; it's shown until you hide it or the network changes, and never saved." }
+    { "name": "publicIP", "why": "Wi-Fi mod: when you click Show beside Public IP, asks Cloudflare (1.1.1.1) once for the address the internet sees for you; it's shown until you hide it or the network changes, and never saved." },
+    { "name": "clipboard", "why": "Wi-Fi mod: when you click Copy beside an IP address, puts that address on your clipboard so you can paste it. It never reads the clipboard." }
   ],
   "settings": {
     "refresh": { "type": "number", "default": 2, "unit": "s", "min": 1, "max": 60, "title": "How often to read Wi-Fi and network rates" }

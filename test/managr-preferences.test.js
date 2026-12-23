@@ -62,3 +62,13 @@ test("network details read as sensitive, not high risk", () => {
   assert.equal(line.sensitive, true);
   assert.match(line.text, /Shows Wi-Fi\./);
 });
+
+test("the clipboard reads as sensitive, and says it only writes", () => {
+  const line = capabilityLine({ name: "clipboard", why: "Copies the address you click." });
+  assert.equal(line.broad, false);
+  assert.equal(line.sensitive, true);
+  assert.match(line.text, /put text on your clipboard/);
+  assert.match(line.text, /can't read/);
+  assert.match(line.text, /Copies the address you click\./);
+  assert.match(capabilityLine({ name: "clipboard" }).text, /refuses/);
+});

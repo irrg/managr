@@ -21,7 +21,7 @@ pub struct Caller {
 }
 
 /// Every capability name a mod can declare, besides `automation:<bundle id>`.
-pub const NAMES: &[&str] = &["screenRecording", "calendar", "location", "network", "publicIP", "automation:*", "runCode"];
+pub const NAMES: &[&str] = &["screenRecording", "calendar", "location", "network", "publicIP", "clipboard", "automation:*", "runCode"];
 
 /// What a request needs declared: a capability, or (for AppleScript, whose
 /// target can't be known) any automation entry.
@@ -83,6 +83,14 @@ pub fn check_with(name: &str, declared: &[String], request: &Value, resolve: imp
 /// What counts as declared: for your mods, only capabilities with a `why`.
 pub fn declared(trusted: bool, list: &[(String, Option<String>)]) -> Vec<String> {
     list.iter().filter(|(_, why)| trusted || why.is_some()).map(|(n, _)| n.clone()).collect()
+}
+
+/// Whether a mod may write the clipboard (`cx.write_to_clipboard`, which
+/// herdr's runtime gates by the policy's `clipboard_write`): a built-in one
+/// (trusted), or one that declares "clipboard" with a `why`. Writing only:
+/// no mod reads the clipboard.
+pub fn may_write_clipboard(trusted: bool, list: &[(String, Option<String>)]) -> bool {
+    trusted || declared(false, list).iter().any(|d| d == "clipboard")
 }
 
 /// Whether wifiInfo() includes the network's name for a mod: only a
@@ -224,6 +232,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_clipboard_is_written_by_built_ins_and_mods_that_declare_it_with_a_why() {
+        let with = vec![("clipboard".to_string(), Some("Copies the address you click.".to_string()))];
+        let bare = vec![("clipboard".to_string(), None)];
+        let other = vec![("network".to_string(), Some("x".to_string()))];
+        assert!(may_write_clipboard(true, &[]));
+        assert!(may_write_clipboard(false, &with));
+        assert!(!may_write_clipboard(false, &bare), "a mod you add needs a why");
+        assert!(!may_write_clipboard(false, &other));
+        assert!(!may_write_clipboard(false, &[]));
     }
 
     #[test]

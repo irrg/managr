@@ -73,6 +73,13 @@ export function capabilityLine(c) {
       sensitive: true,
     };
   }
+  if (c.name === "clipboard") {
+    return {
+      text: `Clipboard (clipboard): it can put text on your clipboard, replacing what you copied last. It can't read what's there. ${why}`,
+      broad: false,
+      sensitive: true,
+    };
+  }
   if (c.name === "automation:*") {
     return { text: `Control any app (automation:*): it can run anything on your Mac. ${why}`, broad: true };
   }
