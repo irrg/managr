@@ -441,7 +441,7 @@ Your themes are `~/.config/managr/themes/<name>.json` (letters, digits, `-` and 
 
 It's the `managr` block, not a mod's, because a theme is all of Managr's look, its own windows too, with or without the rail. Changes to the setting or the file apply within a second. A file of yours called `managr.json` isn't used: that name is Managr's own theme.
 
-A theme Managr can't use (an unknown key, a bad colour, a reference to nothing, JSON that doesn't read) isn't used at all: Managr uses its own, writes `<name>.error` beside the file saying why (gone once it's fixed), says so in its log and shows it in Preferences › Mods. A theme named by the setting that isn't there is shown the same way. Managr reads a linked `themes/` folder or file but never writes through a link: then there's no `.error`, only the log and Preferences.
+A theme Managr can't use (an unknown key, a bad colour, a reference to nothing, JSON that doesn't read) isn't used at all: Managr uses its own, writes `<name>.error` beside the file saying why (gone once it's fixed), says so in its log and shows it in Preferences › Mods. A theme named by the setting that isn't there is shown the same way. Managr reads a linked `themes/` folder or theme file but never writes through a link: in a linked `themes/` folder there's no `.error`, only the log and Preferences (a linked file in a real folder still gets its `.error` beside it).
 
 Check a theme before you pick it: `managr check ~/.config/managr/themes/<name>.json` (section 9) reports unknown keys, bad colours and references to nothing, and exits 0 when Managr would use it.
 

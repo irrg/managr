@@ -499,7 +499,10 @@ impl Watch {
         let loaded = load(&self.dir, seen.0.as_ref());
         // Only beside a file that's there: the folder isn't made for it,
         // and a linked one isn't written through (ErrorFiles, real_dir).
+        // Clearing one that isn't there needs nothing (and says nothing
+        // about a linked folder).
         if let Some((name, error)) = &loaded.report
+            && (error.is_some() || std::fs::symlink_metadata(self.dir.join(format!("{name}.error"))).is_ok())
             && let Err(e) = self.errors.report(name, error.as_deref())
         {
             eprintln!("managr: {e}");
@@ -530,15 +533,19 @@ fn install(loaded: Loaded) -> bool {
 }
 
 /// The theme in use: the setting's, read the first time it's asked for (a
-/// test gets Managr's own, never your settings).
+/// test or a check gets Managr's own, never your settings).
 pub fn current() -> Arc<Theme> {
     if let Some(t) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
         return t.clone();
     }
     #[cfg(test)]
     let loaded = Loaded { theme: default_theme(), problem: None, report: None };
+    // `managr check` reads no settings (check.rs): Managr's own theme.
     #[cfg(not(test))]
-    let loaded = load(&crate::paths::themes_dir(), crate::settings::get("managr", "theme").as_ref());
+    let loaded = match crate::mods::checking() {
+        true => Loaded { theme: default_theme(), problem: None, report: None },
+        false => load(&crate::paths::themes_dir(), crate::settings::get("managr", "theme").as_ref()),
+    };
     let theme = loaded.theme.clone();
     install(loaded);
     theme
