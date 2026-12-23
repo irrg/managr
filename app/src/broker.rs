@@ -47,6 +47,9 @@ pub fn call_within(name: &str, request: Value, timeout: Option<Duration>) -> Res
     if crate::mods::is_trusted(name) {
         return Err(format!("{name} is built in: it uses Managr's permissions"));
     }
+    if let Some(other) = crate::mods::id_clash(name) {
+        return Err(crate::mods::id_clash_message(name, &other));
+    }
     let stream = match UnixStream::connect(socket(&id)) {
         Ok(s) => s,
         Err(_) => {

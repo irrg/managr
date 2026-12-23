@@ -135,6 +135,10 @@ pub fn run(args: &[String]) -> i32 {
         Ok(m) => m,
         Err(errors) => return fail(&folder, &errors),
     };
+    // Its app id, beside the mods there are.
+    if yours && let Some(other) = mods::id_clash(&name) {
+        return fail(&folder, &[mods::id_clash_message(&name, &other)]);
+    }
     for warning in mods::hard_coded_colours(&folder.join("main.js")) {
         eprintln!("warning: {warning}");
     }

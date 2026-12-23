@@ -64,7 +64,7 @@ my-mod/
   logic.js      optional: pure functions, testable in Node
 ```
 
-The folder's name is the mod's name: lowercase, with dashes, such as `pomodoro` or `next-meeting`. Routes and stacks refer to it by that name.
+The folder's name is the mod's name: lowercase, with dashes, such as `pomodoro` or `next-meeting`. Routes and stacks refer to it by that name. Two mods whose names differ only in case or in characters other than letters, digits and dashes (`my_clock`, `my clock`, `My-Clock` and `my-clock`) would share an app id, so only one is used: a built-in, else the one named with letters, digits and dashes alone, else the first by name. `managr check` and Preferences say which.
 
 Where mods live:
 

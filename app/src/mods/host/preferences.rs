@@ -34,6 +34,9 @@ pub(super) fn register(m: HostModule) -> HostModule {
                     if provides(name).is_some() {
                         notes.push(if provider("spaces").as_deref() == Some(name.as_str()) { "Gives the rail its spaces".into() } else { "Can give the rail spaces".into() });
                     }
+                    if let Some(other) = id_clash(name) {
+                        notes.push(id_clash_message(name, &other));
+                    }
                     if let Some(v) = newer_spec(name) {
                         notes.push(format!("Written for mod spec {v}, newer than this Managr"));
                     }

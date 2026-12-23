@@ -382,6 +382,50 @@ pub fn names() -> Vec<String> {
     out
 }
 
+/// What two mods' app ids clash on: their tile id (tile.rs; the helper's
+/// id is the same for any name a helper is made for), ignoring case, as
+/// macOS's bundle ids and file names do.
+fn id_key(name: &str) -> String {
+    crate::tile::tile_id(name).to_ascii_lowercase()
+}
+
+/// The mod among `all` (each name, and whether it's built in) that mod
+/// `name` gives way to: one whose app id (tile and helper bundle ids, its
+/// app's name) would be the same, because their names differ only in
+/// characters that become `-` (or in case). The one kept is the built-in,
+/// else the one whose name is its id unchanged, else the first by name:
+/// the same mod every time, keeping the id (and permissions) it has. None
+/// when `name` keeps its id.
+pub(super) fn id_clash_among(name: &str, all: &[(String, bool)]) -> Option<String> {
+    let key = id_key(name);
+    let rank = |n: &str, built_in: bool| (!built_in, crate::tile::tile_id(n) != n, n.to_string());
+    let me = rank(name, all.iter().any(|(n, b)| n == name && *b));
+    all.iter()
+        .filter(|(n, _)| n != name && id_key(n) == key)
+        .map(|(n, b)| rank(n, *b))
+        .filter(|r| *r < me)
+        .min()
+        .map(|(_, _, n)| n)
+}
+
+/// The mod whose app id `name` would share (id_clash_among), among the
+/// mods there are, with `name` among them even if it isn't installed.
+pub fn id_clash(name: &str) -> Option<String> {
+    let all: Vec<(String, bool)> = names().into_iter().map(|n| {
+        let b = builtin_dir().join(&n).join("mod.json").is_file();
+        (n, b)
+    }).collect();
+    id_clash_among(name, &all)
+}
+
+/// Why a mod isn't used when its app id clashes with `other`'s.
+pub fn id_clash_message(name: &str, other: &str) -> String {
+    format!(
+        "{name} isn't used: its app would be {}, the same as {other}'s (characters other than letters, digits and dashes become \"-\"). Rename {name}'s folder.",
+        crate::tile::bundle_id(name)
+    )
+}
+
 /// What providers can provide (`"provides"` in mod.json).
 pub const KINDS: &[&str] = &["spaces"];
 
@@ -584,7 +628,7 @@ pub fn launchable() -> Vec<(String, String)> {
         .filter_map(|name| {
             let m = manifest(&name);
             // Preferences has its own place (the menu's Preferences…).
-            (m.get("launch").and_then(|x| x.as_bool()) == Some(true) && is_enabled(&name) && name != PREFERENCES)
+            (m.get("launch").and_then(|x| x.as_bool()) == Some(true) && is_enabled(&name) && name != PREFERENCES && id_clash(&name).is_none())
                 .then(|| (name.clone(), m.get("title").and_then(|x| x.as_str()).unwrap_or(&name).to_string()))
         })
         .collect();
@@ -828,6 +872,31 @@ pub(super) fn may_write(name: &str, block: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mods_whose_ids_clash_keep_one_and_refuse_the_rest() {
+        let all = |l: &[(&str, bool)]| l.iter().map(|(n, b)| (n.to_string(), *b)).collect::<Vec<_>>();
+        // The one whose name is its id keeps it, whichever sorts first.
+        let set = all(&[("a b", false), ("a-b", false), ("a_b", false), ("other", false)]);
+        assert_eq!(id_clash_among("a-b", &set), None);
+        assert_eq!(id_clash_among("a_b", &set).as_deref(), Some("a-b"));
+        assert_eq!(id_clash_among("a b", &set).as_deref(), Some("a-b"));
+        assert_eq!(id_clash_among("other", &set), None);
+        // Without it, the first by name.
+        let set = all(&[("a b", false), ("a_b", false)]);
+        assert_eq!(id_clash_among("a b", &set), None);
+        assert_eq!(id_clash_among("a_b", &set).as_deref(), Some("a b"));
+        // A built-in keeps its id over yours; case counts as the same.
+        let set = all(&[("my_clock", true), ("my-clock", false), ("My-Clock", false)]);
+        assert_eq!(id_clash_among("my_clock", &set), None);
+        assert_eq!(id_clash_among("my-clock", &set).as_deref(), Some("my_clock"));
+        assert_eq!(id_clash_among("My-Clock", &set).as_deref(), Some("my_clock"));
+        // One not installed yet (managr check) gives way to what is.
+        let set = all(&[("world-clock", false)]);
+        assert_eq!(id_clash_among("world_clock", &set).as_deref(), Some("world-clock"));
+        assert_eq!(id_clash_among("world-clock", &set), None);
+        assert!(id_clash_message("a_b", "a-b").contains("dev.irrg.managr.tile.a-b"));
+    }
 
     #[test]
     fn the_first_switched_on_provider_wins() {

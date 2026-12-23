@@ -101,7 +101,12 @@ impl Mods {
         if let Some(v) = newer_spec(name) {
             eprintln!("managr: mod {name} is written for spec {v}, newer than this Managr's {}.{}", SPEC.0, SPEC.1);
         }
-        let loaded = policy(name, key, cell).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, window, cx));
+        // One whose app id another mod has isn't used (id_clash).
+        let clash = id_clash(name).map(|other| id_clash_message(name, &other));
+        let loaded = match clash {
+            Some(why) => Err(why),
+            None => policy(name, key, cell).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, window, cx)),
+        };
         // Yours get `<name>.error` in the mods folder while they fail.
         match &loaded {
             Err(e) => report_error(name, Some(e)),

@@ -215,6 +215,10 @@ impl Render for Tile {
 /// launchable mod (`"launch": true`, switched on) opens through its app in
 /// ~/Applications/Managr, or comes forward if it's open already.
 pub fn open(plugin: &str) {
+    if let Some(other) = mods::id_clash(plugin) {
+        eprintln!("managr: {}", mods::id_clash_message(plugin, &other));
+        return;
+    }
     let Some(app) = crate::pin::app_bundle() else {
         eprintln!("managr: cannot find Managr.app to open a tile");
         return;
