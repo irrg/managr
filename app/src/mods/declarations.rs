@@ -237,6 +237,12 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Whether Managr ships a Lucide icon by that name, for
    * `svg("icons/<name>.svg")`. */
   export function hasIcon(name: string): boolean;
+  /** A time zone at a moment, from macOS's time zone database: `offset` in
+   * minutes ahead of UTC (540 for Tokyo, -240 for New York in summer), its
+   * abbreviation as macOS gives it ("EDT", "GMT+9"), whether daylight saving time is on, and
+   * its name. `zone` null for this Mac's; `at` in milliseconds since 1970
+   * (Date.now() if omitted). Throws for a zone macOS doesn't know. */
+  export function zoneTime(zone: string | null, at?: number): { offset: number; abbreviation: string; dst: boolean; name: string };
   /** Captures a window at most `maxWidth` pixels wide; resolves to a path for
    * `image()` and its size in pixels. Needs Screen Recording permission. */
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;

@@ -46,6 +46,7 @@ mod install;
 mod launchable;
 mod new_mod;
 mod open_url;
+mod zone;
 
 use gpui::App;
 

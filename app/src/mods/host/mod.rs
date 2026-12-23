@@ -46,7 +46,7 @@ pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc
 /// In a check, what mods may still call as they would in Managr: facts
 /// that ask no permission and write nothing.
 const CHECK_SAFE: &[&str] = &[
-    "checking", "props", "theme", "screens", "pointer", "surface", "modTitle", "modLength", "hasIcon", "appName", "apps", "tileOf", "windows",
+    "checking", "props", "theme", "screens", "pointer", "surface", "modTitle", "modLength", "hasIcon", "zoneTime", "appName", "apps", "tileOf", "windows",
     "openSurfaceKey", "checkSettings",
 ];
 

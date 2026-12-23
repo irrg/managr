@@ -187,6 +187,20 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
         })
         .function("openSurfaceKey", |a| Ok(crate::surface::open_under(a.string(0)?).map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("hasIcon", |a| Ok(HostValue::Bool(crate::assets::has_icon(a.string(0)?))))
+        // A time zone at a moment, from macOS's database (zone.rs): zone
+        // null for this Mac's, at omitted for now.
+        .function("zoneTime", |a| {
+            let zone = match a.get(0) {
+                None | Some(HostValue::Null) => None,
+                Some(v) => Some(v.as_str().ok_or_else(|| HostError::new("zoneTime(): zone must be a name like \"Asia/Tokyo\", or null"))?.to_string()),
+            };
+            let at = match a.get(1) {
+                None | Some(HostValue::Null) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or_default(),
+                Some(v) => v.as_number().ok_or_else(|| HostError::new("zoneTime(): at must be a time in milliseconds, like Date.now()"))?,
+            };
+            let z = crate::zone::zone_time(zone.as_deref(), at).map_err(HostError::new)?;
+            Ok(HostObject::new().field("offset", z.offset).field("abbreviation", z.abbreviation).field("dst", z.dst).field("name", z.name).into())
+        })
         .function("moveWindow", |_| {
             herdr_shell::with_current(|window, _| window.start_window_move());
             Ok(HostValue::Null)
