@@ -43,6 +43,7 @@ mod host;
 mod manifest;
 mod routes;
 mod theme;
+mod watch;
 
 use convert::*;
 use declarations::*;
@@ -66,11 +67,20 @@ pub fn start_checking() {
     CHECKING.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// How a loaded mod is watched for edits: herdr-shell's watcher (built-ins,
+/// herdr's mods), or Managr's (yours: watch.rs, which writes `.error`).
+/// Dropping either stops it.
+#[allow(dead_code)]
+enum Watching {
+    Herdr(herdr_shell::Watcher),
+    Own(gpui::Task<()>),
+}
+
 /// The runtime, made once; mods share it.
 pub struct Mods {
     runtime: Option<Rc<ShellRuntime>>,
     /// One per loaded mod: reloads it when its files change.
-    watchers: std::collections::HashMap<String, herdr_shell::Watcher>,
+    watchers: std::collections::HashMap<String, Watching>,
     roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
     props: std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<serde_json::Value>>>,
 }
@@ -105,7 +115,10 @@ impl Mods {
         let clash = id_clash(name).map(|other| id_clash_message(name, &other));
         let loaded = match clash {
             Some(why) => Err(why),
-            None => policy(name, key, cell).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, window, cx)),
+            None => {
+                let yours = is_yours(name).then_some(name);
+                policy(name, key, cell).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, yours, window, cx))
+            }
         };
         // Yours get `<name>.error` in the mods folder while they fail.
         match &loaded {
@@ -170,23 +183,30 @@ impl Mods {
             .with_shared_storage_path(store)
             .with_host_module(crate::herdr_compat::module())
             .map_err(|e| e.to_string())?;
-        self.load_from(&format!("herdr:{name}"), dir, policy, window, cx)
+        self.load_from(&format!("herdr:{name}"), dir, policy, None, window, cx)
     }
 
-    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+    /// Loads the mod in `dir` kept as `name` (its key). `yours`: the mod's
+    /// name when it's one of yours, whose failed reloads write its `.error`.
+    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, yours: Option<&str>, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let runtime = self.runtime.as_ref().ok_or("mods are off")?;
         herdr_shell::policy::set_default(policy);
-        let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
+        let root = runtime.try_load(dir.clone(), window, cx).map_err(|e| format!("{e:#}"))?;
         // As tall as the mod draws, not the size of its parent: a popover
         // grows to fit what's in it.
         root.update(cx, |r, cx| r.set_fit_content(true, cx));
-        // Edits show up without restarting, as with herdr's mods.
-        match runtime.watch(&root, window, cx) {
-            // One per loaded copy: loading it again replaces its watcher.
-            Ok(watcher) => {
-                self.watchers.insert(name.to_string(), watcher);
+        // Edits show up without restarting, as with herdr's mods. One
+        // watcher per loaded copy: loading it again replaces it.
+        if let Some(mod_name) = yours {
+            let task = watch::start(mod_name, dir, runtime, &root, window, cx);
+            self.watchers.insert(name.to_string(), Watching::Own(task));
+        } else {
+            match runtime.watch(&root, window, cx) {
+                Ok(watcher) => {
+                    self.watchers.insert(name.to_string(), Watching::Herdr(watcher));
+                }
+                Err(e) => eprintln!("managr: mod {name} won't reload on edits: {e:#}"),
             }
-            Err(e) => eprintln!("managr: mod {name} won't reload on edits: {e:#}"),
         }
         self.roots.insert(name.to_string(), root.clone());
         Ok(root.into())
