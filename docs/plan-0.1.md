@@ -9,6 +9,9 @@ Each step is a subagent's whole loop: implement, `npm test`, `bundle.sh`,
 relaunch, check the logs, commit, then a separate reviewer. One at a
 time, in order: they share files. Tick items when they land.
 
+
+**Work items live in Linear** (team MAN, project "Managr 0.1"); each open item below names its issue. This file keeps the story; mention `MAN-<n>` in commits.
+
 ## 1. A Dock-only rail, with sections of mods (0028, 0029)
 
 0.1 ships without spaces (0029): the embedded Rift, the spaces mod and
@@ -59,13 +62,13 @@ so that adding Rift in 0.2 means only placing a mod in the rail.
 Desk shows a mod needn't belong to an app icon, but nothing can launch it
 except Managr's menu bar item.
 
-- [ ] Launchable mods (`"launch": true`) install their app (today's
+- [ ] MAN-1: Launchable mods (`"launch": true`) install their app (today's
       `Tiles/` clone, signed) into `~/Applications/Managr/`, a real app,
       not a symlink, so Spotlight, Raycast and Finder find it.
-- [ ] `managr://open/<mod>` for Shortcuts and launchers.
-- [ ] Pin a mod's app in the rail like any app: running dot, ⌘-Tab, its
+- [ ] MAN-1: `managr://open/<mod>` for Shortcuts and launchers.
+- [ ] MAN-1: Pin a mod's app in the rail like any app: running dot, ⌘-Tab, its
       own icon; Preferences › Mods › Pin to Rail.
-- [ ] Retire Desk; the Wi-Fi panel is the example (the Rift panel, in 0.2).
+- [ ] MAN-1: Retire Desk; the Wi-Fi panel is the example (the Rift panel, in 0.2).
 
 ## 3. Writing mods with an AI agent (herdr's way)
 
@@ -124,16 +127,16 @@ except Managr's menu bar item.
 
 Gaps the AI loop found:
 
-- [ ] No time-zone fact: mods hand-roll DST, e.g. a `zoneTime(zone, at)`
+- [ ] MAN-7: No time-zone fact: mods hand-roll DST, e.g. a `zoneTime(zone, at)`
       from macOS's tz database.
-- [ ] Mods you add can't write the clipboard: consider a `clipboard`
+- [ ] MAN-8: Mods you add can't write the clipboard: consider a `clipboard`
       capability.
-- [ ] `networkRates()` is one counter for every caller ("since the last
+- [ ] MAN-9: `networkRates()` is one counter for every caller ("since the last
       call by any mod"), so two mods polling it split each other's
       intervals; the Wi-Fi agent worked around it by sharing one history
       between its copies through `share()`. Consider rates kept per caller,
       or a short history kept by Managr.
-- [ ] `managr check` renders only what a mod draws before its first read
+- [ ] MAN-10: `managr check` renders only what a mod draws before its first read
       (`checking()` skips the reads), so the agent never saw its card with
       data until `managr shot`. Consider fixtures for the network facts in
       a check (`--props` covers only props).
@@ -153,7 +156,7 @@ stuck is what step 3 still needs.
       service (Cloudflare's `1.1.1.1/cdn-cgi/trace`), shown until hidden
       or the network changes, never saved. `publicIP()` behind a
       `publicIP` capability; a decision record and a security review.
-- [ ] Launchable and pinnable (step 2).
+- [ ] MAN-1: Launchable and pinnable (step 2).
 
 ## 5. Installable by someone else
 
@@ -165,45 +168,45 @@ stuck is what step 3 still needs.
       runtime would, so a load writes nothing; `check` checks a copy of a
       mod inside an app; tiles find Managr.app's built-ins from their
       Info.plist, not the repo path compiled in.)
-- [ ] Developer ID signing and notarization; helpers signed at build time.
-- [ ] A release on GitHub (zip or DMG) and a README that starts there,
+- [ ] MAN-2: Developer ID signing and notarization; helpers signed at build time.
+- [ ] MAN-3: A release on GitHub (zip or DMG) and a README that starts there,
       with a Permissions section: Managr's grants and what each is for;
       mods you add ask for their own and get nothing they haven't
       declared (0021, 0022).
-- [ ] First-run onboarding in the rail: permissions with their reasons,
+- [ ] MAN-4: First-run onboarding in the rail: permissions with their reasons,
       hiding the Dock, which edge.
-- [ ] The design doc's architecture brought up to date (no AeroSpace,
+- [ ] MAN-5: The design doc's architecture brought up to date (no AeroSpace,
       no embedded Rift, the permission model).
 
 ## 6. Bugs found in everyday use
 
-- [ ] The rail's check for tile windows matches `dev.irrg.managr`, but
+- [ ] MAN-6: The rail's check for tile windows matches `dev.irrg.managr`, but
       tiles run as `dev.irrg.managr.tile.<id>`: they may show as ordinary
       apps (found in review, unconfirmed).
 - [x] Preferences › Mods › Remove, for mods you made (copies keep Use
       Built-in): asks once, moves the folder and its helper apps
       (`brokers/`, `Tiles/`) to the Trash, and takes it out of the rail's
       `items` and `sections`. (`remove_mod` in mods/manifest.rs.)
-- [ ] (add as they come)
+- [ ] New bugs go straight into Linear (team MAN), not here.
 
 ## Not in 0.1
 
-- Spaces (0.2, 0029; the old work is on branch `spaces`): a `rift` host
+- MAN-18: Spaces (0.2, 0029; the old work is on branch `spaces`): a `rift` host
   module behind a capability (connect to a running Rift over its Mach
   IPC, query workspaces, switch space, move a window, focus, subscribe to
   events; fails plainly when Rift isn't running), and the Rift mod, a
   spaces provider placed in a rail section: the spaces strip, plus a
   launchable panel, publishing the current space through `share()`. Its
   README gives the rift.toml settings to use.
-- The upstream PR draft for Rift's 70% floating shrink (8cca4a8, dc6f1fa),
+- MAN-19: The upstream PR draft for Rift's 70% floating shrink (8cca4a8, dc6f1fa),
   when Robb says: shown to Robb first, never posted without asking.
-- The menu bar manager and a Thaw integration (0.2), the Dock companion
+- MAN-20: The menu bar manager and a Thaw integration (0.2), the Dock companion
   surface, the world clock, popovers moving to the click, other spaces
   providers.
-- A TabTab-style switcher, as a mod of its own (0031): a summoned list of
+- MAN-21: A TabTab-style switcher, as a mod of its own (0031): a summoned list of
   every window and tab, signals first, with search, built from the same
   section mods the rail uses. Branch `wide-mode` (ad47c6a) is the head
   start: the rail's old names-beside-icons layout. It includes a spike on
   seeing full-screen windows and windows on other Spaces, read-only,
   through rift-sys's remote token.
-- Raycast-style search from mods: mods offering results to a search.
+- MAN-22: Raycast-style search from mods: mods offering results to a search.

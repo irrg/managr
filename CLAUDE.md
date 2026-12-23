@@ -36,6 +36,7 @@ Why it's built this way: `docs/decisions/` (one short record per decision; read 
 - Settings you edit live in `~/.config/managr/settings.json`, one block per mod: `rail` (its `sections` among them), `popover`, `windows` (pinned apps, read only while `sections` isn't set), and any mod's own. Preferences › Mods edits it, and changes apply within a second. `state.json` (same folder) holds only what Managr tracks itself: app order and the saved originals for Dock hiding (keys older builds wrote, such as `managed` and `last_space`, are read past and kept). Never hand-edit it while Managr runs.
 
 ## Working here
+- Issues live in Linear (team MAN, project "Managr 0.1"; the Linear MCP server is connected): file new bugs and gaps there, and mention `MAN-<n>` in commits. `docs/plan-0.1.md` keeps the story.
 - Commit only when Robb says "Commit". Then commit and push `main`. Use Conventional Commits.
 - Robb tests the UI by hand. Don't drive it with automation without asking, and say what you haven't seen on screen.
 - Review before handing over: for anything that writes system settings, permissions or sockets, have a separate reviewer check it first, and fix what it finds.
