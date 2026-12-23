@@ -72,11 +72,17 @@ except Managr's menu bar item.
 - [x] On every start, Managr writes `AGENTS.md` (from `mods/README.md`)
       and the type files into the mods folder; it never touches
       `AGENTS.local.md`, the person's own notes. A `CLAUDE.md` points at
-      `AGENTS.md`. The guide names both homes: settings in
-      `~/.config/managr/`, mods in Application Support. (`mods/folder.rs`;
+      `AGENTS.md`. The guide names where things live (since 0034, all in
+      `~/.config/managr/`, below). (`mods/folder.rs`;
       `gpui-kit.d.ts` generated from Managr's own component catalog,
       `managr.d.ts` from `declarations.rs`; `CLAUDE.md` only when there's
       none of the person's.)
+- [x] Everything of the person's in one folder, `~/.config/managr/`:
+      settings, state, `mods/`, `storage/`, and the guide (`AGENTS.md`,
+      `CLAUDE.md`, the type files) beside them, so an agent opened there sees
+      it all. Application Support keeps only plumbing. The old mods folder
+      and storage move over once on start; links are never followed or
+      moved. (0034, `paths.rs`; skill mark 4.)
 - [x] A mod that fails to load gets `<mod>.error` beside it, cleared when
       it loads. (Also while its view throws drawing. Not yet: a hot reload
       that fails to compile, which herdr-shell only logs.)

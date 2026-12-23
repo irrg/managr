@@ -2,7 +2,7 @@
 name: managr
 description: "Use when making or changing Managr mods, the Managr rail or its sections, popovers and tiles, or Managr's settings (~/.config/managr/settings.json) on this Mac. Managr is a macOS signal manager whose whole UI is JavaScript mods; its `managr` command checks mods and takes pictures of them."
 ---
-<!-- managr-skill 3: installed by Managr (Preferences › Mods › Write Mods with AI), which updates it when you click Update. Delete this line to keep your own version: Managr then asks before replacing it. -->
+<!-- managr-skill 4: installed by Managr (Preferences › Mods › Write Mods with AI), which updates it when you click Update. Delete this line to keep your own version: Managr then asks before replacing it. -->
 
 # Managr
 
@@ -16,9 +16,9 @@ it shows or where it should appear (a window of its own, or a host's
 place such as the rail or an app's card), ask them before writing
 anything; don't guess from the folder's name.
 
-Then read `AGENTS.md` in the mods folder,
-`~/Library/Application Support/Managr/mods/` (and `AGENTS.local.md` there,
-if present): the whole mod spec. Make new mods in that folder.
+Everything is in `~/.config/managr`: read `AGENTS.md` there (and
+`AGENTS.local.md`, if present): the whole mod spec. Settings are
+`settings.json` there; make new mods in its `mods/` folder.
 
 After every edit, run `managr check <mod folder>` until it passes. To see
 the result in the running app, `managr shot /tmp/managr-shot.png`, then

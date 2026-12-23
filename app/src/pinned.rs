@@ -21,7 +21,7 @@ struct File {
 }
 
 fn path() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/pinned.toml")
+    crate::paths::config().join("pinned.toml")
 }
 
 /// The pinned apps; the first time (Managr calls it at launch), moved

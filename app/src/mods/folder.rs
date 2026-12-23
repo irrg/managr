@@ -1,14 +1,17 @@
-//! What Managr writes into your mods folder
-//! (`~/Library/Application Support/Managr/mods/`), for you and for an agent
-//! writing mods there: `<name>.error` beside a mod of yours that failed to
-//! load or whose view threw, and on every start the mod guide (`AGENTS.md`:
-//! `mods/README.md`, then `mods/guide/from-herdr.md`),
-//! a `CLAUDE.md` pointing at it, and the type files for editors.
+//! What Managr writes into your folder (`~/.config/managr`, crate::paths),
+//! for you and for an agent writing mods there: `<name>.error` in `mods/`
+//! beside a mod of yours that failed to load or whose view threw, and on
+//! every start, at the top of your folder (beside settings.json and
+//! `mods/`), the mod guide (`AGENTS.md`: `mods/README.md`, then
+//! `mods/guide/from-herdr.md`), a `CLAUDE.md` pointing at it, and the type
+//! files for editors.
 //!
 //! Every write stays inside the folder: file names are plain (no `/`, never
 //! `.` or `..`), a file is written beside its final name and renamed into
 //! place (a link already there is replaced, never followed), and the
-//! temporary file is made fresh with `O_NOFOLLOW`.
+//! temporary file is made fresh with `O_NOFOLLOW`. A linked `mods/` isn't
+//! written to at all (paths::real_dir); a linked `~/.config/managr` is
+//! resolved first, so writes land in the real folder.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -91,6 +94,8 @@ impl ErrorFiles {
         if self.written.get(name) == Some(&want) {
             return Ok(());
         }
+        // Never through a linked mods folder.
+        crate::paths::real_dir(&self.dir)?;
         match &want {
             Some(text) => write_in(&self.dir, &file, text)?,
             None => remove_in(&self.dir, &file)?,
@@ -132,11 +137,12 @@ pub struct Guide<'a> {
     pub managr: &'a str,
 }
 
-/// Writes the guide into `dir`, creating it if needed: `AGENTS.md` always,
-/// the type files always, `CLAUDE.md` only when there's none or it's
-/// Managr's own. `AGENTS.local.md` is never touched.
+/// Writes the guide into `dir` (your folder), creating it if needed (never
+/// through a link at it): `AGENTS.md` always, the type files always,
+/// `CLAUDE.md` only when there's none or it's Managr's own.
+/// `AGENTS.local.md` is never touched.
 pub fn write_guide(dir: &Path, guide: &Guide) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    crate::paths::real_dir(dir)?;
     let herdr = if guide.herdr.is_empty() { String::new() } else { format!("\n{}", guide.herdr) };
     write_in(dir, "AGENTS.md", &format!("{AGENTS_HEADER}{}{herdr}", guide.spec))?;
     write_in(dir, "gpui-kit.d.ts", guide.elements)?;
@@ -175,7 +181,11 @@ pub fn write_guide_now() {
     });
     let elements = herdr_shell::type_declarations(&crate::embed::components());
     let guide = Guide { spec: &spec, herdr: &herdr, elements: &elements, managr: DECLARATIONS };
-    if let Err(e) = write_guide(&user_dir(), &guide) {
+    if let Err(e) = write_guide(&crate::paths::config(), &guide) {
+        eprintln!("managr: {e}");
+    }
+    // Your mods folder beside it, so there's a place to put them.
+    if let Err(e) = crate::paths::real_dir(&user_dir()) {
         eprintln!("managr: {e}");
     }
 }
@@ -269,6 +279,16 @@ mod tests {
         e.report("clock", None).unwrap();
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
         assert!(std::fs::symlink_metadata(d.join("mods/clock.error")).is_err());
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_linked_mods_folder() {
+        let d = temp("linked-mods");
+        std::fs::create_dir_all(d.join("real")).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("mods")).unwrap();
+        assert!(ErrorFiles::new(d.join("mods")).report("clock", Some("boom")).unwrap_err().contains("link"));
+        assert!(write_guide(&d.join("mods"), &guide()).is_err());
+        assert_eq!(std::fs::read_dir(d.join("real")).unwrap().count(), 0);
     }
 
     #[test]

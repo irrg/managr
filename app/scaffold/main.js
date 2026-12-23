@@ -1,5 +1,5 @@
 // {{title}}: a new Managr mod, made by Preferences › Mods › New Mod with AI.
-// The guide is AGENTS.md in the mods folder; run `managr check` on this
+// The guide is AGENTS.md in ~/.config/managr; run `managr check` on this
 // folder after every edit.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";

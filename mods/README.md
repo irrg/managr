@@ -68,10 +68,10 @@ The folder's name is the mod's name: lowercase, with dashes, such as `pomodoro` 
 
 Where mods live:
 
-- **Your mods:** `~/Library/Application Support/Managr/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it: Preferences › Mods › Edit a Copy makes one to work on, and Use Built-in moves it to the Trash.
+- **Your mods:** `~/.config/managr/mods/<name>/`. Put new mods here. A mod here with the same name as a built-in one replaces it: Preferences › Mods › Edit a Copy makes one to work on, and Use Built-in moves it to the Trash.
 - **Built-in mods:** inside the app, at `Managr.app/Contents/Resources/mods/`. Don't edit these.
 
-Your mods folder also holds files Managr rewrites on every start: `AGENTS.md` (this spec), `CLAUDE.md` (pointing at it; only if there's none of your own), `gpui-kit.d.ts` (the elements) and `managr.d.ts` (the `managr` module), for editors and coding agents. Keep your own notes in `AGENTS.local.md`, which Managr never touches. A mod of yours that fails gets a `<name>.error` beside it (section 9).
+Everything of yours is in `~/.config/managr/`: `settings.json` (section 2a), `mods/`, and `storage/`, where Managr keeps what mods save (Managr's to write: don't edit it while Managr runs). Beside them Managr rewrites on every start `AGENTS.md` (this spec), `CLAUDE.md` (pointing at it; only if there's none of your own), `gpui-kit.d.ts` (the elements) and `managr.d.ts` (the `managr` module), for editors and coding agents. Keep your own notes in `AGENTS.local.md` there, which Managr never touches. A mod of yours that fails gets a `<name>.error` beside it in `mods/` (section 9). If `~/.config/managr` is a link (a dotfile manager's), Managr uses the folder it leads to; it never writes through a link inside it, such as a linked `mods/`.
 
 Mods reload when you save, once they have loaded. A new folder is picked up the next time a place asks for it.
 
@@ -782,7 +782,7 @@ export default class Pomodoro extends View {
 }
 ```
 
-To use it: copy the folder into `~/Library/Application Support/Managr/mods/pomodoro/`, then add it to an items section of the rail (section 8) or place it as a section (section 8a), in Preferences › Mods, or open it from Managr's menu bar item.
+To use it: copy the folder into `~/.config/managr/mods/pomodoro/`, then add it to an items section of the rail (section 8) or place it as a section (section 8a), in Preferences › Mods, or open it from Managr's menu bar item.
 
 ## 11. Checklist before you're done
 

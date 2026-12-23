@@ -1,4 +1,4 @@
-//! Preferences › Mods › New Mod with AI…: makes `<mods folder>/<name>/`
+//! Preferences › Mods › New Mod with AI…: makes `~/.config/managr/mods/<name>/`
 //! with a minimal mod that passes `managr check` (`app/scaffold/`), and the
 //! starter prompt for a coding agent.
 //!
@@ -38,14 +38,15 @@ pub fn fill(template: &str, name: &str) -> String {
     template.replace("{{title}}", &title(name))
 }
 
-/// Makes the mod `name` in `mods` (the mods folder, made if needed) and
-/// returns its folder. `built_in`: whether a name is a built-in mod's.
+/// Makes the mod `name` in `mods` (the mods folder, made if needed, never
+/// a link) and returns its folder. `built_in`: whether a name is a
+/// built-in mod's.
 pub fn create(mods: &Path, name: &str, built_in: &dyn Fn(&str) -> bool) -> Result<PathBuf, String> {
     check_name(name)?;
     if built_in(name) {
         return Err(format!("{name} is a built-in mod's name, and yours would replace it: pick another (or use Edit a Copy to change {name})."));
     }
-    std::fs::create_dir_all(mods).map_err(|e| format!("cannot make {}: {e}", mods.display()))?;
+    crate::paths::real_dir(mods)?;
     let dir = mods.join(name);
     // Fails if anything (a folder, a file, a link) is there already.
     std::fs::create_dir(&dir).map_err(|e| match e.kind() {
@@ -71,15 +72,16 @@ pub fn create(mods: &Path, name: &str, built_in: &dyn Fn(&str) -> bool) -> Resul
 }
 
 /// The prompt to paste into a coding agent for the new mod at `dir`;
-/// `program` is Managr's program, for when `managr` isn't on PATH.
-pub fn prompt(dir: &Path, program: &Path) -> String {
-    let mods = dir.parent().unwrap_or(dir);
+/// `root` is your folder (~/.config/managr), where the guide is beside
+/// settings.json and the mods; `program` is Managr's program, for when
+/// `managr` isn't on PATH.
+pub fn prompt(dir: &Path, root: &Path, program: &Path) -> String {
     format!(
         "I'd like a new Managr mod. Its folder is ready, with a starting point that passes the check:
 
   {dir}
 
-Use the managr skill (or run `managr --skill` and follow it), and read AGENTS.md in {mods} before you start.
+Use the managr skill (or run `managr --skill` and follow it), and read AGENTS.md in {root} before you start (and AGENTS.local.md there, if present). Everything of mine for Managr is in that folder: settings.json, the mods, the guide.
 
 Run `managr check \"{dir}\"` after every edit, and fix what it says until it passes. Then look at it in the running app with `managr shot /tmp/managr-shot.png`. If `managr` isn't found, use {program}.
 
@@ -90,7 +92,7 @@ If what follows is empty or unclear, ask me before you build anything.
 What the mod should do:
 ",
         dir = dir.display(),
-        mods = mods.display(),
+        root = root.display(),
         program = program.display(),
     )
 }
@@ -161,14 +163,24 @@ mod tests {
 
     #[test]
     fn the_prompt_names_the_folder_the_skill_and_the_check() {
-        let p = prompt(Path::new("/Users/me/Library/Application Support/Managr/mods/clock"), Path::new("/Applications/Managr.app/Contents/MacOS/managr"));
-        assert!(p.contains("/Users/me/Library/Application Support/Managr/mods/clock"));
+        let p = prompt(Path::new("/Users/me/.config/managr/mods/clock"), Path::new("/Users/me/.config/managr"), Path::new("/Applications/Managr.app/Contents/MacOS/managr"));
+        assert!(p.contains("/Users/me/.config/managr/mods/clock"));
         assert!(p.contains("managr skill") && p.contains("managr --skill"));
-        assert!(p.contains("managr check \"/Users/me/Library/Application Support/Managr/mods/clock\"") && p.contains("after every edit"));
-        assert!(p.contains("AGENTS.md in /Users/me/Library/Application Support/Managr/mods"));
+        assert!(p.contains("managr check \"/Users/me/.config/managr/mods/clock\"") && p.contains("after every edit"));
+        assert!(p.contains("AGENTS.md in /Users/me/.config/managr before"));
+        assert!(!p.contains("Application Support"));
         assert!(p.contains("capabilities it declares") && p.contains("Preferences › Permissions"));
         assert!(p.contains("/Applications/Managr.app/Contents/MacOS/managr"));
         // Typed last in a terminal: the description goes at the very end.
         assert!(p.ends_with("What the mod should do:\n"));
+    }
+
+    #[test]
+    fn a_linked_mods_folder_is_never_written_through() {
+        let d = temp("linked-mods");
+        std::fs::create_dir_all(d.join("real")).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("mods")).unwrap();
+        assert!(create(&d.join("mods"), "clock", &none).unwrap_err().contains("link"));
+        assert_eq!(std::fs::read_dir(d.join("real")).unwrap().count(), 0);
     }
 }

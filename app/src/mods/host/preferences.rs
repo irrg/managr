@@ -109,7 +109,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
                 Ok(name) if !name.is_empty() => user_dir().join(name),
                 _ => user_dir(),
             };
-            let _ = std::fs::create_dir_all(user_dir());
+            let _ = crate::paths::real_dir(&user_dir());
             let _ = std::process::Command::new("open").arg(&dir).spawn();
             Ok(HostValue::Null)
         })
@@ -172,7 +172,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
             let answer = match crate::new_mod::create(&user_dir(), &name, &built_in) {
                 Ok(dir) => {
                     let program = crate::install::program().unwrap_or_else(|_| std::path::PathBuf::from("/Applications/Managr.app/Contents/MacOS/managr"));
-                    serde_json::json!({ "name": name, "path": dir.display().to_string(), "prompt": crate::new_mod::prompt(&dir, &program) })
+                    serde_json::json!({ "name": name, "path": dir.display().to_string(), "prompt": crate::new_mod::prompt(&dir, &crate::paths::config(), &program) })
                 }
                 Err(e) => serde_json::json!({ "error": e }),
             };

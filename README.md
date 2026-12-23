@@ -88,8 +88,10 @@ second, and comments you add are kept.
 ## Mods
 
 The built-in mods are in [mods/](mods). Your own go in
-`~/Library/Application Support/Managr/mods/`, and one with the same name as
-a built-in replaces it. To change a built-in mod, choose it in Preferences ›
+`~/.config/managr/mods/`, and one with the same name as a built-in replaces
+it. Everything of yours is in `~/.config/managr/`: settings, mods, what mods
+save (`storage/`), and the guide for coding agents (`AGENTS.md`), so an agent
+opened there sees it all. To change a built-in mod, choose it in Preferences ›
 Mods and click Edit a Copy; Use Built-in puts your copy in the Trash.
 [mods/README.md](mods/README.md) is the mod spec:
 what a mod's folder holds, the settings it can declare, and what it can ask

@@ -23,7 +23,7 @@ pub fn path() -> PathBuf {
     if let Some(p) = TEST_PATH.with_borrow(|p| p.clone()) {
         return p;
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/settings.json")
+    crate::paths::config().join("settings.json")
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ pub fn socket_path() -> PathBuf {
 }
 
 fn file() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/signals.json")
+    crate::paths::config().join("signals.json")
 }
 
 /// Live signals by key (`source:id`), and what you dismissed: the `updated`

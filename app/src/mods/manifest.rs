@@ -3,36 +3,48 @@
 
 use super::*;
 
-/// Managr's folder in Application Support (mods you install, mod storage).
+/// Managr's plumbing in Application Support (helper apps, the socket):
+/// crate::paths, where each path is defined.
 pub fn support() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Managr")
+    crate::paths::support()
 }
 
-/// Your mods: `~/Library/Application Support/Managr/mods/`.
+/// Your mods: `~/.config/managr/mods/` (crate::paths).
 pub fn user_dir() -> PathBuf {
-    support().join("mods")
+    crate::paths::mods_dir()
 }
 
 /// The built-in mods: the repo's `mods/` for a build run from the repo
 /// (so edits reload live), else the copy inside the app. A tile or helper
 /// app (in Application Support) has none of its own: it uses the copy in
-/// the Managr.app it was made from, which its Info.plist names.
+/// the Managr.app it was made from, which its Info.plist names. Never in
+/// your folder (`~/.config/managr`, which has a `mods/` of its own): what's
+/// there is yours, never built in (0034).
 pub fn builtin_dir() -> PathBuf {
     let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
-    let repo = exe.as_ref().and_then(|exe| exe.ancestors().find(|a| a.join("mods").is_dir() && a.join("app").is_dir()).map(|a| a.join("mods")));
-    let bundled = exe.as_ref().and_then(|exe| {
-        exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.join("Contents/Resources/mods"))
-    });
-    repo.or(bundled.filter(|d| d.is_dir()))
+    builtin_beside(exe.as_deref(), &crate::paths::home())
         .or_else(|| helpers_managr().map(|app| app.join("Contents/Resources/mods")).filter(|d| d.is_dir()))
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods"))
 }
 
+/// The built-ins for the program `exe` (canonical): the repo's `mods/` it
+/// was built in, else its app's. None for a program in your folder
+/// (`home`'s ~/.config/managr), or found through one.
+pub(super) fn builtin_beside(exe: Option<&std::path::Path>, home: &std::path::Path) -> Option<PathBuf> {
+    let exe = exe.filter(|e| !crate::paths::in_config_of(home, e))?;
+    let repo = exe.ancestors().find(|a| a.join("mods").is_dir() && a.join("app").is_dir()).map(|a| a.join("mods"));
+    let bundled = exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(|a| a.join("Contents/Resources/mods"));
+    repo.or(bundled.filter(|d| d.is_dir())).filter(|d| !crate::paths::in_config_of(home, d))
+}
+
 /// In a tile or helper app, the Managr.app it was made from, which its
 /// Info.plist names (helper_app.rs), when that's an app with Managr's
-/// bundle id. None in Managr itself.
+/// bundle id, outside your folder and Application Support's. None in
+/// Managr itself.
 pub fn helpers_managr() -> Option<PathBuf> {
-    managr_named(own_info(crate::helper_app::MANAGR_APP_KEY)).filter(|app| crate::script_check::bundle_id(&app.to_string_lossy()).as_deref() == Some("dev.irrg.managr"))
+    managr_named(own_info(crate::helper_app::MANAGR_APP_KEY))
+        .filter(|app| !crate::paths::in_config(app) && !crate::paths::in_support(app))
+        .filter(|app| crate::script_check::bundle_id(&app.to_string_lossy()).as_deref() == Some("dev.irrg.managr"))
 }
 
 /// An app a helper's Info.plist names: an absolute path to an app, with
@@ -98,7 +110,8 @@ pub(super) fn plain_name(name: &str) -> Result<(), String> {
 pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
     plain_name(name)?;
     let (src, dst) = (builtin_dir().join(name), user_dir().join(name));
-    if dst.exists() {
+    crate::paths::real_dir(&user_dir())?;
+    if std::fs::symlink_metadata(&dst).is_ok() {
         return Err(format!("you already have a mod called {name}"));
     }
     copy_dir(&src, &dst).map_err(|e| format!("cannot copy {name}: {e}"))?;
@@ -110,7 +123,8 @@ pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
 pub fn drop_copy(name: &str) -> Result<(), String> {
     plain_name(name)?;
     let dir = user_dir().join(name);
-    if !dir.join("mod.json").is_file() {
+    let real = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+    if !real || !dir.join("mod.json").is_file() {
         return Err(format!("you have no copy of {name}"));
     }
     let trash = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".Trash");
@@ -126,7 +140,7 @@ pub fn drop_copy(name: &str) -> Result<(), String> {
 /// stay, for if it comes back.
 pub fn remove_mod(name: &str) -> Result<(), String> {
     let builtin = |n: &str| builtin_dir().join(n).join("mod.json").is_file();
-    remove_mod_in(&support(), name, &builtin, &crate::pin::trash)
+    remove_mod_in(&user_dir(), &support(), name, &builtin, &crate::pin::trash)
 }
 
 /// A name Remove takes: letters, digits and dashes, starting with a letter
@@ -140,14 +154,19 @@ pub(super) fn removable_name(name: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(format!("{name:?} isn't a name Managr removes: move its folder to the Trash in Finder")) }
 }
 
-/// remove_mod with Managr's folder in Application Support (`support`), the
-/// built-ins and the Trash given.
-pub(super) fn remove_mod_in(support: &std::path::Path, name: &str, builtin: &dyn Fn(&str) -> bool, trash: &dyn Fn(&std::path::Path) -> Result<(), String>) -> Result<(), String> {
+/// remove_mod with your mods folder (`mods`), Managr's folder in
+/// Application Support (`support`, its helper apps), the built-ins and the
+/// Trash given.
+pub(super) fn remove_mod_in(mods: &std::path::Path, support: &std::path::Path, name: &str, builtin: &dyn Fn(&str) -> bool, trash: &dyn Fn(&std::path::Path) -> Result<(), String>) -> Result<(), String> {
     removable_name(name)?;
     if name == PREFERENCES || builtin(name) {
         return Err(format!("{name} is built in: Use Built-in drops your copy"));
     }
-    let dir = support.join("mods").join(name);
+    // Not through a linked mods folder.
+    if !std::fs::symlink_metadata(mods).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("you have no mod called {name}"));
+    }
+    let dir = mods.join(name);
     let real = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
     if !real || !dir.join("mod.json").is_file() {
         return Err(format!("you have no mod called {name}"));
@@ -241,7 +260,8 @@ pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result
     Ok(())
 }
 
-/// Whether a mod is yours (in Application Support) rather than built in.
+/// Whether a mod is yours (in your mods folder, ~/.config/managr/mods)
+/// rather than built in.
 pub fn is_yours(name: &str) -> bool {
     user_dir().join(name).join("mod.json").is_file()
 }
@@ -788,22 +808,24 @@ mod tests {
         assert!(trusted_by(PREFERENCES, true, true));
     }
 
-    /// A Managr folder in a temp "home", with world-clock and its helpers.
-    fn removal_fixture(tag: &str) -> PathBuf {
-        let support = std::env::temp_dir().join(format!("managr-removal-home-{tag}-{}/Library/Application Support/Managr", std::process::id()));
-        let _ = std::fs::remove_dir_all(&support);
+    /// A temp "home" with world-clock in its mods folder (returned first)
+    /// and its helpers in Application Support's Managr folder (second).
+    fn removal_fixture(tag: &str) -> (PathBuf, PathBuf) {
+        let home = std::env::temp_dir().join(format!("managr-removal-home-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (mods, support) = (crate::paths::config_in(&home).join("mods"), crate::paths::support_in(&home));
         let app = |dir: &str, name: &str, id: &str| {
             let contents = support.join(dir).join(format!("{name}.app/Contents"));
             std::fs::create_dir_all(&contents).unwrap();
             std::fs::write(contents.join("Info.plist"), format!("<plist><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")).unwrap();
             std::fs::write(support.join(dir).join(format!("{name}.stamp")), "rt:1").unwrap();
         };
-        std::fs::create_dir_all(support.join("mods/world-clock")).unwrap();
-        std::fs::write(support.join("mods/world-clock/mod.json"), "{}").unwrap();
+        std::fs::create_dir_all(mods.join("world-clock")).unwrap();
+        std::fs::write(mods.join("world-clock/mod.json"), "{}").unwrap();
         app("brokers", "Managr World Clock", "dev.irrg.managr.mod.world-clock");
         app("brokers", "Managr World Clock 2", "dev.irrg.managr.mod.world-clock-2");
         app("Tiles", "world-clock", "dev.irrg.managr.tile.world-clock");
-        support
+        (mods, support)
     }
 
     /// Moves into the fixture's own Trash, noting what went.
@@ -816,7 +838,7 @@ mod tests {
 
     #[test]
     fn remove_trashes_your_mod_and_its_helpers_and_leaves_the_rail() {
-        let support = removal_fixture("ok");
+        let (mods, support) = removal_fixture("ok");
         crate::settings::scratch(
             "remove-ok",
             r#"{
@@ -831,9 +853,9 @@ mod tests {
         );
         let went = std::cell::RefCell::new(Vec::new());
         let trash = |p: &std::path::Path| fake_trash(&support, &went, p);
-        remove_mod_in(&support, "world-clock", &|n| n == "rail", &trash).unwrap();
+        remove_mod_in(&mods, &support, "world-clock", &|n| n == "rail", &trash).unwrap();
         let went = went.into_inner();
-        assert_eq!(went[0], support.join("mods/world-clock"));
+        assert_eq!(went[0], mods.join("world-clock"));
         assert!(went.contains(&support.join("brokers/Managr World Clock.app")));
         assert!(went.contains(&support.join("Tiles/world-clock.app")));
         assert_eq!(went.len(), 3, "{went:?}");
@@ -855,31 +877,77 @@ mod tests {
 
     #[test]
     fn remove_refuses_odd_names_built_ins_and_what_isnt_yours() {
-        let support = removal_fixture("refuse");
+        let (mods, support) = removal_fixture("refuse");
         crate::settings::scratch("remove-refuse", "{ \"rail\": { \"items\": [\"world-clock\"] } }\n");
         let went = std::cell::RefCell::new(Vec::new());
         let trash = |p: &std::path::Path| fake_trash(&support, &went, p);
         for bad in ["", ".", "..", "../mods", "a/b", ".hidden", "-x", "World Clock", "clock\n", "ok;rm"] {
-            assert!(remove_mod_in(&support, bad, &|_| false, &trash).is_err(), "{bad:?}");
+            assert!(remove_mod_in(&mods, &support, bad, &|_| false, &trash).is_err(), "{bad:?}");
         }
         // A built-in's name (your copy is dropped with Use Built-in), Preferences.
-        std::fs::create_dir_all(support.join("mods/rail")).unwrap();
-        std::fs::write(support.join("mods/rail/mod.json"), "{}").unwrap();
-        assert!(remove_mod_in(&support, "rail", &|n| n == "rail", &trash).unwrap_err().contains("Use Built-in"));
-        assert!(remove_mod_in(&support, PREFERENCES, &|_| false, &trash).is_err());
+        std::fs::create_dir_all(mods.join("rail")).unwrap();
+        std::fs::write(mods.join("rail/mod.json"), "{}").unwrap();
+        assert!(remove_mod_in(&mods, &support, "rail", &|n| n == "rail", &trash).unwrap_err().contains("Use Built-in"));
+        assert!(remove_mod_in(&mods, &support, PREFERENCES, &|_| false, &trash).is_err());
         // None of that name; a folder without mod.json; a link to a folder.
-        assert!(remove_mod_in(&support, "nothing", &|_| false, &trash).is_err());
-        std::fs::create_dir_all(support.join("mods/notes")).unwrap();
-        assert!(remove_mod_in(&support, "notes", &|_| false, &trash).is_err());
-        std::os::unix::fs::symlink(support.join("mods/world-clock"), support.join("mods/linked")).unwrap();
-        assert!(remove_mod_in(&support, "linked", &|_| false, &trash).is_err());
+        assert!(remove_mod_in(&mods, &support, "nothing", &|_| false, &trash).is_err());
+        std::fs::create_dir_all(mods.join("notes")).unwrap();
+        assert!(remove_mod_in(&mods, &support, "notes", &|_| false, &trash).is_err());
+        std::os::unix::fs::symlink(mods.join("world-clock"), mods.join("linked")).unwrap();
+        assert!(remove_mod_in(&mods, &support, "linked", &|_| false, &trash).is_err());
         assert!(went.borrow().is_empty());
         // The Trash refusing the folder: nothing else is touched.
         let refuse = |_: &std::path::Path| Err("no Trash".to_string());
-        assert!(remove_mod_in(&support, "world-clock", &|_| false, &refuse).is_err());
-        assert!(support.join("mods/world-clock/mod.json").is_file());
+        assert!(remove_mod_in(&mods, &support, "world-clock", &|_| false, &refuse).is_err());
+        assert!(mods.join("world-clock/mod.json").is_file());
         assert!(support.join("Tiles/world-clock.app").is_dir());
         assert_eq!(crate::settings::get("rail", "items"), Some(serde_json::json!(["world-clock"])));
+    }
+
+    #[test]
+    fn nothing_in_your_folder_is_built_in() {
+        let home = std::env::temp_dir().join(format!("managr-builtin-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let home = { std::fs::create_dir_all(&home).unwrap(); home.canonicalize().unwrap() };
+        let mk = |p: &str| std::fs::create_dir_all(home.join(p)).unwrap();
+        // An app's own built-ins, and a repo's.
+        mk("Applications/Managr.app/Contents/Resources/mods");
+        mk("src/managr/mods");
+        mk("src/managr/app/target/release");
+        let app_exe = home.join("Applications/Managr.app/Contents/MacOS/managr");
+        assert_eq!(builtin_beside(Some(&app_exe), &home), Some(home.join("Applications/Managr.app/Contents/Resources/mods")));
+        assert_eq!(builtin_beside(Some(&home.join("src/managr/app/target/release/managr")), &home), Some(home.join("src/managr/mods")));
+        // ~/.config/managr has a mods/; with an app/ beside it, or a copy of
+        // Managr.app in it, it still isn't where built-ins come from.
+        mk(".config/managr/mods/rail");
+        mk(".config/managr/app/target/release");
+        mk(".config/managr/mods/x/Managr.app/Contents/Resources/mods");
+        assert_eq!(builtin_beside(Some(&home.join(".config/managr/app/target/release/managr")), &home), None);
+        assert_eq!(builtin_beside(Some(&home.join(".config/managr/mods/x/Managr.app/Contents/MacOS/managr")), &home), None);
+        // Nor when ~/.config/managr is a link to a folder elsewhere.
+        let linked = std::env::temp_dir().join(format!("managr-builtin-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&linked);
+        std::fs::create_dir_all(linked.join("dots/managr/app/target/release")).unwrap();
+        std::fs::create_dir_all(linked.join("dots/managr/mods")).unwrap();
+        std::fs::create_dir_all(linked.join(".config")).unwrap();
+        std::os::unix::fs::symlink(linked.join("dots/managr"), linked.join(".config/managr")).unwrap();
+        let real = linked.canonicalize().unwrap();
+        assert_eq!(builtin_beside(Some(&real.join("dots/managr/app/target/release/managr")), &linked), None);
+        assert_eq!(builtin_beside(None, &home), None);
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&linked);
+    }
+
+    #[test]
+    fn remove_refuses_a_linked_mods_folder() {
+        let (mods, support) = removal_fixture("linked-mods");
+        let elsewhere = support.join("elsewhere");
+        std::fs::rename(&mods, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &mods).unwrap();
+        let went = std::cell::RefCell::new(Vec::new());
+        let trash = |p: &std::path::Path| fake_trash(&support, &went, p);
+        assert!(remove_mod_in(&mods, &support, "world-clock", &|_| false, &trash).is_err());
+        assert!(went.borrow().is_empty() && elsewhere.join("world-clock/mod.json").is_file());
     }
 
     #[test]

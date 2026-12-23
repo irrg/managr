@@ -20,6 +20,7 @@ mod herdr_compat;
 mod icons;
 mod order;
 mod palette;
+mod paths;
 use palette::p;
 mod permissions;
 mod prefs;
@@ -71,10 +72,13 @@ fn move_old_config() {
             }
         }
     }
-    // Mod storage moved to Application Support when widgets became mods.
-    let (old, new) = (home.join(".config/managr/widgets"), mods::support().join("storage"));
-    if old.is_dir() && !new.exists() {
-        let _ = std::fs::create_dir_all(mods::support());
+    // Your mods and their storage moved from Application Support into
+    // ~/.config/managr (decision 0034).
+    paths::move_to_config_now();
+    // Mod storage from when mods were widgets (~/.config/managr/widgets).
+    let (old, new) = (home.join(".config/managr/widgets"), paths::storage_dir());
+    let old_real = std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir());
+    if old_real && std::fs::symlink_metadata(&new).is_err() {
         if let Err(e) = std::fs::rename(&old, &new) {
             eprintln!("managr: cannot move {} to {}: {e}", old.display(), new.display());
         }
@@ -164,7 +168,7 @@ fn main() {
     settings::migrate();
     // So did routes (into the rail's and popovers' settings) and switched-off mods.
     mods::migrate();
-    // The mod guide, type files and CLAUDE.md in your mods folder, fresh
+    // The mod guide, type files and CLAUDE.md in ~/.config/managr, fresh
     // from this Managr (mods/folder.rs).
     mods::write_guide_now();
     // `managr --tabs <bundle id>`: print a browser's tabs and how long reading took.

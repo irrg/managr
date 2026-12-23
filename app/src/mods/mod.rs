@@ -21,10 +21,10 @@
 //! tile or card, `width`, `height`, the app `icon`'s shape in the rail,
 //! and the `app` it's drawn for).
 //!
-//! Mods live in `~/Library/Application Support/Managr/mods/` (yours) and
-//! built into the app (the repo's `mods/` folder); one folder each, yours
-//! overriding a built-in of the same name. Their storage is in
-//! `~/Library/Application Support/Managr/storage/`.
+//! Mods live in `~/.config/managr/mods/` (yours) and built into the app
+//! (the repo's `mods/` folder); one folder each, yours overriding a built-in
+//! of the same name. Their storage is in `~/.config/managr/storage/`
+//! (crate::paths, decision 0034).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -158,8 +158,7 @@ impl Mods {
     /// with Managr standing in for herdr's module. Kept as `herdr:<name>`.
     pub fn load_herdr_mod(&mut self, name: &str, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let dir = crate::herdr_compat::mod_dir(name).ok_or_else(|| format!("herdr's mod {name} isn't installed"))?;
-        let store = support().join("storage").join(format!("herdr-{name}.json"));
-        let _ = std::fs::create_dir_all(store.parent().unwrap_or(&support()));
+        let store = crate::paths::storage_for_writes().join(format!("herdr-{name}.json"));
         let policy = Policy::new()
             .with_application(format!("managr.herdr.{name}"))
             .with_capabilities(Capabilities::new().read_roots([dir.clone(), crate::herdr_compat::home()]).storage(true))
@@ -242,10 +241,7 @@ fn build_error(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &App) -> Option<
 /// the `managr` module. No network, no running programs. Built-in mods may
 /// also write the clipboard (Preferences' Copy buttons); mods you add may not.
 fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
-    let store = support().join("storage").join(format!("{}.json", key.replace(':', "-")));
-    if let Some(parent) = store.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let store = crate::paths::storage_for_writes().join(format!("{}.json", key.replace(':', "-")));
     Policy::new()
         .with_application(format!("managr.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(is_trusted(name)))

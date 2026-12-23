@@ -9,15 +9,18 @@ mods facts and verbs through the `managr` module.
 
 ## Where things live
 
-- Mods: `~/Library/Application Support/Managr/mods/<name>/`. Make new mods
-  here. A folder with a built-in mod's name replaces that mod.
-- Settings: `~/.config/managr/settings.json`, one block per mod. The person
-  edits it (or Preferences › Mods); read it with `settings()`.
-- The guide: `AGENTS.md` in the mods folder (the mod spec, then the parts
-  of herdr's guide true for Managr), with `gpui-kit.d.ts` (elements)
-  and `managr.d.ts` (the `managr` module) beside it. Managr rewrites them on
-  every start; the person's own notes are in `AGENTS.local.md`. Read
-  `AGENTS.md` (and `AGENTS.local.md` if present) before writing a mod.
+Everything is in `~/.config/managr/`:
+
+- `mods/<name>/`: the person's mods. Make new mods here. A folder with a
+  built-in mod's name replaces that mod.
+- `settings.json`: one block per mod. The person edits it (or Preferences ›
+  Mods); read it with `settings()`.
+- The guide: `AGENTS.md` (the mod spec, then the parts of herdr's guide
+  true for Managr), with `gpui-kit.d.ts` (elements) and `managr.d.ts` (the
+  `managr` module) beside it. Managr rewrites them on every start; the
+  person's own notes are in `AGENTS.local.md`. Read `AGENTS.md` (and
+  `AGENTS.local.md` if present) before writing a mod.
+- `storage/` and `state.json` are Managr's: don't edit them.
 - Don't edit the built-in mods inside `Managr.app`.
 
 ## The command
@@ -48,13 +51,13 @@ mod to make for each.
 2. Check it:
 
    ```sh
-   managr check ~/Library/Application\ Support/Managr/mods/<name>
+   managr check ~/.config/managr/mods/<name>
    ```
 
    It checks `mod.json` and loads and renders the view once, without
    Managr running. It exits nonzero with the exact error (file, line,
    message). `--place rail|section|popover|tile|surface` picks what `props()` says.
-3. Look for `<name>.error` in the mods folder: Managr writes it when your
+3. Look for `<name>.error` in `~/.config/managr/mods/`: Managr writes it when your
    mod fails to load or its view throws in the running app, and deletes it
    once the mod loads cleanly.
 4. See it in the running app:

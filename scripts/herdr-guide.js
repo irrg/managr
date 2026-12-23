@@ -112,7 +112,7 @@ export function render(md, rev, parts = PARTS) {
     "",
     "# From herdr's guide",
     "",
-    "Managr runs mods on herdr's mod runtime, so parts of herdr's own guide hold here too. They follow verbatim, each under a note on what's different in Managr. Where herdr's text disagrees with a note or with the guide above, Managr's word wins. Your mods folder is `~/Library/Application Support/Managr/mods/` (herdr's text says `~/.config/herdr-app/`), and the type files beside this guide are the truth for Managr.",
+    "Managr runs mods on herdr's mod runtime, so parts of herdr's own guide hold here too. They follow verbatim, each under a note on what's different in Managr. Where herdr's text disagrees with a note or with the guide above, Managr's word wins. Your mods folder is `~/.config/managr/mods/` (herdr's text says `~/.config/herdr-app/`), and the type files beside this guide are the truth for Managr.",
   ];
   for (const part of parts) {
     out.push("", "---", "", `## In Managr: ${part.title}`, "", part.note, "", extract(md, part));

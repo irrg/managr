@@ -12,7 +12,7 @@ fn path() -> std::path::PathBuf {
     if let Some(dir) = crate::settings::scratch_dir() {
         return dir.join("state.json");
     }
-    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/managr/state.json")
+    crate::paths::config().join("state.json")
 }
 
 fn read() -> Map<String, Value> {

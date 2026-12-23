@@ -43,3 +43,4 @@ Managr is; these say why the code looks like it does.
 | 0031 | [Wide mode leaves main, parked on branch wide-mode](0031-wide-mode-parked.md) | 2026-12-22 |
 | 0032 | [Built-in mods load from the signed app, which nothing writes to](0032-built-ins-stay-in-the-signed-app.md) | 2026-12-22 |
 | 0033 | [Public IP: one request on a click, to Cloudflare](0033-public-ip-from-cloudflare.md) | 2026-12-23 |
+| 0034 | [Everything of yours is in ~/.config/managr](0034-everything-of-yours-in-config.md) | 2026-12-23 |

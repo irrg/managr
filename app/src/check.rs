@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_mod_inside_an_app_is_checked_from_a_copy() {
         assert!(in_app(Path::new("/Applications/Managr.app/Contents/Resources/mods/rail")));
-        assert!(!in_app(Path::new("/Users/me/Library/Application Support/Managr/mods/clock")));
+        assert!(!in_app(Path::new("/Users/me/.config/managr/mods/clock")));
         assert!(!in_app(Path::new("/Users/me/src/managr/mods/rail")));
         assert!(!in_app(Path::new("/Users/me/odd.app")));
     }
