@@ -54,6 +54,32 @@ export function dbm(v) {
   return typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)} dBm` : "–";
 }
 
+// Whether to use another copy's shared sample instead of taking one: the
+// copy that sampled last keeps sampling, and the others follow it while
+// it's fresh, so two copies never split the counters' interval or double
+// the history. A value that isn't one of ours (any mod can share under
+// the key), or is dated in the future, is ignored.
+export function follow(theirs, me, now, ms) {
+  if (!theirs || typeof theirs !== "object" || !Array.isArray(theirs.history)) return false;
+  if (typeof theirs.at !== "number" || theirs.at > now) return false;
+  return theirs.by !== me && now - theirs.at < ms * 1.5;
+}
+
+// Whether a read should also ask wifiName(): only where the name shows
+// (not the rail item, so the Location prompt never comes at launch), only
+// while wifiInfo() has no name (a tile, or Location not yet allowed), and
+// then once per link, or each 30 s to notice a grant.
+export function askName(place, info, asked, now) {
+  if (place === "rail" || !info || info.ssid) return false;
+  if (!asked) return true;
+  return asked.link !== linkOf(info) || now - asked.at >= 30_000;
+}
+
+// What identifies the joined network well enough to re-ask its name.
+export function linkOf(info) {
+  return info ? `${info.interface}|${info.channel}|${info.router}|${info.ip}` : "";
+}
+
 // How long the sparkline looks back.
 export const WINDOW_MS = 60_000;
 

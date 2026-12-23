@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { interval, due, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "../mods/wifi/wifi.js";
+import { interval, due, follow, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "../mods/wifi/wifi.js";
 
 test("the refresh setting falls back and is kept in range", () => {
   assert.equal(interval(2), 2000);
@@ -99,4 +99,27 @@ test("bars fill from the right, one per sample", () => {
   assert.equal(b.at(-1), 39);
   assert.equal(b[0], 10);
   assert.deepEqual(bars([], "down", 20, 3), [null, null, null]);
+});
+
+test("one copy samples; the others follow it while it's fresh", () => {
+  const theirs = { at: 10_000, by: 1, history: [] };
+  assert.equal(follow(theirs, 2, 11_000, 2000), true);
+  assert.equal(follow(theirs, 1, 11_000, 2000), false);
+  assert.equal(follow(theirs, 2, 13_000, 2000), false);
+  assert.equal(follow({ ...theirs, at: 20_000 }, 2, 11_000, 2000), false);
+  assert.equal(follow({ at: 10_000, by: 1 }, 2, 11_000, 2000), false);
+  assert.equal(follow(null, 2, 11_000, 2000), false);
+  assert.equal(follow("x", 2, 11_000, 2000), false);
+});
+
+test("the name is asked for only where it shows, and seldom", () => {
+  const info = { ssid: null, interface: "en0", channel: 1, router: "r", ip: "i" };
+  assert.equal(askName("rail", info, null, 0), false);
+  assert.equal(askName("popover", null, null, 0), false);
+  assert.equal(askName("popover", { ...info, ssid: "Home" }, null, 0), false);
+  assert.equal(askName("popover", info, null, 0), true);
+  const asked = { link: linkOf(info), at: 0 };
+  assert.equal(askName("tile", info, asked, 10_000), false);
+  assert.equal(askName("tile", info, asked, 30_000), true);
+  assert.equal(askName("tile", { ...info, channel: 36 }, asked, 10_000), true);
 });

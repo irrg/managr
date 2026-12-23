@@ -66,8 +66,40 @@ test("a slower refresh means fewer, wider bars", async () => {
 
 test("a card opening later picks up the rail item's history", async () => {
   const history = Array.from({ length: 20 }, (_, i) => ({ at: 1_000_000 - (20 - i) * 2000, up: 1, down: 1 }));
-  const m = await wifi({ shared: { "wifi.history": { at: 1_000_000 - 1500, history, rates: { up: 1, down: 1 } } } });
-  assert.equal(m.view.history.length, 21);
+  const m = await wifi({ shared: { "wifi.history": { at: 1_000_000 - 1500, by: -1, history, rates: { up: 1, down: 1 } } } });
+  // It follows the copy that's sampling, without a sample of its own.
+  assert.equal(m.view.history.length, 20);
+  assert.equal(m.called("networkRates").length, 0);
+  // Once that copy stops, it samples itself, from that history.
+  await m.advance(4000);
+  assert.ok(m.called("networkRates").length >= 1);
+  assert.ok(m.view.history.length > 20);
+  assert.equal(m.state.shared["wifi.history"].by, m.view.me);
+  m.unmount();
+});
+
+test("a shared value dated in the future is ignored", async () => {
+  const bad = { at: 9_999_999_999, by: -1, history: [{ at: 9_999_999_999, up: 1e12, down: 1e12 }], rates: null };
+  const m = await wifi({ shared: { "wifi.history": bad } });
+  assert.equal(m.called("networkRates").length, 1);
+  assert.equal(m.view.history.length, 1);
+  assert.equal(m.view.history[0].down, 1_500_000);
+  m.unmount();
+});
+
+test("the rail item never asks for the network's name", async () => {
+  const m = await wifi({ place: "rail", info: { ...link, ssid: null } });
+  await m.advance(10_000);
+  assert.equal(m.called("wifiName").length, 0);
+  m.unmount();
+});
+
+test("without a name the card asks once per network, and again after 30 s", async () => {
+  const m = await wifi({ info: { ...link, ssid: null }, name: null });
+  await m.advance(10_000);
+  assert.equal(m.called("wifiName").length, 1);
+  await m.advance(22_000);
+  assert.equal(m.called("wifiName").length, 2);
   m.unmount();
 });
 

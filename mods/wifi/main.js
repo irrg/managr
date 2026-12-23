@@ -4,11 +4,12 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, props, settings, checking, hasIcon, wifiInfo, wifiName, networkRates, shared, share } from "managr";
-import { interval, due, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "./wifi.js";
+import { interval, due, follow, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "./wifi.js";
 
 // The rate history lives in memory, shared between this mod's copies (the
 // rail item stays loaded; a card opening later picks up its history).
 const KEY = "wifi.history";
+let copies = 0;
 
 export default class Wifi extends View {
   init(_props, cx) {
@@ -19,6 +20,8 @@ export default class Wifi extends View {
     this.history = [];
     this.last = 0;
     this.copied = false;
+    this.me = ++copies;
+    this.asked = null;
     if (checking()) return;
     this.read(cx);
     // Checked each second against the setting as it is now, so a change
@@ -33,11 +36,18 @@ export default class Wifi extends View {
     this.sample();
     cx.spawn(async (cx) => {
       try {
-        this.info = await wifiInfo();
+        const info = await wifiInfo();
         // wifiInfo() has the name once Location is allowed; wifiName()
         // asks for Location the first time, and answers in a tile, whose
         // own process has no Location of its own.
-        this.name = this.info ? this.info.ssid || (await wifiName()) : null;
+        const now = Date.now();
+        if (!info) this.name = null;
+        else if (info.ssid) this.name = info.ssid;
+        else if (askName(props().place, info, this.asked, now)) {
+          this.asked = { link: linkOf(info), at: now };
+          this.name = await wifiName();
+        } else if (this.asked?.link !== linkOf(info)) this.name = null;
+        this.info = info;
       } catch (_e) {
         this.info = null;
         this.name = null;
@@ -47,13 +57,16 @@ export default class Wifi extends View {
     });
   }
 
-  // One rates sample, unless another copy of this mod took one just now:
-  // then use its history rather than splitting the counters' interval.
+  // One rates sample, unless another copy of this mod is the one sampling
+  // (follow()): then use its history rather than splitting the counters'
+  // interval. The rail item stays loaded and keeps the history, so a card
+  // opens with the last minute already drawn; that costs a read every
+  // refresh while the item is in the rail.
   sample() {
     const now = Date.now();
     const theirs = shared(KEY);
-    const ours = Array.isArray(theirs?.history);
-    if (ours && now - theirs.at < interval(settings().refresh) * 0.75) {
+    const ours = follow(theirs, this.me, now, interval(settings().refresh));
+    if (ours) {
       this.history = theirs.history;
       this.rates = theirs.rates;
       return;
@@ -66,10 +79,11 @@ export default class Wifi extends View {
     }
     // Whichever history reaches back further: a card opening late starts
     // from the rail item's.
-    const base = ours && theirs.history.length >= this.history.length ? theirs.history : this.history;
+    const valid = Array.isArray(theirs?.history) && typeof theirs.at === "number" && theirs.at <= now;
+    const base = valid && theirs.history.length >= this.history.length ? theirs.history : this.history;
     this.history = push(base, { at: now, up: r?.up ?? null, down: r?.down ?? null }, now);
     this.rates = r;
-    share(KEY, { at: now, history: this.history, rates: r });
+    share(KEY, { at: now, by: this.me, history: this.history, rates: r });
   }
 
   copy(cx, text) {
