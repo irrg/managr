@@ -32,6 +32,7 @@ mod settings;
 mod tabs;
 mod menubar;
 mod privileged;
+mod public_ip;
 mod script_check;
 mod mods;
 mod network;
@@ -123,6 +124,17 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+    // `managr --public-ip`: asks Cloudflare once, as publicIP() does, and
+    // prints whether it answered and the address's family, never the
+    // address. For checking the request from a build; not in the help.
+    // Before anything else runs, so it writes nothing.
+    if std::env::args().nth(1).as_deref() == Some("--public-ip") {
+        match public_ip::ask() {
+            Ok(ip) => println!("public IP: answered ({})", if ip.is_ipv4() { "IPv4" } else { "IPv6" }),
+            Err(e) => println!("public IP: failed ({e})"),
+        }
+        return;
     }
     // `managr --skill`: the guide for an agent writing mods (SKILL.md).
     if std::env::args().nth(1).as_deref() == Some("--skill") {

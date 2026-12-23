@@ -636,6 +636,12 @@ fn handle(r: &Value) -> Result<Value, String> {
         // The Wi-Fi network's name, or null (needs Location; asked here
         // the first time).
         "wifiName" => Ok(crate::wifi::name().map_or(Value::Null, Value::from)),
+        // The public IP: one request to Cloudflare (public_ip.rs). The
+        // error says why without the address; the caller logs it.
+        "publicIP" => {
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or_default();
+            crate::public_ip::ask().map(|ip| crate::public_ip::answer(ip, at)).map_err(|e| format!("no public IP: {e}"))
+        }
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
         other => Err(format!("no such request: {other}")),
@@ -677,6 +683,9 @@ mod tests {
         assert!(for_tile("..-x", &json!({ "op": "permissions", "mod": "../x" }), &declared).is_err());
         // Undeclared: checked here, whatever the tile checked.
         assert!(for_tile("music", &json!({ "op": "events", "mod": "music" }), &declared).is_err());
+        assert!(for_tile("music", &json!({ "op": "publicIP", "mod": "music" }), &declared).is_err());
+        let wifi = |name: &str| (name == "wifi").then(|| vec!["network".to_string(), "publicIP".to_string()]);
+        assert!(for_tile("wifi", &json!({ "op": "publicIP", "mod": "wifi" }), &wifi).is_ok());
     }
 
     #[test]

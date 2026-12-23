@@ -28,6 +28,7 @@ const wifi = ({ info = link, name = null, rates = { interface: "en0", up: 2000, 
       wifiInfo: async () => info,
       wifiName: async () => name,
       networkRates: () => rates,
+      publicIP: async () => ({ ip: "203.0.113.7", family: "IPv4", at: 1 }),
       hasIcon: () => true,
       ...opts.fakes,
     },
@@ -164,5 +165,97 @@ test("a failed read shows Wi-Fi as off", async () => {
   const m = await wifi({ fakes: { wifiInfo: async () => { throw new Error("nope"); }, networkRates: () => { throw new Error("nope"); } } });
   assert.equal(m.render().text(), "Wi-Fi is off or not joined to a network.");
   assert.equal(m.view.history.length, 0);
+  m.unmount();
+});
+
+test("the public IP is never asked for until Show is clicked", async () => {
+  const m = await wifi();
+  await m.advance(30_000);
+  assert.equal(m.called("publicIP").length, 0);
+  const row = m.render().find("public-ip");
+  assert.ok(row.text().includes("Public IP") && row.text().includes("Show"));
+  assert.ok(!m.render().text().includes("203.0.113.7"));
+  await m.fire("public-ip-show", "click");
+  assert.equal(m.called("publicIP").length, 1);
+  assert.equal(m.cx.stopped, 1);
+  assert.ok(m.render().find("public-ip").text().includes("203.0.113.7"));
+  // Kept while the network stays: refreshes don't ask again.
+  await m.advance(30_000);
+  assert.equal(m.called("publicIP").length, 1);
+  assert.ok(m.render().text().includes("203.0.113.7"));
+  // Never saved or shared.
+  assert.ok(!JSON.stringify(m.state.shared).includes("203.0.113.7"));
+  assert.ok(!JSON.stringify(m.state.settings).includes("203.0.113.7"));
+  m.unmount();
+});
+
+test("asking shows Asking…, and a second click meanwhile asks nothing", async () => {
+  let answer;
+  const m = await wifi({ fakes: { publicIP: () => new Promise((r) => (answer = r)) } });
+  await m.fire("public-ip-show", "click");
+  assert.ok(m.render().find("public-ip").text().includes("Asking…"));
+  assert.equal(m.render().find("public-ip-show"), null);
+  answer({ ip: "2001:db8::1", family: "IPv6", at: 1 });
+  await m.settle();
+  assert.ok(m.render().find("public-ip").text().includes("2001:db8::1"));
+  assert.equal(m.called("publicIP").length, 1);
+  m.unmount();
+});
+
+test("Copy and Hide beside the public IP", async () => {
+  const m = await wifi();
+  await m.fire("public-ip-show", "click");
+  await m.fire("copy-public-ip", "click");
+  assert.equal(m.cx.clipboard, "203.0.113.7");
+  assert.equal(m.render().find("copy-public-ip").text(), "Copied");
+  assert.equal(m.render().find("copy-ip").text(), "Copy");
+  await m.fire("public-ip-hide", "click");
+  assert.ok(!m.render().text().includes("203.0.113.7"));
+  assert.ok(m.render().find("public-ip-show"));
+  assert.equal(m.called("publicIP").length, 1);
+  m.unmount();
+});
+
+test("a failed ask says so, and Try Again asks once more", async () => {
+  let fails = true;
+  const m = await wifi({ fakes: { publicIP: async () => (fails ? null : { ip: "203.0.113.7", family: "IPv4", at: 1 }) } });
+  await m.fire("public-ip-show", "click");
+  assert.ok(m.render().find("public-ip").text().includes("Couldn't reach Cloudflare."));
+  fails = false;
+  await m.fire("public-ip-retry", "click");
+  assert.equal(m.called("publicIP").length, 2);
+  assert.ok(m.render().find("public-ip").text().includes("203.0.113.7"));
+  m.unmount();
+});
+
+test("a rejected ask is a failure too", async () => {
+  const m = await wifi({ fakes: { publicIP: async () => { throw new Error("refused"); } } });
+  await m.fire("public-ip-show", "click");
+  assert.ok(m.render().find("public-ip-retry"));
+  m.unmount();
+});
+
+test("the public IP clears when the network changes", async () => {
+  let info = link;
+  const m = await wifi({ fakes: { wifiInfo: async () => info } });
+  await m.fire("public-ip-show", "click");
+  assert.ok(m.render().text().includes("203.0.113.7"));
+  info = { ...link, ip: "10.0.0.2", router: "10.0.0.1" };
+  await m.advance(2000);
+  assert.ok(!m.render().text().includes("203.0.113.7"));
+  assert.ok(m.render().find("public-ip-show"));
+  assert.equal(m.called("publicIP").length, 1);
+  m.unmount();
+});
+
+test("the rail item never asks for the public IP", async () => {
+  const m = await wifi({ place: "rail" });
+  await m.advance(30_000);
+  assert.equal(m.called("publicIP").length, 0);
+  assert.equal(m.render().find("public-ip"), null);
+  // Even if asked directly.
+  m.view.askPublicIP(m.cx);
+  await m.settle();
+  assert.equal(m.called("publicIP").length, 0);
   m.unmount();
 });

@@ -1,7 +1,7 @@
 //! Calls macOS asks permission for (AppleScript, tabs, calendar events,
-//! window pictures, the Wi-Fi network's name), made for a mod, and which
-//! capability each call needs (network facts too, which macOS doesn't
-//! guard). A built-in mod's run
+//! window pictures, the Wi-Fi network's name, the public IP address),
+//! made for a mod, and which capability each call needs (network facts
+//! too, which macOS doesn't guard). A built-in mod's run
 //! in Managr with Managr's permissions; yours run in your mod's helper app
 //! (broker.rs), with its own. Either way the mod must declare what it
 //! uses (`capabilities` in its mod.json), or the call is refused.
@@ -21,7 +21,7 @@ pub struct Caller {
 }
 
 /// Every capability name a mod can declare, besides `automation:<bundle id>`.
-pub const NAMES: &[&str] = &["screenRecording", "calendar", "location", "network", "automation:*", "runCode"];
+pub const NAMES: &[&str] = &["screenRecording", "calendar", "location", "network", "publicIP", "automation:*", "runCode"];
 
 /// What a request needs declared: a capability, or (for AppleScript, whose
 /// target can't be known) any automation entry.
@@ -44,6 +44,8 @@ pub fn need(request: &Value) -> Need {
         "wifiName" => Need::Capability("location".into()),
         // No macOS permission, but your connection's details and traffic.
         "wifiInfo" | "networkRates" => Need::Capability("network".into()),
+        // No macOS permission, but a request to Cloudflare (0033).
+        "publicIP" => Need::Capability("publicIP".into()),
         _ => Need::Nothing,
     }
 }
@@ -143,6 +145,12 @@ mod tests {
         assert!(check("m", &caps(&["network"]), &json!({ "op": "wifiInfo" })).is_ok());
         assert!(check("m", &[], &json!({ "op": "networkRates" })).is_err());
         assert!(check("m", &caps(&["network"]), &json!({ "op": "networkRates" })).is_ok());
+        // The public IP: its own capability, not network's.
+        assert!(check("m", &[], &json!({ "op": "publicIP" })).is_err());
+        assert!(check("m", &caps(&["network", "location"]), &json!({ "op": "publicIP" })).unwrap_err().contains("\"publicIP\""));
+        assert!(check("m", &caps(&["publicIP"]), &json!({ "op": "publicIP" })).is_ok());
+        let no_why = vec![("publicIP".to_string(), None)];
+        assert!(check("m", &declared(false, &no_why), &json!({ "op": "publicIP" })).is_err());
         // Yours need a why; built-ins don't.
         let list = vec![("calendar".to_string(), None), ("screenRecording".to_string(), Some("Shows windows".to_string()))];
         assert_eq!(declared(false, &list), vec!["screenRecording"]);

@@ -66,6 +66,13 @@ export function capabilityLine(c) {
       sensitive: true,
     };
   }
+  if (c.name === "publicIP") {
+    return {
+      text: `Public IP address (publicIP): it asks Cloudflare for your public address when you click, which tells Cloudflare that address and when. Nothing else is sent, and Managr keeps nothing. ${why}`,
+      broad: false,
+      sensitive: true,
+    };
+  }
   if (c.name === "automation:*") {
     return { text: `Control any app (automation:*): it can run anything on your Mac. ${why}`, broad: true };
   }

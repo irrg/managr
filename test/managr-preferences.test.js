@@ -48,6 +48,14 @@ test("automation:* reads as a warning; other capabilities as they are", () => {
   assert.match(where.text, /Without it, the mod can't show the network's name\./);
 });
 
+test("the public IP reads as sensitive, and says it asks Cloudflare", () => {
+  const line = capabilityLine({ name: "publicIP", why: "Shows it on a click." });
+  assert.equal(line.broad, false);
+  assert.equal(line.sensitive, true);
+  assert.match(line.text, /asks Cloudflare for your public address when you click/);
+  assert.match(line.text, /Shows it on a click\./);
+});
+
 test("network details read as sensitive, not high risk", () => {
   const line = capabilityLine({ name: "network", why: "Shows Wi-Fi." });
   assert.equal(line.broad, false);

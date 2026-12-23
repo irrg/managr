@@ -109,3 +109,48 @@ export function bars(history, key, max, count) {
   const heights = values.map((v) => (v === 0 ? 0 : Math.max(1, Math.round((v / top) * max))));
   return [...Array(count - heights.length).fill(null), ...heights];
 }
+
+// The public IP row: hidden until asked, one request per click, shown
+// until hidden or the network changes, never saved. States: { state:
+// "hidden" | "asking" | "shown" | "failed", ip?, family?, net?, n }; `n`
+// counts asks, so an answer to an ask since hidden or replaced is dropped.
+export const PUBLIC_HIDDEN = { state: "hidden", n: 0 };
+
+// What the network is, for clearing the address when it changes: its
+// name, router and local IP. A name that's unknown on one side (Location
+// not allowed yet, or allowed since) doesn't count as a change.
+export function netOf(info, name) {
+  return info ? { name: name ?? null, router: info.router ?? null, ip: info.ip ?? null } : null;
+}
+
+export function sameNet(a, b) {
+  if (!a || !b) return false;
+  if (a.router !== b.router || a.ip !== b.ip) return false;
+  return a.name === null || b.name === null || a.name === b.name;
+}
+
+// A click on Show or Try Again: a new ask, unless one is in flight.
+export function askPublic(p, net) {
+  if (p.state === "asking") return p;
+  return { state: "asking", net, n: p.n + 1 };
+}
+
+// The answer to ask `n`: shown when it's an address, failed otherwise.
+// Dropped when it isn't the ask in flight.
+export function gotPublic(p, n, answer) {
+  if (p.state !== "asking" || p.n !== n) return p;
+  const ok = answer && typeof answer.ip === "string" && answer.ip.length > 0 && answer.ip.length <= 45;
+  return ok ? { state: "shown", ip: answer.ip, family: answer.family ?? null, net: p.net, n } : { state: "failed", net: p.net, n };
+}
+
+// Hide: forgets the address, and drops an answer still coming.
+export function hidePublic(p) {
+  return { state: "hidden", n: p.n + 1 };
+}
+
+// A fresh read of the network: anything but hidden clears when it's a
+// different network (or none).
+export function onNet(p, net) {
+  if (p.state === "hidden" || sameNet(p.net, net)) return p;
+  return hidePublic(p);
+}

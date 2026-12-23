@@ -145,6 +145,32 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 }))
             }
         })
+        // The public IP address, or null: one request to Cloudflare, made
+        // in Managr for a built-in mod and in its helper for yours, once
+        // the mod declares "publicIP" (0033). Refused when it doesn't; null
+        // when the request fails. The log says which, never the address.
+        .async_function("publicIP", {
+            let who = name.clone();
+            move |_| {
+                let declared = crate::privileged::declared(crate::privileged::is_trusted_now(&who), &crate::mods::capabilities_with_why_in(&who.dir));
+                crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": "publicIP" })).map_err(HostError::new)?;
+                let (tx, rx) = async_channel::bounded(1);
+                let who = who.clone();
+                std::thread::spawn(move || {
+                    // Over the timeout (5 s) and the time a helper takes to start.
+                    let got = crate::privileged::call(&who, serde_json::json!({ "op": "publicIP" }), Some(std::time::Duration::from_secs(20)));
+                    match &got {
+                        Ok(_) => eprintln!("managr: {} asked for the public IP: answered", who.name),
+                        Err(e) => eprintln!("managr: {} asked for the public IP: {e}", who.name),
+                    }
+                    let _ = tx.send_blocking(got.unwrap_or(serde_json::Value::Null));
+                });
+                Ok(async move {
+                    let got = rx.recv().await.map_err(|_| HostError::new("the public IP request was lost"))?;
+                    Ok(json_to_host(&got))
+                })
+            }
+        })
 }
 
 /// What the mod declares, if it may read network facts ("network"); yours

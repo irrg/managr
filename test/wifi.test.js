@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { interval, due, follow, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "../mods/wifi/wifi.js";
+import { PUBLIC_HIDDEN, netOf, sameNet, askPublic, gotPublic, hidePublic, onNet } from "../mods/wifi/wifi.js";
 
 test("the refresh setting falls back and is kept in range", () => {
   assert.equal(interval(2), 2000);
@@ -122,4 +123,54 @@ test("the name is asked for only where it shows, and seldom", () => {
   assert.equal(askName("tile", info, asked, 10_000), false);
   assert.equal(askName("tile", info, asked, 30_000), true);
   assert.equal(askName("tile", { ...info, channel: 36 }, asked, 10_000), true);
+});
+
+const home = { ssid: "Home", interface: "en0", channel: 149, ip: "192.168.1.23", router: "192.168.1.1" };
+
+test("the public IP is hidden until asked, and one click is one ask", () => {
+  assert.equal(PUBLIC_HIDDEN.state, "hidden");
+  const net = netOf(home, "Home");
+  const asking = askPublic(PUBLIC_HIDDEN, net);
+  assert.equal(asking.state, "asking");
+  assert.equal(asking.n, 1);
+  // A second click while asking is no second ask.
+  assert.equal(askPublic(asking, net), asking);
+  const shown = gotPublic(asking, 1, { ip: "203.0.113.7", family: "IPv4", at: 1 });
+  assert.deepEqual(shown, { state: "shown", ip: "203.0.113.7", family: "IPv4", net, n: 1 });
+  // Try Again after a failure is a new ask.
+  const failed = gotPublic(asking, 1, null);
+  assert.equal(failed.state, "failed");
+  assert.equal(askPublic(failed, net).n, 2);
+});
+
+test("an answer that isn't an address, or is late, doesn't show", () => {
+  const asking = askPublic(PUBLIC_HIDDEN, netOf(home, null));
+  for (const bad of [null, undefined, {}, { ip: "" }, { ip: 7 }, { ip: "x".repeat(46) }]) {
+    assert.equal(gotPublic(asking, 1, bad).state, "failed", JSON.stringify(bad));
+  }
+  // Hidden (or replaced) since: the answer is dropped.
+  const hidden = hidePublic(asking);
+  assert.equal(gotPublic(hidden, 1, { ip: "203.0.113.7" }), hidden);
+  assert.equal(gotPublic(asking, 2, { ip: "203.0.113.7" }), asking);
+});
+
+test("the public IP clears when the network changes, and on Hide", () => {
+  const net = netOf(home, "Home");
+  const shown = gotPublic(askPublic(PUBLIC_HIDDEN, net), 1, { ip: "203.0.113.7" });
+  assert.equal(onNet(shown, netOf(home, "Home")), shown);
+  // The name learned since (Location allowed) is the same network.
+  assert.equal(onNet(gotPublic(askPublic(PUBLIC_HIDDEN, netOf(home, null)), 1, { ip: "203.0.113.7" }), net).state, "shown");
+  for (const other of [netOf({ ...home, ip: "10.0.0.2" }, "Home"), netOf({ ...home, router: "10.0.0.1" }, "Home"), netOf(home, "Office"), null]) {
+    assert.equal(onNet(shown, other).state, "hidden", JSON.stringify(other));
+  }
+  // An ask in flight clears too, and its answer is then dropped.
+  const asking = askPublic(PUBLIC_HIDDEN, net);
+  const moved = onNet(asking, null);
+  assert.equal(moved.state, "hidden");
+  assert.equal(gotPublic(moved, asking.n, { ip: "203.0.113.7" }).state, "hidden");
+  const hidden = hidePublic(shown);
+  assert.equal(hidden.state, "hidden");
+  assert.equal(hidden.ip, undefined);
+  assert.equal(onNet(hidden, null), hidden);
+  assert.equal(sameNet(null, net), false);
 });

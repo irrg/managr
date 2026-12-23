@@ -241,4 +241,37 @@ mod tests {
         assert!(matches!(m.call("modEnabled", &none), Ok(HostValue::Bool(true))));
         assert!(matches!(m.call("appOrder", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
     }
+
+    /// Drives a future that's ready at once (a check's stand-ins are).
+    fn ready<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+            std::task::Poll::Ready(v) => v,
+            std::task::Poll::Pending => panic!("not ready: it reached the real function"),
+        }
+    }
+
+    #[test]
+    fn in_a_check_the_public_ip_is_never_asked_for() {
+        // Not a safe fact, and no fresh-Managr answer: the warning stand-in,
+        // which answers null at once (the real one would wait on Cloudflare).
+        assert!(!CHECK_SAFE.contains(&"publicIP"));
+        assert!(check_answer("publicIP", &serde_json::Value::Null).is_none());
+        let caller = crate::privileged::Caller { name: "wifi".into(), trusted: true, dir: dir("wifi") };
+        let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
+        assert!(m.is_async("publicIP"));
+        let none = herdr_shell::HostArguments::new([]);
+        let got = ready(m.begin("publicIP", &none).unwrap_or_else(|e| panic!("{}", e.message())));
+        assert!(matches!(got, Ok(HostValue::Null)));
+    }
+
+    #[test]
+    fn the_public_ip_is_refused_without_its_capability() {
+        // "not-a-mod" isn't installed: it declares nothing, so the call is
+        // refused before any request starts.
+        let m = built("not-a-mod", false);
+        let none = herdr_shell::HostArguments::new([]);
+        let e = m.begin("publicIP", &none).err().expect("refused");
+        assert!(e.message().contains("\"publicIP\""), "{}", e.message());
+    }
 }

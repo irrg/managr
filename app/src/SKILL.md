@@ -82,7 +82,8 @@ During a check `checking()` (from `"managr"`) is true: skip side effects with
 ## Rules
 
 - Capabilities: a call macOS guards (AppleScript, calendar, window images,
-  Location) or network facts needs an entry in `capabilities` in `mod.json`,
+  Location), network facts or the public IP (`publicIP()`, only on a
+  click) needs an entry in `capabilities` in `mod.json`,
   each with a `why`: one plain sentence saying what the mod does with it.
   Undeclared calls, and capabilities without a `why`, are refused.
 - Colours come from `theme()`. Never hard-code them: light and dark both

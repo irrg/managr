@@ -243,6 +243,12 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * interface since the last call (null on the first); null without a
    * network. Needs the "network" capability. */
   export function networkRates(): { interface: string; up: number | null; down: number | null } | null;
+  /** The public IP address, from one HTTPS request to Cloudflare
+   * (1.1.1.1/cdn-cgi/trace) made now; null when it fails. `family` is
+   * "IPv4" or "IPv6", `at` when it answered, in milliseconds since 1970.
+   * Nothing is kept: call it when the person asks, never on a timer.
+   * Needs the "publicIP" capability. */
+  export function publicIP(): Promise<{ ip: string; family: "IPv4" | "IPv6"; at: number } | null>;
   /** Quits Managr. */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most
