@@ -1,0 +1,13 @@
+{
+  "spec": "0.6",
+  "title": "Wi-Fi",
+  "icon": "wifi",
+  "launch": true,
+  "capabilities": [
+    { "name": "network", "why": "Wi-Fi mod: shows your Wi-Fi signal, channel, security, local IP address, router and how fast data is moving, read from this Mac only." },
+    { "name": "location", "why": "Wi-Fi mod: macOS only tells apps the Wi-Fi network's name when Location is allowed; the mod uses it for the name and nothing else." }
+  ],
+  "settings": {
+    "refresh": { "type": "number", "default": 2, "unit": "s", "min": 1, "max": 60, "title": "How often to read Wi-Fi and network rates" }
+  }
+}
