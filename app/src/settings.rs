@@ -243,6 +243,11 @@ pub fn try_set(name: &str, key: &str, value: Value) -> Result<(), String> {
 
 fn set_locked(name: &str, key: &str, value: Value) -> Result<(), String> {
     if !value.is_null() {
+        // A list or object changed in place where it can be, keeping your
+        // comments inside it; else written whole.
+        if let Some(text) = edited_in_place(name, key, &value) {
+            return save_file(&text);
+        }
         return put_raw(name, Some(key), &layout(&value, 1, true));
     }
     let text = edit_file(|root| {
@@ -273,8 +278,15 @@ fn set_locked(name: &str, key: &str, value: Value) -> Result<(), String> {
 /// anything else (`{`, the setting before): its description. With the
 /// newlines that end them.
 fn description_above(prop: &jsonc_parser::cst::CstObjectProp) -> Vec<jsonc_parser::cst::CstNode> {
+    comment_lines_above(prop.previous_siblings())
+}
+
+/// The comment lines right above a node (from its previous siblings, nearest
+/// first), back to a blank line or anything else, with the newlines that
+/// end them.
+fn comment_lines_above(back: impl Iterator<Item = jsonc_parser::cst::CstNode>) -> Vec<jsonc_parser::cst::CstNode> {
     let mut remove = Vec::new();
-    let mut back = prop.previous_siblings();
+    let mut back = back;
     // Past its own indentation to the end of the line above.
     let mut newline = loop {
         match back.next() {
@@ -380,6 +392,187 @@ fn mark() -> String {
     format!("__managr_value_{}_{now}__", std::process::id())
 }
 
+/// The file with `name.key` changed to `value` entry by entry, through its
+/// syntax tree, when both it and what's there are lists or objects: entries
+/// that stay keep their text and the comments around them, ones that go
+/// take only their own line's comment, new ones are laid out as `set`
+/// writes them (bundle ids named), and a changed entry of the same shape
+/// (a section whose apps changed) is changed the same way inside. None when
+/// that can't be done (no value there yet, another shape, a file that
+/// doesn't read back as `value`): then the value is written whole.
+fn edited_in_place(name: &str, key: &str, value: &Value) -> Option<String> {
+    if !matches!(value, Value::Array(_) | Value::Object(_)) {
+        return None;
+    }
+    let text = std::fs::read_to_string(path()).ok()?;
+    let root = CstRootNode::parse(&text, &ParseOptions::default()).ok()?;
+    let prop = root.object_value()?.object_value(name)?.get(key)?;
+    let node = prop.value()?;
+    let old = parse(&text).ok()?.get(name)?.get(key)?.clone();
+    if old == *value {
+        return Some(text);
+    }
+    let mut marks = Vec::new();
+    merge_node(&node, &old, value, &mut marks)?;
+    let mut out = root.to_string();
+    for (mark, v) in marks {
+        out = splice(&out, &mark, &layout(v, 1, true), true).ok()?;
+    }
+    // Only if it reads back as exactly what was asked, with nothing else
+    // in the file changed.
+    let mut want = parse(&text).ok()?;
+    want.get_mut(name)?.as_object_mut()?.insert(key.to_string(), value.clone());
+    (parse(&out).ok()? == want).then_some(out)
+}
+
+/// Changes the list or object at `node` from `old` to `new` in place; new
+/// values go in as marks (in `marks`, to be spliced in as text). None when
+/// it can't.
+fn merge_node<'a>(node: &jsonc_parser::cst::CstNode, old: &Value, new: &'a Value, marks: &mut Vec<(String, &'a Value)>) -> Option<()> {
+    let mark = |marks: &mut Vec<(String, &'a Value)>, v: &'a Value| {
+        let m = format!("{}_{}", mark(), marks.len());
+        marks.push((m.clone(), v));
+        CstInputValue::String(m)
+    };
+    match (old, new) {
+        (Value::Array(a), Value::Array(b)) => {
+            let array = node.as_array()?;
+            if array.elements().len() != a.len() {
+                return None;
+            }
+            // The entries that stay, in order (longest common run).
+            let (n, m) = (a.len(), b.len());
+            let mut lcs = vec![vec![0usize; m + 1]; n + 1];
+            for i in (0..n).rev() {
+                for j in (0..m).rev() {
+                    lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+                }
+            }
+            let mut kept = Vec::new();
+            let (mut i, mut j) = (0, 0);
+            while i < n && j < m {
+                if a[i] == b[j] {
+                    kept.push((i, j));
+                    i += 1;
+                    j += 1;
+                } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            kept.push((n, m));
+            // Between kept entries: changed ones in place, pair by pair,
+            // then the extra old ones out or the extra new ones in.
+            let (mut ai, mut bj, mut at) = (0, 0, 0);
+            for (ki, kj) in kept {
+                let (gone, came) = (ki - ai, kj - bj);
+                for p in 0..gone.min(came) {
+                    let (o, v) = (&a[ai + p], &b[bj + p]);
+                    let el = array.elements().get(at)?.clone();
+                    let same_shape = matches!((o, v), (Value::Array(_), Value::Array(_)) | (Value::Object(_), Value::Object(_)));
+                    let before = marks.len();
+                    if !(same_shape && merge_node(&el, o, v, marks).is_some()) {
+                        marks.truncate(before);
+                        // The new one where the old one was, after any
+                        // comment above it.
+                        array.insert(at + 1, mark(marks, v));
+                        array.elements().get(at)?.clone().remove();
+                    }
+                    at += 1;
+                }
+                for _ in came..gone {
+                    // Its comment lines right above it go with it.
+                    // (Taken out after it, so the line before keeps its end.)
+                    let el = array.elements().get(at)?.clone();
+                    let above = comment_lines_above(el.previous_siblings());
+                    el.remove();
+                    // A line comment takes its indentation and the line
+                    // break before it; a block comment, its own line's.
+                    let line_comments = above.iter().any(|n| n.as_comment().is_some_and(|c| c.is_line_comment()));
+                    for node in above {
+                        if node.is_comment() || !line_comments {
+                            node.remove();
+                        }
+                    }
+                }
+                for p in gone..came {
+                    array.insert(at, mark(marks, &b[bj + p]));
+                    at += 1;
+                }
+                // The kept entry itself.
+                at += 1;
+                ai = ki + 1;
+                bj = kj + 1;
+            }
+            Some(())
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            let object = node.as_object()?;
+            for k in a.keys().filter(|k| !b.contains_key(*k)) {
+                // Its description goes with it, as when a setting is unset.
+                let prop = object.get(k)?;
+                for node in description_above(&prop) {
+                    node.remove();
+                }
+                prop.remove();
+            }
+            for (k, v) in b {
+                match a.get(k) {
+                    Some(o) if o == v => {}
+                    Some(o) => {
+                        let prop = object.get(k)?;
+                        let el = prop.value()?;
+                        let same_shape = matches!((o, v), (Value::Array(_), Value::Array(_)) | (Value::Object(_), Value::Object(_)));
+                        let before = marks.len();
+                        if !(same_shape && merge_node(&el, o, v, marks).is_some()) {
+                            marks.truncate(before);
+                            prop.set_value(mark(marks, v));
+                        }
+                    }
+                    None => {
+                        object.append(k, mark(marks, v));
+                    }
+                }
+            }
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+/// `text` with the quoted `mark` replaced by `raw`: lines after its first
+/// take the indentation of the line it lands on, and the file's own line
+/// endings. With `note`, a value alone on its line (an entry of a list laid
+/// out one per line) that holds bundle ids gets their apps' names as a
+/// comment after its comma, as layout() writes them.
+fn splice(text: &str, mark: &str, raw: &str, note: bool) -> Result<String, String> {
+    let quoted = format!("\"{mark}\"");
+    let at = text.find(&quoted).ok_or("the value had nowhere to go")?;
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let raw = without_trailing_comment(raw.trim());
+    let raw = raw
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let l = l.trim_end_matches('\r');
+            if i == 0 || l.is_empty() { l.to_string() } else { format!("{indent}{l}") }
+        })
+        .collect::<Vec<_>>()
+        .join(newline);
+    let after = &text[at + quoted.len()..];
+    let line_end = after.find('\n').unwrap_or(after.len());
+    let rest = after[..line_end].trim_end_matches('\r');
+    let alone = text[line_start..at].trim().is_empty() && matches!(rest.trim(), "" | ",");
+    let names = if note && alone && !raw.contains('\n') { app_names(&raw) } else { None };
+    Ok(match names {
+        Some(n) => format!("{}{}{} // {n}{}", &text[..at], raw, rest, &after[rest.len()..]),
+        None => format!("{}{}{}", &text[..at], raw, after),
+    })
+}
+
 /// Puts `raw` (JSON text, comments allowed) as the value of `name`, or of
 /// `key` inside it, leaving the rest of the file as it is. Refuses (and
 /// saves nothing) if the result wouldn't read back.
@@ -397,24 +590,7 @@ fn put_raw(name: &str, key: Option<&str>, raw: &str) -> Result<(), String> {
             Some(key) => place(&root.object_value_or_set(name), key),
         }
     })?;
-    let quoted = format!("\"{mark}\"");
-    let at = text.find(&quoted).ok_or("the value had nowhere to go")?;
-    // Lines after the first take the indentation of the line it lands on,
-    // and the file's own line endings.
-    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let indent: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let raw = without_trailing_comment(raw.trim());
-    let raw = raw
-        .lines()
-        .enumerate()
-        .map(|(i, l)| {
-            let l = l.trim_end_matches('\r');
-            if i == 0 || l.is_empty() { l.to_string() } else { format!("{indent}{l}") }
-        })
-        .collect::<Vec<_>>()
-        .join(newline);
-    let text = format!("{}{}{}", &text[..at], raw, &text[at + quoted.len()..]);
+    let text = splice(&text, &mark, raw, false)?;
     parse(&text)?;
     save_file(&text)
 }
@@ -891,6 +1067,96 @@ mod cst {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         let _ = std::fs::remove_file(&file);
         TEST_PATH.with_borrow_mut(|p| *p = None);
+    }
+
+    #[test]
+    fn list_edits_keep_comments_inside_the_list() {
+        let file = scratch(
+            "list-edits",
+            r#"{
+  "rail": {
+    "sections": [
+      // My apps, kept.
+      { "apps": ["com.apple.finder", "com.apple.Safari"] },
+      /* work */
+      {
+        "apps": [
+          "com.apple.mail", // mail first
+          // then notes
+          "com.apple.Notes"
+        ]
+      },
+      // The rest.
+      { "items": ["trash", "preferences"] }
+    ],
+    "items": [
+      "trash", // the bin
+      // a gap
+      "wifi"
+    ]
+  }
+}
+"#,
+        );
+        let text = || std::fs::read_to_string(&file).unwrap();
+        let sections = || get("rail", "sections").unwrap();
+        let keep_all = |t: &str| {
+            for c in ["// My apps, kept.", "/* work */", "// then notes", "// The rest."] {
+                assert!(t.contains(c), "{c} lost: {t}");
+            }
+        };
+        // Drag Safari into the second section.
+        let moved = serde_json::json!([
+            { "apps": ["com.apple.finder"] },
+            { "apps": ["com.apple.mail", "com.apple.Safari", "com.apple.Notes"] },
+            { "items": ["trash", "preferences"] }
+        ]);
+        set("rail", "sections", moved.clone());
+        assert_eq!(sections(), moved);
+        keep_all(&text());
+        assert!(text().contains("// mail first"), "{}", text());
+        // Add a section, then remove the first.
+        let mut added = moved.as_array().unwrap().clone();
+        added.insert(2, serde_json::json!({ "items": ["wifi"] }));
+        set("rail", "sections", Value::Array(added.clone()));
+        assert_eq!(sections(), Value::Array(added.clone()));
+        keep_all(&text());
+        // A section put in before one with a comment above it: the comment
+        // stays with its own section.
+        assert!(text().contains("{ \"items\": [\"wifi\"] },\n      // The rest.\n      { \"items\": [\"trash\""), "{}", text());
+        added.remove(0);
+        set("rail", "sections", Value::Array(added.clone()));
+        assert_eq!(sections(), Value::Array(added.clone()));
+        for c in ["/* work */", "// then notes", "// The rest.", "// mail first"] {
+            assert!(text().contains(c), "{c} lost: {}", text());
+        }
+        // The comment right above the one removed went with it.
+        assert!(!text().contains("// My apps, kept."), "{}", text());
+        assert!(text().contains("\"sections\": [\n      /* work */\n"), "{}", text());
+        // A block comment above one removed: its line goes too.
+        added.remove(0);
+        set("rail", "sections", Value::Array(added.clone()));
+        assert_eq!(sections(), Value::Array(added.clone()));
+        assert!(!text().contains("/* work */") && text().contains("// The rest."), "{}", text());
+        assert!(!text().lines().any(|l| !l.is_empty() && l.trim().is_empty()), "{}", text());
+        // Items: one out, one in; the comment of the one that stays stays.
+        set("rail", "items", serde_json::json!(["trash", "music"]));
+        assert_eq!(get("rail", "items"), Some(serde_json::json!(["trash", "music"])));
+        assert!(text().contains("// the bin") && text().contains("// a gap"), "{}", text());
+        assert!(parse(&text()).is_ok());
+        // One removed takes the comment on its own line; one replaced too.
+        set("rail", "items", serde_json::json!(["music"]));
+        assert!(!text().contains("// the bin") && text().contains("// a gap"), "{}", text());
+        assert_eq!(get("rail", "items"), Some(serde_json::json!(["music"])));
+        // In an object: a key removed takes its description.
+        std::fs::write(&file, "{\n  \"rail\": {\n    \"look\": {\n      // How big.\n      \"size\": 1,\n      // Kept.\n      \"edge\": \"left\"\n    }\n  }\n}\n").unwrap();
+        set("rail", "look", serde_json::json!({ "edge": "right" }));
+        assert_eq!(get("rail", "look"), Some(serde_json::json!({ "edge": "right" })));
+        assert!(!text().contains("// How big.") && text().contains("// Kept."), "{}", text());
+        // Nothing there yet: written whole, as before.
+        set("rail", "fresh", serde_json::json!(["a"]));
+        assert_eq!(get("rail", "fresh"), Some(serde_json::json!(["a"])));
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]

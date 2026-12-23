@@ -236,8 +236,8 @@ pub(super) fn remove_mod_in(
 }
 
 /// Takes a mod out of the rail's `items` and `sections`, where they're
-/// set, through settings.json's syntax tree: comments elsewhere in the
-/// file are kept; those inside the list changed are written fresh.
+/// set, through settings.json's syntax tree: comments are kept, inside
+/// the lists too (settings::set edits them entry by entry).
 pub(super) fn forget_in_rail(name: &str) -> Result<(), String> {
     if let Some(items) = crate::settings::get("rail", "items")
         && let Some(kept) = list_without(&items, name)
