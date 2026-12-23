@@ -55,6 +55,10 @@ pub fn call_within(name: &str, request: Value, timeout: Option<Duration>) -> Res
         Err(_) => {
             // One caller starts it; the others find it answering.
             let _turn = crate::pin::lock_file(&dir().join(format!("{id}.start.lock")), true);
+            // Removed while this waited (Remove holds the lock): no helper.
+            if !crate::mods::user_dir().join(name).join("mod.json").is_file() {
+                return Err(format!("you have no mod called {name}"));
+            }
             if UnixStream::connect(socket(&id)).is_err() {
                 start(name, &id)?;
             }

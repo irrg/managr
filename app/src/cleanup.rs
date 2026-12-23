@@ -75,7 +75,7 @@ pub fn plan_in(support: &Path, yours: Option<&[String]>, builtins: &[String], ru
     if builtins.is_empty() {
         return plan;
     }
-    let yours_ids: Vec<String> = yours.iter().map(|n| helper_id(n)).collect();
+    let yours_ids: Vec<String> = yours.iter().map(|n| helper_id(n).to_ascii_lowercase()).collect();
     let builtin_ids: Vec<String> = builtins.iter().map(|n| helper_id(n)).chain(BUILT_IN_BEFORE_0021.iter().map(|n| n.to_string())).collect();
 
     // brokers/: built-ins' old helpers.
@@ -93,7 +93,7 @@ pub fn plan_in(support: &Path, yours: Option<&[String]>, builtins: &[String], ru
     helper_apps.sort();
     let mut gone_ids = Vec::new();
     for (id, app) in &helper_apps {
-        if yours_ids.contains(id) || !builtin_ids.contains(id) {
+        if yours_ids.contains(&id.to_ascii_lowercase()) || !builtin_ids.contains(id) {
             continue;
         }
         plan.quit.push(format!("{HELPER_PREFIX}{id}"));
@@ -112,7 +112,7 @@ pub fn plan_in(support: &Path, yours: Option<&[String]>, builtins: &[String], ru
     for entry in std::fs::read_dir(&brokers).into_iter().flatten().flatten() {
         let file = entry.file_name().to_string_lossy().into_owned();
         let Some(id) = [".sock", ".run.lock", ".start.lock"].iter().find_map(|e| file.strip_suffix(e)) else { continue };
-        if id.is_empty() || id.starts_with('.') || kept_ids.iter().any(|k| *k == id) || yours_ids.iter().any(|y| y == id) {
+        if id.is_empty() || id.starts_with('.') || kept_ids.iter().any(|k| *k == id) || yours_ids.iter().any(|y| y.eq_ignore_ascii_case(id)) {
             continue;
         }
         let path = entry.path();
@@ -168,7 +168,10 @@ pub fn plan_in(support: &Path, yours: Option<&[String]>, builtins: &[String], ru
             continue;
         }
         let Some(tid) = made_by_managr(&app, crate::tile::TILE_PREFIX) else { continue };
-        if tid != stem || names.contains(&tid) || running(&format!("{}{tid}", crate::tile::TILE_PREFIX)) {
+        // Names and bundle ids ignore case; herdr's own mods' tiles
+        // (`herdr:<name>`) aren't mod folders.
+        let known = names.iter().any(|n| n.eq_ignore_ascii_case(&tid));
+        if tid != stem || known || tid.starts_with("herdr-") || running(&format!("{}{tid}", crate::tile::TILE_PREFIX)) {
             continue;
         }
         plan.trash.push(app.clone());
@@ -181,20 +184,30 @@ pub fn plan_in(support: &Path, yours: Option<&[String]>, builtins: &[String], ru
     plan
 }
 
-/// The names of the mod folders in `dir` (any folder: one whose mod.json
-/// is broken still counts), or None if `dir` can't be read. No folder at
-/// all is no mods.
+/// The names of the mod folders in `dir` (any folder, or link, not
+/// hidden: one whose mod.json is broken, or a link to a disk that isn't
+/// there, still counts), or None if `dir` can't be read. No `dir` at all
+/// is no mods, but only when the folder it would be in is there (a linked
+/// ~/.config/managr whose disk is gone is unreadable, not empty).
 fn folder_names(dir: &Path) -> Option<Vec<String>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(dir).is_err() => return Some(Vec::new()),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(dir).is_err()
+                && dir.parent().is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.is_dir())) =>
+        {
+            return Some(Vec::new());
+        }
         Err(_) => return None,
     };
     let mut out = Vec::new();
     for e in entries {
         let e = e.ok()?;
-        if e.path().is_dir() {
-            out.push(e.file_name().to_string_lossy().into_owned());
+        let name = e.file_name().to_string_lossy().into_owned();
+        let kind = std::fs::symlink_metadata(e.path()).ok()?.file_type();
+        if !name.starts_with('.') && (kind.is_dir() || kind.is_symlink()) {
+            out.push(name);
         }
     }
     Some(out)
@@ -316,7 +329,33 @@ mod tests {
         // Your mods folder unreadable, or no built-ins: nothing.
         assert_eq!(plan_in(&support, None, &builtins, &running), Plan::default());
         assert_eq!(plan_in(&support, Some(&yours), &[], &running), Plan::default());
+        // Case doesn't count, and herdr mods' tiles are kept.
+        app(&tiles, "herdr-asks", "dev.irrg.managr.tile.herdr-asks", "managr");
+        let plan = plan_in(&support, Some(&["Desk".to_string(), "Notes".into(), "wifi".into()]), &builtins, &running);
+        assert!(!plan.trash.iter().any(|p| p.starts_with(&tiles)), "{:?}", plan.trash);
         let _ = std::fs::remove_dir_all(&support);
+    }
+
+    #[test]
+    fn mods_folders_that_cant_be_read_are_not_empty() {
+        let home = std::env::temp_dir().join(format!("managr-cleanup-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let config = home.join("config");
+        std::fs::create_dir_all(config.join("mods/clock")).unwrap();
+        std::fs::write(config.join("mods/.hidden"), "").unwrap();
+        // A link to a disk that's gone still counts.
+        std::os::unix::fs::symlink(home.join("gone/notes"), config.join("mods/notes")).unwrap();
+        let mut names = folder_names(&config.join("mods")).unwrap();
+        names.sort();
+        assert_eq!(names, vec!["clock".to_string(), "notes".into()]);
+        // No mods folder in a folder that's there: none. Through a dead
+        // link, or in a folder that isn't there: unreadable.
+        std::fs::remove_dir_all(config.join("mods")).unwrap();
+        assert_eq!(folder_names(&config.join("mods")), Some(Vec::new()));
+        std::os::unix::fs::symlink(home.join("gone"), home.join("linked")).unwrap();
+        assert_eq!(folder_names(&home.join("linked/mods")), None);
+        assert_eq!(folder_names(&home.join("nowhere/mods")), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// What the cleanup would do on this Mac, printed and not done:
