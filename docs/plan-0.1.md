@@ -116,6 +116,13 @@ except Managr's menu bar item.
       and the rule that a switched-off mod doesn't load (it draws nothing
       and its shared values clear). (Section 8b, with step 1's sections.)
 
+Gaps the AI loop found:
+
+- [ ] No time-zone fact: mods hand-roll DST, e.g. a `zoneTime(zone, at)`
+      from macOS's tz database.
+- [ ] Mods you add can't write the clipboard: consider a `clipboard`
+      capability.
+
 ## 4. The Wi-Fi panel, written with step 3's tools only
 
 A fresh agent, given one sentence and the mods folder. Where it gets

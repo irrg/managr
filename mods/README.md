@@ -95,7 +95,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `card` | no | For rail items (section 8): `false` shows just the mod's title on hover instead of its card. |
 | `launch` | no | `true` if the mod can be opened by itself as a tile (Managr's menu bar item offers to open it). |
 | `length` | no | For a mod placed as a rail section (section 8a): how long it is along the rail, in points at the standard icon size (40). Managr scales it with the icon size in use (1.2 times at 48, 0.8 times at 32); a section's `size` in the rail's settings overrides it. Without it, the section is as long as the mod draws. |
-| `tile` | no | `{ "width", "height" }` in points: the size its tile opens at. Without it, a new tile fits what the mod draws (468 wide). |
+| `tile` | no | `{ "width", "height" }` in points, each 200 or more: the size its tile opens at. `managr check` refuses a smaller one, and Managr ignores it. Without it, a new tile fits what the mod draws (468 wide). |
 | `surface` | no | How the mod's own box looks. See section 6a. |
 | `settings` | no | What the user can change, with defaults. See section 2a. |
 | `capabilities` | for some calls | What the mod uses that macOS asks permission for. See section 2b. |
@@ -262,7 +262,7 @@ Import what you use: `import { theme, props, appleScript } from "managr";`
 | `theme()` | `{ dark, rail, column, fg, muted, dim, border, tile, alert, quiet, onAlert }` | Colors as hex strings for the current appearance. `fg` for main text, `muted` for secondary text, `dim` for hints and placeholders, `border` for lines, hover fills and tracks, `tile` (a see-through wash) for an icon-shaped background on the rail, `alert` (red) for what needs attention, like today's date, `quiet` (dark grey) for a count that isn't urgent, `onAlert` (white) for text on either. Use these, never hard-coded colors, so light and dark both work. |
 | `settings()` | `{ [key]: value }` | This mod's settings: its schema's defaults, then the user's values. See section 2a. |
 | `checking()` | `boolean` | True while `managr check` loads the mod (section 9), false in Managr. Skip side effects with `if (checking()) return;`. During a check, verbs that act on the world do nothing and warn, and `settings()` gives the defaults. |
-| `props()` | `{ place, size, width, height, icon?, app?, name?, title? }` | Where this copy of the mod is, and how big. See section 8, "`props()` in each place". Call it in `render`: it changes as the rail or window resizes. |
+| `props()` | `{ place, size?, width, height, icon?, app?, name?, window?, title?, surface?, length?, side?, small?, frame?, rail? }` | Where this copy of the mod is, and how big. `icon` is the app icon's shape (`{ size, radius, inset }`) in the rail, and the small icons' size (a number) in a section; `window` a popover's window; `surface` a surface's id; `length`, `side`, `small`, `frame` and `rail` a section's, with the section's own `props` merged in. See section 8, "`props()` in each place". Call it in `render`: it changes as the rail or window resizes. |
 | `appleScript(source)` | `Promise<string>` | Runs AppleScript and resolves to its result as text. macOS asks the user once per app before Managr may control it. Rejects if the user refuses. Needs `automation:<bundle id>` for every app it names (section 2b). |
 | `events(from, to)` | `Promise<Event[]>` | Calendar events overlapping `[from, to)`, in **seconds** since 1970, all-day ones first. Each has `{ title, start, end, allDay, calendar, color, location }`. macOS asks once for calendar access. Needs the `calendar` capability. |
 | `windowImage(id, maxWidth)` | `Promise<{ path, width, height }>` | A picture of a window, at most `maxWidth` pixels wide. Draw it with `image(path)`. Sizes are in pixels: halve them for points on a Retina screen. Needs the `screenRecording` capability. |
@@ -658,7 +658,7 @@ To try a mod: save it into your mods folder, then route an app to it (`routes` i
 
 ## 10. A complete example
 
-A countdown mod. In the rail, a ring shows the time left; in a popover, Start, Pause and Reset; as a tile, a large clock.
+A countdown mod. In the rail, a timer glyph in an app icon's shape, bright while it runs; in a popover, the time left with Start, Pause and Reset; as a tile, a large clock.
 
 `pomodoro/mod.json`:
 
@@ -743,12 +743,23 @@ export default class Pomodoro extends View {
     const p = props();
     const running = Boolean(this.endsAt);
     if (p.place === "rail") {
+      // An app icon's shape (section 8, "Drawing as an app icon").
+      const { size, radius } = p.icon ?? { size: 32, radius: 7 };
+      const k = size / 32;
       return h_flex()
         .w(p.width)
         .h(p.height)
         .justify_center()
         .items_center()
-        .child(svg("icons/timer.svg").size(16).text_color(running ? t.fg : t.muted));
+        .child(
+          h_flex()
+            .size(size)
+            .rounded(radius)
+            .bg(t.tile)
+            .justify_center()
+            .items_center()
+            .child(svg("icons/timer.svg").size(Math.round(16 * k)).text_color(running ? t.fg : t.muted)),
+        );
     }
     const big = p.place === "tile";
     return v_flex()

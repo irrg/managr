@@ -130,3 +130,31 @@ fn shot_fails_plainly_without_managr() {
     assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Section 10 of the mod spec, the complete example, as files: the code
+/// blocks under "`pomodoro/<file>`:".
+fn spec_example(into: &Path) {
+    let spec = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods/README.md")).unwrap();
+    let start = spec.find("## 10. A complete example").expect("section 10");
+    let section = &spec[start..spec[start..].find("\n## 11.").map_or(spec.len(), |e| start + e)];
+    std::fs::create_dir_all(into).unwrap();
+    for file in ["mod.json", "clock.js", "main.js"] {
+        let at = section.find(&format!("`pomodoro/{file}`:")).unwrap_or_else(|| panic!("no pomodoro/{file} in section 10"));
+        let rest = &section[at..];
+        let body = rest.split_once("```").and_then(|(_, b)| b.split_once('\n')).map(|(_, b)| b).unwrap();
+        std::fs::write(into.join(file), &body[..body.find("```").unwrap()]).unwrap();
+    }
+}
+
+#[test]
+fn the_specs_complete_example_passes_in_every_place() {
+    let dir = std::env::temp_dir().join(format!("managr-check-example-{}/pomodoro", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    spec_example(&dir);
+    for place in ["rail", "popover", "tile"] {
+        let home = std::env::temp_dir().join(format!("managr-check-home-example-{place}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(&dir).args(["--place", place]).env("HOME", &home).output().unwrap();
+        assert!(out.status.success(), "{place}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}

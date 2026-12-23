@@ -2,7 +2,6 @@
   "spec": "0.6",
   "title": "Windows",
   "icon": "app-window-mac",
-  "host": true,
   "service": true,
   "settings": {
     "pinned": {

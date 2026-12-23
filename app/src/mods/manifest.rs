@@ -441,8 +441,10 @@ pub fn exists(name: &str) -> bool {
 }
 
 
-/// A host: a mod that's a place others go (the rail, popovers), drawn by
-/// Managr. It has a surface but no script, and can't be routed to.
+/// A host: one of Managr's own mods that's a place others go (the rail,
+/// popovers), `"host": true` in its mod.json. Its `main.js` draws other
+/// mods with `Mod()`; it's always on, and Preferences calls it "A place
+/// mods go". (The windows mod is a service, not a host.)
 pub fn is_host(name: &str) -> bool {
     manifest(name).get("host").and_then(|x| x.as_bool()).unwrap_or(false)
 }
