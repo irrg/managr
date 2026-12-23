@@ -144,22 +144,31 @@ pub struct Guide<'a> {
 pub fn write_guide(dir: &Path, guide: &Guide) -> Result<(), String> {
     crate::paths::real_dir(dir)?;
     let herdr = if guide.herdr.is_empty() { String::new() } else { format!("\n{}", guide.herdr) };
-    write_in(dir, "AGENTS.md", &format!("{AGENTS_HEADER}{}{herdr}", guide.spec))?;
     write_in(dir, "gpui-kit.d.ts", guide.elements)?;
     write_in(dir, "managr.d.ts", guide.managr)?;
     if claude_md_is_managrs(&dir.join("CLAUDE.md")) {
         write_in(dir, "CLAUDE.md", &format!("{CLAUDE_MARK}\n{CLAUDE_BODY}"))?;
     }
-    Ok(())
+    // ~/.config/managr may be versioned, with an AGENTS.md of the person's.
+    if !is_managrs(&dir.join("AGENTS.md"), AGENTS_HEADER.lines().next().unwrap_or_default()) {
+        return Err(format!("{} isn't Managr's: the mod guide wasn't written (move yours to AGENTS.local.md)", dir.join("AGENTS.md").display()));
+    }
+    write_in(dir, "AGENTS.md", &format!("{AGENTS_HEADER}{}{herdr}", guide.spec))
 }
 
 /// Whether Managr may write `CLAUDE.md` here: there's none, or it's a plain
 /// file Managr wrote (its mark on the first line). A link is never Managr's.
 fn claude_md_is_managrs(path: &Path) -> bool {
+    is_managrs(path, CLAUDE_MARK)
+}
+
+/// Whether Managr may write the file at `path`: there's none, or it's a
+/// plain file whose first line is `mark`. A link is never Managr's.
+fn is_managrs(path: &Path, mark: &str) -> bool {
     match std::fs::symlink_metadata(path) {
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         Ok(m) if !m.file_type().is_file() => false,
-        Ok(_) => std::fs::read_to_string(path).is_ok_and(|t| t.lines().next() == Some(CLAUDE_MARK)),
+        Ok(_) => std::fs::read_to_string(path).is_ok_and(|t| t.lines().next() == Some(mark)),
     }
 }
 
@@ -340,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_claude_md_is_left_alone_and_a_linked_agents_md_replaced() {
+    fn linked_or_unmarked_guide_files_are_left_alone() {
         let d = temp("links");
         let mods = d.join("mods");
         std::fs::create_dir_all(&mods).unwrap();
@@ -348,10 +357,15 @@ mod tests {
         std::fs::write(&outside, format!("{CLAUDE_MARK}\nkeep\n")).unwrap();
         std::os::unix::fs::symlink(&outside, mods.join("CLAUDE.md")).unwrap();
         std::os::unix::fs::symlink(&outside, mods.join("AGENTS.md")).unwrap();
-        write_guide(&mods, &guide()).unwrap();
+        assert!(write_guide(&mods, &guide()).unwrap_err().contains("isn't Managr's"));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), format!("{CLAUDE_MARK}\nkeep\n"));
         assert!(std::fs::symlink_metadata(mods.join("CLAUDE.md")).unwrap().file_type().is_symlink());
-        assert!(std::fs::symlink_metadata(mods.join("AGENTS.md")).unwrap().file_type().is_file());
+        assert!(std::fs::symlink_metadata(mods.join("AGENTS.md")).unwrap().file_type().is_symlink());
+        // Your own AGENTS.md (in a versioned ~/.config/managr): kept.
+        std::fs::remove_file(mods.join("AGENTS.md")).unwrap();
+        std::fs::write(mods.join("AGENTS.md"), "# my agents file\n").unwrap();
+        assert!(write_guide(&mods, &guide()).is_err());
+        assert_eq!(std::fs::read_to_string(mods.join("AGENTS.md")).unwrap(), "# my agents file\n");
     }
 
     #[test]

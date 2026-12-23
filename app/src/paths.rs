@@ -237,23 +237,13 @@ fn move_mods(old: &Path, new_root: &Path, new: &Path, out: &mut Moved) {
         let new_has = entries(new).iter().any(|(n, m)| !n.starts_with('.') && (m.is_dir() || m.file_type().is_symlink()));
         if theirs.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
             out.notes.push(format!("{} is a link: your mods stay in {}", new.display(), old.display()));
-        } else if new_has {
+        } else if new_has && !resuming(new) {
             out.notes.push(format!("both {} and {} have mods: nothing moved, Managr uses {}", old.display(), new.display(), new.display()));
         } else if let Err(e) = real_dir(new) {
             out.notes.push(format!("{e}: your mods stay in {}", old.display()));
         } else {
-            for name in mods {
-                let (from, to) = (old.join(&name), new.join(&name));
-                // rename(2) never follows a link; to is checked fresh.
-                if std::fs::symlink_metadata(&to).is_ok() {
-                    out.notes.push(format!("{} is there already: {name} not moved", to.display()));
-                    continue;
-                }
-                match std::fs::rename(&from, &to) {
-                    Ok(()) => out.mods.push(name),
-                    Err(e) => out.notes.push(format!("cannot move {} to {}: {e}", from.display(), to.display())),
-                }
-            }
+            let moved = move_entries(old, new, mods, &mut out.notes);
+            out.mods.extend(moved);
         }
     }
     // Managr's own files there, once no mod of yours is left beside them.
@@ -291,6 +281,49 @@ fn move_mods(old: &Path, new_root: &Path, new: &Path, out: &mut Moved) {
     }
 }
 
+/// Left in a folder while Managr moves things into it, and removed once
+/// all have moved: a move cut short (a crash, a failed rename) goes on at
+/// the next start, though the folder isn't empty.
+const MOVING: &str = ".managr-moving";
+
+/// Whether a move into `new` was cut short (its marker, a plain file).
+fn resuming(new: &Path) -> bool {
+    std::fs::symlink_metadata(new.join(MOVING)).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// Renames each of `names` from `old` into `new` (a real folder), never
+/// over anything there; returns those moved. The marker stays while any
+/// failed, so the next start tries them again.
+fn move_entries(old: &Path, new: &Path, names: Vec<String>, notes: &mut Vec<String>) -> Vec<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let marker = new.join(MOVING);
+    let marked = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW).open(&marker);
+    if let Err(e) = marked {
+        notes.push(format!("cannot mark {}: {e}; nothing moved", new.display()));
+        return Vec::new();
+    }
+    let (mut moved, mut all) = (Vec::new(), true);
+    for name in names {
+        let (from, to) = (old.join(&name), new.join(&name));
+        // rename(2) never follows a link; `to` is checked fresh.
+        if std::fs::symlink_metadata(&to).is_ok() {
+            notes.push(format!("{} is there already: {name} not moved", to.display()));
+            continue;
+        }
+        match std::fs::rename(&from, &to) {
+            Ok(()) => moved.push(name),
+            Err(e) => {
+                all = false;
+                notes.push(format!("cannot move {} to {}: {e}", from.display(), to.display()));
+            }
+        }
+    }
+    if all {
+        let _ = std::fs::remove_file(&marker);
+    }
+    moved
+}
+
 /// Whether a CLAUDE.md is Managr's: a plain file with Managr's mark first.
 fn claude_md_is_managrs(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
@@ -308,22 +341,13 @@ fn move_storage(old: &Path, new: &Path, out: &mut Moved) {
         let new_has = entries(new).iter().any(|(n, _)| !n.starts_with('.') && n != STORAGE_README);
         if std::fs::symlink_metadata(new).is_ok_and(|m| m.file_type().is_symlink()) {
             out.notes.push(format!("{} is a link: mods' storage stays in {}", new.display(), old.display()));
-        } else if new_has {
+        } else if new_has && !resuming(new) {
             out.notes.push(format!("both {} and {} have storage: nothing moved, Managr uses {}", old.display(), new.display(), new.display()));
         } else if let Err(e) = real_dir(new) {
             out.notes.push(format!("{e}: mods' storage stays in {}", old.display()));
         } else {
-            for name in files {
-                let (from, to) = (old.join(&name), new.join(&name));
-                if std::fs::symlink_metadata(&to).is_ok() {
-                    out.notes.push(format!("{} is there already: not moved", to.display()));
-                    continue;
-                }
-                match std::fs::rename(&from, &to) {
-                    Ok(()) => out.storage.push(name),
-                    Err(e) => out.notes.push(format!("cannot move {} to {}: {e}", from.display(), to.display())),
-                }
-            }
+            let moved = move_entries(old, new, files, &mut out.notes);
+            out.storage.extend(moved);
         }
     }
     let _ = std::fs::remove_dir(old);
@@ -473,6 +497,26 @@ mod tests {
         assert!(config_in(&h).join("mods/weather/mod.json").is_file());
         assert_eq!(std::fs::read_to_string(support_in(&h).join("storage/a.json")).unwrap(), "old");
         assert!(m.left.contains(&"clock".to_string()));
+    }
+
+    #[test]
+    fn a_move_cut_short_goes_on_at_the_next_start() {
+        let h = home("resume");
+        let (old, new) = (old_mods(&h), config_in(&h).join("mods"));
+        a_mod(&old, "clock");
+        a_mod(&old, "weather");
+        // As if Managr stopped after moving clock.
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join(MOVING), "").unwrap();
+        std::fs::rename(old.join("clock"), new.join("clock")).unwrap();
+        let m = move_to_config(&h);
+        assert_eq!(m.mods, vec!["weather".to_string()], "{m:?}");
+        assert!(new.join("weather/mod.json").is_file() && !new.join(MOVING).exists());
+        assert!(!old.exists());
+        // Without the marker, mods in both stay where they are.
+        a_mod(&old, "timer");
+        assert!(move_to_config(&h).mods.is_empty());
+        assert!(old.join("timer/mod.json").is_file());
     }
 
     #[test]

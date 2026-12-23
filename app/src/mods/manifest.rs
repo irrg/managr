@@ -122,15 +122,15 @@ pub fn copy_builtin(name: &str) -> Result<PathBuf, String> {
 /// shows again.
 pub fn drop_copy(name: &str) -> Result<(), String> {
     plain_name(name)?;
-    let dir = user_dir().join(name);
-    let real = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
-    if !real || !dir.join("mod.json").is_file() {
+    // Not through a linked mods folder.
+    let mods = user_dir();
+    let dir = mods.join(name);
+    let real = |p: &std::path::Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real(&mods) || !real(&dir) || !dir.join("mod.json").is_file() {
         return Err(format!("you have no copy of {name}"));
     }
-    let trash = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".Trash");
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let to = trash.join(format!("{name} (Managr mod {stamp})"));
-    std::fs::rename(&dir, &to).map_err(|e| format!("cannot move {name} to the Trash: {e}"))
+    // The Finder's Trash, on whichever disk the folder is.
+    crate::pin::trash(&dir).map_err(|e| format!("cannot move {name} to the Trash: {e}"))
 }
 
 /// Moves a mod you made (not a copy of a built-in: that's drop_copy) to

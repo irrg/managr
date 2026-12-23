@@ -637,7 +637,7 @@ In Managr's repo, tests live in `test/<mod>-widget.test.js` and run with `npm te
 After every change, check the mod:
 
 ```sh
-managr check ~/Library/Application\ Support/Managr/mods/<name>
+managr check ~/.config/managr/mods/<name>
 ```
 
 `managr` is Managr's program. If `command -v managr` finds nothing, use the full path, `/Applications/Managr.app/Contents/MacOS/managr`; Preferences › Mods › New Mod with AI… puts `managr` on your PATH (a link in `~/.local/bin`) when you ask it to.

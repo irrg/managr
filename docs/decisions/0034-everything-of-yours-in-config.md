@@ -10,8 +10,9 @@ Everything that's yours, or describes your setup, is in one real folder,
 
 - `settings.json` and `state.json`, as before;
 - `mods/`, your mods (they were in Application Support/Managr/mods);
-- the guide Managr rewrites on every start, `AGENTS.md`, `CLAUDE.md`
-  (only Managr's, marked), `gpui-kit.d.ts` and `managr.d.ts`, at the top
+- the guide Managr rewrites on every start, `AGENTS.md` and `CLAUDE.md`
+  (each only while it's Managr's, marked on its first line: one of yours
+  in a versioned folder is left alone), `gpui-kit.d.ts` and `managr.d.ts`, at the top
   of the folder rather than inside `mods/`, so an agent opened in
   `~/.config/managr` sees the guide, the settings and the mods together;
 - your own `AGENTS.local.md`, which Managr never writes;
@@ -25,7 +26,8 @@ mention it.
 On start Managr moves the old mods folder and storage over once
 (`paths.rs`): mod folders only when the new `mods/` has none (with mods
 in both, nothing moves and a warning names both), storage files the same
-way, by rename only. It removes Managr's own files from the old folder
+way, by rename only. A marker in the new folder while it moves lets a
+move cut short (a crash, a failed rename) go on at the next start. It removes Managr's own files from the old folder
 (the guide, a marked `CLAUDE.md`, `.error` files), moves an
 `AGENTS.local.md` if there's none in the new folder, and leaves anything
 else, and the folder with it. Links are never followed or moved, only
@@ -50,8 +52,8 @@ paths for one folder make the trust rules harder to state.
 - A dotfile manager that links `~/.config/managr` (or `~/.config`)
   elsewhere keeps working: Managr resolves the link once and treats the
   real folder as the root. Links inside it (a linked `mods/` or
-  `storage/`) are read but never written through: New Mod, Remove and
-  `.error` files refuse, and mods' storage goes to a temporary folder,
+  `storage/`) are read but never written through: New Mod, Edit a Copy,
+  Use Built-in, Remove and `.error` files refuse, and mods' storage goes to a temporary folder,
   said in the log.
 - Nothing in your folder is ever built in or Managr: built-ins come only
   from the signed app (0032) or the repo a build ran from, never from

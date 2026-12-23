@@ -96,6 +96,12 @@ if [ -z "$MANAGR_NO_INSTALL" ]; then
       pgrep -x managr >/dev/null || break
       sleep 0.5
     done
+    # Still there after 5 s: forced, so nothing runs from the old bundle.
+    if pgrep -x managr >/dev/null; then
+      echo "Managr didn't quit: forcing it"
+      pkill -9 -x managr || true
+      sleep 1
+    fi
   fi
   rm -rf /Applications/Managr.app
   ditto "$app" /Applications/Managr.app
