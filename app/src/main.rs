@@ -11,6 +11,7 @@ mod bus;
 mod calendar;
 mod capture;
 mod check;
+mod cleanup;
 mod core;
 mod dock;
 mod dock_hide;
@@ -260,6 +261,9 @@ fn main() {
     dock::probe();
     // Launchable mods' apps in ~/Applications/Managr, kept in step.
     launchable::start();
+    // Helper apps nothing uses now (old built-ins', gone mods' tiles), to
+    // the Trash.
+    cleanup::start();
     // An accessory app: no Dock icon, not in ⌘-Tab (GPUI would make it a
     // regular one as launch finishes). Tiles and Preferences, their own
     // processes, are regular apps under their own names and icons.
