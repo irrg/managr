@@ -34,6 +34,8 @@ struct Child {
 
 struct Tile {
     title: String,
+    /// The tile's mod's icon (a Lucide name), for the title bar.
+    icon: Option<String>,
     children: Vec<Child>,
     /// The stack brings its own title strip.
     own_chrome: bool,
@@ -59,7 +61,7 @@ const HEADER: f32 = 28.;
 impl Tile {
     fn props(&self, child: &Child, width: f32, height: f32) -> serde_json::Value {
         let size = if child.name == "titlebar" { "titlebar" } else { "card" };
-        serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title })
+        serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title, "icon": self.icon })
     }
 
     fn header(&self) -> impl IntoElement {
@@ -323,7 +325,12 @@ pub fn run(plugin: String) {
         if let Some(icon) = mods::icon(&plugin) {
             crate::pin::set_icon(&icon);
         }
-        let names = mods::stack(&plugin).unwrap_or_else(|| vec![plugin.clone()]);
+        // A stack names its own mods; any other tile has the title bar mod
+        // first (docs/design/2026-12-23/components.md §4), or, with it
+        // switched off, the strip Tile::header draws.
+        let names = mods::stack(&plugin).unwrap_or_else(|| {
+            if mods::is_enabled("titlebar") { vec!["titlebar".to_string(), plugin.clone()] } else { vec![plugin.clone()] }
+        });
         let own_chrome = names.iter().any(|n| n == "titlebar");
         let uses_herdr = names.iter().any(|n| n.starts_with("herdr:"));
         let children: Vec<Child> = names
@@ -375,6 +382,7 @@ pub fn run(plugin: String) {
                     .detach();
                     Tile {
                         title,
+                        icon: mods::icon(&plugin),
                         children,
                         own_chrome,
                         mods: mods::Mods::new(cx),
