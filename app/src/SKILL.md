@@ -81,8 +81,11 @@ mod to make for each.
 
 Never call a mod done without a passing check. A plain check renders only
 the first frame; `--wait <ms>` adds a second, after async reads settle.
-Clicks and embedded `Mod()`s still don't run, so look with `managr shot`
-once the mod is placed, and say what you haven't seen on screen.
+With `--wait` or `--shot`, a host's embedded `Mod()`s are drawn too, inert
+as the host is (built-ins, or yours when the host is yours), and printed as
+`embedded <name> (<key>):`. Clicks still don't run, so look with
+`managr shot` once the mod is placed, and say what you haven't seen on
+screen.
 
 During a check `checking()` (from `"managr"`) is true: skip side effects with
 `if (checking()) return;`. Verbs that act (`appleScript`, `raiseWindow`,

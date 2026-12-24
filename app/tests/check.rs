@@ -330,3 +330,91 @@ fn a_scoped_override_changes_only_its_mods_shot() {
     let music = ["--props", r#"{"name": "Music"}"#];
     assert_eq!(shot("music", &music, false), shot("music", &music, true), "wifi's overrides reached music");
 }
+
+/// A fresh home for a test: empty, made again each run.
+fn fresh_home(tag: &str) -> PathBuf {
+    let home = std::env::temp_dir().join(format!("managr-check-home-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    home
+}
+
+fn run_check(folder: &Path, home: &Path, extra: &[&str]) -> Run {
+    let out = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(folder).args(extra).env("HOME", home).output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        home: home.to_path_buf(),
+    }
+}
+
+/// A host's embedded built-ins are drawn in a check (the popover's card
+/// for Music, the rail's sections and items), with the check's samples
+/// and defaults: a mod switched off in settings.json is still drawn, and
+/// nothing is written into the home folder, settings.json included.
+#[test]
+fn a_hosts_embedded_built_ins_are_drawn_and_nothing_is_written() {
+    let home = fresh_home("embeds-builtin");
+    let settings = home.join(".config/managr/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let text = r#"{ "music": { "enabled": false }, "popover": { "routes": [{ "match": ["*"], "mod": "window" }] } }"#;
+    std::fs::write(&settings, text).unwrap();
+    let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
+    let shots = std::env::temp_dir().join(format!("managr-check-embeds-shots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&shots);
+    std::fs::create_dir_all(&shots).unwrap();
+    let shot = shots.join("popover.png");
+    let r = run_check(&mods.join("popover"), &home, &["--props", r#"{"name": "Music"}"#, "--wait", "300", "--shot", shot.to_str().unwrap(), "--size", "320x300"]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    assert!(r.stdout.contains("embedded music (content):") && r.stdout.contains("Nothing playing"), "{}", r.stdout);
+    assert!(std::fs::read(&shot).unwrap().starts_with(b"\x89PNG"));
+    let r = run_check(&mods.join("rail"), &home, &["--wait", "300"]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    for embedded in ["embedded apps (s0-running):", "embedded trash (item-trash):", "embedded preferences (item-preferences):"] {
+        assert!(r.stdout.contains(embedded), "{embedded}: {}", r.stdout);
+    }
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
+    assert_eq!(files_under(&home), vec![settings]);
+    let _ = std::fs::remove_dir_all(&shots);
+}
+
+/// A check of one of yours embeds your mods (and gets `checking()`); a
+/// check of a folder elsewhere embeds built-ins only.
+#[test]
+fn a_check_of_one_of_yours_embeds_yours_and_elsewhere_only_built_ins() {
+    let home = fresh_home("embeds-yours");
+    let mods = home.join(".config/managr/mods");
+    for name in ["embeds", "embed-child"] {
+        std::fs::create_dir_all(mods.join(name)).unwrap();
+        for f in ["main.js", "mod.json"] {
+            std::fs::copy(fixture(name).join(f), mods.join(name).join(f)).unwrap();
+        }
+    }
+    let r = run_check(&mods.join("embeds"), &home, &["--wait", "100"]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    assert!(r.stdout.contains("embedded embed-child (child):") && r.stdout.contains("Child in popover, checking true"), "{}", r.stdout);
+    let elsewhere = run_check(&fixture("embeds"), &home, &["--wait", "100"]);
+    assert_eq!(elsewhere.code, 1, "stdout: {}\nstderr: {}", elsewhere.stdout, elsewhere.stderr);
+    assert!(elsewhere.stderr.contains("embedded mod embed-child (child): no mod called embed-child to embed"), "{}", elsewhere.stderr);
+}
+
+/// An embedded mod that never finishes loading fails the check, as the
+/// checked one would: herdr's runtime interrupts it, well inside the 20
+/// seconds a check may take.
+#[test]
+fn an_embedded_mod_that_loops_fails_the_check() {
+    let home = fresh_home("embeds-loops");
+    let mods = home.join(".config/managr/mods");
+    for name in ["embeds", "embed-loops"] {
+        std::fs::create_dir_all(mods.join(name)).unwrap();
+        for f in ["main.js", "mod.json"] {
+            std::fs::copy(fixture(name).join(f), mods.join(name).join(f)).unwrap();
+        }
+    }
+    let start = std::time::Instant::now();
+    let r = run_check(&mods.join("embeds"), &home, &["--props", r#"{"child": "embed-loops"}"#, "--wait", "100"]);
+    assert_eq!(r.code, 1, "stdout: {}\nstderr: {}", r.stdout, r.stderr);
+    assert!(r.stderr.contains("embedded mod embed-loops (child): interrupted"), "{}", r.stderr);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+}

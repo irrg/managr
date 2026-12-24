@@ -78,6 +78,10 @@ pub const PREFERENCES: &str = "managr-preferences";
 /// A mod's folder: yours, if you have one by that name (it overrides the
 /// built-in), else the built-in one. Never yours for Preferences.
 pub fn dir(name: &str) -> PathBuf {
+    // A check of a mod outside your mods folder reads built-ins only.
+    if super::checking() && !super::check_reads_yours() {
+        return builtin_dir().join(name);
+    }
     let mine = user_dir().join(name);
     if !name.is_empty() && name != PREFERENCES && mine.join("mod.json").is_file() {
         return mine;

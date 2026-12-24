@@ -76,7 +76,17 @@ pub fn glob(pattern: &str, text: &str) -> bool {
 /// place's default). The defaults are in the host's mod.json.
 pub(super) fn host_routes(host: &str, place: Place) -> Vec<Route> {
     let schema = manifest(host).get("settings").cloned().unwrap_or_default();
-    let values = crate::settings::values(host, &schema);
+    routes_in(&crate::settings::values(host, &schema), place)
+}
+
+/// A host's routes as a fresh Managr has them: its mod.json's defaults.
+fn default_host_routes(host: &str, place: Place) -> Vec<Route> {
+    let schema = manifest(host).get("settings").cloned().unwrap_or_default();
+    routes_in(&crate::settings::values_from(None, &schema), place)
+}
+
+/// The routes in a host's settings values.
+fn routes_in(values: &serde_json::Map<String, serde_json::Value>, place: Place) -> Vec<Route> {
     let Some(list) = values.get("routes").and_then(|r| r.as_array()) else { return Vec::new() };
     list.iter()
         .filter_map(|r| {
@@ -147,6 +157,13 @@ pub fn for_app(bundle: &str, place: Place) -> Option<String> {
     pick(&routes(), &[bundle], place)
 }
 
+/// for_app as a fresh Managr answers it, for `managr check`: the routes'
+/// defaults, every mod on, no settings read.
+pub fn default_for_app(bundle: &str, place: Place) -> Option<String> {
+    let routes: Vec<Route> = default_host_routes("rail", Place::Rail).into_iter().chain(default_host_routes("popover", Place::Popover)).collect();
+    pick(&routes, &[bundle], place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +199,17 @@ mod tests {
         std::fs::write(&file, r#"{ "popover": { "routes": "music" } }"#).unwrap();
         assert_eq!(for_app("com.apple.Music", Place::Popover), None);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_checks_routes_are_the_defaults_whatever_the_settings_say() {
+        crate::settings::scratch(
+            "routes-check",
+            r#"{ "popover": { "routes": [{ "match": ["*"], "mod": "window" }] }, "music": { "enabled": false } }"#,
+        );
+        assert_eq!(for_app("com.apple.Music", Place::Popover).as_deref(), Some("window"));
+        assert_eq!(default_for_app("com.apple.Music", Place::Popover).as_deref(), Some("music"));
+        assert_eq!(default_for_app("com.apple.Music", Place::Rail).as_deref(), Some("music"));
     }
 
     #[test]

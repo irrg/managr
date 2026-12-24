@@ -95,7 +95,12 @@ thread_local! {
 
 /// Whether a mod may be drawn embedded: switched on (Preferences › Mods),
 /// as routes already need. herdr's own mods aren't Managr's to switch.
+/// In `managr check`, every mod is on (a fresh Managr's, no settings read),
+/// and herdr's mods, which live in your herdr folder, aren't loaded.
 fn allowed(name: &str) -> bool {
+    if mods::checking() {
+        return !name.starts_with("herdr:");
+    }
     name.starts_with("herdr:") || mods::is_enabled(name)
 }
 
@@ -104,11 +109,6 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
     let mut props = args.props.clone();
     if let Some(p) = props.as_object_mut() {
         p.entry("place").or_insert("embedded".into());
-    }
-    // In `Managr check`, embedded mods aren't loaded: they'd run with the
-    // live module. Check each on its own.
-    if mods::checking() {
-        return div().into_any_element();
     }
     // Switched off: nothing drawn, and a copy loaded before goes (its timers
     // with it), after this frame. Switched on again, it loads afresh.
@@ -158,6 +158,11 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
                     // Sized by its content: the container sizes the element
                     // around it, and the mod draws to `props().width`.
                     // One of herdr's own mods (herdr's Asks panel).
+                    // In `managr check`, as the checked mod is loaded: inert,
+                    // with samples, kept from the world (check.rs).
+                    if mods::checking() {
+                        return crate::check::embedded(&args.name, &id).and_then(|(dir, store)| host.load_for_check(&args.name, &id, dir, &store, props, window, cx));
+                    }
                     match args.name.strip_prefix("herdr:") {
                         Some(name) => host.load_herdr_mod(name, window, cx),
                         None => host.load(&args.name, &id, props, window, cx),
@@ -173,6 +178,24 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
             div().into_any_element()
         }
     }
+}
+
+/// In `managr check`: each embedded mod that has loaded or failed to
+/// (not one still loading), by key: its name, key and root or why it
+/// didn't load.
+pub fn checked() -> Vec<(String, String, Result<gpui::Entity<herdr_shell::ShellRoot>, String>)> {
+    let mut out: Vec<_> = VIEWS.with_borrow(|v| {
+        v.iter()
+            .filter(|(_, (_, r))| !matches!(r, Err(e) if e == "loading"))
+            .map(|(id, (name, r))| {
+                let key = id.splitn(3, ':').nth(2).unwrap_or(id).to_string();
+                let root = r.clone().and_then(|_| HOST.with_borrow(|h| h.as_ref().and_then(|h| h.root(id))).ok_or_else(|| "not loaded".to_string()));
+                (name.clone(), key, root)
+            })
+            .collect()
+    });
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
 }
 
 /// Draws every embedded mod again (the appearance changed).

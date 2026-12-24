@@ -65,8 +65,41 @@ pub fn checking() -> bool {
     CHECKING.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-pub fn start_checking() {
+/// Starts a check. `yours`: the checked mod is in your mods folder, so the
+/// mods it embeds are found as Managr finds them (yours over built-ins);
+/// otherwise only built-ins, whatever your folder holds (dir()).
+pub fn start_checking(yours: bool) {
+    CHECK_READS_YOURS.store(yours, std::sync::atomic::Ordering::SeqCst);
     CHECKING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+static CHECK_READS_YOURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// In a check, whether your mods folder is looked in (start_checking).
+pub(crate) fn check_reads_yours() -> bool {
+    CHECK_READS_YOURS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+thread_local! {
+    /// The one runtime, shared by the rail, popovers, surfaces and the
+    /// mods embedded in them: the first Mods makes it (or a check gives
+    /// its own, share_runtime). Kept for the life of the process, never
+    /// dropped: dropping it as the thread ends (a check exits from inside
+    /// GPUI's loop) would reach thread-locals already gone.
+    static RUNTIME: std::cell::RefCell<std::mem::ManuallyDrop<Option<Rc<ShellRuntime>>>> = const { std::cell::RefCell::new(std::mem::ManuallyDrop::new(None)) };
+}
+
+fn runtime() -> Option<Rc<ShellRuntime>> {
+    RUNTIME.with_borrow(|r| (**r).clone())
+}
+
+fn set_runtime(runtime: Option<Rc<ShellRuntime>>) {
+    RUNTIME.with_borrow_mut(|r| **r = runtime);
+}
+
+/// Makes `runtime` the one embedded mods load on (a check's).
+pub fn share_runtime(runtime: Rc<ShellRuntime>) {
+    set_runtime(Some(runtime));
 }
 
 /// How a loaded mod is watched for edits: herdr-shell's watcher (built-ins,
@@ -91,14 +124,10 @@ impl Mods {
     pub fn new(cx: &mut App) -> Self {
         herdr_shell::init(cx);
         apply_theme(cx);
-        // One runtime per process, shared by the rail, popovers and surfaces:
-        // the first Mods makes it.
-        thread_local! {
-            static RUNTIME: std::cell::RefCell<Option<Rc<ShellRuntime>>> = const { std::cell::RefCell::new(None) };
-        }
-        let runtime = RUNTIME.with_borrow(|r| r.clone()).or_else(|| {
+        // One runtime per process: the first Mods makes it.
+        let runtime = runtime().or_else(|| {
             let made = ShellRuntime::new_with_components(cx, crate::embed::components()).map_err(|e| eprintln!("managr: mods are off: {e:#}")).ok();
-            RUNTIME.set(made.clone());
+            set_runtime(made.clone());
             made
         });
         Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default() }
@@ -161,6 +190,26 @@ impl Mods {
             }
         })
         .detach();
+    }
+
+    /// Loads a mod embedded in the one `managr check` checks, as the check
+    /// loads that one: from `dir` (a scratch copy when it must be), with
+    /// the check's inert module and a throwaway store, no watcher, no
+    /// `.error`, nothing read from settings.
+    pub fn load_for_check(&mut self, name: &str, key: &str, dir: PathBuf, store: &std::path::Path, props: serde_json::Value, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+        let runtime = self.runtime.as_ref().ok_or("mods are off")?;
+        let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
+        herdr_shell::policy::set_default(check_policy_with(name, &dir, cell.clone(), store).map_err(|e| e.to_string())?);
+        let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
+        root.update(cx, |r, cx| r.set_fit_content(true, cx));
+        self.props.insert(key.to_string(), cell);
+        self.roots.insert(key.to_string(), root.clone());
+        Ok(root.into())
+    }
+
+    /// A loaded mod's root, by its key.
+    pub fn root(&self, key: &str) -> Option<gpui::Entity<herdr_shell::ShellRoot>> {
+        self.roots.get(key).cloned()
     }
 
     /// Makes a loaded mod fill its host instead of fitting its content.
@@ -257,12 +306,17 @@ impl Mods {
 /// a throwaway file (`store`), and the `managr` module as a mod of yours
 /// sees it, with verbs that act on the world inert (`checking()` is set).
 pub fn check_policy(name: &str, dir: &std::path::Path, props: serde_json::Value, store: &std::path::Path) -> Result<Policy, HostError> {
+    check_policy_with(name, dir, std::rc::Rc::new(std::cell::RefCell::new(props)), store)
+}
+
+/// check_policy, with props a host can change (an embedded mod's).
+fn check_policy_with(name: &str, dir: &std::path::Path, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>, store: &std::path::Path) -> Result<Policy, HostError> {
     let caller = crate::privileged::Caller { name: name.to_string(), trusted: false, dir: dir.to_path_buf() };
     Policy::new()
         .with_application(format!("managr.check.{}", name.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir.to_path_buf()]).storage(true))
         .with_shared_storage_path(store.to_path_buf())
-        .with_host_module(module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(props))))
+        .with_host_module(module("managr", caller, props))
 }
 
 /// Why a loaded mod's view last failed to draw, if it did.

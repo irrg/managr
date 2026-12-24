@@ -67,6 +67,32 @@ const CHECK_SAFE: &[&str] = &[
 /// Managr.
 pub const SAMPLED: &[&str] = &["apps", "windows", "wifiInfo", "networkRates", "events"];
 
+/// `apps()` in a check: three apps, marked samples.
+fn sample_apps() -> serde_json::Value {
+    serde_json::json!([
+        { "name": "Finder", "bundle": "com.apple.finder", "icon": "", "active": false, "hidden": false, "helper": false, "sample": true },
+        { "name": "Safari", "bundle": "com.apple.Safari", "icon": "", "active": true, "hidden": false, "helper": false, "sample": true },
+        { "name": "Music", "bundle": "com.apple.Music", "icon": "", "active": false, "hidden": false, "helper": false, "sample": true },
+    ])
+}
+
+/// The bundle id of a sampled app by its name (`Music`), for a check's
+/// props: a popover checked for `{ "name": "Music" }` is Music's.
+pub fn sample_bundle(name: &str) -> Option<String> {
+    sample_apps().as_array()?.iter().find(|a| a["name"] == name).and_then(|a| a["bundle"].as_str()).map(String::from)
+}
+
+/// `route(bundle, place)` in a check: as a fresh Managr answers it (the
+/// routes' defaults, every mod on), so a host shows what it would embed.
+fn check_route(a: &herdr_shell::HostArguments) -> HostValue {
+    let place = match a.string(1) {
+        Ok("rail") => Place::Rail,
+        Ok("popover") => Place::Popover,
+        _ => return HostValue::Null,
+    };
+    a.string(0).ok().and_then(|bundle| crate::mods::default_for_app(bundle, place)).map(HostValue::Str).unwrap_or(HostValue::Null)
+}
+
 /// A sampled fact's answer in a check, for a mod declaring `declared`
 /// (privileged::declared). None for a fact that isn't sampled.
 fn sample(name: &str, args: &herdr_shell::HostArguments, mod_name: &str, declared: &[String]) -> Option<Result<HostValue, HostError>> {
@@ -79,11 +105,7 @@ fn sample(name: &str, args: &herdr_shell::HostArguments, mod_name: &str, declare
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
     let value = match name {
-        "apps" => json!([
-            { "name": "Finder", "bundle": "com.apple.finder", "icon": "", "active": false, "hidden": false, "helper": false, "sample": true },
-            { "name": "Safari", "bundle": "com.apple.Safari", "icon": "", "active": true, "hidden": false, "helper": false, "sample": true },
-            { "name": "Music", "bundle": "com.apple.Music", "icon": "", "active": false, "hidden": false, "helper": false, "sample": true },
-        ]),
+        "apps" => sample_apps(),
         "windows" => json!([
             { "id": 101, "pid": 501, "bundle": "com.apple.Safari", "app": "Safari", "title": "Sample page", "frame": { "x": 120, "y": 80, "width": 1200, "height": 800 }, "minimized": false, "focused": true, "sample": true },
             { "id": 102, "pid": 502, "bundle": "com.apple.finder", "app": "Finder", "title": "Sample folder", "frame": { "x": 200, "y": 160, "width": 800, "height": 500 }, "minimized": false, "focused": false, "sample": true },
@@ -139,7 +161,7 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         "dockEdge" => HostValue::Str("bottom".into()),
         // Icons aren't drawn in a check; null means "no icon" to a mod.
         // (Network facts, apps, windows and events have samples: sample().)
-        "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" => HostValue::Null,
+        "shared" | "share" | "provider" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" => HostValue::Null,
         // Preferences' reads, as a fresh Managr with nothing set.
         "modSettings" => HostValue::Str(String::new()),
         "settingsChanged" => HostValue::Number(0.),
@@ -213,6 +235,10 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
     let declared = std::sync::Arc::new(declared);
     for (name, is_async) in names {
         if CHECK_SAFE.contains(&name.as_str()) {
+            continue;
+        }
+        if name == "route" {
+            m = m.function(name, |a| Ok(check_route(a)));
             continue;
         }
         if SAMPLED.contains(&name.as_str()) {
@@ -436,6 +462,11 @@ mod tests {
         }
         assert!(matches!(m.call("modEnabled", &none), Ok(HostValue::Bool(true))));
         assert!(matches!(m.call("appOrder", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
+        // Routes as a fresh Managr has them, whatever the settings say.
+        let music = herdr_shell::HostArguments::new([HostValue::Str("com.apple.Music".into()), HostValue::Str("popover".into())]);
+        assert!(matches!(m.call("route", &music), Ok(HostValue::Str(ref s)) if s == "music"));
+        assert_eq!(sample_bundle("Music").as_deref(), Some("com.apple.Music"));
+        assert_eq!(sample_bundle("Nope"), None);
     }
 
     /// Drives a future that's ready at once (a check's stand-ins are).

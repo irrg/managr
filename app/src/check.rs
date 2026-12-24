@@ -13,7 +13,11 @@
 //! left to run that long (its first async reads settle: facts answer with
 //! samples, mods::host SAMPLED) and drawn again; a view that throws then
 //! fails the check, and what it describes is printed, so an agent sees the
-//! card filled in.
+//! card filled in. Mods it embeds with `Mod()` are drawn then too (embed.rs),
+//! each as the checked one is: the inert module, its own throwaway store, a
+//! scratch copy when it may not be written to, every mod on; built-ins only,
+//! unless the checked mod is in your mods folder (mods::dir). Each is printed
+//! after it, and one that fails fails the check.
 //!
 //! `--theme <name>` checks under that theme instead of Managr's own: one
 //! that ships (`loud`) or one of yours in `~/.config/managr/themes`, by
@@ -230,6 +234,15 @@ pub fn run(args: &[String]) -> i32 {
             p.insert("length".into(), len.clone());
         }
         p.extend(extra);
+        // A popover for a sampled app by its name is that app's, as the
+        // rail would open it: `{ "name": "Music" }` gets Music's bundle.
+        if place == "popover"
+            && !p.contains_key("bundle")
+            && !p.contains_key("item")
+            && let Some(bundle) = p.get("name").and_then(|n| n.as_str()).and_then(mods::sample_bundle)
+        {
+            p.insert("bundle".into(), bundle.into());
+        }
     }
     // The mod's storage, for this check only, and the copy it runs from
     // when it's inside an app.
@@ -239,25 +252,55 @@ pub fn run(args: &[String]) -> i32 {
         return fail(&folder, &[format!("cannot make {}: {e}", scratch.display())]);
     }
     let shown = folder.clone();
-    // A mod that imports `managr/ui` gets the copy it would get when it
-    // loads: in place when it's one of yours, else (Managr writes into no
-    // other folder) in a scratch copy it's checked from.
-    let ui_elsewhere = mods::imports_ui(&folder) && !mods::in_your_mods(&folder);
-    let folder = if in_app(&folder) || ui_elsewhere {
-        let copy = scratch.join(&name);
-        if let Err(e) = mods::copy_dir(&folder, &copy) {
+    let folder = match prepared(&folder, &scratch.join(&name)) {
+        Ok(f) => f,
+        Err(e) => {
             let _ = std::fs::remove_dir_all(&scratch);
-            return fail(&folder, &[format!("cannot copy it to check: {e}")]);
+            return fail(&shown, &[e]);
         }
-        copy
-    } else {
-        folder
     };
-    if let Err(e) = mods::place_ui(&folder) {
-        let _ = std::fs::remove_dir_all(&scratch);
-        return fail(&shown, &[e]);
+    let _ = SCRATCH.set(scratch.clone());
+    let reads_yours = mods::in_your_mods(&shown);
+    render(folder, shown, name, props, scratch, reads_yours, wait, Shot { file: shot, size })
+}
+
+/// The check's scratch folder, once it's made: storage, and copies.
+static SCRATCH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The folder a mod is checked from: its own, or a copy at `copy` when a
+/// check may not write into it. A mod that imports `managr/ui` gets the
+/// copy it would get when it loads: in place when it's one of yours, else
+/// (Managr writes into no other folder) in the scratch copy. A mod inside
+/// an app is always copied: nothing may be written into a signed bundle.
+fn prepared(folder: &Path, copy: &Path) -> Result<PathBuf, String> {
+    let ui_elsewhere = mods::imports_ui(folder) && !mods::in_your_mods(folder);
+    let folder = if in_app(folder) || ui_elsewhere {
+        if !copy.is_dir() {
+            mods::copy_dir(folder, copy).map_err(|e| format!("cannot copy {} to check: {e}", folder.display()))?;
+        }
+        copy.to_path_buf()
+    } else {
+        folder.to_path_buf()
+    };
+    mods::place_ui(&folder)?;
+    Ok(folder)
+}
+
+/// A mod embedded (`Mod()`) in the checked one: the folder it's checked
+/// from and its throwaway store, both as the checked mod's are. Built-ins
+/// only, unless the checked mod is one of yours (mods::dir in a check).
+pub fn embedded(name: &str, key: &str) -> Result<(PathBuf, PathBuf), String> {
+    let scratch = SCRATCH.get().ok_or("not checking")?;
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err(format!("{name:?} isn't a mod's name"));
     }
-    render(folder, shown, name, props, scratch, wait, Shot { file: shot, size })
+    let folder = mods::dir(name);
+    if !folder.join("main.js").is_file() {
+        return Err(format!("no mod called {name} to embed"));
+    }
+    let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    let folder = prepared(&folder, &scratch.join("embedded").join(name))?;
+    Ok((folder, scratch.join(format!("embedded-{safe}.json"))))
 }
 
 /// `--shot` and `--size`.
@@ -275,8 +318,9 @@ fn in_app(folder: &Path) -> bool {
 /// Loads the mod and renders it once in a hidden window, then exits.
 /// `shown` is the folder as asked for, for what the check prints (`folder`
 /// may be a copy of it).
-fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf, wait: u64, shot: Shot) -> ! {
-    mods::start_checking();
+#[allow(clippy::too_many_arguments)]
+fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf, reads_yours: bool, wait: u64, shot: Shot) -> ! {
+    mods::start_checking(reads_yours);
     // A mod that never returns (a loop at the top level or in render).
     std::thread::spawn(move || {
         std::thread::sleep(TIMEOUT);
@@ -294,8 +338,10 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                 herdr_shell::init(cx);
                 mods::apply_theme(cx);
                 let runtime = herdr_shell::ShellRuntime::new_with_components(cx, crate::embed::components()).map_err(|e| format!("{e:#}"))?;
-                let policy = mods::check_policy(&name, &folder, props, &store).map_err(|e| e.to_string())?;
-                herdr_shell::policy::set_default(policy);
+                // Embedded mods load on it too (embed.rs).
+                mods::share_runtime(runtime.clone());
+                let policy = |props: serde_json::Value| mods::check_policy(&name, &folder, props, &store).map_err(|e| e.to_string());
+                herdr_shell::policy::set_default(policy(props.clone())?);
                 let options = WindowOptions {
                     show: false,
                     focus: false,
@@ -311,7 +357,9 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                 if wait == 0 && shot.file.is_none() {
                     return Ok(None);
                 }
-                // Again, live this time: loaded, drawn, left to run.
+                // Again, live this time: loaded, drawn, left to run. Under
+                // its own policy again: the mods it embeds set theirs.
+                herdr_shell::policy::set_default(policy(props)?);
                 let root = window
                     .update(cx, |_, window, cx| -> Result<_, String> {
                         let root = runtime.try_load(&folder, window, cx).map_err(|e| format!("{e:#}"))?;
@@ -329,12 +377,17 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                 Err(e) => finish(&scratch, &shown, Err(e)),
             };
             cx.spawn(async move |cx| {
+                // Embedded mods load after the frame that first shows them,
+                // and draw the frame after: drawn until every level is in,
+                // before the wait (so their reads settle in it) and after.
+                draw_until_embedded_load(window, cx);
                 cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+                draw_until_embedded_load(window, cx);
                 let settled = window
                     .update(cx, |_, window, cx| {
                         cx.refresh_windows();
                         window.draw(cx).clear(cx);
-                        settled(&root, cx)
+                        settled(&root, cx).and_then(|tree| with_embedded(tree, cx))
                     })
                     .map_err(|e| format!("{e:#}"))
                     .and_then(|r| r);
@@ -376,6 +429,38 @@ fn settled(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &gpui::App) -> Resul
         return Err(format!("after the wait, the view threw: {e}"));
     }
     view.snapshot().map(|s| s.debug_tree()).ok_or_else(|| "after the wait, the view had drawn nothing".to_string())
+}
+
+/// Draws the check's window again while that loads more embedded mods
+/// (one level of `Mod()` a draw), at most EMBED_DEPTH times.
+fn draw_until_embedded_load(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp) {
+    let mut seen = crate::embed::checked().len();
+    for _ in 0..EMBED_DEPTH {
+        let drew = window.update(cx, |_, window, cx| {
+            cx.refresh_windows();
+            window.draw(cx).clear(cx);
+        });
+        let now = crate::embed::checked().len();
+        if drew.is_err() || now == seen {
+            break;
+        }
+        seen = now;
+    }
+}
+
+/// How deep embedded mods are drawn in a check: the rail, a section, an
+/// app's rail mod, and what that embeds.
+const EMBED_DEPTH: usize = 6;
+
+/// The checked mod's tree, then each mod it embeds that has drawn (by
+/// key, in order), or why one didn't load or draw.
+fn with_embedded(tree: String, cx: &gpui::App) -> Result<String, String> {
+    let mut out = tree;
+    for (name, key, root) in crate::embed::checked() {
+        let drawn = root.and_then(|r| settled(&r, cx)).map_err(|e| format!("embedded mod {name} ({key}): {e}"))?;
+        out.push_str(&format!("\nembedded {name} ({key}):\n{}", drawn.trim_end()));
+    }
+    Ok(out)
 }
 
 /// Clears the scratch folder, says how the check went, and exits.

@@ -781,6 +781,17 @@ pub fn block_problem(name: &str, block: &Map<String, Value>) -> Option<String> {
 /// A mod's settings with its defaults filled in: its `mod.json` schema's
 /// defaults, then what you set.
 pub fn values(name: &str, schema: &Value) -> Map<String, Value> {
+    let all = all();
+    let mine = match all.get(name) {
+        Some(Value::Object(mine)) => Some(mine),
+        _ => None,
+    };
+    values_from(mine, schema)
+}
+
+/// A schema's defaults with `mine` (a mod's block, when there is one)
+/// over them. `values_from(None, …)` is what a fresh Managr has.
+pub fn values_from(mine: Option<&Map<String, Value>>, schema: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(fields) = schema.as_object() {
         for (key, field) in fields {
@@ -789,7 +800,7 @@ pub fn values(name: &str, schema: &Value) -> Map<String, Value> {
             }
         }
     }
-    if let Some(Value::Object(mine)) = all().get(name) {
+    if let Some(mine) = mine {
         for (k, v) in mine {
             if !v.is_null() {
                 out.insert(k.clone(), v.clone());
