@@ -101,6 +101,18 @@ export function columns(width) {
   return typeof width === "number" && width >= TWO_COLUMNS;
 }
 
+// How the card lays out where it is: in a popover, a card ("card"); in a
+// tile while it opens (height 0, measured), one column a card wide
+// ("opening"); once open, filling the window, one column ("column") or,
+// from TWO_COLUMNS wide, two ("columns"). In two columns the left column
+// (details and addresses) sets the height: the charts column takes exactly
+// that, each chart half, so it never makes the window taller.
+export function layout(place, width, height) {
+  if (place !== "tile") return "card";
+  if (!(height > 0)) return "opening";
+  return columns(width) ? "columns" : "column";
+}
+
 // How many bars the window holds at a refresh interval: one per sample,
 // 30 at 2 s, at least one.
 export function slots(ms) {

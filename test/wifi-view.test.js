@@ -358,7 +358,10 @@ test("in a tile from 560 wide, two equal columns: the details left, the charts r
     const cols = tree.find("wifi-columns");
     assert.ok(cols, `two columns at ${width}`);
     assert.equal(cols.style("gap"), t.component.section.gap);
-    assert.ok("flex_1" in cols.styles && "items_stretch" in cols.styles, "the columns fill the window's height");
+    // The columns are as tall as the left one, not the window: the extra
+    // stays below, so the boxes end level at every height.
+    assert.ok("flex_none" in cols.styles && "items_stretch" in cols.styles, "level columns, at the left column's height");
+    assert.equal("flex_1" in cols.styles, false, "never stretched to the window");
     const left = tree.find("wifi-left");
     const right = tree.find("wifi-right");
     for (const col of [left, right]) {
@@ -381,4 +384,38 @@ test("the popover's card keeps its charts 28 high, in points", async () => {
   assert.ok(spark.kids.every((k) => typeof k.style("h") === "number"));
   assert.equal(m.render().find("wifi-tile"), null, "no window frame");
   m.unmount();
+});
+
+test("in two columns the charts are the left column's height, in two equal halves", async () => {
+  for (const [width, height] of [[620, 520], [620, 640], [900, 640]]) {
+    const m = await tileAt(width, height);
+    const tree = m.render();
+    const left = tree.find("wifi-left");
+    // The left column sets the height: its sections don't grow.
+    assert.equal(left.style("gap"), t.component.section.gap);
+    assert.equal("justify_between" in left.styles, false);
+    assert.equal(left.kids.length, 2);
+    for (const sec of left.kids) assert.equal("flex_1" in sec.styles, false, "the left sections don't grow");
+    // The charts are out of the flow, inset 0 in the right column, so the
+    // right column is exactly the left's height and adds none of its own.
+    const right = tree.find("wifi-right");
+    assert.ok("relative" in right.styles);
+    const charts = tree.find("wifi-charts");
+    assert.ok("absolute" in charts.styles && "inset_0" in charts.styles);
+    // In there, one box; the two charts split it equally (both flex_1 from
+    // nothing, the same parts), and the note sits inside it at its foot.
+    const box = tree.find("wifi-chart-box");
+    assert.ok("flex_1" in box.styles);
+    const [down, , up, note] = box.kids;
+    for (const chart of [down, up]) assert.ok("flex_1" in chart.styles);
+    assert.ok(down.find("spark-down") && up.find("spark-up"));
+    for (const id of ["spark-down", "spark-up"]) {
+      assert.equal(tree.find(id).style("min_h"), 28);
+      assert.ok("flex_1" in tree.find(id).styles);
+    }
+    assert.equal(note.text(), "Last 60 seconds");
+    assert.ok("flex_none" in note.styles);
+    assert.equal(tree.text().split("Last 60 seconds").length, 2, "the note once");
+    m.unmount();
+  }
 });

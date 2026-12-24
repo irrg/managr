@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "../mods/wifi/wifi.js";
+import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, layout, WINDOW_MS } from "../mods/wifi/wifi.js";
 import { PUBLIC_HIDDEN, netOf, sameNet, askPublic, gotPublic, hidePublic, onNet } from "../mods/wifi/wifi.js";
 
 test("the refresh setting falls back and is kept in range", () => {
@@ -179,4 +179,13 @@ test("the public IP clears when the network changes, and on Hide", () => {
   assert.equal(hidden.ip, undefined);
   assert.equal(onNet(hidden, null), hidden);
   assert.equal(sameNet(null, net), false);
+});
+
+test("the card's layout: a card, a tile opening, then one column or from 560 wide two", () => {
+  assert.equal(layout("popover", 300, 400), "card");
+  assert.equal(layout("tile", 900, 0), "opening");
+  assert.equal(layout("tile", 900, undefined), "opening");
+  assert.equal(layout("tile", 559, 640), "column");
+  assert.equal(layout("tile", 560, 640), "columns");
+  assert.equal(layout("tile", 900, 640), "columns");
 });

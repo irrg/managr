@@ -7,7 +7,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, props, settings, checking, hasIcon, wifiInfo, wifiName, networkRates, publicIP, shared, share, openPreferences } from "managr";
 import { card, section, row, button, iconButton, state, typeset } from "managr/ui";
-import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, columns, WINDOW_MS, CHART } from "./wifi.js";
+import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, layout, WINDOW_MS, CHART } from "./wifi.js";
 import { PUBLIC_HIDDEN, netOf, askPublic, gotPublic, hidePublic, onNet } from "./wifi.js";
 
 // The rate history lives in memory, shared between this mod's copies (the
@@ -214,15 +214,33 @@ export default class Wifi extends View {
       );
   }
 
+  // The charts in two columns: one box the left column's height, the two
+  // charts halves of it, and the note inside the box at its foot, so the
+  // boxes end level (below it, the note would hang past the left column).
+  wideCharts(t, down, up, note) {
+    const c = t.component;
+    return section(
+      { grow: true },
+      v_flex()
+        .id("wifi-chart-box")
+        .flex_1()
+        .child(down)
+        .child(div().h(c.line.width).mx(c.row.paddingX).bg(t.border))
+        .child(up)
+        .child(typeset(div(), t.type.footnote).id("wifi-note").flex_none().px(c.row.paddingX).text_color(t.muted).child(note)),
+    );
+  }
+
   card(p, t) {
     const c = t.component;
-    const tile = p.place === "tile";
+    const mode = layout(p.place, p.width, p.height);
+    const tile = mode !== "card";
     // In a tile: the window's padding at the sides and bottom (its title
     // bar is above), filling the window. While the tile opens (height 0)
     // it measures what's drawn: one column, a card's width, so the window
     // opens at its content's natural size. In a popover, the popover is
     // the card's box.
-    const opening = tile && !(p.height > 0);
+    const opening = mode === "opening";
     const frame = (el) =>
       tile
         ? v_flex()
@@ -264,16 +282,14 @@ export default class Wifi extends View {
     );
     // Two equal columns from TWO_COLUMNS wide (a tile only, once it has
     // opened): the details and addresses on the left, the charts on the
-    // right. In a tile the charts take the height left over.
-    const wide = tile && !opening && columns(p.width);
+    // right. In one column the charts take the height left over.
+    const wide = mode === "columns";
     const fill = tile && !opening;
     const seconds = Math.round(WINDOW_MS / 1000);
-    const charts = section(
-      { note: `Last ${seconds} seconds`, grow: fill },
-      this.chart(t, "down", "Download", this.rates?.down, t.chartA, fill),
-      this.chart(t, "up", "Upload", this.rates?.up, t.chartB, fill),
-    );
-    // Without Location, macOS keeps the network's name: said in place of
+    const note = `Last ${seconds} seconds`;
+    const down = this.chart(t, "down", "Download", this.rates?.down, t.chartA, fill);
+    const up = this.chart(t, "up", "Upload", this.rates?.up, t.chartB, fill);
+    const charts = wide ? this.wideCharts(t, down, up, note) : section({ note, grow: fill }, down, up);    // Without Location, macOS keeps the network's name: said in place of
     // the subtitle, with a way to allow it (Preferences › Permissions).
     const named = Boolean(this.name);
     const allow = named
@@ -292,14 +308,20 @@ export default class Wifi extends View {
     const head = named
       ? { title: this.name, subtitle: q ? `${q} signal` : null }
       : { title: "Connected", subtitle: "macOS shares the network's name only with apps that have Location access." };
+    // The left column sets the height. The right one is out of the flow
+    // (absolute, inset 0, in a relative column), so it's exactly as tall
+    // as the left and never adds to the window's height. In a taller
+    // window the columns keep that height, level, at the top: stretching
+    // them would leave a gap between the details and the addresses, or
+    // empty space in a box.
     const body = wide
       ? h_flex()
           .id("wifi-columns")
-          .flex_1()
+          .flex_none()
           .items_stretch()
           .gap(c.section.gap)
           .child(v_flex().id("wifi-left").flex_1().min_w(0).gap(c.section.gap).child(link).child(addresses))
-          .child(v_flex().id("wifi-right").flex_1().min_w(0).child(charts))
+          .child(v_flex().id("wifi-right").flex_1().min_w(0).relative().child(v_flex().id("wifi-charts").absolute().inset_0().child(charts)))
       : null;
     return frame(card({ ...head, bare: true }, allow, ...(wide ? [body] : [link, addresses, charts])));
   }
