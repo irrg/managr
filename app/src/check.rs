@@ -2,7 +2,7 @@
 //! unknown keys, bad colours, references to nothing), without running
 //! anything.
 //!
-//! `Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json>] [--wait <ms>]`: checks a
+//! `Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json>] [--wait <ms>] [--theme <name|file.json>] [--appearance light|dark] [--shot <file.png> [--size <w>x<h>]]`: checks a
 //! mod the way Managr would load it, without Managr running. First its
 //! `mod.json` (the rules mods/manifest.rs reads it by) and files, then the
 //! mod itself on herdr's runtime, with the `managr` module, rendered once in
@@ -14,6 +14,14 @@
 //! samples, mods::host SAMPLED) and drawn again; a view that throws then
 //! fails the check, and what it describes is printed, so an agent sees the
 //! card filled in.
+//!
+//! `--theme <name>` checks under that theme instead of Managr's own: one
+//! that ships (`loud`) or one of yours in `~/.config/managr/themes`, by
+//! name, or a theme file by its path. A theme that can't be used fails the
+//! check. `--appearance light|dark` picks the side (dark by default).
+//! `--shot <file.png>` also draws the mod, after the wait, into a PNG
+//! (GPUI's render-to-image, as `managr shot`): the hidden window is
+//! `--size` (default 320x240) points.
 //!
 //! A check runs the mod's code, so it's kept from the world: `checking()` is
 //! true, every host verb that acts (scripts, windows, surfaces, settings,
@@ -36,7 +44,7 @@ use crate::mods;
 /// How long a check may take before it fails.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-const USAGE: &str = "usage: Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json object>] [--wait <ms>]\n       Managr check <theme.json>";
+const USAGE: &str = "usage: Managr check <mod folder> [--place rail|section|popover|tile|surface] [--props <json object>] [--wait <ms>]\n                    [--theme <name|file.json>] [--appearance light|dark] [--shot <file.png> [--size <w>x<h>]]\n       Managr check <theme.json>";
 
 /// The longest `--wait`, in milliseconds.
 const MAX_WAIT: u64 = 5000;
@@ -69,10 +77,22 @@ struct Args {
     props: serde_json::Map<String, serde_json::Value>,
     /// `--wait`: how long to let it run before drawing it again (0: once).
     wait: u64,
+    /// `--theme`: a theme's name or file, in place of Managr's own.
+    theme: Option<String>,
+    /// `--appearance`: true for dark (the default), false for light.
+    dark: bool,
+    /// `--shot`: where to save a picture of the mod after the wait.
+    shot: Option<PathBuf>,
+    /// `--size`: the check's window, in points.
+    size: (f32, f32),
 }
+
+/// The check's window when `--size` doesn't say.
+const SIZE: (f32, f32) = (320., 240.);
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let (mut folder, mut place, mut props, mut wait) = (None, None, serde_json::Map::new(), 0);
+    let (mut theme, mut dark, mut shot, mut size) = (None, true, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -88,12 +108,32 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 Some(Ok(ms)) if ms <= MAX_WAIT => wait = ms,
                 _ => return Err(format!("--wait takes milliseconds, at most {MAX_WAIT}, such as --wait 1000")),
             },
+            "--theme" => match it.next() {
+                Some(t) if !t.is_empty() && !t.starts_with('-') => theme = Some(t.clone()),
+                _ => return Err("--theme takes a theme's name, such as loud, or a theme file".into()),
+            },
+            "--appearance" => match it.next().map(String::as_str) {
+                Some("light") => dark = false,
+                Some("dark") => dark = true,
+                _ => return Err("--appearance takes light or dark".into()),
+            },
+            "--shot" => match it.next() {
+                Some(f) if f.ends_with(".png") => shot = Some(PathBuf::from(f)),
+                _ => return Err("--shot takes a .png file to write".into()),
+            },
+            "--size" => match it.next().and_then(|s| s.split_once('x')).map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>())) {
+                Some((Ok(w), Ok(h))) if (40. ..=4000.).contains(&w) && (40. ..=4000.).contains(&h) => size = Some((w, h)),
+                _ => return Err("--size takes <width>x<height> in points, each 40 to 4000, such as 1200x900".into()),
+            },
             f if !f.starts_with('-') && folder.is_none() => folder = Some(PathBuf::from(f)),
             other => return Err(format!("unexpected {other:?}")),
         }
     }
     let folder = folder.ok_or("which mod folder?")?;
-    Ok(Args { folder, place: place.unwrap_or_default(), props, wait })
+    if size.is_some() && shot.is_none() {
+        return Err("--size is for --shot".into());
+    }
+    Ok(Args { folder, place: place.unwrap_or_default(), props, wait, theme, dark, shot, size: size.unwrap_or(SIZE) })
 }
 
 /// `Managr check <theme.json>`: the theme's unknown keys, bad colours and
@@ -128,7 +168,7 @@ pub fn run(args: &[String]) -> i32 {
     {
         return check_theme(Path::new(file));
     }
-    let Args { folder, place, props: extra, wait } = match parse(args) {
+    let Args { folder, place, props: extra, wait, theme, dark, shot, size } = match parse(args) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("Managr check: {e}\n{USAGE}");
@@ -146,6 +186,13 @@ pub fn run(args: &[String]) -> i32 {
     // without a why; anywhere else it's one of yours.
     let builtin = std::fs::canonicalize(mods::builtin_dir()).ok();
     let yours = !builtin.is_some_and(|b| folder.parent() == Some(b.as_path()));
+    // The theme to check under, before anything reads one.
+    if let Some(name) = &theme
+        && let Err(e) = crate::theme::use_for_check(name)
+    {
+        return fail(&folder, &[e]);
+    }
+    crate::palette::set_dark(dark);
     let manifest = match mods::check_files(&folder, yours) {
         Ok(m) => m,
         Err(errors) => return fail(&folder, &errors),
@@ -209,7 +256,13 @@ pub fn run(args: &[String]) -> i32 {
         let _ = std::fs::remove_dir_all(&scratch);
         return fail(&shown, &[e]);
     }
-    render(folder, shown, name, props, scratch, wait)
+    render(folder, shown, name, props, scratch, wait, Shot { file: shot, size })
+}
+
+/// `--shot` and `--size`.
+struct Shot {
+    file: Option<PathBuf>,
+    size: (f32, f32),
 }
 
 /// Whether a folder is inside an app bundle (`….app/Contents/…`), where
@@ -221,7 +274,7 @@ fn in_app(folder: &Path) -> bool {
 /// Loads the mod and renders it once in a hidden window, then exits.
 /// `shown` is the folder as asked for, for what the check prints (`folder`
 /// may be a copy of it).
-fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf, wait: u64) -> ! {
+fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Value, scratch: PathBuf, wait: u64, shot: Shot) -> ! {
     mods::start_checking();
     // A mod that never returns (a loop at the top level or in render).
     std::thread::spawn(move || {
@@ -245,7 +298,7 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                 let options = WindowOptions {
                     show: false,
                     focus: false,
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(320.), px(240.)), cx))),
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(shot.size.0), px(shot.size.1)), cx))),
                     ..Default::default()
                 };
                 // Untyped: the check, then the live pass, each replace its root view.
@@ -254,7 +307,7 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                     .update(cx, |_, window, cx| runtime.check(&folder, window, cx))
                     .map_err(|e| format!("{e:#}"))?
                     .map_err(|e| format!("{e:#}"))?;
-                if wait == 0 {
+                if wait == 0 && shot.file.is_none() {
                     return Ok(None);
                 }
                 // Again, live this time: loaded, drawn, left to run.
@@ -284,6 +337,19 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                     })
                     .map_err(|e| format!("{e:#}"))
                     .and_then(|r| r);
+                // The picture, once it has drawn what it describes.
+                let settled = match (settled, &shot.file) {
+                    (Ok(tree), Some(file)) => cx
+                        .update(|cx| window.render_current_to_image(cx))
+                        .map_err(|e| format!("cannot draw the shot: {e:#}"))
+                        .and_then(|image| crate::shot::png(&image))
+                        .and_then(|bytes| crate::shot::save(file, &bytes))
+                        .map(|()| {
+                            println!("shot: {}", std::fs::canonicalize(file).unwrap_or_else(|_| file.clone()).display());
+                            tree
+                        }),
+                    (other, _) => other,
+                };
                 drop(runtime);
                 finish(&scratch, &shown, settled.map(|tree| Some((wait, tree))));
             })
@@ -337,7 +403,19 @@ mod tests {
 
     #[test]
     fn the_command_line_takes_a_folder_and_a_place() {
-        assert_eq!(parse(&args(&["m"])).unwrap(), Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default(), wait: 0 });
+        assert_eq!(
+            parse(&args(&["m"])).unwrap(),
+            Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default(), wait: 0, theme: None, dark: true, shot: None, size: SIZE }
+        );
+        assert_eq!(parse(&args(&["m", "--theme", "loud"])).unwrap().theme.as_deref(), Some("loud"));
+        assert!(parse(&args(&["m", "--theme"])).is_err());
+        assert!(!parse(&args(&["m", "--appearance", "light"])).unwrap().dark);
+        assert!(parse(&args(&["m", "--appearance", "dusk"])).is_err());
+        let s = parse(&args(&["m", "--shot", "a.png", "--size", "1200x900"])).unwrap();
+        assert_eq!((s.shot, s.size), (Some(PathBuf::from("a.png")), (1200., 900.)));
+        assert!(parse(&args(&["m", "--shot", "a.jpg"])).is_err());
+        assert!(parse(&args(&["m", "--size", "100x100"])).is_err());
+        assert!(parse(&args(&["m", "--shot", "a.png", "--size", "big"])).is_err());
         assert_eq!(parse(&args(&["m", "--wait", "1500"])).unwrap().wait, 1500);
         assert_eq!(parse(&args(&["m", "--wait", "5000"])).unwrap().wait, 5000);
         assert!(parse(&args(&["m", "--wait", "5001"])).is_err());

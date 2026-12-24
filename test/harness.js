@@ -10,7 +10,8 @@
 // needs a fake when a test cares what it returns.
 //
 // Limits: no layout (elements have no bounds; tests pass them in events),
-// no style (hover styles aren't run), no event bubbling (a fired handler
+// no styling drawn (styles and hover/active/focus styles are recorded,
+// harness-ui.js), no event bubbling (a fired handler
 // runs alone; stop_propagation is only recorded), and one View per mount.
 // Timers run on a fake clock that also drives Date.now while a mount is
 // live. Module-level state in a main.js is shared between mounts.
@@ -42,8 +43,10 @@ function managrNames() {
 const hooks = `
 const ui = ${JSON.stringify(pathToFileURL(join(here, "harness-ui.js")).href)};
 const names = ${JSON.stringify(managrNames())};
+const uiJs = ${JSON.stringify(pathToFileURL(join(root, "app", "ui", "ui.js")).href)};
 export async function resolve(spec, context, next) {
   if (spec === "gpui-kit" || spec === "gpui-base" || spec === "managr-ui") return { url: ui, shortCircuit: true };
+  if (spec === "managr/ui") return { url: uiJs, shortCircuit: true };
   if (spec === "managr") return { url: "managr-fake:managr", shortCircuit: true };
   return next(spec, context);
 }
@@ -68,7 +71,8 @@ export function defaultTheme(dark = true) {
 // Sensible defaults for the host's facts; anything else returns undefined.
 function defaults() {
   return {
-    theme: () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? k : undefined) }),
+    // Managr's own theme, resolved, dark (as `managr check` draws).
+    theme: () => defaultTheme(),
     props: () => ({}),
     settings: () => ({}),
     shared: () => undefined,

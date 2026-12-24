@@ -254,3 +254,32 @@ fn the_shipped_themes_and_the_designs_check() {
         assert!(!r.stderr.contains("warning"), "{file}: {}", r.stderr);
     }
 }
+
+/// The managr/ui gallery (every component, every state it can be drawn in
+/// at rest) passes once its reads settle, under Managr's theme, under
+/// `loud`, in either appearance, and draws a shot. A theme that isn't
+/// there fails the check.
+#[test]
+fn the_ui_gallery_passes_under_each_theme_and_draws_a_shot() {
+    let home = std::env::temp_dir().join(format!("managr-check-home-gallery-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |extra: &[&str]| Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(fixture("ui-gallery")).args(["--wait", "500"]).args(extra).env("HOME", &home).output().unwrap();
+    for extra in [&[][..], &["--theme", "loud"], &["--theme", "managr", "--appearance", "light"], &["--theme", "loud", "--appearance", "light"]] {
+        let out = run(extra);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{extra:?}\nstdout: {stdout}\nstderr: {stderr}");
+        assert!(stdout.contains("Nothing wants you"), "{extra:?}: {stdout}");
+        assert!(!stderr.contains("warning"), "{extra:?}: {stderr}");
+    }
+    // Under loud, the components draw loud's tokens: its font and accent.
+    let loud = String::from_utf8_lossy(&run(&["--theme", "loud"]).stdout).into_owned();
+    assert!(loud.contains("Comic Sans MS") && loud.contains("#00ff00"), "{loud}");
+    let shot = home.join("gallery.png");
+    let out = run(&["--shot", shot.to_str().unwrap(), "--size", "1200x900"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(std::fs::read(&shot).unwrap().starts_with(b"\x89PNG"));
+    let missing = run(&["--theme", "no-such-theme"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no-such-theme"));
+}

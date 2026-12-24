@@ -280,7 +280,7 @@ pub fn compose(layers: &[Layer]) -> RgbaImage {
     canvas
 }
 
-fn png(image: &RgbaImage) -> Result<Vec<u8>, String> {
+pub fn png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     image::codecs::png::PngEncoder::new(&mut bytes)
         .write_image(image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8)
@@ -339,7 +339,7 @@ fn png_from(answer: &Value) -> Result<Vec<u8>, String> {
 }
 
 /// Writes `bytes` to `path` whole: beside it first, then renamed into place.
-fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.{}.managr-shot", std::process::id()));
     let result = (|| -> std::io::Result<()> {

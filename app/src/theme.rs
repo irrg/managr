@@ -578,6 +578,28 @@ pub fn current() -> Arc<Theme> {
     theme
 }
 
+/// `managr check --theme`: puts a theme in use for the check, by name (one
+/// that ships, or one of yours) or by its file's path. Reads no settings
+/// and writes no `.error`. Err with why when it can't be used.
+pub fn use_for_check(spec: &str) -> Result<(), String> {
+    let path = Path::new(spec);
+    let (dir, name) = if spec.ends_with(".json") {
+        if !path.is_file() {
+            return Err(format!("--theme: there's no theme file {spec}"));
+        }
+        let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        (path.parent().map(Path::to_path_buf).unwrap_or_default(), name)
+    } else {
+        (crate::paths::themes_dir(), spec.to_string())
+    };
+    let loaded = load(&dir, Some(&Value::String(name)));
+    if let Some(problem) = loaded.problem {
+        return Err(format!("--theme: {problem}"));
+    }
+    install(loaded);
+    Ok(())
+}
+
 /// What's wrong with the theme you picked, for Preferences, or None.
 pub fn problem() -> Option<String> {
     current();

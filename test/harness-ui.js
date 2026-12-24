@@ -1,6 +1,8 @@
 // Stand-ins for gpui-kit, gpui-base and managr-ui (see harness.js): each
 // builder records its id, text, children and event handlers. Any other
-// style method is accepted and ignored.
+// method is a style, recorded by name with its last arguments (`style(k)`
+// reads the first); `hover`, `active` and `focus` record the styles their
+// callback sets (`styled("hover").style("bg")`).
 
 // Event methods and how their handler is filed.
 const EVENTS = {
@@ -14,22 +16,41 @@ const EVENTS = {
   on_window_mouse_up: (el, [button, fn]) => (el.handlers[`window_mouse_up:${button}`] = fn),
 };
 
+const STATES = new Set(["hover", "active", "focus"]);
+
 export class Element {
   constructor(kind, extra = {}) {
     this.kind = kind;
     this.idOf = null;
     this.kids = [];
     this.handlers = {};
+    this.styles = {};
+    this.states = {};
     Object.assign(this, extra);
     return new Proxy(this, {
       get(t, k, self) {
         if (k in t) return t[k];
         if (typeof k !== "string") return undefined;
         if (EVENTS[k]) return (...a) => (EVENTS[k](t, a), self);
-        // Style and layout: accepted, ignored.
-        return () => self;
+        if (STATES.has(k))
+          return (fn) => {
+            const s = new Element("state");
+            fn(s);
+            t.states[k] = s;
+            return self;
+          };
+        // Style and layout: recorded.
+        return (...a) => ((t.styles[k] = a), self);
       },
     });
+  }
+  // A style's (first) value, or undefined.
+  style(k) {
+    return this.styles[k]?.[0];
+  }
+  // The styles a state callback set, as an element (empty if none).
+  styled(k) {
+    return this.states[k] ?? new Element("state");
   }
   id(v) {
     this.idOf = v;
@@ -102,3 +123,5 @@ export const EditorState = { new: (options) => textState(options) };
 export const Editor = { new: (state) => new Element("editor", { state }) };
 export const InputState = { new: (options) => textState(options) };
 export const Input = { new: (state) => new Element("input", { state }) };
+// gpui-base's unstyled Button: identified by its id.
+export const Button = { new: (id) => new Element("button").id(id) };
