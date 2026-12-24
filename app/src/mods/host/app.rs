@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn register(m: HostModule) -> HostModule {
+pub(super) fn register(m: HostModule, name: String) -> HostModule {
     m
         // Window controls, for title bar mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
@@ -35,6 +35,7 @@ pub(super) fn register(m: HostModule) -> HostModule {
             Ok(HostValue::Null)
         })
         // Every field theme() gave before themes keeps its value (0036);
-        // the rest is added (theme::for_mods).
-        .function("theme", |_| Ok(json_to_host(&crate::theme::for_mods(&crate::theme::current(), palette::p().dark))))
+        // the rest is added (theme::for_mods). This mod's view: the theme
+        // with its `mods` overrides, by the name it was loaded as (0039).
+        .function("theme", move |_| Ok(json_to_host(&crate::theme::for_mod(&crate::theme::current(), &name, palette::p().dark))))
 }

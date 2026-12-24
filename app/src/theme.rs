@@ -12,6 +12,11 @@
 //! - `component`: sizes of the things mods draw (`COMPONENTS`), as numbers
 //!   or references to numeric primitives (`"{space.4}"`).
 //!
+//! Besides the tiers, `mods`: overrides for one mod by name (decision
+//! 0039): `semantic`, `component`, and the `radius`, `space` and `type`
+//! scales, resolved against the theme's primitives into `Theme::mods`.
+//! `theme()` gives a mod `Theme::scoped(its name)`.
+//!
 //! Managr's own theme, `managr`, is `app/theme/managr.json`, built in, as
 //! is `loud` (`BUILT_IN`, a test theme). A
 //! theme of yours is `~/.config/managr/themes/<name>.json`, picked by the
@@ -76,7 +81,10 @@ fn built_in(name: &str) -> Option<&'static str> {
     BUILT_IN.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)
 }
 
-const TOP: &[&str] = &["description", "primitive", "semantic", "component"];
+const TOP: &[&str] = &["description", "primitive", "semantic", "component", "mods"];
+/// What a theme's `mods` block may set for one mod (decision 0039): roles,
+/// component tokens, and the radius, space and type scales.
+pub const SCOPED: &[&str] = &["semantic", "component", "radius", "space", "type"];
 /// Primitive groups that aren't colours.
 const SCALES: &[&str] = &["radius", "space"];
 
@@ -94,11 +102,21 @@ pub struct Theme {
     pub radius: Value,
     pub space: Value,
     pub component: Value,
+    /// The theme as each mod named in its `mods` block sees it: this one
+    /// with that mod's overrides, resolved (their own `mods` empty).
+    pub mods: std::collections::BTreeMap<String, Theme>,
 }
 
 impl Theme {
     pub fn palette(&self, dark: bool) -> Palette {
         if dark { self.dark } else { self.light }
+    }
+
+    /// The theme as mod `name` sees it: with its overrides, if the theme
+    /// has any for it, else the theme itself. A mod is its own name
+    /// wherever it's drawn: embedded, in a tile or a popover (0039).
+    pub fn scoped(&self, name: &str) -> &Theme {
+        self.mods.get(name).unwrap_or(self)
     }
 }
 
@@ -145,9 +163,10 @@ fn check_shape(theme: &Map<String, Value>, errors: &mut Vec<String>) {
         match key.as_str() {
             "description" if !value.is_string() => errors.push("description: has to be text".into()),
             "description" => {}
-            "primitive" => check_primitives(value, errors),
-            "semantic" => check_semantic(value, errors),
-            "component" => check_components(value, errors),
+            "primitive" => check_primitives("primitive", value, errors),
+            "semantic" => check_semantic("semantic", value, errors),
+            "component" => check_components("component", value, errors),
+            "mods" => check_mods(value, errors),
             _ => errors.push(format!("{key}: not part of a theme (it has {})", TOP.join(", "))),
         }
     }
@@ -161,10 +180,36 @@ fn object<'a>(at: &str, v: &'a Value, errors: &mut Vec<String>) -> Option<&'a Ma
     o
 }
 
-fn check_primitives(v: &Value, errors: &mut Vec<String>) {
-    let Some(groups) = object("primitive", v, errors) else { return };
+/// A theme's `mods` block: each mod's name, and its overrides (SCOPED).
+/// Whether the mod is installed is check_file's warning, not an error: a
+/// mod of yours may come later.
+fn check_mods(v: &Value, errors: &mut Vec<String>) {
+    let Some(mods) = object("mods", v, errors) else { return };
+    for (name, v) in mods {
+        let at = format!("mods.{name}");
+        if !valid_name(name) {
+            errors.push(format!("{at}: isn't a mod's name (letters, digits, - and _)"));
+            continue;
+        }
+        let Some(over) = object(&at, v, errors) else { continue };
+        for (key, v) in over {
+            match key.as_str() {
+                "semantic" => check_semantic(&format!("{at}.semantic"), v, errors),
+                "component" => check_components(&format!("{at}.component"), v, errors),
+                // The scales, checked as primitives are (literal numbers).
+                "radius" | "space" | "type" => check_primitives(&at, &Value::Object(Map::from_iter([(key.clone(), v.clone())])), errors),
+                _ => errors.push(format!("{at}.{key}: not something a mod's overrides have (they're {})", SCOPED.join(", "))),
+            }
+        }
+    }
+}
+
+/// Primitive groups under `root` (`primitive`, or `mods.<name>` for a
+/// mod's scales).
+fn check_primitives(root: &str, v: &Value, errors: &mut Vec<String>) {
+    let Some(groups) = object(root, v, errors) else { return };
     for (group, v) in groups {
-        let at = format!("primitive.{group}");
+        let at = format!("{root}.{group}");
         if group.is_empty() || group.contains('.') {
             errors.push(format!("{at}: a name can't be empty or have a dot in it"));
             continue;
@@ -247,11 +292,11 @@ fn check_value(at: &str, v: &Value, ok: impl Fn(&Value) -> bool, what: &str, err
     }
 }
 
-fn check_semantic(v: &Value, errors: &mut Vec<String>) {
-    let Some(roles) = object("semantic", v, errors) else { return };
+fn check_semantic(root: &str, v: &Value, errors: &mut Vec<String>) {
+    let Some(roles) = object(root, v, errors) else { return };
     let colour = |v: &Value| v.as_str().and_then(parse_colour).is_some();
     for (role, v) in roles {
-        let at = format!("semantic.{role}");
+        let at = format!("{root}.{role}");
         if !ROLES.contains(&role.as_str()) {
             errors.push(format!("{at}: no such role (mods/README.md, Themes, lists them)"));
             continue;
@@ -270,10 +315,10 @@ fn check_semantic(v: &Value, errors: &mut Vec<String>) {
     }
 }
 
-fn check_components(v: &Value, errors: &mut Vec<String>) {
-    let Some(groups) = object("component", v, errors) else { return };
+fn check_components(root: &str, v: &Value, errors: &mut Vec<String>) {
+    let Some(groups) = object(root, v, errors) else { return };
     for (group, v) in groups {
-        let at = format!("component.{group}");
+        let at = format!("{root}.{group}");
         let Some((_, tokens)) = COMPONENTS.iter().find(|(g, _)| g == group) else {
             let names: Vec<&str> = COMPONENTS.iter().map(|(g, _)| *g).collect();
             errors.push(format!("{at}: no such component (they're {})", names.join(", ")));
@@ -294,16 +339,7 @@ fn check_components(v: &Value, errors: &mut Vec<String>) {
 /// `over` merged into `base`: objects key by key, anything else replaced.
 fn merge(base: &mut Value, over: &Value) {
     match (base, over) {
-        (Value::Object(b), Value::Object(o)) => {
-            for (k, v) in o {
-                match b.get_mut(k) {
-                    Some(slot) => merge(slot, v),
-                    None => {
-                        b.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-        }
+        (Value::Object(b), Value::Object(o)) => merge_map(b, o),
         (b, o) => *b = o.clone(),
     }
 }
@@ -332,9 +368,56 @@ pub fn resolve(name: &str, theme: &Map<String, Value>) -> Result<Theme, Vec<Stri
     if !errors.is_empty() {
         return Err(errors);
     }
-    let mut merged = Value::Object(default_map().clone());
-    merge(&mut merged, &Value::Object(theme.clone()));
-    build(name, &merged)
+    let mut merged = default_map().clone();
+    merge_map(&mut merged, theme);
+    let mods = merged.remove("mods");
+    let merged = Value::Object(merged);
+    let mut resolved = build(name, &merged)?;
+    // Each mod's view: the merged theme with its overrides laid over it,
+    // so its references resolve against the theme's primitives (and its
+    // own scale steps), and what it leaves out is the theme's.
+    let mut errors = Vec::new();
+    for (mod_name, over) in mods.as_ref().and_then(Value::as_object).into_iter().flatten() {
+        let mut scoped = merged.clone();
+        for (key, v) in over.as_object().into_iter().flatten() {
+            // A role the theme wrote once, given one side here: the other
+            // side stays the theme's.
+            if key == "semantic" {
+                for (role, side) in v.as_object().into_iter().flatten() {
+                    let slot = &mut scoped["semantic"][role.as_str()];
+                    if side.is_object() && !slot.is_object() {
+                        *slot = serde_json::json!({ "light": slot.clone(), "dark": slot.clone() });
+                    }
+                }
+            }
+            let slot = match key.as_str() {
+                "semantic" | "component" => &mut scoped[key.as_str()],
+                _ => &mut scoped["primitive"][key.as_str()],
+            };
+            merge(slot, v);
+        }
+        match build(name, &scoped) {
+            Ok(t) => {
+                resolved.mods.insert(mod_name.clone(), t);
+            }
+            Err(e) => errors.extend(e.into_iter().map(|e| format!("mods.{mod_name}: {e}"))),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(resolved)
+}
+
+fn merge_map(base: &mut Map<String, Value>, over: &Map<String, Value>) {
+    for (k, v) in over {
+        match base.get_mut(k) {
+            Some(slot) => merge(slot, v),
+            None => {
+                base.insert(k.clone(), v.clone());
+            }
+        }
+    }
 }
 
 /// Follows every reference of a merged theme (already checked).
@@ -408,6 +491,7 @@ fn build(name: &str, merged: &Value) -> Result<Theme, Vec<String>> {
         radius: primitive["radius"].clone(),
         space: primitive["space"].clone(),
         component: Value::Object(component),
+        mods: Default::default(),
     })
 }
 
@@ -415,6 +499,12 @@ fn build(name: &str, merged: &Value) -> Result<Theme, Vec<String>> {
 pub fn default_theme() -> Arc<Theme> {
     static THEME: OnceLock<Arc<Theme>> = OnceLock::new();
     THEME.get_or_init(|| Arc::new(build(DEFAULT_NAME, &Value::Object(default_map().clone())).expect("app/theme/managr.json resolves"))).clone()
+}
+
+/// What `theme()` gives mod `mod_name`, for one appearance: the theme with
+/// that mod's overrides (Theme::scoped).
+pub fn for_mod(theme: &Theme, mod_name: &str, dark: bool) -> Value {
+    for_mods(theme.scoped(mod_name), dark)
 }
 
 /// What `theme()` gives a mod, for one appearance: the colours, then the
@@ -559,9 +649,19 @@ fn install(loaded: Loaded) -> bool {
     changed
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's theme in use, for its thread only (tests run in parallel).
+    pub static TEST_CURRENT: std::cell::RefCell<Option<Arc<Theme>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The theme in use: the setting's, read the first time it's asked for (a
 /// test or a check gets Managr's own, never your settings).
 pub fn current() -> Arc<Theme> {
+    #[cfg(test)]
+    if let Some(t) = TEST_CURRENT.with_borrow(|t| t.clone()) {
+        return t;
+    }
     if let Some(t) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
         return t.clone();
     }
@@ -639,11 +739,28 @@ pub fn check_file(path: &Path) -> (Vec<String>, Vec<String>) {
         Ok(t) => t,
         Err(e) => return (vec![format!("{}: {e}", path.display())], warnings),
     };
-    let errors = match crate::settings::parse(&text).map_err(|e| vec![e]).and_then(|map| resolve(&name, &map)) {
+    let parsed = crate::settings::parse(&text);
+    if let Ok(map) = &parsed {
+        warnings.extend(unknown_mods(map, crate::mods::exists));
+    }
+    let errors = match parsed.map_err(|e| vec![e]).and_then(|map| resolve(&name, &map)) {
         Ok(_) => Vec::new(),
         Err(errors) => errors,
     };
     (errors, warnings)
+}
+
+/// A warning for each mod a theme's `mods` block names that isn't
+/// installed (`exists`): not an error, since a mod of yours may come later.
+fn unknown_mods(theme: &Map<String, Value>, exists: impl Fn(&str) -> bool) -> Vec<String> {
+    theme
+        .get("mods")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| valid_name(name) && !exists(name))
+        .map(|(name, _)| format!("mods.{name}: there's no mod called {name:?} yet, so these overrides do nothing until there is"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -883,6 +1000,122 @@ mod tests {
         assert!(wrong(r##"{ "primitive": { "red": "#f00" } }"##).contains("semantic.alert.light: {red.600}"));
     }
 
+    /// A theme with overrides for wifi and the rail, as in mods/README.md.
+    const SCOPED_THEME: &str = r##"{
+        "primitive": { "brand": { "1": "#123456" } },
+        "semantic": { "fg": "#eeeeee" },
+        "mods": {
+            "wifi": { "component": { "row": { "height": 32 } }, "semantic": { "accent": "{teal.600}", "border": "{brand.1}" } },
+            "rail": { "radius": { "lg": 0, "md": 0 }, "type": { "body": { "size": 15 } } },
+            "apps": { "semantic": { "fg": { "dark": "#ff0000" } } }
+        }
+    }"##;
+
+    #[test]
+    fn a_mods_overrides_are_merged_over_the_theme_for_that_mod_only() {
+        let t = resolve("x", &map(SCOPED_THEME)).unwrap();
+        let global = for_mods(&t, true);
+        let wifi = for_mod(&t, "wifi", true);
+        assert_eq!(wifi["component"]["row"]["height"], 32);
+        // The rest of row, and every other token, is the theme's.
+        assert_eq!(wifi["component"]["row"]["paddingX"], global["component"]["row"]["paddingX"]);
+        assert_eq!(wifi["component"]["card"], global["component"]["card"]);
+        // The theme's own changes reach the mod too.
+        assert_eq!(wifi["fg"], "#eeeeeeff");
+        assert_eq!(global["component"]["row"]["height"], 28);
+        assert_ne!(global["accent"], wifi["accent"]);
+        // Its name, and a mod with no overrides, are the theme's.
+        assert_eq!(wifi["name"], "x");
+        assert_eq!(for_mod(&t, "music", true), global);
+        // Scales: the step changes, and tokens built on it follow.
+        let rail = for_mod(&t, "rail", false);
+        assert_eq!(rail["radius"]["lg"], 0);
+        assert_eq!(rail["radius"]["md"], 0);
+        assert_eq!(rail["radius"]["xl"], global["radius"]["xl"]);
+        assert_eq!(rail["type"]["body"], serde_json::json!({ "size": 15, "weight": 400 }));
+        let md_tokens: Vec<(&str, &str)> = default_map()["component"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .flat_map(|(g, v)| v.as_object().unwrap().iter().filter(|(_, r)| r.as_str() == Some("{radius.md}")).map(move |(k, _)| (g.as_str(), k.as_str())))
+            .collect();
+        assert!(!md_tokens.is_empty());
+        for (g, k) in &md_tokens {
+            assert_eq!(rail["component"][g][k], 0, "{g}.{k}");
+            assert_ne!(global["component"][g][k], 0, "{g}.{k}");
+        }
+        // One side of a role: the other is the theme's.
+        assert_eq!(for_mod(&t, "apps", true)["fg"], "#ff0000ff");
+        assert_eq!(for_mod(&t, "apps", false)["fg"], "#eeeeeeff");
+        // An empty block, or none, changes nothing.
+        let plain = resolve("x", &map(r##"{ "mods": { "wifi": {} } }"##)).unwrap();
+        assert_eq!(for_mod(&plain, "wifi", true), for_mods(&plain, true));
+        assert_eq!(plain.light, default_theme().light);
+        assert_eq!(plain.component, default_theme().component);
+    }
+
+    #[test]
+    fn a_mods_references_resolve_against_the_themes_primitives() {
+        let t = resolve("x", &map(SCOPED_THEME)).unwrap();
+        let wifi = for_mod(&t, "wifi", true);
+        // Managr's teal, and the theme's own brand colour.
+        let teal = default_map()["primitive"]["teal"]["600"].as_str().unwrap().to_lowercase();
+        assert_eq!(wifi["accent"].as_str().unwrap(), format!("{teal}ff"));
+        assert_eq!(wifi["border"], "#123456ff");
+        // A reference to nothing fails the theme, saying which mod.
+        let e = resolve("x", &map(r##"{ "mods": { "wifi": { "semantic": { "accent": "{teal.5000}" } } } }"##)).unwrap_err();
+        assert_eq!(e, vec!["mods.wifi: semantic.accent: {teal.5000} isn't one of the theme's primitives".to_string()]);
+        let e = resolve("x", &map(r##"{ "mods": { "wifi": { "component": { "row": { "height": "{teal.600}" } } } } }"##)).unwrap_err();
+        assert!(e[0].contains("mods.wifi: component.row.height") && e[0].contains("isn't a size"), "{e:?}");
+    }
+
+    #[test]
+    fn a_mods_block_with_unknown_keys_is_refused() {
+        let wrong = |text: &str| resolve("x", &map(text)).unwrap_err().join("\n");
+        for (text, says) in [
+            (r##"{ "mods": { "wifi": { "colours": {} } } }"##, "mods.wifi.colours: not something a mod's overrides have"),
+            (r##"{ "mods": { "wifi": { "primitive": {} } } }"##, "mods.wifi.primitive: not something"),
+            (r##"{ "mods": { "wifi": { "font": { "family": "Inter" } } } }"##, "mods.wifi.font: not something"),
+            (r##"{ "mods": { "wifi": { "component": { "row": { "hieght": 4 } } } } }"##, "mods.wifi.component.row.hieght: not one of row's tokens"),
+            (r##"{ "mods": { "wifi": { "component": { "rows": {} } } } }"##, "mods.wifi.component.rows: no such component"),
+            (r##"{ "mods": { "wifi": { "semantic": { "forground": "#fff" } } } }"##, "mods.wifi.semantic.forground: no such role"),
+            (r##"{ "mods": { "wifi": { "semantic": { "fg": { "dim": "#fff" } } } } }"##, "mods.wifi.semantic.fg.dim"),
+            (r##"{ "mods": { "wifi": { "radius": { "lg": "{radius.md}" } } } }"##, "mods.wifi.radius.lg: has to be a number"),
+            (r##"{ "mods": { "wifi": { "type": { "huge": { "size": 1 } } } } }"##, "mods.wifi.type.huge: not a step"),
+            (r##"{ "mods": { "wifi": 3 } }"##, "mods.wifi: has to be an object"),
+            (r##"{ "mods": { "../wifi": {} } }"##, "mods.../wifi: isn't a mod's name"),
+            (r##"{ "mods": [] }"##, "mods: has to be an object"),
+        ] {
+            assert!(wrong(text).contains(says), "{text}: {}", wrong(text));
+        }
+    }
+
+    #[test]
+    fn unknown_mods_are_warnings_not_errors() {
+        let m = map(r##"{ "mods": { "wifi": {}, "not-yet": { "component": { "row": { "height": 30 } } } } }"##);
+        let w = unknown_mods(&m, |n| n == "wifi");
+        assert_eq!(w.len(), 1);
+        assert!(w[0].starts_with("mods.not-yet:"), "{w:?}");
+        assert!(resolve("x", &m).is_ok());
+        // A file with one checks with a warning, and passes.
+        let dir = scratch("scoped-check");
+        std::fs::write(dir.join("mine.json"), r##"{ "mods": { "surely-no-such-mod": { "semantic": { "fg": "#fff" } } } }"##).unwrap();
+        let (errors, warnings) = check_file(&dir.join("mine.json"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(warnings.iter().any(|w| w.contains("surely-no-such-mod")), "{warnings:?}");
+        std::fs::write(dir.join("bad.json"), r##"{ "mods": { "wifi": { "component": { "row": { "hieght": 1 } } } } }"##).unwrap();
+        assert!(check_file(&dir.join("bad.json")).0[0].contains("mods.wifi.component.row.hieght"));
+    }
+
+    #[test]
+    fn a_broken_mods_block_writes_the_themes_error() {
+        let dir = scratch("scoped-error");
+        std::fs::write(dir.join("ocean.json"), r##"{ "mods": { "wifi": { "semantic": { "accent": "{nope.1}" } } } }"##).unwrap();
+        let l = Watch::new(dir.clone()).poll(Some("ocean".into())).unwrap();
+        assert!(*l.theme == *default_theme(), "the whole theme falls back");
+        assert!(std::fs::read_to_string(dir.join("ocean.error")).unwrap().contains("mods.wifi: semantic.accent: {nope.1}"));
+    }
+
     #[test]
     fn colours_take_three_four_six_or_eight_digits() {
         assert_eq!(parse_colour("#fff"), Some(Rgba { r: 1., g: 1., b: 1., a: 1. }));
@@ -1037,6 +1270,27 @@ mod tests {
     }
 
     #[test]
+    fn the_harness_scoped_theme_is_what_mods_get() {
+        // test/fixtures/theme-scoped.json is what theme() gives
+        // theme-reader and theme-sibling under test/fixtures/scoped-theme.json,
+        // for the Node harness (`scopedTheme()`). Written again with
+        // MANAGR_WRITE_THEME_FIXTURE=1 cargo test.
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/fixtures");
+        let theme = resolve("scoped-theme", &map(&std::fs::read_to_string(fixtures.join("scoped-theme.json")).unwrap())).unwrap();
+        let mut want = Map::new();
+        for name in ["theme-reader", "theme-sibling"] {
+            want.insert(name.into(), serde_json::json!({ "light": for_mod(&theme, name, false), "dark": for_mod(&theme, name, true) }));
+        }
+        let want = Value::Object(want);
+        let path = fixtures.join("theme-scoped.json");
+        if std::env::var_os("MANAGR_WRITE_THEME_FIXTURE").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+        }
+        let have: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("test/fixtures/theme-scoped.json")).unwrap();
+        assert_eq!(have, want, "test/fixtures/theme-scoped.json is out of date: MANAGR_WRITE_THEME_FIXTURE=1 cargo test");
+    }
+
+    #[test]
     fn the_readme_example_theme_checks() {
         // mods/README.md, "Themes": its example is a theme that passes.
         let readme = include_str!("../../mods/README.md");
@@ -1044,6 +1298,11 @@ mod tests {
         let complete = section.split("A complete theme").nth(1).expect("a complete theme");
         let example = complete.split("```json").nth(1).and_then(|s| s.split("```").next()).expect("an example");
         resolve("example", &map(example)).unwrap();
+        // And its example of one mod's own look.
+        let scoped = section.split("### One mod's own look").nth(1).and_then(|s| s.split("```json").nth(1)).and_then(|s| s.split("```").next()).expect("a scoped example");
+        let t = resolve("example", &map(scoped)).unwrap();
+        assert_eq!(for_mod(&t, "wifi", true)["component"]["row"]["height"], 32);
+        assert_eq!(for_mod(&t, "rail", true)["radius"]["lg"], 0);
         for role in ROLES {
             assert!(section.contains(&format!("`{role}`")), "README's Themes doesn't list {role}");
         }

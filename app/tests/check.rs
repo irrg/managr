@@ -289,3 +289,40 @@ fn the_ui_gallery_passes_under_each_theme_and_draws_a_shot() {
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("no-such-theme"));
 }
+
+/// A theme's `mods` block reaches only the mod it names (decision 0039):
+/// under a theme with overrides for wifi, wifi's shot changes and music's
+/// doesn't. Checking the theme warns about a mod that isn't there.
+#[test]
+fn a_scoped_override_changes_only_its_mods_shot() {
+    let home = std::env::temp_dir().join(format!("managr-check-home-scoped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let theme = home.join("scoped.json");
+    std::fs::write(
+        &theme,
+        r##"{ "mods": {
+            "wifi": { "component": { "row": { "height": 40 } }, "semantic": { "fg": "#ff3399", "accent": "{teal.600}" } },
+            "not-installed": { "semantic": { "fg": "#000" } }
+        } }"##,
+    )
+    .unwrap();
+    let checked = Command::new(env!("CARGO_BIN_EXE_managr")).arg("check").arg(&theme).env("HOME", &home).output().unwrap();
+    assert_eq!(checked.status.code(), Some(0), "{}", String::from_utf8_lossy(&checked.stderr));
+    assert!(String::from_utf8_lossy(&checked.stderr).contains("warning: mods.not-installed:"), "{}", String::from_utf8_lossy(&checked.stderr));
+    let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
+    let shot = |name: &str, extra: &[&str], scoped: bool| {
+        let file = home.join(format!("{name}-{scoped}.png"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_managr"));
+        cmd.arg("check").arg(mods.join(name)).args(["--place", "popover", "--wait", "300"]).args(extra).arg("--shot").arg(&file).env("HOME", &home);
+        if scoped {
+            cmd.arg("--theme").arg(&theme);
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{name} {scoped}: {}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read(&file).unwrap()
+    };
+    assert_ne!(shot("wifi", &[], false), shot("wifi", &[], true), "wifi's overrides didn't reach it");
+    let music = ["--props", r#"{"name": "Music"}"#];
+    assert_eq!(shot("music", &music, false), shot("music", &music, true), "wifi's overrides reached music");
+}

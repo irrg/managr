@@ -1,0 +1,11 @@
+{
+  // For test/theme.test.js: overrides for theme-reader only. app/src/theme.rs's
+  // tests resolve it into theme-scoped.json.
+  "mods": {
+    "theme-reader": {
+      "semantic": { "accent": "{teal.600}", "fg": { "dark": "#ff3399" } },
+      "component": { "row": { "height": 40 } },
+      "radius": { "md": 0 }
+    }
+  }
+}

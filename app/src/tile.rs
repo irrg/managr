@@ -70,7 +70,9 @@ impl Tile {
         // tile.sidebarWidth: the title bar runs its fill up under itself
         // (until MAN-30 puts the close button in the sidebar).
         if child.name == "titlebar" && self.sidebar {
-            props["sidebar"] = crate::theme::current().component.pointer("/tile/sidebarWidth").cloned().unwrap_or_default();
+            // Preferences draws it, so its width is as Preferences sees the
+            // theme (its own `mods` overrides, 0039).
+            props["sidebar"] = crate::theme::current().scoped(mods::PREFERENCES).component.pointer("/tile/sidebarWidth").cloned().unwrap_or_default();
         }
         props
     }
@@ -167,7 +169,7 @@ impl Render for Tile {
             // tile.barHeight); the mods under it get the rest, so one that
             // fills its height isn't cut off at the window's bottom.
             let bar = if self.children.first().is_some_and(|c| c.name == "titlebar") {
-                crate::theme::current().component.pointer("/tile/barHeight").and_then(|v| v.as_f64()).unwrap_or(0.) as f32
+                crate::theme::current().scoped("titlebar").component.pointer("/tile/barHeight").and_then(|v| v.as_f64()).unwrap_or(0.) as f32
             } else {
                 0.
             };

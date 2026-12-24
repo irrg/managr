@@ -237,7 +237,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                 Ok(HostValue::Null)
             }
         });
-    let m = app::register(m);
+    let m = app::register(m, name.clone());
     let m = signals::register(m);
     let m = surfaces::register(m);
     let m = windows::register(m, name.clone());
@@ -271,6 +271,26 @@ mod tests {
             m.validate().unwrap_or_else(|e| panic!("{name} (trusted {trusted}): {e}"));
             assert!(m.has("request") && m.has("provider") && m.has("nextRequest"), "{name}");
         }
+    }
+
+    #[test]
+    fn theme_is_each_mods_own_view_by_the_name_it_was_loaded_as() {
+        // An embedded copy, a tile's or a popover's is loaded by its own
+        // name (Mods::load), so a section's apps mod sees apps' overrides,
+        // not the rail's that holds it. In a check too.
+        let theme = crate::theme::resolve(
+            "scoped",
+            &crate::settings::parse(r##"{ "mods": { "rail": { "component": { "row": { "height": 40 } } }, "apps": { "component": { "row": { "height": 34 } } } } }"##).unwrap(),
+        )
+        .unwrap();
+        crate::theme::TEST_CURRENT.set(Some(std::sync::Arc::new(theme)));
+        let none = herdr_shell::HostArguments::new([]);
+        let height = |m: &HostModule| host_to_json(&m.call("theme", &none).unwrap())["component"]["row"]["height"].clone();
+        assert_eq!(height(&built("rail", true)), 40);
+        assert_eq!(height(&built("apps", true)), 34);
+        assert_eq!(height(&built("wifi", true)), 28);
+        assert_eq!(height(&checked("apps")), 34);
+        crate::theme::TEST_CURRENT.set(None);
     }
 
     fn checked(name: &str) -> HostModule {

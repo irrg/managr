@@ -194,7 +194,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * `onAlert` are `#rrggbb` while opaque), then the font, the type scale,
    * the radius and space scales and component tokens, in points. `alert`
    * is for what needs attention (today's date, an event about to start);
-   * `quiet` is a badge that isn't urgent, and `onAlert` the text on either. */
+   * `quiet` is a badge that isn't urgent, and `onAlert` the text on either.
+   * With the theme's overrides for this mod, if it has any (its `mods`
+   * block, "One mod's own look"). */
   export function theme(): Theme;
   export type TypeStyle = { size: number; weight: number };
   export type Theme = {

@@ -68,6 +68,15 @@ export function defaultTheme(dark = true) {
   return both[dark ? "dark" : "light"];
 }
 
+// What theme() gives `mod` (theme-reader or theme-sibling) under
+// test/fixtures/scoped-theme.json, whose `mods` block has overrides for
+// theme-reader only: written by app/src/theme.rs's tests
+// (test/fixtures/theme-scoped.json), as the app scopes it.
+export function scopedTheme(mod, dark = true) {
+  const all = JSON.parse(readFileSync(join(here, "fixtures", "theme-scoped.json"), "utf8"));
+  return all[mod][dark ? "dark" : "light"];
+}
+
 // Sensible defaults for the host's facts; anything else returns undefined.
 function defaults() {
   return {
