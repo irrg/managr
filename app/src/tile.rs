@@ -52,7 +52,8 @@ struct Tile {
 /// How long a new tile keeps fitting its plugins before handing its size to
 /// the window manager.
 const SETTLE: Duration = Duration::from_millis(1500);
-/// The width a tile's plugins are first asked for, and the window's limits.
+/// The width a tile's plugins are first asked for, and the widest a new
+/// tile fits them at; and the window's limits.
 const PREFERRED_W: f32 = 468.;
 const MIN: (f32, f32) = (220., 100.);
 /// What a tile with a set size leaves between it and the screen's edges.
@@ -139,6 +140,11 @@ impl Render for Tile {
             }
             if self.loaded_at.is_some_and(|t| t.elapsed() >= SETTLE) {
                 self.sized = true;
+                // The width the plugins drew at is the narrowest they read
+                // well at: the window keeps it as its minimum.
+                if let Some(b) = self.content.get() {
+                    crate::pin::set_min_size(window, b.size.width.max(px(MIN.0)).as_f32() as f64, MIN.1 as f64);
+                }
                 // The last plugin takes the room the others leave.
                 if let Some(last) = self.children.last() {
                     self.mods.fill(&last.key, cx);
@@ -191,8 +197,9 @@ impl Render for Tile {
             .child(if self.sized {
                 column.flex_1().min_h_0().into_any_element()
             } else {
-                // Measured unconstrained: placed absolutely, it isn't held to
-                // the window's starting width.
+                // Measured at the plugins' own width: placed absolutely, it
+                // shrinks to what they draw, at most the window's starting
+                // width (PREFERRED_W), and isn't held to the window's size.
                 div()
                     .relative()
                     .flex_1()
@@ -201,7 +208,9 @@ impl Render for Tile {
                             .absolute()
                             .top_0()
                             .left_0()
-                            .w(px(PREFERRED_W))
+                            .flex()
+                            .flex_col()
+                            .max_w(px(PREFERRED_W))
                             .child(
                                 gpui::canvas(
                                     move |b, window, _| {

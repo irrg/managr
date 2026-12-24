@@ -681,6 +681,15 @@ pub fn hide_window_buttons(window: &gpui::Window) {
 }
 
 
+/// The smallest a window's content may be resized to, in points (a tile,
+/// once it has fitted its content).
+pub fn set_min_size(window: &gpui::Window, width: f64, height: f64) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        let _: () = msg_send![w, setContentMinSize: objc2_foundation::NSSize::new(width.max(1.), height.max(1.))];
+    }
+}
+
 /// Shows or hides a window (the rail, when it's switched off).
 pub fn set_visible(window: &gpui::Window, visible: bool) {
     let Some(w) = ns_window(window) else { return };

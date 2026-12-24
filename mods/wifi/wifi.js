@@ -96,6 +96,11 @@ export const CHART = { gap: 2, height: 28, zero: 2 };
 // (components.md §4).
 export const TWO_COLUMNS = 560;
 
+// Whether a window this wide shows two columns.
+export function columns(width) {
+  return typeof width === "number" && width >= TWO_COLUMNS;
+}
+
 // How many bars the window holds at a refresh interval: one per sample,
 // 30 at 2 s, at least one.
 export function slots(ms) {

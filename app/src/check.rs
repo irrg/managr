@@ -25,7 +25,9 @@
 //! check. `--appearance light|dark` picks the side (dark by default).
 //! `--shot <file.png>` also draws the mod, after the wait, into a PNG
 //! (GPUI's render-to-image, as `managr shot`): the hidden window is
-//! `--size` (default 320x240) points.
+//! `--size` (default 320x240) points. A tile given `--size` gets that size
+//! in its props, as a tile that has settled does (without it, 468 × 0, as
+//! a tile that's opening).
 //!
 //! A check runs the mod's code, so it's kept from the world: `checking()` is
 //! true, every host verb that acts (scripts, windows, surfaces, settings,
@@ -87,8 +89,9 @@ struct Args {
     dark: bool,
     /// `--shot`: where to save a picture of the mod after the wait.
     shot: Option<PathBuf>,
-    /// `--size`: the check's window, in points.
-    size: (f32, f32),
+    /// `--size`: the check's window, in points (SIZE when not given). A
+    /// tile's props then have its size, as a settled tile's do.
+    size: Option<(f32, f32)>,
 }
 
 /// The check's window when `--size` doesn't say.
@@ -137,7 +140,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     if size.is_some() && shot.is_none() {
         return Err("--size is for --shot".into());
     }
-    Ok(Args { folder, place: place.unwrap_or_default(), props, wait, theme, dark, shot, size: size.unwrap_or(SIZE) })
+    Ok(Args { folder, place: place.unwrap_or_default(), props, wait, theme, dark, shot, size })
 }
 
 /// `Managr check <theme.json>`: the theme's unknown keys, bad colours and
@@ -228,6 +231,13 @@ pub fn run(args: &[String]) -> i32 {
     };
     let mut props = props(&place, &title);
     if let Some(p) = props.as_object_mut() {
+        // A tile drawn at a size: as the window is once it has settled.
+        if place == "tile"
+            && let Some((w, h)) = size
+        {
+            p.insert("width".into(), w.into());
+            p.insert("height".into(), h.into());
+        }
         if place == "section"
             && let Some(len) = manifest.get("length")
         {
@@ -261,7 +271,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let _ = SCRATCH.set(scratch.clone());
     let reads_yours = mods::in_your_mods(&shown);
-    render(folder, shown, name, props, scratch, reads_yours, wait, Shot { file: shot, size })
+    render(folder, shown, name, props, scratch, reads_yours, wait, Shot { file: shot, size: size.unwrap_or(SIZE), tile: place == "tile" })
 }
 
 /// The check's scratch folder, once it's made: storage, and copies.
@@ -307,6 +317,8 @@ pub fn embedded(name: &str, key: &str) -> Result<(PathBuf, PathBuf), String> {
 struct Shot {
     file: Option<PathBuf>,
     size: (f32, f32),
+    /// A tile: drawn on the window's fill, as a tile draws it.
+    tile: bool,
 }
 
 /// Whether a folder is inside an app bundle (`….app/Contents/…`), where
@@ -364,7 +376,8 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
                     .update(cx, |_, window, cx| -> Result<_, String> {
                         let root = runtime.try_load(&folder, window, cx).map_err(|e| format!("{e:#}"))?;
                         let shown = root.clone();
-                        window.replace_root(cx, |_, _| Live(shown));
+                        let tile = shot.tile;
+                        window.replace_root(cx, move |_, _| Live(shown, tile));
                         window.draw(cx).clear(cx);
                         Ok(root)
                     })
@@ -412,12 +425,18 @@ fn render(folder: PathBuf, shown: PathBuf, name: String, props: serde_json::Valu
     unreachable!("the check exits from inside GPUI's loop")
 }
 
-/// Shows the live mod in the check's window.
-struct Live(gpui::Entity<herdr_shell::ShellRoot>);
+/// Shows the live mod in the check's window: a tile's on its fill, as
+/// tile.rs draws it.
+struct Live(gpui::Entity<herdr_shell::ShellRoot>, bool);
 
 impl gpui::Render for Live {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
-        self.0.clone()
+        use gpui::{IntoElement, ParentElement, Styled};
+        if !self.1 {
+            return self.0.clone().into_any_element();
+        }
+        let p = crate::palette::p();
+        gpui::div().size_full().flex().flex_col().bg(p.surface).text_color(p.fg).child(gpui::div().flex_1().min_h_0().child(self.0.clone())).into_any_element()
     }
 }
 
@@ -491,14 +510,14 @@ mod tests {
     fn the_command_line_takes_a_folder_and_a_place() {
         assert_eq!(
             parse(&args(&["m"])).unwrap(),
-            Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default(), wait: 0, theme: None, dark: true, shot: None, size: SIZE }
+            Args { folder: PathBuf::from("m"), place: String::new(), props: Default::default(), wait: 0, theme: None, dark: true, shot: None, size: None }
         );
         assert_eq!(parse(&args(&["m", "--theme", "loud"])).unwrap().theme.as_deref(), Some("loud"));
         assert!(parse(&args(&["m", "--theme"])).is_err());
         assert!(!parse(&args(&["m", "--appearance", "light"])).unwrap().dark);
         assert!(parse(&args(&["m", "--appearance", "dusk"])).is_err());
         let s = parse(&args(&["m", "--shot", "a.png", "--size", "1200x900"])).unwrap();
-        assert_eq!((s.shot, s.size), (Some(PathBuf::from("a.png")), (1200., 900.)));
+        assert_eq!((s.shot, s.size), (Some(PathBuf::from("a.png")), Some((1200., 900.))));
         assert!(parse(&args(&["m", "--shot", "a.jpg"])).is_err());
         assert!(parse(&args(&["m", "--size", "100x100"])).is_err());
         assert!(parse(&args(&["m", "--shot", "a.png", "--size", "big"])).is_err());

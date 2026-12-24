@@ -7,7 +7,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, props, settings, checking, hasIcon, wifiInfo, wifiName, networkRates, publicIP, shared, share, openPreferences } from "managr";
 import { card, section, row, button, iconButton, state, typeset } from "managr/ui";
-import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS, CHART, TWO_COLUMNS } from "./wifi.js";
+import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, columns, WINDOW_MS, CHART } from "./wifi.js";
 import { PUBLIC_HIDDEN, netOf, askPublic, gotPublic, hidePublic, onNet } from "./wifi.js";
 
 // The rate history lives in memory, shared between this mod's copies (the
@@ -190,21 +190,27 @@ export default class Wifi extends View {
   }
 
   // One direction's chart: its label and rate, then its bars (newest on
-  // the right, matching the rate), `high` points at the most.
-  chart(t, key, label, now, color, high) {
+  // the right, matching the rate). In a card, `CHART.height` high; in a
+  // tile, it takes the height the window has left (charts take extra
+  // height; rows don't), so the bars are shares of it.
+  chart(t, key, label, now, color, fill) {
     const c = t.component;
+    const high = fill ? 100 : CHART.height;
     const heights = bars(this.history, key, high, slots(interval(settings().refresh)));
+    const bar = (h) => (fill ? `${h}%` : h);
     return v_flex()
+      .when(fill, (el) => el.flex_1())
       .child(row(label, rate(now)))
       .child(
         h_flex()
           .id(`spark-${key}`)
-          .h(high)
+          .when(fill, (el) => el.flex_1().min_h(CHART.height))
+          .when(!fill, (el) => el.h(CHART.height))
           .px(c.row.paddingX)
           .mb(t.space["4"])
           .items_end()
           .gap(CHART.gap)
-          .children(heights.map((h) => (h ? div().flex_1().h(h).bg(color) : div().flex_1().h(CHART.zero).bg(t.border)))),
+          .children(heights.map((h) => (h ? div().flex_1().h(bar(h)).bg(color) : div().flex_1().h(CHART.zero).bg(t.border)))),
       );
   }
 
@@ -212,8 +218,21 @@ export default class Wifi extends View {
     const c = t.component;
     const tile = p.place === "tile";
     // In a tile: the window's padding at the sides and bottom (its title
-    // bar is above). In a popover, the popover is the card's box.
-    const frame = (el) => (tile ? v_flex().px(c.tile.padding).pb(c.tile.padding).child(el) : el);
+    // bar is above), filling the window. While the tile opens (height 0)
+    // it measures what's drawn: one column, a card's width, so the window
+    // opens at its content's natural size. In a popover, the popover is
+    // the card's box.
+    const opening = tile && !(p.height > 0);
+    const frame = (el) =>
+      tile
+        ? v_flex()
+            .id("wifi-tile")
+            .when(opening, (f) => f.w(c.card.width))
+            .when(!opening, (f) => f.size_full().overflow_y_scroll())
+            .px(c.tile.padding)
+            .pb(c.tile.padding)
+            .child(el.flex_1())
+        : el;
     const i = this.info;
     if (!i) {
       if (this.failed)
@@ -243,17 +262,16 @@ export default class Wifi extends View {
       this.publicRow(t),
       row("Router", i.router || "None", i.router ? { action: this.copyButton("copy-router", i.router) } : {}),
     );
-    // Two columns from TWO_COLUMNS wide (a tile only): the charts take the
-    // right one, as tall as the left (charts take extra height; rows
-    // don't): its eight rows and the gap between its two groups, less the
-    // charts' own two rows.
-    const wide = tile && p.width >= TWO_COLUMNS;
-    const high = wide ? Math.max(CHART.height, (6 * c.row.height + 2 * c.section.paddingY + c.section.gap) / 2) : CHART.height;
+    // Two equal columns from TWO_COLUMNS wide (a tile only, once it has
+    // opened): the details and addresses on the left, the charts on the
+    // right. In a tile the charts take the height left over.
+    const wide = tile && !opening && columns(p.width);
+    const fill = tile && !opening;
     const seconds = Math.round(WINDOW_MS / 1000);
     const charts = section(
-      { note: `Last ${seconds} seconds` },
-      this.chart(t, "down", "Download", this.rates?.down, t.chartA, high),
-      this.chart(t, "up", "Upload", this.rates?.up, t.chartB, high),
+      { note: `Last ${seconds} seconds`, grow: fill },
+      this.chart(t, "down", "Download", this.rates?.down, t.chartA, fill),
+      this.chart(t, "up", "Upload", this.rates?.up, t.chartB, fill),
     );
     // Without Location, macOS keeps the network's name: said in place of
     // the subtitle, with a way to allow it (Preferences › Permissions).
@@ -276,10 +294,12 @@ export default class Wifi extends View {
       : { title: "Connected", subtitle: "macOS shares the network's name only with apps that have Location access." };
     const body = wide
       ? h_flex()
-          .items_start()
+          .id("wifi-columns")
+          .flex_1()
+          .items_stretch()
           .gap(c.section.gap)
-          .child(v_flex().flex_1().min_w(0).gap(c.section.gap).child(link).child(addresses))
-          .child(v_flex().flex_1().min_w(0).child(charts))
+          .child(v_flex().id("wifi-left").flex_1().min_w(0).gap(c.section.gap).child(link).child(addresses))
+          .child(v_flex().id("wifi-right").flex_1().min_w(0).child(charts))
       : null;
     return frame(card({ ...head, bare: true }, allow, ...(wide ? [body] : [link, addresses, charts])));
   }

@@ -3,7 +3,9 @@
 // the rail item's icon.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mount } from "./harness.js";
+import { mount, defaultTheme } from "./harness.js";
+
+const t = defaultTheme();
 
 const link = {
   ssid: "Home",
@@ -289,8 +291,6 @@ test("the rail item never asks for the public IP", async () => {
 });
 
 test("the charts: download in chartA, upload in chartB, bars 2 apart up to 28 high, zero a border mark", async () => {
-  const { defaultTheme } = await import("./harness.js");
-  const t = defaultTheme();
   const m = await wifi();
   await m.advance(4000);
   const down = m.render().find("spark-down");
@@ -311,11 +311,74 @@ test("the title is the network's name, the subtitle its quality", async () => {
   m.unmount();
 });
 
-test("in a tile from 560 wide, the charts take a column of their own, taller", async () => {
-  const narrow = await wifi({ place: "tile", props: { place: "tile", width: 468, height: 600 } });
-  assert.equal(narrow.render().find("spark-down").style("h"), 28);
+// A tile's frame (the window's padding around the card) and the parts the
+// layout tests look at.
+const tileAt = (width, height) => wifi({ place: "tile", props: { place: "tile", width, height } });
+
+test("a tile opening draws one column a card wide, so the window fits it", async () => {
+  const m = await tileAt(468, 0);
+  const tree = m.render();
+  const frame = tree.find("wifi-tile");
+  assert.equal(frame.style("w"), t.component.card.width);
+  assert.equal("size_full" in frame.styles, false);
+  assert.equal(frame.style("px"), t.component.tile.padding);
+  assert.equal(frame.style("pb"), t.component.tile.padding);
+  assert.equal(frame.style("pt"), undefined, "nothing on top: the title bar is above");
+  assert.equal(tree.find("wifi-columns"), null);
+  // Charts at their card height while it's measured.
+  assert.equal(tree.find("spark-down").style("h"), 28);
+  m.unmount();
+});
+
+test("a tile that has opened fills its window, and its charts take the height left", async () => {
+  const m = await tileAt(420, 700);
+  const tree = m.render();
+  const frame = tree.find("wifi-tile");
+  assert.ok("size_full" in frame.styles, "fills the window");
+  assert.equal(frame.style("w"), undefined);
+  assert.ok("overflow_y_scroll" in frame.styles, "scrolls when the window is shorter than its content");
+  const spark = tree.find("spark-down");
+  assert.ok("flex_1" in spark.styles, "the chart takes extra height");
+  assert.equal(spark.style("min_h"), 28);
+  assert.equal(spark.style("h"), undefined);
+  // Its bars are shares of the chart's height; the zero mark stays 2.
+  const drawn = spark.kids.filter((k) => k.style("bg") !== t.border);
+  assert.ok(drawn.length > 0 && drawn.every((k) => /^\d+%$/.test(k.style("h"))), drawn.map((k) => k.style("h")).join());
+  assert.equal(tree.find("wifi-columns"), null, "one column below 560");
+  m.unmount();
+});
+
+test("in a tile from 560 wide, two equal columns: the details left, the charts right", async () => {
+  const narrow = await tileAt(559, 640);
+  assert.equal(narrow.render().find("wifi-columns"), null);
   narrow.unmount();
-  const m = await wifi({ place: "tile", props: { place: "tile", width: 720, height: 600 } });
-  assert.ok(m.render().find("spark-down").style("h") > 28);
+  for (const width of [560, 620, 900]) {
+    const m = await tileAt(width, 640);
+    const tree = m.render();
+    const cols = tree.find("wifi-columns");
+    assert.ok(cols, `two columns at ${width}`);
+    assert.equal(cols.style("gap"), t.component.section.gap);
+    assert.ok("flex_1" in cols.styles && "items_stretch" in cols.styles, "the columns fill the window's height");
+    const left = tree.find("wifi-left");
+    const right = tree.find("wifi-right");
+    for (const col of [left, right]) {
+      // Equal: both grow from nothing, and neither is held to its content.
+      assert.ok("flex_1" in col.styles);
+      assert.equal(col.style("min_w"), 0);
+      assert.equal(col.style("w"), undefined);
+    }
+    assert.ok(left.find("copy-ip") && !left.find("spark-down"));
+    assert.ok(right.find("spark-down") && right.find("spark-up"));
+    m.unmount();
+  }
+});
+
+test("the popover's card keeps its charts 28 high, in points", async () => {
+  const m = await wifi();
+  const spark = m.render().find("spark-down");
+  assert.equal(spark.style("h"), 28);
+  assert.equal("flex_1" in spark.styles, false);
+  assert.ok(spark.kids.every((k) => typeof k.style("h") === "number"));
+  assert.equal(m.render().find("wifi-tile"), null, "no window frame");
   m.unmount();
 });

@@ -62,7 +62,9 @@ export default class TitleBar extends View {
       );
     return h_flex()
       .id("titlebar")
-      .w(p.width)
+      // The window's width: the tile stretches it. (Not props().width: a
+      // new tile measures its content's own width, and the bar's is none.)
+      .w_full()
       .min_h(c.tile.barHeight)
       .px(c.tile.padding)
       .items_center()
