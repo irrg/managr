@@ -717,7 +717,7 @@ pub fn capabilities_with_why_in(dir: &std::path::Path) -> Vec<(String, Option<St
 
 /// Every field a mod.json may have (mods/README.md section 2; `fixed`,
 /// `host` and `service` are for Managr's own mods).
-pub const FIELDS: &[&str] = &["spec", "title", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "fixed", "host", "service", "length"];
+pub const FIELDS: &[&str] = &["spec", "title", "description", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "fixed", "host", "service", "length"];
 
 /// The kinds of setting a schema can declare (section 2a).
 pub const SETTING_TYPES: &[&str] = &["boolean", "number", "string", "choice", "list", "object"];
@@ -757,6 +757,9 @@ pub fn problems(m: &serde_json::Value, yours: bool) -> Vec<String> {
         && !crate::assets::has_icon(icon)
     {
         out.push(format!("\"icon\" {icon:?} isn't a Lucide icon Managr ships (names like \"timer\", \"music\", \"calendar\")"));
+    }
+    if m.get("description").is_some_and(|d| !d.as_str().is_some_and(|d| !d.trim().is_empty() && !d.contains('\n'))) {
+        out.push("\"description\" must be one line of text, saying what the mod shows".into());
     }
     for key in ["card", "launch", "fixed", "host", "service"] {
         if m.get(key).is_some_and(|v| !v.is_boolean()) {
@@ -819,8 +822,13 @@ pub fn problems(m: &serde_json::Value, yours: bool) -> Vec<String> {
                         }
                         _ => out.push(format!("{at} needs a \"type\": one of {}", SETTING_TYPES.join(", "))),
                     }
-                    if f.get("needs").is_some_and(|n| !n.as_str().is_some_and(|n| KINDS.contains(&n))) {
-                        out.push(format!("{at}: \"needs\" must be one of: {}", KINDS.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ")));
+                    // A kind of provider, or another of this mod's settings.
+                    let needs_ok = |n: &str| KINDS.contains(&n) || (n != key.as_str() && o.contains_key(n));
+                    if f.get("needs").is_some_and(|n| !n.as_str().is_some_and(needs_ok)) {
+                        out.push(format!(
+                            "{at}: \"needs\" must be {} or the name of another of this mod's settings",
+                            KINDS.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ")
+                        ));
                     }
                     if !f.contains_key("default") {
                         out.push(format!("{at} needs a \"default\" (null is allowed)"));
@@ -1191,7 +1199,12 @@ mod tests {
         one_problem(with("length", 0.into()), true, "\"length\" must be a positive number");
         one_problem(with("length", "80".into()), true, "\"length\" must be a positive number");
         assert_eq!(problems(&with("length", 80.into()), true), Vec::<String>::new());
-        one_problem(with("settings", serde_json::json!({ "n": { "type": "number", "default": 1, "title": "N", "needs": "wifi" } })), true, "\"needs\" must be one of");
+        one_problem(with("settings", serde_json::json!({ "n": { "type": "number", "default": 1, "title": "N", "needs": "wifi" } })), true, "\"needs\" must be");
+        one_problem(with("settings", serde_json::json!({ "n": { "type": "number", "default": 1, "title": "N", "needs": "n" } })), true, "\"needs\" must be");
+        assert!(problems(&with("settings", serde_json::json!({ "on": { "type": "boolean", "default": false, "title": "On" }, "n": { "type": "number", "default": 1, "title": "N", "needs": "on" } })), true).is_empty());
+        assert!(problems(&with("settings", serde_json::json!({ "n": { "type": "number", "default": 1, "title": "N", "needs": "spaces" } })), true).is_empty());
+        one_problem(with("description", serde_json::json!("two\nlines")), true, "\"description\" must be one line");
+        assert!(problems(&with("description", serde_json::json!("Today's date and next event")), true).is_empty());
         one_problem(with("stack", serde_json::json!([])), true, "\"stack\"");
         one_problem(with("writes", "windows".into()), true, "\"writes\"");
         one_problem(with("settings", serde_json::json!({ "n": { "type": "number", "title": "N" } })), true, "needs a \"default\"");

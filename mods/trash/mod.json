@@ -4,6 +4,7 @@
     {"name": "automation:com.apple.finder", "why": "Trash mod: counts what's in the Trash and empties it when you ask."}
   ],
   "title": "Trash",
+  "description": "Shows when it isn't empty",
   "icon": "trash-2",
   "settings": {
     "refresh": { "type": "number", "default": 5, "unit": "s", "min": 2, "title": "How often to count what's in the Trash" }

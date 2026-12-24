@@ -1,6 +1,7 @@
 {
   "spec": "0.6",
   "title": "Setup",
+  "description": "First-run setup, beside the rail",
   "icon": "sparkles",
   "fixed": true,
   "writes": ["rail"]

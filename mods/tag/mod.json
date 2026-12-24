@@ -1,5 +1,6 @@
 {
   "spec": "0.6",
   "title": "Tag",
+  "description": "A name beside what the pointer rests on",
   "icon": "tag"
 }

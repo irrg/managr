@@ -14,9 +14,10 @@ pub(super) fn shown_value(field: &serde_json::Value) -> &serde_json::Value {
 /// a commented-out line at its default, its description above it.
 /// Uncomment one to set it. A mod with no block yet gets all of them.
 /// Whether a setting is offered: it needs no provider, or the one it needs
-/// is on.
+/// is on. A setting that needs another setting (`"needs": "length"`) is
+/// always offered: Preferences only greys its control until that one's on.
 pub(super) fn shown_without_provider(field: &serde_json::Value, on: impl Fn(&str) -> bool) -> bool {
-    field.get("needs").and_then(|n| n.as_str()).is_none_or(on)
+    field.get("needs").and_then(|n| n.as_str()).filter(|n| KINDS.contains(n)).is_none_or(on)
 }
 
 pub fn settings_document(name: &str) -> String {
@@ -165,6 +166,8 @@ mod tests {
         assert!(!shown_without_provider(&field, |_| false));
         assert!(shown_without_provider(&field, |k| k == "spaces"));
         assert!(shown_without_provider(&serde_json::json!({ "title": "Side" }), |_| false));
+        // Needing another setting isn't needing a provider.
+        assert!(shown_without_provider(&serde_json::json!({ "needs": "length", "title": "Position" }), |_| false));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 {
   "spec": "0.6",
   "title": "App menu",
+  "description": "The menu for an app in the rail",
   "icon": "menu",
   "writes": ["windows", "rail"]
 }

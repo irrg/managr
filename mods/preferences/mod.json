@@ -1,5 +1,6 @@
 {
   "spec": "0.6",
   "title": "Preferences",
+  "description": "The gear: Preferences, tiles and Quit",
   "icon": "settings"
 }

@@ -4,6 +4,7 @@
     {"name": "screenRecording", "why": "Window preview mod: shows a picture of each window in popovers."}
   ],
   "title": "Window preview",
+  "description": "A picture of an app's window in its card",
   "icon": "app-window",
   "fixed": true,
   "settings": {

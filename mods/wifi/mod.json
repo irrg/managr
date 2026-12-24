@@ -1,6 +1,7 @@
 {
   "spec": "0.6",
   "title": "Wi-Fi",
+  "description": "Signal, addresses and traffic",
   "icon": "wifi",
   "launch": true,
   "capabilities": [

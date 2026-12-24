@@ -1,6 +1,7 @@
 {
   "spec": "0.6",
   "title": "Windows",
+  "description": "Reads your apps' windows for the rail",
   "icon": "app-window-mac",
   "service": true,
   "settings": {

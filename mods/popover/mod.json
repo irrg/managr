@@ -11,6 +11,7 @@
     {"name": "automation:com.vivaldi.Vivaldi", "why": "Popover mod: lists a browser's tabs and switches to the one you click."}
   ],
   "title": "Popover",
+  "description": "The card an app opens in the rail",
   "icon": "message-square",
   "host": true,
   "surface": {

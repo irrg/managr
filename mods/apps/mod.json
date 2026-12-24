@@ -1,6 +1,7 @@
 {
   "spec": "0.6",
   "title": "Apps",
+  "description": "Apps you keep in the rail, and everything open",
   "icon": "app-window",
   "writes": ["windows", "rail"]
 }

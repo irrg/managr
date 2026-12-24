@@ -4,5 +4,6 @@
     {"name": "calendar", "why": "Calendar mod: shows today's events and the next meeting."}
   ],
   "title": "Today",
+  "description": "Today's date and next event",
   "icon": "calendar"
 }

@@ -1,5 +1,6 @@
 {
   "spec": "0.6",
   "title": "Drag ghost",
+  "description": "The icon you drag along the rail",
   "icon": "move"
 }
