@@ -50,8 +50,9 @@ export function speed(mbps) {
   return typeof mbps === "number" && Number.isFinite(mbps) ? `${Math.round(mbps)} Mbps` : "–";
 }
 
+// With a true minus sign, as the design writes it ("−55 dBm").
 export function dbm(v) {
-  return typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)} dBm` : "–";
+  return typeof v === "number" && Number.isFinite(v) ? `${String(Math.round(v)).replace("-", "−")} dBm` : "–";
 }
 
 // What a copy opening late (a card) starts from: the history another copy
@@ -85,6 +86,15 @@ export function linkOf(info) {
 
 // How long the sparkline looks back.
 export const WINDOW_MS = 60_000;
+
+// The charts' bars (docs/design/2026-12-23/components.md §8): 2 apart and up
+// to 28 high (30 of them at the standard 2 s refresh, one per sample), zero
+// a 2-high mark. The design gives these numbers and no token has them.
+export const CHART = { gap: 2, height: 28, zero: 2 };
+
+// Where the card puts its sections in two columns, in a window that wide
+// (components.md §4).
+export const TWO_COLUMNS = 560;
 
 // How many bars the window holds at a refresh interval: one per sample,
 // 30 at 2 s, at least one.

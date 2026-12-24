@@ -5,8 +5,9 @@
 // clicks Show, kept in memory until Hide or the network changes.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, props, settings, checking, hasIcon, wifiInfo, wifiName, networkRates, publicIP, shared, share } from "managr";
-import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS } from "./wifi.js";
+import { theme, props, settings, checking, hasIcon, wifiInfo, wifiName, networkRates, publicIP, shared, share, openPreferences } from "managr";
+import { card, section, row, button, iconButton, state, typeset } from "managr/ui";
+import { interval, due, seed, askName, linkOf, quality, icon, rate, band, speed, dbm, push, bars, slots, WINDOW_MS, CHART, TWO_COLUMNS } from "./wifi.js";
 import { PUBLIC_HIDDEN, netOf, askPublic, gotPublic, hidePublic, onNet } from "./wifi.js";
 
 // The rate history lives in memory, shared between this mod's copies (the
@@ -19,10 +20,11 @@ export default class Wifi extends View {
     this.info = null;
     this.name = null;
     this.loaded = false;
+    // macOS didn't answer the last read (not the same as Wi-Fi off).
+    this.failed = false;
     this.rates = null;
     this.history = [];
     this.last = 0;
-    this.copied = null;
     // The public IP: this copy's only, never shared or stored.
     this.pub = PUBLIC_HIDDEN;
     this.seeded = false;
@@ -54,9 +56,11 @@ export default class Wifi extends View {
           this.name = await wifiName();
         } else if (this.asked?.link !== linkOf(info)) this.name = null;
         this.info = info;
+        this.failed = false;
       } catch (_e) {
         this.info = null;
         this.name = null;
+        this.failed = true;
       }
       this.loaded = true;
       // Another network (or none): the public IP no longer holds.
@@ -113,18 +117,6 @@ export default class Wifi extends View {
     share(KEY, { at: now, history: this.history, rates: r });
   }
 
-  copy(cx, id, text) {
-    cx.write_to_clipboard(text);
-    this.copied = id;
-    // The latest click's timer clears it.
-    const n = (this.copies = (this.copies ?? 0) + 1);
-    cx.timer.after(1500, (cx) => {
-      if (n !== this.copies) return;
-      this.copied = null;
-      cx.notify();
-    });
-  }
-
   render() {
     const t = theme();
     const p = props();
@@ -133,6 +125,7 @@ export default class Wifi extends View {
   }
 
   rail(p, t) {
+    // Sized from the rail's icon size (a setting; 40 is standard).
     const k = p.height / 40;
     const name = icon(this.info);
     const glyph = hasIcon(name) ? name : "wifi";
@@ -143,124 +136,151 @@ export default class Wifi extends View {
       .flex()
       .items_center()
       .justify_center()
-      .child(svg(`icons/${glyph}.svg`).size(Math.round(16 * k)).text_color(this.info ? t.fg : t.dim));
+      .child(svg(`icons/${glyph}.svg`).size(Math.round(t.component.icon.size * k)).text_color(this.info ? t.fg : t.dim));
   }
 
-  row(t, label, value, extra) {
-    return h_flex()
-      .justify_between()
-      .gap(12)
-      .child(div().text_size(12).text_color(t.muted).child(label))
-      .child(
-        h_flex()
-          .gap(6)
-          .items_center()
-          .min_w(0)
-          .child(div().text_size(12).text_color(t.fg).truncate().child(value))
-          .when(Boolean(extra), (el) => el.child(extra)),
-      );
+  // Copy beside an address: the check shows for a moment after a click.
+  copyButton(id, text) {
+    return iconButton("copy", {
+      id,
+      label: "Copy",
+      onClick: (_e, cx) => {
+        cx.stop_propagation();
+        cx.write_to_clipboard(text);
+      },
+    });
   }
 
-  // A small bordered button, as Copy is.
-  button(t, id, label, action) {
-    return div()
-      .id(id)
-      .flex_none()
-      .px(6)
-      .rounded(4)
-      .border(1)
-      .border_color(t.border)
-      .text_size(11)
-      .text_color(t.muted)
-      .hover((s) => s.bg(t.border))
-      .on_click((_e, cx) => {
+  // A button in a row that acts and redraws.
+  act(id, label, action) {
+    return button(label, {
+      id,
+      onClick: (_e, cx) => {
         cx.stop_propagation();
         action(cx);
         cx.notify();
-      })
-      .child(label);
-  }
-
-  copyButton(t, id, text) {
-    return this.button(t, id, this.copied === id ? "Copied" : "Copy", (cx) => this.copy(cx, id, text));
+      },
+    });
   }
 
   // The public IP row: Show until asked, then Asking…, the address with
   // Copy and Hide, or a short error with Try Again.
   publicRow(t) {
     const p = this.pub;
-    const value = (text, color) => div().text_size(12).text_color(color).truncate().child(text);
-    let right;
-    if (p.state === "asking") right = [value("Asking…", t.dim)];
-    else if (p.state === "shown")
-      right = [
-        value(p.ip, t.fg),
-        this.copyButton(t, "copy-public-ip", p.ip),
-        this.button(t, "public-ip-hide", "Hide", (_cx) => {
-          this.pub = hidePublic(this.pub);
-        }),
-      ];
-    else if (p.state === "failed")
-      right = [value("Couldn't reach Cloudflare.", t.muted), this.button(t, "public-ip-retry", "Try Again", (cx) => this.askPublicIP(cx))];
-    else right = [this.button(t, "public-ip-show", "Show", (cx) => this.askPublicIP(cx))];
-    return h_flex()
-      .id("public-ip")
-      .justify_between()
-      .gap(12)
-      .child(div().text_size(12).text_color(t.muted).child("Public IP"))
-      .child(h_flex().gap(6).items_center().min_w(0).children(right));
+    let value = null;
+    let action;
+    if (p.state === "asking") value = "Asking…";
+    else if (p.state === "shown") {
+      value = p.ip;
+      action = h_flex()
+        .flex_none()
+        .items_center()
+        .gap(t.component.button.gap)
+        .child(this.copyButton("copy-public-ip", p.ip))
+        .child(
+          this.act("public-ip-hide", "Hide", (_cx) => {
+            this.pub = hidePublic(this.pub);
+          }),
+        );
+    } else if (p.state === "failed") {
+      value = "Couldn't reach Cloudflare.";
+      action = this.act("public-ip-retry", "Try Again", (cx) => this.askPublicIP(cx));
+    } else action = this.act("public-ip-show", "Show", (cx) => this.askPublicIP(cx));
+    return row("Public IP", value, { action, tall: true }).id("public-ip");
   }
 
-  spark(t, key, label, now) {
-    const heights = bars(this.history, key, 20, slots(interval(settings().refresh)));
+  // One direction's chart: its label and rate, then its bars (newest on
+  // the right, matching the rate), `high` points at the most.
+  chart(t, key, label, now, color, high) {
+    const c = t.component;
+    const heights = bars(this.history, key, high, slots(interval(settings().refresh)));
     return v_flex()
-      .gap(2)
-      .child(this.row(t, label, rate(now)))
+      .child(row(label, rate(now)))
       .child(
         h_flex()
           .id(`spark-${key}`)
-          .h(20)
+          .h(high)
+          .px(c.row.paddingX)
+          .mb(t.space["4"])
           .items_end()
-          .gap(1)
-          .children(heights.map((h) => div().flex_1().h(Math.max(1, h ?? 0)).rounded(1).bg(h ? t.muted : t.border))),
+          .gap(CHART.gap)
+          .children(heights.map((h) => (h ? div().flex_1().h(h).bg(color) : div().flex_1().h(CHART.zero).bg(t.border)))),
       );
   }
 
   card(p, t) {
+    const c = t.component;
     const tile = p.place === "tile";
-    const box = v_flex().gap(8).when(tile, (el) => el.p(24)).when(!tile, (el) => el.px(12).py(10));
+    // In a tile: the window's padding at the sides and bottom (its title
+    // bar is above). In a popover, the popover is the card's box.
+    const frame = (el) => (tile ? v_flex().px(c.tile.padding).pb(c.tile.padding).child(el) : el);
     const i = this.info;
     if (!i) {
-      const msg = this.loaded ? "Wi-Fi is off or not joined to a network." : "Reading Wi-Fi…";
-      return box.child(div().text_size(12).text_color(t.dim).child(msg));
+      if (this.failed)
+        return frame(
+          state({
+            icon: "triangle-alert",
+            error: true,
+            title: "Couldn't read Wi-Fi",
+            hint: "macOS didn't answer. Your connection isn't affected.",
+            action: this.act("wifi-retry", "Try Again", (cx) => this.read(cx)),
+          }),
+        );
+      if (!this.loaded) return frame(state({ title: "Reading Wi-Fi…" }));
+      return frame(state({ icon: "wifi-off", title: "Wi-Fi is off", hint: "Turn it on in Control Center to see your network here." }));
     }
     const q = quality(i.rssi);
-    const title = this.name
-      ? div().text_size(13).font_weight(600).text_color(t.fg).truncate().child(this.name)
-      : div().text_size(12).text_color(t.dim).child("Allow Location for Managr in System Settings › Privacy & Security to see the network's name.");
     const width = typeof i.width === "number" ? `${i.width} MHz` : "–";
-    return box
-      .child(title)
-      .child(
-        v_flex()
-          .gap(3)
-          .child(this.row(t, "Signal", `${dbm(i.rssi)}${q ? ` · ${q}` : ""}`))
-          .child(this.row(t, "Noise", dbm(i.noise)))
-          .child(this.row(t, "Channel", `${i.channel ?? "–"} · ${band(i.band)} · ${width}`))
-          .child(this.row(t, "Link speed", speed(i.txRate)))
-          .child(this.row(t, "Security", i.security || "–")),
-      )
-      .child(div().h(1).bg(t.border))
-      .child(
-        v_flex()
-          .gap(3)
-          .child(this.row(t, "Local IP", i.ip || "None", i.ip ? this.copyButton(t, "copy-ip", i.ip) : null))
-          .child(this.publicRow(t))
-          .child(this.row(t, "Router", i.router || "None")),
-      )
-      .child(div().h(1).bg(t.border))
-      .child(this.spark(t, "down", "Download", this.rates?.down))
-      .child(this.spark(t, "up", "Upload", this.rates?.up))
-      .child(div().text_size(10).text_color(t.dim).child(`Last ${Math.round(WINDOW_MS / 1000)} seconds`));
+    const link = section(
+      row("Signal", dbm(i.rssi)),
+      row("Noise", dbm(i.noise)),
+      row("Channel", `${i.channel ?? "–"} · ${band(i.band)} · ${width}`),
+      row("Link speed", speed(i.txRate)),
+      row("Security", i.security || "–"),
+    );
+    const addresses = section(
+      row("Local IP", i.ip || "None", i.ip ? { action: this.copyButton("copy-ip", i.ip) } : {}),
+      this.publicRow(t),
+      row("Router", i.router || "None", i.router ? { action: this.copyButton("copy-router", i.router) } : {}),
+    );
+    // Two columns from TWO_COLUMNS wide (a tile only): the charts take the
+    // right one, as tall as the left (charts take extra height; rows
+    // don't): its eight rows and the gap between its two groups, less the
+    // charts' own two rows.
+    const wide = tile && p.width >= TWO_COLUMNS;
+    const high = wide ? Math.max(CHART.height, (6 * c.row.height + 2 * c.section.paddingY + c.section.gap) / 2) : CHART.height;
+    const seconds = Math.round(WINDOW_MS / 1000);
+    const charts = section(
+      { note: `Last ${seconds} seconds` },
+      this.chart(t, "down", "Download", this.rates?.down, t.chartA, high),
+      this.chart(t, "up", "Upload", this.rates?.up, t.chartB, high),
+    );
+    // Without Location, macOS keeps the network's name: said in place of
+    // the subtitle, with a way to allow it (Preferences › Permissions).
+    const named = Boolean(this.name);
+    const allow = named
+      ? null
+      : h_flex()
+          .px(c.row.paddingX)
+          .child(
+            button("Allow Location…", {
+              id: "allow-location",
+              onClick: (_e, cx) => {
+                cx.stop_propagation();
+                openPreferences();
+              },
+            }),
+          );
+    const head = named
+      ? { title: this.name, subtitle: q ? `${q} signal` : null }
+      : { title: "Connected", subtitle: "macOS shares the network's name only with apps that have Location access." };
+    const body = wide
+      ? h_flex()
+          .items_start()
+          .gap(c.section.gap)
+          .child(v_flex().flex_1().min_w(0).gap(c.section.gap).child(link).child(addresses))
+          .child(v_flex().flex_1().min_w(0).child(charts))
+      : null;
+    return frame(card({ ...head, bare: true }, allow, ...(wide ? [body] : [link, addresses, charts])));
   }
 }

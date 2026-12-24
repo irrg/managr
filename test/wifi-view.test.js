@@ -19,6 +19,9 @@ const link = {
   router: "192.168.1.1",
 };
 
+// The icons drawn below an element.
+const glyphs = (el) => el.findAll((e) => e.kind === "svg").map((e) => e.path);
+
 const wifi = ({ info = link, name = null, rates = { interface: "en0", up: 2000, down: 1_500_000 }, place = "popover", ...opts } = {}) =>
   mount("wifi", {
     props: { place, width: 40, height: 40 },
@@ -37,7 +40,7 @@ const wifi = ({ info = link, name = null, rates = { interface: "en0", up: 2000, 
 test("the card shows the link's details and rates", async () => {
   const m = await wifi();
   const text = m.render().text();
-  for (const part of ["Home", "-58 dBm · Good", "-92 dBm", "149 · 5 GHz · 80 MHz", "867 Mbps", "WPA3 Personal", "192.168.1.23", "192.168.1.1", "1.5 MB/s", "2.0 KB/s", "Last 60 seconds"]) {
+  for (const part of ["Home", "Good signal", "−58 dBm", "−92 dBm", "149 · 5 GHz · 80 MHz", "867 Mbps", "WPA3 Personal", "192.168.1.23", "192.168.1.1", "1.5 MB/s", "2.0 KB/s", "Last 60 seconds"]) {
     assert.ok(text.includes(part), `${part} in ${text}`);
   }
   // The name came with wifiInfo(): no need to ask for it.
@@ -125,10 +128,10 @@ test("Copy puts the local IP on the clipboard", async () => {
   const m = await wifi();
   await m.fire("copy-ip", "click");
   assert.equal(m.cx.clipboard, "192.168.1.23");
-  assert.equal(m.cx.stopped, 1);
-  assert.equal(m.render().find("copy-ip").text(), "Copied");
+  assert.ok(m.cx.stopped >= 1, "the click stays with the button");
+  assert.ok(glyphs(m.render().find("copy-ip")).includes("icons/check.svg"), "the check, for a moment");
   await m.advance(1500);
-  assert.equal(m.render().find("copy-ip").text(), "Copy");
+  assert.ok(glyphs(m.render().find("copy-ip")).includes("icons/copy.svg"));
   m.unmount();
 });
 
@@ -139,19 +142,24 @@ test("no Copy without a local IP", async () => {
   m.unmount();
 });
 
-test("with Wi-Fi off the card says so", async () => {
+test("with Wi-Fi off the card says so, and how to turn it on", async () => {
   const m = await wifi({ info: null });
   const text = m.render().text();
-  assert.equal(text, "Wi-Fi is off or not joined to a network.");
+  assert.ok(text.startsWith("Wi-Fi is off"), text);
+  assert.ok(text.includes("Turn it on in Control Center"));
+  assert.ok(glyphs(m.render()).includes("icons/wifi-off.svg"));
   m.unmount();
 });
 
-test("without Location the card asks for it in place of the name", async () => {
+test("without Location the card says so in place of the name, and Allow Location… opens Preferences", async () => {
   const m = await wifi({ info: { ...link, ssid: null }, name: null });
   const text = m.render().text();
-  assert.match(text, /Allow Location for Managr/);
-  assert.ok(text.includes("-58 dBm"));
+  assert.ok(text.startsWith("Connected"), text);
+  assert.match(text, /macOS shares the network's name only with apps that have Location access/);
+  assert.ok(text.includes("−58 dBm"), "the rest of the card stays");
   assert.equal(m.called("wifiName").length, 1);
+  await m.fire("allow-location", "click");
+  assert.equal(m.called("openPreferences").length, 1);
   m.unmount();
 });
 
@@ -178,10 +186,13 @@ test("the rail item shows Wi-Fi off, and a fallback for a missing icon", async (
   missing.unmount();
 });
 
-test("a failed read shows Wi-Fi as off", async () => {
+test("a failed read says Wi-Fi couldn't be read, and Try Again reads again", async () => {
   const m = await wifi({ fakes: { wifiInfo: async () => { throw new Error("nope"); }, networkRates: () => { throw new Error("nope"); } } });
-  assert.equal(m.render().text(), "Wi-Fi is off or not joined to a network.");
+  assert.ok(m.render().text().startsWith("Couldn't read Wi-Fi"));
   assert.equal(m.view.history.length, 0);
+  const reads = m.called("wifiInfo").length;
+  await m.fire("wifi-retry", "click");
+  assert.equal(m.called("wifiInfo").length, reads + 1);
   m.unmount();
 });
 
@@ -194,7 +205,7 @@ test("the public IP is never asked for until Show is clicked", async () => {
   assert.ok(!m.render().text().includes("203.0.113.7"));
   await m.fire("public-ip-show", "click");
   assert.equal(m.called("publicIP").length, 1);
-  assert.equal(m.cx.stopped, 1);
+  assert.ok(m.cx.stopped >= 1);
   assert.ok(m.render().find("public-ip").text().includes("203.0.113.7"));
   // Kept while the network stays: refreshes don't ask again.
   await m.advance(30_000);
@@ -224,8 +235,8 @@ test("Copy and Hide beside the public IP", async () => {
   await m.fire("public-ip-show", "click");
   await m.fire("copy-public-ip", "click");
   assert.equal(m.cx.clipboard, "203.0.113.7");
-  assert.equal(m.render().find("copy-public-ip").text(), "Copied");
-  assert.equal(m.render().find("copy-ip").text(), "Copy");
+  assert.ok(glyphs(m.render().find("copy-public-ip")).includes("icons/check.svg"));
+  assert.ok(glyphs(m.render().find("copy-ip")).includes("icons/copy.svg"), "only the one clicked");
   await m.fire("public-ip-hide", "click");
   assert.ok(!m.render().text().includes("203.0.113.7"));
   assert.ok(m.render().find("public-ip-show"));
@@ -274,5 +285,37 @@ test("the rail item never asks for the public IP", async () => {
   m.view.askPublicIP(m.cx);
   await m.settle();
   assert.equal(m.called("publicIP").length, 0);
+  m.unmount();
+});
+
+test("the charts: download in chartA, upload in chartB, bars 2 apart up to 28 high, zero a border mark", async () => {
+  const { defaultTheme } = await import("./harness.js");
+  const t = defaultTheme();
+  const m = await wifi();
+  await m.advance(4000);
+  const down = m.render().find("spark-down");
+  const up = m.render().find("spark-up");
+  assert.equal(down.style("gap"), 2);
+  assert.equal(down.style("h"), 28);
+  const drawn = (el) => el.kids.filter((k) => k.style("bg") !== t.border);
+  assert.ok(drawn(down).length > 0 && drawn(down).every((k) => k.style("bg") === t.chartA));
+  assert.ok(drawn(up).every((k) => k.style("bg") === t.chartB));
+  assert.ok(down.kids.filter((k) => k.style("bg") === t.border).every((k) => k.style("h") === 2));
+  m.unmount();
+});
+
+test("the title is the network's name, the subtitle its quality", async () => {
+  const m = await wifi();
+  const text = m.render().text();
+  assert.ok(text.startsWith("HomeGood signal"), text);
+  m.unmount();
+});
+
+test("in a tile from 560 wide, the charts take a column of their own, taller", async () => {
+  const narrow = await wifi({ place: "tile", props: { place: "tile", width: 468, height: 600 } });
+  assert.equal(narrow.render().find("spark-down").style("h"), 28);
+  narrow.unmount();
+  const m = await wifi({ place: "tile", props: { place: "tile", width: 720, height: 600 } });
+  assert.ok(m.render().find("spark-down").style("h") > 28);
   m.unmount();
 });

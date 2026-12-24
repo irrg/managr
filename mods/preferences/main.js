@@ -7,7 +7,7 @@
 // show here too: a red dot on the gear, drawn like the Trash's dot, and the
 // signals at the top of the card. Nothing on the rail moves for them.
 import { View, div, svg } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { card, section, row, badge, iconButton } from "managr/ui";
 import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal, closeWindow, share } from "managr";
 import { orphans, fingerprint } from "./orphans.js";
 
@@ -27,77 +27,53 @@ export default class Preferences extends View {
     });
   }
 
-  row(id, label, t, action) {
-    return div()
-      .id(id)
-      .h(28)
-      .px(12)
-      .mx(4)
-      .rounded(6)
-      .flex()
-      .items_center()
-      .text_size(13)
-      .text_color(t.fg)
-      .hover((s) => s.bg(t.border))
+  row(id, label, action) {
+    return row(label, null, {
+      id,
       // Done with the card: it closes (and its item stops being lit).
-      .on_click(() => {
+      onClick: () => {
         action();
         share("lit", null);
         closeWindow();
-      })
-      .child(label);
+      },
+    });
   }
 
-  line(t) {
-    return div().h(1).mx(12).my(4).bg(t.border);
-  }
-
-  // One signal: its title (red when urgent) and detail; a click runs its
-  // first action, × hides it until it's sent again.
-  signalRow(s, t) {
+  // One signal: its title and detail, after a badge (alert when it's
+  // urgent); a click runs its first action, × hides it until it's sent
+  // again.
+  signalRow(s) {
     const key = `${s.source}-${s.id}`;
-    return div()
-      .id(`signal-${key}`)
-      .px(12)
-      .py(4)
-      .mx(4)
-      .rounded(6)
-      .flex()
-      .items_center()
-      .gap(8)
-      .hover((st) => st.bg(t.border))
-      .on_click(() => openSignal(s.source, s.id))
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .child(div().text_size(13).truncate().text_color(s.urgency === "high" ? t.alert : t.fg).child(s.title))
-          .when(Boolean(s.detail), (el) => el.child(div().text_size(11).truncate().text_color(t.dim).child(s.detail))),
-      )
-      .child(
-        div()
-          .id(`dismiss-${key}`)
-          .px(4)
-          .text_size(13)
-          .text_color(t.dim)
-          .hover((st) => st.text_color(t.fg))
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            dismissSignal(s.source, s.id);
-            this.orphans = this.orphans.filter((o) => o !== s);
-            this.seen = fingerprint(this.orphans);
-            cx.notify();
-          })
-          .child("×"),
-      );
+    return row(s.title, null, {
+      id: `signal-${key}`,
+      subtitle: s.detail || null,
+      icon: badge(true, { kind: s.urgency === "high" ? "alert" : "quiet" }),
+      onClick: () => openSignal(s.source, s.id),
+      action: iconButton("x", {
+        id: `dismiss-${key}`,
+        label: "Dismiss",
+        onClick: (_e, cx) => {
+          cx.stop_propagation();
+          dismissSignal(s.source, s.id);
+          this.orphans = this.orphans.filter((o) => o !== s);
+          this.seen = fingerprint(this.orphans);
+          cx.notify();
+        },
+      }),
+    });
   }
 
   render() {
     const t = theme();
+    const c = t.component;
     const p = props();
     if (p.place === "rail") {
-      // Sized from the rail's icon size (40 is standard).
+      // Sized from the rail's icon size (a setting; 40 is standard).
       const k = p.height / 40;
+      const glyph = Math.round(c.icon.size * k);
+      // Something wants you that belongs to no app: an alert dot on the
+      // gear's upper corner, where the Trash has its quiet one.
+      const edge = (side) => (side - glyph) / 2 - c.badge.dot / 2;
       return div()
         .id("preferences")
         .w(p.width)
@@ -106,21 +82,17 @@ export default class Preferences extends View {
         .items_center()
         .justify_center()
         .relative()
-        .child(svg("icons/settings.svg").size(Math.round(16 * k)).text_color(t.muted))
-        // Something wants you that belongs to no app: the Trash's dot, in red.
-        .when(this.orphans.length > 0, (el) => el.child(div().absolute().top(9 * k).right(10 * k).size(5).rounded(3).bg(t.alert)));
+        .child(svg("icons/settings.svg").size(glyph).text_color(t.muted))
+        .when(this.orphans.length > 0, (el) => el.child(div().absolute().top(edge(p.height)).right(edge(p.width)).child(badge(true))));
     }
     const list = tiles();
-    return v_flex()
-      .py(2)
-      .when(this.orphans.length > 0, (el) =>
-        el.children(this.orphans.map((s) => this.signalRow(s, t))).child(this.line(t)),
-      )
-      .child(this.row("open-preferences", "Preferences…", t, () => openPreferences()))
-      .when(list.length > 0, (el) =>
-        el.child(this.line(t)).children(list.map((m) => this.row(`tile-${m.name}`, `Open ${m.title}`, t, () => openTile(m.name)))),
-      )
-      .child(this.line(t))
-      .child(this.row("quit", "Quit Managr", t, () => quit()));
+    // Managr's menu: what wants you, then Preferences and the tiles, then
+    // Quit, each group its own.
+    return card(
+      { title: "Managr", bare: true },
+      this.orphans.length > 0 ? section(...this.orphans.map((s) => this.signalRow(s))) : null,
+      section(this.row("open-preferences", "Preferences…", () => openPreferences()), ...list.map((m) => this.row(`tile-${m.name}`, `Open ${m.title}`, () => openTile(m.name)))),
+      section(this.row("quit", "Quit Managr", () => quit())),
+    );
   }
 }

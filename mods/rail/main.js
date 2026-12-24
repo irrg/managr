@@ -220,7 +220,7 @@ export default class Rail extends View {
     const side = this.side();
     const open = () => {
       if (this.pendingItem !== name) return;
-      const { frame: at, fit } = popFrame(anchor, side);
+      const { frame: at, fit } = popFrame(anchor, side, theme().component.card.width);
       share("lit", name);
       openSurface("popover", { frame: at, key: "popover", fit, props: { item: name, anchor, at, fit, side } });
     };

@@ -55,7 +55,8 @@ test("band, speed and dBm", () => {
   assert.equal(band(null), "–");
   assert.equal(speed(866.7), "867 Mbps");
   assert.equal(speed(undefined), "–");
-  assert.equal(dbm(-61.4), "-61 dBm");
+  assert.equal(dbm(-61.4), "−61 dBm");
+  assert.equal(dbm(3), "3 dBm");
   assert.equal(dbm(null), "–");
 });
 

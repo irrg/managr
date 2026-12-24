@@ -455,7 +455,7 @@ export const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y
 // screen's middle, and which end stays put as it fits. Mods can't import
 // each other, so mods/apps/apps.js has a copy: the two must match
 // (test/pop-frame.test.js checks).
-export const POP_WIDTH = 300;
+export const POP_WIDTH = 276;
 export function popFrame(anchor, side = "left", width = POP_WIDTH) {
   // Beside a side rail, centered on the row; the window keeps that middle
   // as it fits its content, moving to stay on the screen ("center").

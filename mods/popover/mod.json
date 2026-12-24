@@ -14,7 +14,6 @@
   "icon": "message-square",
   "host": true,
   "surface": {
-    "radius": 14,
     "edge": true
   },
   "settings": {
@@ -57,9 +56,9 @@
     "surface": {
       "type": "object",
       "default": null,
-      "title": "Overrides for how popovers look: radius (corners, in pt) and edge (a thin border). Any you leave out keep their value",
+      "title": "Overrides for how popovers look: radius (corners, in pt; unset, the theme's card.radius) and edge (a thin border). Any you leave out keep their value",
       "example": {
-        "radius": 14,
+        "radius": 18,
         "edge": true
       }
     }

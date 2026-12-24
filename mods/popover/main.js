@@ -4,8 +4,9 @@
 // or windows to pick from. Its window fits what it draws (openSurface's
 // `fit`), and it closes itself when the pointer leaves both it and the icon.
 import { View, div, svg } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
+import { card, section, row, badge, iconButton, typeset } from "managr/ui";
 import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, windows, raiseWindow, route, settings, request, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
 import { appWindows, fromReader, focusPlan, spacesFrom, elsewhereOf, SPACE_KEY, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
 
@@ -21,6 +22,12 @@ const spaceList = () => spacesFrom(shared(SPACE_KEY));
 
 // How long the pointer may be away before it closes.
 const GRACE = 250;
+
+// The width a card's mod gets: the card's, less its padding.
+const inner = () => {
+  const c = theme().component.card;
+  return c.width - 2 * c.paddingX;
+};
 
 // Managr's own window reader's windows.
 const windowList = () => windows() ?? [];
@@ -84,58 +91,37 @@ export default class Popover extends View {
   }
 
   // A window: its glyph, its title, its space when it's another; the
-  // front one lit.
+  // front one's glyph in fg, the others' muted.
   windowRow(w, t, front) {
     const current = isCurrent(w, front);
-    return div()
-      .id(`w-${w.window_server_id ?? w.title}`)
-      .h(28)
-      .px(8)
-      .flex()
-      .items_center()
-      .rounded(6)
-      .text_size(13)
-      .text_color(t.fg)
-      .when(current, (el) => el.bg(t.tile))
-      .hover((s) => s.bg(t.tile))
-      .on_click((_e, cx) => {
+    const c = t.component;
+    return row(w.title || "Untitled", w.elsewhere ?? null, {
+      id: `w-${w.window_server_id ?? w.title}`,
+      icon: svg("icons/app-window.svg").size(c.icon.size).flex_none().text_color(current ? t.fg : t.muted),
+      onClick: (_e, cx) => {
         cx.stop_propagation();
         focus(w);
         closeWindow();
-      })
-      .gap(8)
-      .child(svg("icons/app-window.svg").size(16).flex_none().text_color(current ? t.fg : t.muted))
-      .child(div().flex_1().min_w(0).truncate().child(w.title || "Untitled"))
-      .when(w.elsewhere != null, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(w.elsewhere ?? "")));
+      },
+    });
   }
 
   // An agent (its state, what it's doing, where) or a plain terminal;
-  // click shows it in Herdr.
+  // click shows it in Herdr. Its state is an icon beside its name.
   agentRow(a, t) {
+    const c = t.component;
     const look = agentLook(a);
     const sub = a.is_agent ? [a.detail, a.folder].filter(Boolean).join(" · ") : [a.place, a.folder].filter(Boolean).join(" · ");
-    return div()
-      .id(`a-${a.terminal}`)
-      .px(8)
-      .py(5)
-      .flex()
-      .items_center()
-      .gap(8)
-      .rounded(6)
-      .hover((st) => st.bg(t.tile))
-      .on_click((_e, cx) => {
+    return row(a.name, null, {
+      id: `a-${a.terminal}`,
+      subtitle: sub || null,
+      icon: svg(`icons/${look.icon}.svg`).size(c.icon.size).flex_none().text_color(look.tone === "high" ? t.blocked : look.tone === "dim" ? t.dim : t.fg),
+      onClick: (_e, cx) => {
         cx.stop_propagation();
         focusPane(a.terminal);
         closeWindow();
-      })
-      .child(svg(`icons/${look.icon}.svg`).size(14).flex_none().text_color(look.tone === "high" ? t.alert : look.tone === "dim" ? t.dim : t.fg))
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .child(div().truncate().text_size(13).text_color(t.fg).child(a.name))
-          .when(Boolean(sub), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(sub))),
-      );
+      },
+    });
   }
 
   // Clicking the title does what clicking the icon does: the app's window
@@ -150,100 +136,67 @@ export default class Popover extends View {
     closeWindow();
   }
 
-  // A signal: what it is and its detail. Click runs it (its first action);
-  // the × hides it until it's sent again.
+  // A signal: what it is and its detail, after a badge (alert when it's
+  // urgent). Click runs it (its first action); the × hides it until it's
+  // sent again.
   signalRow(sig, t) {
-    return div()
-      .id(`s-${sig.source}-${sig.id}`)
-      .px(8)
-      .py(6)
-      .flex()
-      .items_center()
-      .gap(8)
-      .rounded(6)
-      .hover((s) => s.bg(t.tile))
-      .on_click((_e, cx) => {
+    return row(sig.title, null, {
+      id: `s-${sig.source}-${sig.id}`,
+      subtitle: sig.detail || null,
+      icon: badge(true, { kind: sig.urgency === "high" ? "alert" : "quiet" }),
+      onClick: (_e, cx) => {
         cx.stop_propagation();
         openSignal(sig.source, sig.id);
         closeWindow();
-      })
-      .child(div().size(8).flex_none().rounded(4).bg(sig.urgency === "high" ? t.alert : t.muted))
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .child(div().truncate().text_size(13).text_color(t.fg).child(sig.title))
-          .when(Boolean(sig.detail), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(sig.detail))),
-      )
-      .child(
-        div()
-          .id(`x-${sig.source}-${sig.id}`)
-          .size(18)
-          .flex_none()
-          .flex()
-          .items_center()
-          .justify_center()
-          .rounded(9)
-          .text_size(12)
-          .text_color(t.dim)
-          .hover((s) => s.bg(t.border).text_color(t.fg))
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            dismissSignal(sig.source, sig.id);
-          })
-          .child("×"),
-      );
+      },
+      action: iconButton("x", {
+        id: `x-${sig.source}-${sig.id}`,
+        label: "Dismiss",
+        onClick: (_e, cx) => {
+          cx.stop_propagation();
+          dismissSignal(sig.source, sig.id);
+        },
+      }),
+    });
   }
 
   tabRow(tab, t) {
-    return div()
-      .id(`t-${tab.window}-${tab.index}`)
-      .h(28)
-      .px(8)
-      .flex()
-      .items_center()
-      .rounded(6)
-      .text_size(13)
-      .text_color(tab.active ? t.fg : t.muted)
-      .when(tab.active, (el) => el.font_weight(600))
-      .hover((s) => s.bg(t.tile))
-      .on_click((_e, cx) => {
+    return row(tab.title || tab.url || "Untitled", null, {
+      id: `t-${tab.window}-${tab.index}`,
+      muted: !tab.active,
+      onClick: (_e, cx) => {
         cx.stop_propagation();
         focusTab(props().bundle, tab);
         closeWindow();
-      })
-      .child(div().truncate().child(tab.title || tab.url || "Untitled"));
+      },
+    });
   }
 
   // Herdr's card: its Asks panel when something's waiting, then its
-  // agents, a line, and the plain terminals.
+  // agents, and the plain terminals in a group of their own.
   herdrBody(t) {
     const list = JSON.parse(this.agents);
-    const agentsFirst = [...list.filter((a) => a.is_agent), ...list.filter((a) => !a.is_agent)];
-    const split = agentsFirst.findIndex((a) => !a.is_agent);
-    const rows = [];
-    agentsFirst.forEach((a, i) => {
-      if (i === split && i > 0) rows.push(div().id("agents-line").h(1).mx(8).my(4).bg(t.border));
-      rows.push(this.agentRow(a, t));
-    });
+    const agentRows = list.filter((a) => a.is_agent).map((a) => this.agentRow(a, t));
+    const plain = list.filter((a) => !a.is_agent).map((a) => this.agentRow(a, t));
+    const c = t.component;
     return v_flex()
-      .when(asksWaiting(), (el) => el.child(div().pb(4).child(Mod("herdr:asks", "asks", JSON.stringify({ place: "popover", size: "card", width: 276, height: 0 })))))
-      .children(rows);
+      .gap(c.section.gap)
+      .when(asksWaiting(), (el) => el.child(Mod("herdr:asks", "asks", JSON.stringify({ place: "popover", size: "card", width: inner(), height: 0 }))))
+      .when(agentRows.length > 0, (el) => el.child(section(...agentRows)))
+      .when(plain.length > 0, (el) => el.child(section(...plain)));
   }
 
   // A mod in the card, in its own box when its surface asks for one
-  // (radius, edge, shadow; solid, no glass).
+  // (radius and edge; solid, no glass, and no shadow: the design's one
+  // shadow is the rail's).
   framed(name, el, t) {
     const look = surface(name);
     if (!look) return el;
     return div()
-      .mx(8)
-      .my(4)
       .overflow_hidden()
       .rounded(look.radius)
-      .bg(t.column)
-      .when(look.edge, (b) => b.border_1().border_color(t.border))
-      .when(look.shadow, (b) => b.shadow_sm())
+      .bg(t.surface)
+      .when(look.edge, (b) => b.border(t.component.line.width).border_color(t.border))
       .child(el);
   }
 
@@ -259,90 +212,86 @@ export default class Popover extends View {
     return list.map((w) => ({ ...w, elsewhere: elsewhereOf(w, all) }));
   }
 
-  // Rows, at most MAX_ROWS, then how many more.
-  rows(list, row, t) {
+  // Rows in a group, at most MAX_ROWS, then how many more as its note.
+  rows(list, make, t) {
     const { shown, more } = capped(list);
-    return v_flex()
-      .children(shown.map((x) => row(x, t)))
-      .when(more > 0, (el) => el.child(div().px(8).pt(4).text_size(12).text_color(t.muted).child(`${more} more`)));
+    return section(more > 0 ? { note: `${more} more` } : {}, ...shown.map((x) => make(x, t)));
   }
 
   render() {
     const t = theme();
+    const c = t.component;
     const p = props();
-    const c = this.content;
+    const content = this.content;
     const sigs = JSON.parse(this.signals);
     // Nothing to show (no windows, nothing wanting you): only the app's
-    // name, as a tooltip beside the icon (toward it, in this clear window).
-    if (!this.herdr && !c.mod && !this.tabs?.length && !c.list.length && sigs.length === 0) {
+    // name, as a tag beside the icon (toward it, in this clear window).
+    if (!this.herdr && !content.mod && !this.tabs?.length && !content.list.length && sigs.length === 0) {
       return div()
-        .w(300)
+        .w(c.card.width)
         .flex()
+        .font_family(t.font)
         .when(p.side === "right", (el) => el.justify_end())
-        .when(p.fit !== "end", (el) => el.pt(14))
         .child(
-          div()
-            .px(10)
-            .py(5)
-            .rounded(8)
-            .bg(t.column)
-            .border(1)
+          typeset(h_flex(), t.type.headline)
+            .min_h(c.row.height)
+            .px(c.row.paddingX)
+            .rounded(c.menu.radius)
+            .bg(t.surface)
+            .border(c.line.width)
             .border_color(t.border)
-            .text_size(13)
-            .font_weight(600)
             .text_color(t.fg)
             .child(p.name),
         );
     }
+    const width = inner();
     const body = this.herdr
       ? this.herdrBody(t)
-      : c.mod
-      ? this.framed(c.mod, Mod(c.mod, "content", JSON.stringify(c.item ? { place: "popover", size: "card", width: 276, height: 0 } : { place: "popover", size: "card", width: 276, height: 0, app: p.bundle, name: p.name, window: c.window ?? null })), t)
-      : this.tabs?.length
-        ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
-        : this.rows(this.listed(c.list), (x, t) => this.windowRow(x, t, this.front(c.list)), t);
-    // The title (and a window's own, when the preview shows one), and how
-    // many windows or tabs; a card drawn by a mod says what matters itself.
-    const title = p.item ? modTitle(p.item) : p.name;
-    const shown = c.window?.title?.trim();
-    const hint = this.herdr ? agentHint(JSON.parse(this.agents)) : c.mod ? null : hintFor(this.tabs, c.list.length);
-    const header = div()
-      .id("title")
-      .h(28)
-      .px(8)
-      .flex()
-      .items_center()
-      .gap(8)
-      .rounded(6)
-      .text_size(13)
-      .when(!p.item, (el) =>
-        el.hover((st) => st.bg(t.tile)).on_click((_e, cx) => {
-          cx.stop_propagation();
-          this.openApp();
-        }),
-      )
-      .child(
-        div()
-          .flex_1()
-          .min_w(0)
-          .flex()
-          .gap(4)
-          .child(div().flex_none().font_weight(600).text_color(t.fg).child(title))
-          .when(Boolean(shown) && shown !== title, (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().min_w(0).truncate().text_color(t.muted).child(shown ?? ""))),
-      )
-      .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(hint ?? "")));
-    // The `popover` surface's look (yours over its mod.json): its radius
-    // and edge, solid.
-    const look = surface("popover") ?? { radius: 14, edge: true };
-    return v_flex()
-      .w(300)
-      .p(12)
-      .gap(8)
-      .rounded(look.radius)
-      .bg(t.column)
-      .when(look.edge, (el) => el.border(1).border_color(t.border))
-      .child(header)
-      .when(sigs.length > 0, (el) => el.child(v_flex().children(sigs.map((x) => this.signalRow(x, t)))).child(div().h(1).mx(8).bg(t.border)))
-      .child(body);
+      : content.mod
+        ? this.framed(content.mod, Mod(content.mod, "content", JSON.stringify(content.item ? { place: "popover", size: "card", width, height: 0 } : { place: "popover", size: "card", width, height: 0, app: p.bundle, name: p.name, window: content.window ?? null })), t)
+        : this.tabs?.length
+          ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
+          : this.rows(this.listed(content.list), (x, t) => this.windowRow(x, t, this.front(content.list)), t);
+    // An app's card: its name (and a window's own title, when the preview
+    // shows one) as the title, clickable, and how many windows or tabs as
+    // the subtitle. An item's mod draws its own title: the thing itself.
+    const title = p.name;
+    const shown = content.window?.title?.trim();
+    const hint = this.herdr ? agentHint(JSON.parse(this.agents)) : content.mod ? null : hintFor(this.tabs, content.list.length);
+    const header = p.item
+      ? null
+      : v_flex()
+          .id("title")
+          .min_h(c.row.height)
+          .justify_center()
+          .px(c.row.paddingX)
+          .rounded(c.row.radius)
+          .hover((st) => st.bg(t.hover))
+          .active((st) => st.bg(t.selected))
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.openApp();
+          })
+          .child(
+            h_flex()
+              .min_w(0)
+              .gap(c.row.gap)
+              .child(typeset(div(), t.type.headline).flex_none().text_color(t.fg).child(title))
+              .when(Boolean(shown) && shown !== title, (el) => el.child(typeset(div(), t.type.body).min_w(0).truncate().text_color(t.muted).child(shown ?? ""))),
+          )
+          .when(Boolean(hint), (el) => el.child(typeset(div(), t.type.footnote).text_color(t.muted).child(hint ?? "")));
+    // The `popover` surface's look (yours over its mod.json): its corners
+    // (yours, else the theme's card.radius) and edge, solid.
+    const own = settings().surface;
+    const look = surface("popover") ?? { edge: true };
+    const radius = typeof own?.radius === "number" && own.radius >= 0 ? own.radius : c.card.radius;
+    return card(
+      header,
+      sigs.length > 0 ? section(...sigs.map((x) => this.signalRow(x, t))) : null,
+      body,
+    )
+      .id("popover")
+      .rounded(radius)
+      .when(!look.edge, (el) => el.border(0));
   }
 }

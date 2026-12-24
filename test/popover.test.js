@@ -42,10 +42,10 @@ test("the window preview gets the biggest window, or falls back to the list", ()
 test("the popover opens beside the icon", () => {
   const icon = { x: 10, y: 100, width: 40, height: 40 };
   // Beside a side rail, centered on the icon (its middle, 120).
-  assert.deepEqual(popFrame(icon), { frame: { x: 60, y: 90, width: 300, height: 60 }, fit: "center" });
-  assert.deepEqual(popFrame(icon, "right"), { frame: { x: -300, y: 90, width: 300, height: 60 }, fit: "center" });
-  assert.deepEqual(popFrame(icon, "bottom"), { frame: { x: 2, y: 30, width: 300, height: 60 }, fit: "end" });
-  // Or as wide as asked.
+  // As wide as the theme's card (276 with Managr's), or as asked.
+  assert.deepEqual(popFrame(icon), { frame: { x: 60, y: 90, width: 276, height: 60 }, fit: "center" });
+  assert.deepEqual(popFrame(icon, "right"), { frame: { x: -276, y: 90, width: 276, height: 60 }, fit: "center" });
+  assert.deepEqual(popFrame(icon, "bottom"), { frame: { x: 2, y: 30, width: 276, height: 60 }, fit: "end" });
   assert.deepEqual(popFrame(icon, "right", 320), { frame: { x: -320, y: 90, width: 320, height: 60 }, fit: "center" });
 });
 

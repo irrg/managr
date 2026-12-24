@@ -4,6 +4,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, appleScript, props, activateApp } from "managr";
+import { state, typeset } from "managr/ui";
 import { parse } from "./track.js";
 
 // One line back: state, then name, artist, position and duration, split by tabs.
@@ -48,17 +49,23 @@ export default class Music extends View {
     });
   }
 
-  button(id, icon, t, size = 16) {
+  // A transport control: an icon in a round button, hovered and pressed
+  // as a row is. `big` for the middle one.
+  button(id, icon, t, big = false) {
+    const c = t.component;
+    const side = big ? c.button.largeHeight + 2 * t.space["2"] : c.button.largeHeight;
     return div()
       .id(id)
-      .size(30)
-      .rounded(15)
+      .size(side)
+      .flex_none()
+      .rounded(t.radius.full)
       .flex()
       .items_center()
       .justify_center()
-      .hover((s) => s.bg(t.border))
-      .on_click((_e, cx) => this.send(id, cx))
-      .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
+      .hover((s) => s.bg(t.hover))
+      .active((s) => s.bg(t.selected))
+      .on_click((_e, cx) => this.send(id.replace(/^big-/, ""), cx))
+      .child(svg(`icons/${icon}.svg`).size(big ? c.icon.largeSize : c.icon.size).text_color(t.fg));
   }
 
   // In the rail, in place of Music's icon: a play/pause button (play
@@ -69,7 +76,8 @@ export default class Music extends View {
     const playing = now?.state === "playing";
     const closed = !now || now.state === "closed";
     // In the app icon's shape the rail gives (props().icon), on our own
-    // background: theme().tile, which shows on glass in light and dark.
+    // background (theme().tile); the glyph scales with the icon, a setting
+    // (`k`: 1 at the standard 32-point icon).
     const icon = p.icon;
     const k = icon.size / 32;
     const button = div()
@@ -81,7 +89,7 @@ export default class Music extends View {
       .items_center()
       .justify_center()
       .bg(t.tile)
-      .hover((s) => s.opacity(0.8))
+      .hover((s) => s.bg(t.selected))
       .on_click((_e, cx) => {
         cx.stop_propagation();
         if (closed) {
@@ -89,81 +97,58 @@ export default class Music extends View {
           this.read(cx);
         } else this.send("toggle", cx);
       })
-      .child(svg(`icons/${closed ? "music" : playing ? "pause" : "play"}.svg`).size(Math.round(15 * k)).text_color(t.fg));
+      .child(svg(`icons/${closed ? "music" : playing ? "pause" : "play"}.svg`).size(Math.round(t.component.icon.size * k)).text_color(t.fg));
     return div().w(p.width).h(p.height).flex().items_center().justify_center().child(button);
   }
 
-  // As a tile among windows: the player, large and centered in its space.
-  big(p, t) {
+  // What's playing: the track, its artist, how far in, and the controls.
+  player(t, heading) {
+    const c = t.component;
     const now = this.now;
     const stopped = !now || now.state === "stopped" || now.state === "closed";
     const playing = now?.state === "playing";
     const done = !stopped && now.duration > 0 ? Math.min(1, now.position / now.duration) : 0;
-    const width = Math.max(160, p.width - 48);
-    const button = (id, icon, size) =>
-      div()
-        .id(`big-${id}`)
-        .size(size + 24)
-        .rounded((size + 24) / 2)
-        .flex()
-        .items_center()
-        .justify_center()
-        .hover((s) => s.bg(t.border))
-        .on_click((_e, cx) => this.send(id, cx))
-        .child(svg(`icons/${icon}.svg`).size(size).text_color(t.fg));
-    // Its natural size, padded: the tile's window fits itself to this.
+    const prefix = heading ? "big-" : "";
     return v_flex()
-      .p(24)
+      .gap(c.section.gap)
+      .font_family(t.font)
       .child(
         v_flex()
-          .w(width)
-          .gap(14)
-          .child(div().text_size(26).font_weight(600).text_color(t.fg).truncate().child(stopped ? "Nothing playing" : now.title))
-          .when(!stopped && Boolean(now.artist), (el) => el.child(div().text_size(16).text_color(t.muted).truncate().child(now.artist)))
-          .when(!stopped, (el) =>
-            el.child(div().h(4).w_full().rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.muted).w(`${(done * 100).toFixed(1)}%`))),
-          )
-          .child(
-            h_flex()
-              .justify_center()
-              .gap(16)
-              .child(button("previous", "skip-back", 22))
-              .child(button("toggle", playing ? "pause" : "play", 30))
-              .child(button("next", "skip-forward", 22)),
-          ),
+          .px(c.row.paddingX)
+          .min_w(0)
+          .child(typeset(div(), heading ? t.type.title : t.type.body).text_color(t.fg).truncate().child(stopped ? "Nothing playing" : now.title))
+          .when(!stopped && Boolean(now.artist), (el) => el.child(typeset(div(), t.type.footnote).text_color(t.muted).truncate().child(now.artist))),
+      )
+      .when(!stopped, (el) =>
+        el.child(
+          div()
+            .mx(c.row.paddingX)
+            .h(t.space["1"])
+            .rounded(t.radius.full)
+            .bg(t.border)
+            .child(div().h(t.space["1"]).rounded(t.radius.full).bg(t.muted).w(`${(done * 100).toFixed(1)}%`)),
+        ),
+      )
+      .child(
+        h_flex()
+          .justify_center()
+          .items_center()
+          .gap(c.row.gap)
+          .child(this.button(`${prefix}previous`, "skip-back", t))
+          .child(this.button(`${prefix}toggle`, playing ? "pause" : "play", t, true))
+          .child(this.button(`${prefix}next`, "skip-forward", t)),
       );
   }
 
   render() {
     const t = theme();
+    const c = t.component;
     const p = props();
     if (p.place === "rail") return this.rail(p, t);
-    if (p.place === "tile") return this.big(p, t);
-    const now = this.now;
-    if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child("Music can't be read. Allow Managr to control Music when asked.");
-    if (!now) return div().h(64);
-    const playing = now.state === "playing";
-    const done = now.duration > 0 ? Math.min(1, now.position / now.duration) : 0;
-    return v_flex()
-      .px(12)
-      .py(10)
-      .gap(8)
-      .child(
-        v_flex()
-          .min_w(0)
-          .child(div().text_size(13).text_color(t.fg).truncate().child(now.state === "stopped" || now.state === "closed" ? "Nothing playing" : now.title))
-          .when(Boolean(now.artist), (el) => el.child(div().text_size(12).text_color(t.muted).truncate().child(now.artist))),
-      )
-      .when(now.state !== "stopped" && now.state !== "closed", (el) =>
-        el.child(div().h(2).w_full().rounded(1).bg(t.border).child(div().h(2).rounded(1).bg(t.muted).w(`${(done * 100).toFixed(1)}%`))),
-      )
-      .child(
-        h_flex()
-          .justify_center()
-          .gap(8)
-          .child(this.button("previous", "skip-back", t))
-          .child(this.button("toggle", playing ? "pause" : "play", t, 18))
-          .child(this.button("next", "skip-forward", t)),
-      );
+    const tile = p.place === "tile";
+    const frame = (el) => (tile ? v_flex().px(c.tile.padding).pb(c.tile.padding).child(el) : el);
+    if (this.error) return frame(state({ icon: "music", error: true, title: "Music can't be read", hint: "Allow Managr to control Music when asked." }));
+    if (!this.now) return div().min_h(c.row.tallHeight);
+    return frame(this.player(t, tile));
   }
 }

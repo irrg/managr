@@ -1,8 +1,9 @@
 // Today: the day's events from every calendar, in order, with the one on now
 // lit and past ones faded. A Managr mod.
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { v_flex } from "gpui-base";
 import { theme, events, props } from "managr";
+import { section, row, state, typeset } from "managr/ui";
 import { today, rows, next, until, weekday, shortClock, soon, mainSize } from "./day.js";
 
 export default class Today extends View {
@@ -22,37 +23,36 @@ export default class Today extends View {
         this.error = null;
       } catch (e) {
         // Almost always the permission; said in words, not as the raw error.
-        this.error = "Calendars can't be read. Allow Managr in System Settings › Privacy & Security › Calendars.";
+        this.error = "Allow Managr in System Settings › Privacy & Security › Calendars.";
       }
       cx.notify();
     });
   }
 
+  // An event: its calendar's colour as a bar, its title (and where), its
+  // time; the one on now is the current row, past ones muted.
   row(e, t) {
+    const c = t.component;
     const faded = e.when === "past";
-    return h_flex()
-      .px(12)
-      .py(4)
-      .gap(10)
-      .items_start()
-      .when(e.when === "now", (el) => el.bg(t.border).rounded(6).mx(4).px(8))
-      .child(div().w(56).flex_none().text_size(12).text_color(faded ? t.dim : t.muted).child(e.time))
-      .child(div().w(3).h(14).mt(2).rounded(2).flex_none().bg(e.color || t.dim).opacity(faded ? 0.4 : 1))
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .child(div().text_size(13).truncate().text_color(faded ? t.dim : t.fg).child(e.title || "Untitled"))
-          .when(Boolean(e.location) && !faded, (el) => el.child(div().text_size(11).truncate().text_color(t.dim).child(e.location))),
-      );
+    const bar = div()
+      .w(t.space["1"])
+      .h(c.icon.size)
+      .rounded(t.radius.xs)
+      .flex_none()
+      .bg(faded ? t.border : e.color || t.dim);
+    return row(e.title || "Untitled", e.time, {
+      icon: bar,
+      subtitle: e.location && !faded ? e.location : null,
+      muted: faded,
+      current: e.when === "now",
+    });
   }
 
-  // Two short lines, centered as a block: a small top line over a bold one.
-  // Tight line heights (multipliers: a bare number here is not points), or
-  // default spacing pushes the block off-center.
-  // In the app icon's shape the rail gives (props().icon), on our own
-  // background: theme().tile, which shows on glass in light and dark.
-  // Text scales with it (`k`: 1 at the standard 32-point icon).
+  // Two short lines, centered as a block: a small top line over a bold one,
+  // in the app icon's shape the rail gives (props().icon), on our own
+  // background (theme().tile). Text scales with the icon, which is a
+  // setting (`k`: 1 at the standard 32-point icon), so its sizes are a
+  // calendar icon's proportions, not the type scale's.
   stack(top, topColor, main, t, icon) {
     const k = icon.size / 32;
     return v_flex()
@@ -60,12 +60,15 @@ export default class Today extends View {
       .flex_none()
       .rounded(icon.radius)
       .bg(t.tile)
+      .font_family(t.font)
       .items_center()
       .justify_center()
-      .child(div().text_size(9 * k).line_height(1.1).font_weight(700).text_color(topColor).child(top))
+      // literal: tight lines (a multiplier) keep the block centred; 9 pt at a 32 pt icon, as Calendar's own
+      .child(div().text_size(9 * k).line_height(1.1).font_weight(t.type.headline.weight).text_color(topColor).child(top))
       // A date ("16") is big; a time ("9:30", "10:30") smaller, so it fits
       // across the icon on one line.
-      .child(div().text_size(mainSize(main) * k).line_height(1.1).font_weight(600).whitespace_nowrap().text_color(t.fg).child(main));
+      // literal: tight lines (a multiplier) keep the block centred
+      .child(div().text_size(mainSize(main) * k).line_height(1.1).font_weight(t.type.headline.weight).whitespace_nowrap().text_color(t.fg).child(main));
   }
 
   // Today's date, as Apple's Calendar icon shows it.
@@ -87,25 +90,30 @@ export default class Today extends View {
     return div().w(p.width).h(p.height).flex().items_center().justify_center().child(coming ? this.nextUp(coming, now, t, p.icon) : this.date(t, p.icon));
   }
 
-  // As a tile among windows: the day, at a readable size, in a centered
-  // column (a list stretched across a wide window is hard to read).
-  big(p, t) {
-    const d = new Date();
-    const heading = d.toDateString();
+  // The events, in a group, and what's next as its note; or what's wrong.
+  day(t) {
+    if (this.error) return state({ icon: "calendar", error: true, title: "Calendars can't be read", hint: this.error });
     const now = Date.now() / 1000;
-    const list = this.events ? rows(this.events, now) : [];
-    // Its natural size, padded: the tile's window fits itself to this.
+    const list = rows(this.events, now);
+    const coming = next(this.events, now);
+    const left = coming && until(coming.start, now);
+    const note = left ? { note: `Next: ${coming.title || "Untitled"} ${left}` } : {};
+    if (list.length === 0) return section(note, row("Nothing today", null, { muted: true }));
+    return section(note, ...list.map((e) => this.row(e, t)));
+  }
+
+  // As a tile among windows: the day, under its date, in the window's
+  // padding (its title bar is above), in a column a readable width.
+  big(p, t) {
+    const c = t.component;
+    const heading = new Date().toDateString();
     return v_flex()
-      .p(24)
-      .child(
-        v_flex()
-          .w(Math.max(160, p.width - 48))
-          .gap(4)
-          .child(div().text_size(22).font_weight(600).text_color(t.fg).pb(12).child(heading))
-          .when(Boolean(this.error), (el) => el.child(div().text_size(13).text_color(t.dim).child(this.error)))
-          .when(!this.error && list.length === 0, (el) => el.child(div().text_size(15).text_color(t.muted).child("Nothing today")))
-          .children(list.map((e) => this.row(e, t))),
-      );
+      .px(c.tile.padding)
+      .pb(c.tile.padding)
+      .gap(c.section.gap)
+      .font_family(t.font)
+      .child(typeset(div(), t.type.title).px(c.row.paddingX).text_color(t.fg).child(heading))
+      .child(this.events || this.error ? this.day(t) : div().min_h(c.row.height));
   }
 
   render() {
@@ -113,19 +121,7 @@ export default class Today extends View {
     const p = props();
     if (p.place === "rail") return this.rail(p, t);
     if (p.place === "tile") return this.big(p, t);
-    if (this.error) return div().px(12).py(10).text_size(12).text_color(t.dim).child(this.error);
-    if (!this.events) return div().h(40);
-    const now = Date.now() / 1000;
-    const list = rows(this.events, now);
-    const coming = next(this.events, now);
-    const left = coming && until(coming.start, now);
-    return v_flex()
-      .py(4)
-      .gap(2)
-      .when(list.length === 0, (el) => el.child(div().px(12).py(6).text_size(13).text_color(t.muted).child("Nothing today")))
-      .children(list.map((e) => this.row(e, t)))
-      .when(Boolean(left), (el) =>
-        el.child(div().px(12).pt(6).text_size(11).text_color(t.dim).child(`Next: ${coming.title || "Untitled"} ${left}`)),
-      );
+    if (!this.events && !this.error) return div().min_h(t.component.row.tallHeight);
+    return this.day(t);
   }
 }

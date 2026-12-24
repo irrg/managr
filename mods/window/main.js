@@ -5,11 +5,13 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { theme, props, windowImage } from "managr";
+import { typeset } from "managr/ui";
 import { fit } from "./fit.js";
 
-// The popover's inner width, and the tallest a preview may be.
-const WIDTH = 276;
+// The tallest a preview may be, and how tall its place is before the
+// picture comes (its width is the card's: props().width).
 const HEIGHT = 200;
+const WAITING = 120;
 
 export default class WindowPreview extends View {
   init(_props, _cx) {
@@ -25,7 +27,7 @@ export default class WindowPreview extends View {
     cx.spawn(async (cx) => {
       try {
         // Retina: twice the drawn width.
-        this.shot = { id, ...(await windowImage(id, WIDTH * 2)) };
+        this.shot = { id, ...(await windowImage(id, (props().width ?? 252) * 2)) };
         this.error = null;
       } catch (e) {
         this.error = String(e.message ?? e);
@@ -48,19 +50,24 @@ export default class WindowPreview extends View {
       this.take(target.id, cx);
     }
     const shot = this.shot && this.shot.id === target.id ? this.shot : null;
-    const size = shot ? fit(shot.width / 2, shot.height / 2, WIDTH, HEIGHT) : null;
+    const width = props().width ?? 252;
+    const size = shot ? fit(shot.width / 2, shot.height / 2, width, HEIGHT) : null;
+    const c = t.component;
     return v_flex()
-      .px(12)
-      .pt(4)
-      .pb(8)
-      .gap(6)
       .items_center()
+      .font_family(t.font)
       .child(
         shot
-          ? image(shot.path).w(size.width).h(size.height).rounded(6).border(1).border_color(t.border)
-          : div().w(WIDTH).h(120).rounded(6).bg(t.border).opacity(0.4)
-            .flex().items_center().justify_center()
-            .child(div().px(16).text_size(12).text_color(t.dim).child(this.error ? this.error : "")),
+          ? image(shot.path).w(size.width).h(size.height).rounded(t.radius.md).border(c.line.width).border_color(t.border)
+          : div()
+              .w(width)
+              .h(WAITING)
+              .rounded(t.radius.md)
+              .bg(t.hover)
+              .flex()
+              .items_center()
+              .justify_center()
+              .child(typeset(div(), t.type.footnote).px(c.row.paddingX).text_color(t.dim).child(this.error ? this.error : "")),
       );
   }
 }

@@ -178,7 +178,7 @@ export default class Apps extends View {
     const anchor = { x: frame.x + bounds.x, y: frame.y + bounds.y, width: bounds.width, height: bounds.height };
     cx.timer.after(openSurfaceKey("popover") ? 0 : HOVER, () => {
       if (this.pending !== a.bundle) return;
-      const { frame: at, fit } = popFrame(anchor, props().side);
+      const { frame: at, fit } = popFrame(anchor, props().side, theme().component.card.width);
       // A tile is on screen already: hovering only names it.
       if (a.tile) {
         openSurface("tag", { frame: at, key: "popover", fit, props: { title: a.name, anchor, side: props().side, width: at.width } });

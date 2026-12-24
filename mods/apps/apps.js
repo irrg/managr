@@ -181,7 +181,7 @@ export function clickPlan(bundle, spaces = [], pinned = false, windows = []) {
 // above the icon on the bottom ("end": it grows up).
 // Mods can't import each other, so mods/rail/rail.js has a copy: the two
 // must match (test/pop-frame.test.js checks).
-export const POP_WIDTH = 300;
+export const POP_WIDTH = 276;
 export function popFrame(anchor, side = "left", width = POP_WIDTH) {
   // Beside a side rail, centered on the row; the window keeps that middle
   // as it fits its content, moving to stay on the screen ("center").
