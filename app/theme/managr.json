@@ -1,85 +1,139 @@
 {
   // Managr's own theme, "managr": the look every theme falls back to
-  // (decision 0036). Its values are what Managr drew before themes; the
-  // format is in mods/README.md, "Themes".
-  "description": "Managr's own look: warm stone greys, light and dark.",
+  // (decision 0036). The format is in mods/README.md, "Themes".
+  "description": "Managr's own look: warm greys and a blue accent, light and dark.",
 
   // Tier 1: the raw values. Roles and component tokens refer to them as
   // "{group.step}".
   "primitive": {
     // The warm greys, light to dark.
     "gray": {
-      "50": "#edebe9",
-      "100": "#ece9e4",
-      "200": "#d4d4d2",
-      "300": "#bbb7af",
-      "400": "#8a8682",
-      "500": "#7a7670",
-      "600": "#5a5854",
-      "700": "#4a4743",
-      "800": "#403e3b",
-      "900": "#272524",
-      "950": "#111111"
+      "50": "#f6f5f4",
+      "100": "#edebe9",
+      "150": "#e5e3e0",
+      "200": "#d6d3cf",
+      "300": "#c6c2ba",
+      "400": "#aeaaa3",
+      "500": "#8b8781",
+      "550": "#78736c",
+      "600": "#66635e",
+      "700": "#5a5652",
+      "800": "#4a4743",
+      "850": "#3b3937",
+      "900": "#2c2a29",
+      "950": "#242221"
     },
     "white": "#ffffff",
-    "red": { "500": "#e5484d" },
-    "blue": { "500": "#4f8ef7" },
-    "green": { "500": "#30a46c" },
-    // A cool grey, for a count that isn't urgent.
-    "slate": { "600": "#636366" },
-    // See-through washes, by opacity in percent: black on light, white on dark.
-    "blackA": { "7": "#00000012", "16": "#00000029", "18": "#0000002e" },
-    "whiteA": { "8": "#ffffff14", "18": "#ffffff2e", "20": "#ffffff33" },
+    "black": "#111111",
+    // 300 is for text on dark, 700 for text on light, the rest for fills.
+    "red": { "300": "#ff9d9e", "600": "#cf3339", "700": "#b8262c" },
+    "blue": { "300": "#4d9bff", "500": "#1a6fe0", "700": "#0854b3" },
+    "green": { "300": "#86cfa3", "600": "#23823f", "700": "#24683f" },
+    "amber": { "300": "#e6b866", "700": "#855200" },
+    "orange": { "600": "#c05a0a" },
+    "purple": { "300": "#b795f2", "600": "#8450cf" },
+    "teal": { "300": "#4fc3cf", "600": "#0b7d8a" },
+    // See-through washes, by opacity in percent.
+    "blackA": { "7": "#00000012", "16": "#00000029" },
+    "whiteA": { "8": "#ffffff14", "18": "#ffffff2e" },
+    "blueA": { "25": "#1a6fe040", "45": "#1a6fe073" },
 
     // San Francisco, the system font.
     "font": { "family": ".SystemUIFont" },
     "type": {
-      "title": { "size": 17, "weight": 600 },
+      // A window's or page's heading.
+      "title": { "size": 15, "weight": 600 },
+      // A card's title, a section's heading.
       "headline": { "size": 13, "weight": 600 },
+      // Rows and fields.
       "body": { "size": 13, "weight": 400 },
-      "label": { "size": 12, "weight": 400 },
+      // Text on a control.
+      "label": { "size": 13, "weight": 500 },
+      // Subtitles, notes, field labels.
       "footnote": { "size": 11, "weight": 400 },
-      "caption": { "size": 10, "weight": 400 }
+      // Badges.
+      "caption": { "size": 10, "weight": 600 }
     },
-    "radius": { "xs": 2, "sm": 4, "md": 6, "lg": 8, "xl": 10, "2xl": 12, "3xl": 14 },
-    "space": { "1": 2, "2": 4, "3": 6, "4": 8, "5": 10, "6": 12, "8": 16, "12": 24 }
+    "radius": { "xs": 2, "sm": 4, "md": 6, "lg": 8, "xl": 10, "2xl": 12, "3xl": 14, "4xl": 18, "full": 999 },
+    "space": { "1": 2, "2": 4, "3": 6, "4": 8, "5": 10, "6": 12, "8": 16, "10": 20, "12": 24 }
   },
 
   // Tier 2: what each colour is for, in light and dark.
   "semantic": {
-    "rail": { "light": "{gray.50}", "dark": "{gray.900}" },
-    "column": { "light": "{white}", "dark": "{gray.800}" },
-    "fg": { "light": "{gray.950}", "dark": "{gray.100}" },
-    "muted": { "light": "{gray.600}", "dark": "{gray.300}" },
-    "dim": { "light": "{gray.400}", "dark": "{gray.500}" },
-    "border": { "light": "{gray.200}", "dark": "{gray.700}" },
-    "tile": { "light": "{blackA.16}", "dark": "{whiteA.18}" },
-    "alert": "{red.500}",
-    "quiet": "{slate.600}",
-    "onAlert": "{white}",
-    "surface": { "light": "{white}", "dark": "{gray.800}" },
-    "raised": { "light": "{blackA.7}", "dark": "{whiteA.8}" },
-    "hover": { "light": "{gray.200}", "dark": "{gray.700}" },
-    "selected": { "light": "{blackA.16}", "dark": "{whiteA.18}" },
-    "input": { "light": "{gray.200}", "dark": "{gray.700}" },
+    // Fills, from the back to the front.
+    "rail": { "light": "{gray.100}", "dark": "{gray.950}" },
+    "column": { "light": "{gray.50}", "dark": "{gray.900}" },
+    "surface": { "light": "{gray.50}", "dark": "{gray.900}" },
+    "raised": { "light": "{white}", "dark": "{gray.850}" },
+    "field": { "light": "{white}", "dark": "{gray.950}" },
+
+    // Text.
+    "fg": { "light": "{black}", "dark": "{gray.100}" },
+    "muted": { "light": "{gray.700}", "dark": "{gray.300}" },
+    "dim": { "light": "{gray.600}", "dark": "{gray.400}" },
+    "disabled": "{gray.500}",
+
+    // Lines.
+    "border": { "light": "{gray.200}", "dark": "{gray.800}" },
+    "input": "{gray.500}",
+    "focus": { "light": "{blue.500}", "dark": "{blue.300}" },
+
+    // Controls.
+    "control": { "light": "{gray.150}", "dark": "{gray.800}" },
+    "controlHover": { "light": "{gray.200}", "dark": "{gray.700}" },
     "accent": "{blue.500}",
+    "accentHover": "{blue.700}",
     "onAccent": "{white}",
-    "solid": { "light": "{gray.950}", "dark": "{gray.100}" },
-    "onSolid": { "light": "{white}", "dark": "{gray.800}" },
-    "selection": { "light": "{blackA.18}", "dark": "{whiteA.20}" },
-    "working": "{blue.500}",
-    "blocked": "{red.500}",
-    "done": "{green.500}",
-    "idle": { "light": "{gray.400}", "dark": "{gray.500}" }
+    "solid": { "light": "{black}", "dark": "{gray.100}" },
+    "onSolid": { "light": "{white}", "dark": "{gray.950}" },
+
+    // Washes over whatever is behind.
+    "hover": { "light": "{blackA.7}", "dark": "{whiteA.8}" },
+    "selected": { "light": "{blackA.16}", "dark": "{whiteA.18}" },
+    "tile": { "light": "{blackA.16}", "dark": "{whiteA.18}" },
+    "selection": { "light": "{blueA.25}", "dark": "{blueA.45}" },
+
+    // Badges. Red is only for what wants you.
+    "alert": "{red.600}",
+    "quiet": "{gray.550}",
+    "onAlert": "{white}",
+
+    // Text and icons that carry a meaning, never a fill.
+    "danger": { "light": "{red.700}", "dark": "{red.300}" },
+    "warning": { "light": "{amber.700}", "dark": "{amber.300}" },
+    "working": { "light": "{blue.500}", "dark": "{blue.300}" },
+    "blocked": { "light": "{red.600}", "dark": "{red.300}" },
+    "done": { "light": "{green.700}", "dark": "{green.300}" },
+    "idle": { "light": "{gray.600}", "dark": "{gray.400}" },
+
+    // Chart marks: the first series, and the second.
+    "chartA": { "light": "{teal.600}", "dark": "{teal.300}" },
+    "chartB": { "light": "{purple.600}", "dark": "{purple.300}" },
+
+    // Icon tiles, and what's drawn on them. None is red.
+    "iconBlue": "{blue.500}",
+    "iconGreen": "{green.600}",
+    "iconOrange": "{orange.600}",
+    "iconPurple": "{purple.600}",
+    "iconTeal": "{teal.600}",
+    "iconGray": "{gray.550}",
+    "onIcon": "{white}"
   },
 
-  // Tier 3: sizes of the things mods draw, in points.
+  // Tier 3: sizes of the things mods draw, in points. Heights are minimums.
   "component": {
-    "row": { "height": 28, "radius": "{radius.md}", "paddingX": "{space.4}", "gap": "{space.4}" },
-    "button": { "height": 26, "radius": "{radius.md}", "paddingX": "{space.5}" },
-    "menu": { "width": 220, "padding": "{space.3}", "radius": "{radius.xl}" },
-    "card": { "width": 300, "radius": "{radius.3xl}", "paddingX": "{space.6}", "paddingY": "{space.5}" },
-    "section": { "gap": "{space.6}" },
-    "tile": { "padding": "{space.12}" }
+    "line": { "width": 1 },
+    "focus": { "width": 3, "gap": 1 },
+    "icon": { "size": 16, "smallSize": 12, "largeSize": 20, "tileSize": 22, "tileGlyph": 14, "tileRadius": "{radius.md}" },
+    "row": { "height": 28, "actionHeight": 36, "tallHeight": 48, "radius": "{radius.md}", "paddingX": "{space.6}", "gap": "{space.4}" },
+    "button": { "height": 24, "largeHeight": 30, "radius": "{radius.md}", "largeRadius": "{radius.full}", "paddingX": "{space.6}", "gap": "{space.2}" },
+    "switch": { "width": 36, "height": 18, "radius": "{radius.full}", "knobWidth": 20, "knobHeight": 14 },
+    "field": { "height": 28, "radius": "{radius.md}", "paddingX": "{space.4}" },
+    "badge": { "height": 16, "radius": "{radius.full}", "paddingX": "{space.2}", "dot": 8 },
+    "menu": { "width": 220, "padding": "{space.2}", "radius": "{radius.xl}" },
+    "card": { "width": 276, "radius": "{radius.4xl}", "paddingX": "{space.6}", "paddingY": "{space.6}" },
+    "section": { "gap": "{space.6}", "headingGap": "{space.3}", "radius": "{radius.xl}", "paddingY": "{space.2}" },
+    "tile": { "padding": "{space.6}", "barHeight": 36, "closeSize": 14, "sidebarWidth": 196, "sidebarInset": "{space.4}", "sidebarRadius": "{radius.3xl}" },
+    "rail": { "radius": "{radius.4xl}", "padding": "{space.4}", "gap": "{space.4}", "dot": 4 }
   }
 }

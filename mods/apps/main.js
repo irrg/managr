@@ -254,7 +254,7 @@ export default class Apps extends View {
         ? div().size(size).child(Mod(routed, `rail:${a.bundle}:${routed}`, JSON.stringify(routedProps(size, a.bundle, a.name))))
         : a.icon
           ? image(a.icon).size(size).when(!a.running, (el) => el.opacity(0.85))
-          : // No icon: its initials on a square.
+          : // No icon: its initials on an icon tile (a fill and its glyph).
             div()
               .size(size)
               .flex()
@@ -264,13 +264,13 @@ export default class Apps extends View {
                 div()
                   .size(Math.round(size * 0.6))
                   .rounded(Math.round(size * 0.15))
-                  .bg(t.muted)
+                  .bg(t.iconGray)
                   .flex()
                   .items_center()
                   .justify_center()
                   .text_size(Math.round(size * 0.28))
                   .font_weight(600)
-                  .text_color(t.column)
+                  .text_color(t.onIcon)
                   .child(initials(a.name)),
               );
     // Herdr: how its agents are doing, on the icon's corner.

@@ -12,7 +12,8 @@
 //! - `component`: sizes of the things mods draw (`COMPONENTS`), as numbers
 //!   or references to numeric primitives (`"{space.4}"`).
 //!
-//! Managr's own theme, `managr`, is `app/theme/managr.json`, built in. A
+//! Managr's own theme, `managr`, is `app/theme/managr.json`, built in, as
+//! is `loud` (`BUILT_IN`, a test theme). A
 //! theme of yours is `~/.config/managr/themes/<name>.json`, picked by the
 //! `theme` setting in settings.json's `managr` block, and may be partial:
 //! what it leaves out is Managr's. One that can't be used (unknown keys,
@@ -38,7 +39,7 @@ pub const DEFAULT_NAME: &str = "managr";
 const DEFAULT_TEXT: &str = include_str!("../theme/managr.json");
 
 /// Every semantic role, in the order `theme()` gives them. The first ten
-/// are the ones `theme()` gave before themes.
+/// are the ones `theme()` gave before themes; none is ever dropped.
 pub use crate::palette::ROLES;
 
 /// The roles `theme()` has always given as `#rrggbb`: they stay so while
@@ -48,15 +49,32 @@ const SHORT_HEX: &[&str] = &["alert", "quiet", "onAlert"];
 /// The type scale's steps.
 pub const TYPE_STYLES: &[&str] = &["title", "headline", "body", "label", "footnote", "caption"];
 
-/// Component tokens: each component and its sizes.
+/// Component tokens: each component and its sizes (heights are minimums).
 pub const COMPONENTS: &[(&str, &[&str])] = &[
-    ("row", &["height", "radius", "paddingX", "gap"]),
-    ("button", &["height", "radius", "paddingX"]),
+    ("line", &["width"]),
+    ("focus", &["width", "gap"]),
+    ("icon", &["size", "smallSize", "largeSize", "tileSize", "tileGlyph", "tileRadius"]),
+    ("row", &["height", "actionHeight", "tallHeight", "radius", "paddingX", "gap"]),
+    ("button", &["height", "largeHeight", "radius", "largeRadius", "paddingX", "gap"]),
+    ("switch", &["width", "height", "radius", "knobWidth", "knobHeight"]),
+    ("field", &["height", "radius", "paddingX"]),
+    ("badge", &["height", "radius", "paddingX", "dot"]),
     ("menu", &["width", "padding", "radius"]),
     ("card", &["width", "radius", "paddingX", "paddingY"]),
-    ("section", &["gap"]),
-    ("tile", &["padding"]),
+    ("section", &["gap", "headingGap", "radius", "paddingY"]),
+    ("tile", &["padding", "barHeight", "closeSize", "sidebarWidth", "sidebarInset", "sidebarRadius"]),
+    ("rail", &["radius", "padding", "gap", "dot"]),
 ];
+
+/// Themes that ship in the app besides Managr's own, by name: picked like
+/// one of yours, and a file of yours by the same name takes their place.
+/// `loud` is for testing: anything that still looks like Managr under it
+/// isn't reading a token.
+pub const BUILT_IN: &[(&str, &str)] = &[("loud", include_str!("../theme/loud.json"))];
+
+fn built_in(name: &str) -> Option<&'static str> {
+    BUILT_IN.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)
+}
 
 const TOP: &[&str] = &["description", "primitive", "semantic", "component"];
 /// Primitive groups that aren't colours.
@@ -450,6 +468,15 @@ pub fn load(dir: &Path, setting: Option<&Value>) -> Loaded {
     let file = dir.join(format!("{name}.json"));
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,
+        // One that ships in the app (no .error: it always resolves, a test
+        // says so).
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && built_in(&name).is_some() => {
+            let text = built_in(&name).unwrap_or_default();
+            return match crate::settings::parse(text).map_err(|e| vec![e]).and_then(|map| resolve(&name, &map)) {
+                Ok(theme) => Loaded { theme: Arc::new(theme), problem: None, report: None },
+                Err(errors) => Loaded::fallback(format!("Managr's theme {name:?} can't be used: {}", errors.join("; ")), None),
+            };
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Loaded::fallback(format!("There's no theme called {name:?} (themes/{name}.json in ~/.config/managr), so Managr uses its own"), None);
         }
@@ -575,12 +602,15 @@ pub fn poll() -> bool {
 pub fn check_file(path: &Path) -> (Vec<String>, Vec<String>) {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut warnings = Vec::new();
-    if name == DEFAULT_NAME {
+    let text = std::fs::read_to_string(path);
+    // Managr's own file (app/theme/managr.json) is checked as itself.
+    let own = text.as_deref().is_ok_and(|t| t == DEFAULT_TEXT);
+    if name == DEFAULT_NAME && !own {
         warnings.push(format!("a theme of yours called {DEFAULT_NAME} isn't used: that name is Managr's own theme. Call it something else"));
     } else if !valid_name(&name) {
         warnings.push(format!("{name:?} can't be picked by the theme setting: name the file with letters, digits, - and _"));
     }
-    let text = match std::fs::read_to_string(path) {
+    let text = match text {
         Ok(t) => t,
         Err(e) => return (vec![format!("{}: {e}", path.display())], warnings),
     };
@@ -606,50 +636,48 @@ mod tests {
         dir
     }
 
-    /// theme() before themes, as app.rs and palette.rs computed it.
-    fn old_theme(dark: bool) -> Value {
-        let hex = |c: u32| crate::mods::hex(gpui::rgb(c).into());
-        let wash = |a: f32| crate::mods::hex(if dark { gpui::hsla(0., 0., 1., a) } else { gpui::hsla(0., 0., 0., a * 0.9) });
-        let (rail, column, fg, muted, dim, border) =
-            if dark { (0x272524, 0x403e3b, 0xece9e4, 0xbbb7af, 0x7a7670, 0x4a4743) } else { (0xedebe9, 0xffffff, 0x111111, 0x5a5854, 0x8a8682, 0xd4d4d2) };
-        serde_json::json!({
-            "dark": dark, "rail": hex(rail), "column": hex(column), "fg": hex(fg), "muted": hex(muted), "dim": hex(dim),
-            "border": hex(border), "tile": wash(0.18), "alert": format!("#{:06x}", 0xe5484d), "quiet": format!("#{:06x}", 0x636366), "onAlert": "#ffffff",
-        })
-    }
+    /// The fields theme() gave before themes, and how each is written:
+    /// `#rrggbb` for alert, quiet and onAlert, `#rrggbbaa` for the rest.
+    const OLD_FIELDS: &[(&str, usize)] =
+        &[("rail", 9), ("column", 9), ("fg", 9), ("muted", 9), ("dim", 9), ("border", 9), ("tile", 9), ("alert", 7), ("quiet", 7), ("onAlert", 7)];
 
     #[test]
-    fn theme_keeps_every_old_field_with_the_same_value() {
+    fn theme_keeps_every_old_field() {
+        // Their values changed on purpose with the design of 2026-12-23
+        // (MAN-29); the fields and their format stay.
         for dark in [false, true] {
-            let new = for_mods(&default_theme(), dark);
-            for (k, v) in old_theme(dark).as_object().unwrap() {
-                assert_eq!(&new[k], v, "{k} ({})", if dark { "dark" } else { "light" });
+            let t = for_mods(&default_theme(), dark);
+            assert_eq!(t["dark"], dark);
+            for (k, len) in OLD_FIELDS {
+                let v = t[*k].as_str().unwrap_or_else(|| panic!("{k} is gone"));
+                assert!(v.starts_with('#') && v.len() == *len, "{k}: {v}");
             }
         }
     }
 
     #[test]
-    fn the_default_reproduces_herdrs_names_and_the_new_roles() {
-        // Roles that stand for what Managr already drew: surface is the
-        // column, hover a line's colour, selected the current item's tile,
-        // raised and selection herdr's washes, input the border.
-        for dark in [false, true] {
-            let t = for_mods(&default_theme(), dark);
-            let wash = |a: f32| crate::mods::hex(if dark { gpui::hsla(0., 0., 1., a) } else { gpui::hsla(0., 0., 0., a * 0.9) });
-            assert_eq!(t["surface"], t["column"]);
-            assert_eq!(t["hover"], t["border"]);
-            assert_eq!(t["selected"], t["tile"]);
-            assert_eq!(t["input"], t["border"]);
-            assert_eq!(t["solid"], t["fg"]);
-            assert_eq!(t["onSolid"], t["column"]);
-            assert_eq!(t["idle"], t["dim"]);
-            assert_eq!(t["raised"], wash(0.08));
-            assert_eq!(t["selection"], wash(0.2));
-            assert_eq!(t["accent"], "#4f8ef7ff");
-            assert_eq!(t["working"], "#4f8ef7ff");
-            assert_eq!(t["blocked"], "#e5484dff");
-            assert_eq!(t["done"], "#30a46cff");
-            assert_eq!(t["onAccent"], "#ffffffff");
+    fn the_default_is_the_designs() {
+        let (light, dark) = (for_mods(&default_theme(), false), for_mods(&default_theme(), true));
+        for (role, l, d) in [
+            ("rail", "#edebe9ff", "#242221ff"),
+            ("surface", "#f6f5f4ff", "#2c2a29ff"),
+            ("raised", "#ffffffff", "#3b3937ff"),
+            ("fg", "#111111ff", "#edebe9ff"),
+            ("hover", "#00000012", "#ffffff14"),
+            ("selected", "#00000029", "#ffffff2e"),
+            ("accent", "#1a6fe0ff", "#1a6fe0ff"),
+            ("focus", "#1a6fe0ff", "#4d9bffff"),
+            ("danger", "#b8262cff", "#ff9d9eff"),
+            ("alert", "#cf3339", "#cf3339"),
+            ("quiet", "#78736c", "#78736c"),
+            ("onAlert", "#ffffff", "#ffffff"),
+        ] {
+            assert_eq!((light[role].as_str(), dark[role].as_str()), (Some(l), Some(d)), "{role}");
+        }
+        // Roles that share a value, as the design says.
+        for t in [&light, &dark] {
+            assert_eq!(t["column"], t["surface"]);
+            assert_eq!(t["tile"], t["selected"]);
         }
     }
 
@@ -659,13 +687,19 @@ mod tests {
         assert_eq!(t["name"], "managr");
         assert_eq!(t["font"], ".SystemUIFont");
         assert_eq!(t["type"]["body"], serde_json::json!({ "size": 13, "weight": 400 }));
-        assert_eq!(t["type"]["title"]["weight"], 600);
+        assert_eq!(t["type"]["title"], serde_json::json!({ "size": 15, "weight": 600 }));
+        assert_eq!(t["type"]["label"], serde_json::json!({ "size": 13, "weight": 500 }));
+        assert_eq!(t["type"]["caption"], serde_json::json!({ "size": 10, "weight": 600 }));
         assert_eq!(t["radius"]["md"], 6);
+        assert_eq!(t["radius"]["4xl"], 18);
+        assert_eq!(t["radius"]["full"], 999);
         assert_eq!(t["space"]["4"], 8);
-        assert_eq!(t["component"]["row"], serde_json::json!({ "height": 28, "radius": 6, "paddingX": 8, "gap": 8 }));
-        assert_eq!(t["component"]["menu"], serde_json::json!({ "width": 220, "padding": 6, "radius": 10 }));
-        assert_eq!(t["component"]["card"]["radius"], 14);
-        assert_eq!(t["component"]["tile"]["padding"], 24);
+        assert_eq!(t["space"]["10"], 20);
+        assert_eq!(t["component"]["row"], serde_json::json!({ "height": 28, "actionHeight": 36, "tallHeight": 48, "radius": 6, "paddingX": 12, "gap": 8 }));
+        assert_eq!(t["component"]["menu"], serde_json::json!({ "width": 220, "padding": 4, "radius": 10 }));
+        assert_eq!(t["component"]["card"]["radius"], 18);
+        assert_eq!(t["component"]["tile"]["padding"], 12);
+        assert_eq!(t["component"]["icon"]["tileRadius"], 6);
         for role in ROLES {
             assert!(t[role].as_str().is_some_and(|s| s.starts_with('#')), "{role}");
         }
@@ -674,6 +708,89 @@ mod tests {
                 assert!(t["component"][group][token].is_number(), "{group}.{token}");
             }
         }
+    }
+
+    /// The design package's file, parsed.
+    fn design(file: &str) -> Map<String, Value> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/design/2026-12-23").join(file);
+        map(&std::fs::read_to_string(path).unwrap())
+    }
+
+    #[test]
+    fn the_loader_knows_exactly_the_designs_roles_and_tokens() {
+        let d = design("managr.json");
+        let mut roles: Vec<&str> = d["semantic"].as_object().unwrap().keys().map(String::as_str).collect();
+        let mut known = ROLES.to_vec();
+        roles.sort();
+        known.sort();
+        assert_eq!(roles, known, "semantic roles");
+        let components = d["component"].as_object().unwrap();
+        let mut groups: Vec<&str> = components.keys().map(String::as_str).collect();
+        let mut known: Vec<&str> = COMPONENTS.iter().map(|(g, _)| *g).collect();
+        groups.sort();
+        known.sort();
+        assert_eq!(groups, known, "components");
+        for (group, tokens) in COMPONENTS {
+            let mut have: Vec<&str> = components[*group].as_object().unwrap().keys().map(String::as_str).collect();
+            let mut want = tokens.to_vec();
+            have.sort();
+            want.sort();
+            assert_eq!(have, want, "component.{group}");
+        }
+        let mut styles: Vec<&str> = d["primitive"]["type"].as_object().unwrap().keys().map(String::as_str).collect();
+        styles.sort();
+        let mut want = TYPE_STYLES.to_vec();
+        want.sort();
+        assert_eq!(styles, want, "type scale");
+        let mut errors = Vec::new();
+        check_shape(&d, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn the_shipped_themes_are_the_designs_files() {
+        // app/theme/*.json are the design package's, as written.
+        assert_eq!(*default_map(), {
+            let mut m = design("managr.json");
+            if let Some(Value::Object(roles)) = m.get_mut("semantic") {
+                for v in roles.values_mut() {
+                    if !v.is_object() {
+                        *v = serde_json::json!({ "light": v.clone(), "dark": v.clone() });
+                    }
+                }
+            }
+            m
+        });
+        assert_eq!(map(built_in("loud").unwrap()), design("loud.json"));
+    }
+
+    #[test]
+    fn loud_resolves_and_is_picked_like_a_file() {
+        let loud = resolve("loud", &map(built_in("loud").unwrap())).unwrap();
+        for dark in [false, true] {
+            let t = for_mods(&loud, dark);
+            assert_eq!(t["surface"], "#ff00ffff");
+            assert_eq!(t["accent"], "#00ff00ff");
+            assert_eq!(t["alert"], "#000000");
+            assert_eq!(t["font"], "Comic Sans MS");
+            assert_eq!(t["radius"]["md"], 0);
+            assert_eq!(t["component"]["row"]["radius"], 0);
+            assert_eq!(t["component"]["card"]["width"], 320);
+            assert_eq!(t["component"]["line"]["width"], 2);
+            // Partial: what it leaves out is Managr's.
+            assert_eq!(t["quiet"], for_mods(&default_theme(), dark)["quiet"]);
+            assert_eq!(t["selection"], for_mods(&default_theme(), dark)["selection"]);
+        }
+        // Picked by the setting with no file: the built-in one, no .error.
+        let dir = scratch("loud");
+        let l = load(&dir, Some(&"loud".into()));
+        assert!(l.problem.is_none() && l.report.is_none(), "{:?}", l.problem);
+        assert_eq!(*l.theme, loud);
+        // A file of yours by that name takes its place.
+        std::fs::write(dir.join("loud.json"), r##"{ "semantic": { "fg": "#123456" } }"##).unwrap();
+        let l = load(&dir, Some(&"loud".into()));
+        assert_eq!(for_mods(&l.theme, true)["fg"], "#123456ff");
+        assert_eq!(for_mods(&l.theme, true)["surface"], for_mods(&default_theme(), true)["surface"]);
     }
 
     #[test]
@@ -686,12 +803,12 @@ mod tests {
         let (light, dark) = (for_mods(&t, false), for_mods(&t, true));
         assert_eq!(light["fg"], "#000000ff");
         assert_eq!(dark["fg"], "#000000ff");
-        // The rail refers to gray.900 too: changing the primitive moves it.
-        assert_eq!(dark["rail"], "#000000ff");
-        assert_eq!(light["rail"], for_mods(&default_theme(), false)["rail"]);
+        // Surface refers to gray.900 too: changing the primitive moves it.
+        assert_eq!(dark["surface"], "#000000ff");
+        assert_eq!(light["surface"], for_mods(&default_theme(), false)["surface"]);
         assert_eq!(dark["border"], "#ff000080");
         assert_eq!(light["border"], for_mods(&default_theme(), false)["border"]);
-        assert_eq!(dark["component"]["row"], serde_json::json!({ "height": 30, "radius": 6, "paddingX": 8, "gap": 18 }));
+        assert_eq!(dark["component"]["row"], serde_json::json!({ "height": 30, "actionHeight": 36, "tallHeight": 48, "radius": 6, "paddingX": 12, "gap": 18 }));
         assert_eq!(dark["space"]["9"], 18);
     }
 
@@ -711,7 +828,7 @@ mod tests {
         // One side given: the other stays Managr's, for a role written once.
         let t = resolve("x", &map(r##"{ "semantic": { "quiet": { "dark": "#222" } } }"##)).unwrap();
         assert_eq!(for_mods(&t, true)["quiet"], "#222222");
-        assert_eq!(for_mods(&t, false)["quiet"], "#636366");
+        assert_eq!(for_mods(&t, false)["quiet"], "#78736c");
     }
 
     #[test]
@@ -738,7 +855,7 @@ mod tests {
         assert!(wrong(r##"{ "component": { "row": { "height": "tall" } } }"##).contains("isn't a number of points"));
         // A group replaced by one colour leaves the default's references
         // to its steps with nothing.
-        assert!(wrong(r##"{ "primitive": { "red": "#f00" } }"##).contains("semantic.alert.light: {red.500}"));
+        assert!(wrong(r##"{ "primitive": { "red": "#f00" } }"##).contains("semantic.alert.light: {red.600}"));
     }
 
     #[test]
@@ -854,6 +971,10 @@ mod tests {
         let (errors, warnings) = check_file(&dir.join("managr.json"));
         assert!(errors.is_empty() && warnings[0].contains("Managr's own"));
         assert!(!check_file(&dir.join("missing.json")).0.is_empty());
+        // Managr's own file, and the built-in loud, check clean.
+        let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("theme");
+        assert_eq!(check_file(&own.join("managr.json")), (vec![], vec![]));
+        assert_eq!(check_file(&own.join("loud.json")), (vec![], vec![]));
     }
 
     #[test]

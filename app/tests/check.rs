@@ -241,3 +241,16 @@ fn the_specs_complete_example_passes_in_every_place() {
         assert!(out.status.success(), "{place}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+#[test]
+fn the_shipped_themes_and_the_designs_check() {
+    // Managr's own theme and the loud test theme, as shipped and as the
+    // design package has them: managr check accepts each, with no warning.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in ["theme/managr.json", "theme/loud.json", "../docs/design/2026-12-23/managr.json", "../docs/design/2026-12-23/loud.json"] {
+        let r = check_at(&root.join(file), &file.replace(['/', '.'], "-"), None);
+        assert_eq!(r.code, 0, "{file}\nstdout: {}\nstderr: {}", r.stdout, r.stderr);
+        assert!(r.stdout.contains("(a theme)"), "{file}: {}", r.stdout);
+        assert!(!r.stderr.contains("warning"), "{file}: {}", r.stderr);
+    }
+}

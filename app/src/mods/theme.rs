@@ -9,13 +9,15 @@ pub fn apply_theme(cx: &mut App) {
     let tokens = serde_json::json!({
         "background": hex(p.rail), "foreground": hex(p.fg),
         "surface": hex(p.surface), "surface_foreground": hex(p.fg),
-        "primary": hex(p.fg), "primary_foreground": hex(p.rail),
-        "secondary": hex(p.wash(0.08)), "secondary_foreground": hex(p.fg),
-        "muted": hex(p.wash(0.08)), "muted_foreground": hex(p.muted),
-        "accent": hex(p.wash(0.12)), "accent_foreground": hex(p.fg),
+        // A primary button is the accent (the design of 2026-12-23).
+        "primary": hex(p.accent), "primary_foreground": hex(p.on_accent),
+        "secondary": hex(p.control), "secondary_foreground": hex(p.fg),
+        "muted": hex(p.control), "muted_foreground": hex(p.muted),
+        // gpui-base's accent is a hovered item's fill.
+        "accent": hex(p.hover), "accent_foreground": hex(p.fg),
         "destructive": crate::theme::css(p.alert), "destructive_foreground": crate::theme::css(p.on_alert),
-        "border": hex(p.border), "input": hex(p.input), "ring": hex(p.muted),
-        "selection": hex(p.wash(0.2)),
+        "border": hex(p.border), "input": hex(p.input), "ring": hex(p.focus),
+        "selection": hex(p.selection),
     });
     match serde_json::from_value::<gpui_base::ColorTokens>(tokens) {
         Ok(colors) => {

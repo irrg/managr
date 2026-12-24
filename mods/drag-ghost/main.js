@@ -37,7 +37,7 @@ export default class DragGhost extends View {
       .gap(4)
       .child(image(p.icon).size(size).opacity(0.85))
       .when(this.out, (el) =>
-        el.child(div().px(6).py(1).rounded(6).bg(t.alert).text_size(11).font_weight(600).text_color(t.column).child("Remove")),
+        el.child(div().px(6).py(1).rounded(6).bg(t.alert).text_size(11).font_weight(600).text_color(t.onAlert).child("Remove")),
       );
   }
 }

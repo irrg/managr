@@ -2,34 +2,51 @@
   "light": {
     "dark": false,
     "rail": "#edebe9ff",
-    "column": "#ffffffff",
+    "column": "#f6f5f4ff",
     "fg": "#111111ff",
-    "muted": "#5a5854ff",
-    "dim": "#8a8682ff",
-    "border": "#d4d4d2ff",
+    "muted": "#5a5652ff",
+    "dim": "#66635eff",
+    "border": "#d6d3cfff",
     "tile": "#00000029",
-    "alert": "#e5484d",
-    "quiet": "#636366",
+    "alert": "#cf3339",
+    "quiet": "#78736c",
     "onAlert": "#ffffff",
-    "surface": "#ffffffff",
-    "raised": "#00000012",
-    "hover": "#d4d4d2ff",
+    "surface": "#f6f5f4ff",
+    "raised": "#ffffffff",
+    "hover": "#00000012",
     "selected": "#00000029",
-    "input": "#d4d4d2ff",
-    "accent": "#4f8ef7ff",
+    "input": "#8b8781ff",
+    "accent": "#1a6fe0ff",
     "onAccent": "#ffffffff",
     "solid": "#111111ff",
     "onSolid": "#ffffffff",
-    "selection": "#0000002e",
-    "working": "#4f8ef7ff",
-    "blocked": "#e5484dff",
-    "done": "#30a46cff",
-    "idle": "#8a8682ff",
+    "selection": "#1a6fe040",
+    "working": "#1a6fe0ff",
+    "blocked": "#cf3339ff",
+    "done": "#24683fff",
+    "idle": "#66635eff",
+    "field": "#ffffffff",
+    "disabled": "#8b8781ff",
+    "focus": "#1a6fe0ff",
+    "control": "#e5e3e0ff",
+    "controlHover": "#d6d3cfff",
+    "accentHover": "#0854b3ff",
+    "danger": "#b8262cff",
+    "warning": "#855200ff",
+    "chartA": "#0b7d8aff",
+    "chartB": "#8450cfff",
+    "iconBlue": "#1a6fe0ff",
+    "iconGreen": "#23823fff",
+    "iconOrange": "#c05a0aff",
+    "iconPurple": "#8450cfff",
+    "iconTeal": "#0b7d8aff",
+    "iconGray": "#78736cff",
+    "onIcon": "#ffffffff",
     "name": "managr",
     "font": ".SystemUIFont",
     "type": {
       "title": {
-        "size": 17,
+        "size": 15,
         "weight": 600
       },
       "headline": {
@@ -41,8 +58,8 @@
         "weight": 400
       },
       "label": {
-        "size": 12,
-        "weight": 400
+        "size": 13,
+        "weight": 500
       },
       "footnote": {
         "size": 11,
@@ -50,7 +67,7 @@
       },
       "caption": {
         "size": 10,
-        "weight": 400
+        "weight": 600
       }
     },
     "radius": {
@@ -60,7 +77,9 @@
       "lg": 8,
       "xl": 10,
       "2xl": 12,
-      "3xl": 14
+      "3xl": 14,
+      "4xl": 18,
+      "full": 999
     },
     "space": {
       "1": 2,
@@ -70,70 +89,140 @@
       "5": 10,
       "6": 12,
       "8": 16,
+      "10": 20,
       "12": 24
     },
     "component": {
+      "line": {
+        "width": 1
+      },
+      "focus": {
+        "width": 3,
+        "gap": 1
+      },
+      "icon": {
+        "size": 16,
+        "smallSize": 12,
+        "largeSize": 20,
+        "tileSize": 22,
+        "tileGlyph": 14,
+        "tileRadius": 6
+      },
       "row": {
         "height": 28,
+        "actionHeight": 36,
+        "tallHeight": 48,
         "radius": 6,
-        "paddingX": 8,
+        "paddingX": 12,
         "gap": 8
       },
       "button": {
-        "height": 26,
+        "height": 24,
+        "largeHeight": 30,
         "radius": 6,
-        "paddingX": 10
+        "largeRadius": 999,
+        "paddingX": 12,
+        "gap": 4
+      },
+      "switch": {
+        "width": 36,
+        "height": 18,
+        "radius": 999,
+        "knobWidth": 20,
+        "knobHeight": 14
+      },
+      "field": {
+        "height": 28,
+        "radius": 6,
+        "paddingX": 8
+      },
+      "badge": {
+        "height": 16,
+        "radius": 999,
+        "paddingX": 4,
+        "dot": 8
       },
       "menu": {
         "width": 220,
-        "padding": 6,
+        "padding": 4,
         "radius": 10
       },
       "card": {
-        "width": 300,
-        "radius": 14,
+        "width": 276,
+        "radius": 18,
         "paddingX": 12,
-        "paddingY": 10
+        "paddingY": 12
       },
       "section": {
-        "gap": 12
+        "gap": 12,
+        "headingGap": 6,
+        "radius": 10,
+        "paddingY": 4
       },
       "tile": {
-        "padding": 24
+        "padding": 12,
+        "barHeight": 36,
+        "closeSize": 14,
+        "sidebarWidth": 196,
+        "sidebarInset": 8,
+        "sidebarRadius": 14
+      },
+      "rail": {
+        "radius": 18,
+        "padding": 8,
+        "gap": 8,
+        "dot": 4
       }
     }
   },
   "dark": {
     "dark": true,
-    "rail": "#272524ff",
-    "column": "#403e3bff",
-    "fg": "#ece9e4ff",
-    "muted": "#bbb7afff",
-    "dim": "#7a7670ff",
+    "rail": "#242221ff",
+    "column": "#2c2a29ff",
+    "fg": "#edebe9ff",
+    "muted": "#c6c2baff",
+    "dim": "#aeaaa3ff",
     "border": "#4a4743ff",
     "tile": "#ffffff2e",
-    "alert": "#e5484d",
-    "quiet": "#636366",
+    "alert": "#cf3339",
+    "quiet": "#78736c",
     "onAlert": "#ffffff",
-    "surface": "#403e3bff",
-    "raised": "#ffffff14",
-    "hover": "#4a4743ff",
+    "surface": "#2c2a29ff",
+    "raised": "#3b3937ff",
+    "hover": "#ffffff14",
     "selected": "#ffffff2e",
-    "input": "#4a4743ff",
-    "accent": "#4f8ef7ff",
+    "input": "#8b8781ff",
+    "accent": "#1a6fe0ff",
     "onAccent": "#ffffffff",
-    "solid": "#ece9e4ff",
-    "onSolid": "#403e3bff",
-    "selection": "#ffffff33",
-    "working": "#4f8ef7ff",
-    "blocked": "#e5484dff",
-    "done": "#30a46cff",
-    "idle": "#7a7670ff",
+    "solid": "#edebe9ff",
+    "onSolid": "#242221ff",
+    "selection": "#1a6fe073",
+    "working": "#4d9bffff",
+    "blocked": "#ff9d9eff",
+    "done": "#86cfa3ff",
+    "idle": "#aeaaa3ff",
+    "field": "#242221ff",
+    "disabled": "#8b8781ff",
+    "focus": "#4d9bffff",
+    "control": "#4a4743ff",
+    "controlHover": "#5a5652ff",
+    "accentHover": "#0854b3ff",
+    "danger": "#ff9d9eff",
+    "warning": "#e6b866ff",
+    "chartA": "#4fc3cfff",
+    "chartB": "#b795f2ff",
+    "iconBlue": "#1a6fe0ff",
+    "iconGreen": "#23823fff",
+    "iconOrange": "#c05a0aff",
+    "iconPurple": "#8450cfff",
+    "iconTeal": "#0b7d8aff",
+    "iconGray": "#78736cff",
+    "onIcon": "#ffffffff",
     "name": "managr",
     "font": ".SystemUIFont",
     "type": {
       "title": {
-        "size": 17,
+        "size": 15,
         "weight": 600
       },
       "headline": {
@@ -145,8 +234,8 @@
         "weight": 400
       },
       "label": {
-        "size": 12,
-        "weight": 400
+        "size": 13,
+        "weight": 500
       },
       "footnote": {
         "size": 11,
@@ -154,7 +243,7 @@
       },
       "caption": {
         "size": 10,
-        "weight": 400
+        "weight": 600
       }
     },
     "radius": {
@@ -164,7 +253,9 @@
       "lg": 8,
       "xl": 10,
       "2xl": 12,
-      "3xl": 14
+      "3xl": 14,
+      "4xl": 18,
+      "full": 999
     },
     "space": {
       "1": 2,
@@ -174,36 +265,89 @@
       "5": 10,
       "6": 12,
       "8": 16,
+      "10": 20,
       "12": 24
     },
     "component": {
+      "line": {
+        "width": 1
+      },
+      "focus": {
+        "width": 3,
+        "gap": 1
+      },
+      "icon": {
+        "size": 16,
+        "smallSize": 12,
+        "largeSize": 20,
+        "tileSize": 22,
+        "tileGlyph": 14,
+        "tileRadius": 6
+      },
       "row": {
         "height": 28,
+        "actionHeight": 36,
+        "tallHeight": 48,
         "radius": 6,
-        "paddingX": 8,
+        "paddingX": 12,
         "gap": 8
       },
       "button": {
-        "height": 26,
+        "height": 24,
+        "largeHeight": 30,
         "radius": 6,
-        "paddingX": 10
+        "largeRadius": 999,
+        "paddingX": 12,
+        "gap": 4
+      },
+      "switch": {
+        "width": 36,
+        "height": 18,
+        "radius": 999,
+        "knobWidth": 20,
+        "knobHeight": 14
+      },
+      "field": {
+        "height": 28,
+        "radius": 6,
+        "paddingX": 8
+      },
+      "badge": {
+        "height": 16,
+        "radius": 999,
+        "paddingX": 4,
+        "dot": 8
       },
       "menu": {
         "width": 220,
-        "padding": 6,
+        "padding": 4,
         "radius": 10
       },
       "card": {
-        "width": 300,
-        "radius": 14,
+        "width": 276,
+        "radius": 18,
         "paddingX": 12,
-        "paddingY": 10
+        "paddingY": 12
       },
       "section": {
-        "gap": 12
+        "gap": 12,
+        "headingGap": 6,
+        "radius": 10,
+        "paddingY": 4
       },
       "tile": {
-        "padding": 24
+        "padding": 12,
+        "barHeight": 36,
+        "closeSize": 14,
+        "sidebarWidth": 196,
+        "sidebarInset": 8,
+        "sidebarRadius": 14
+      },
+      "rail": {
+        "radius": 18,
+        "padding": 8,
+        "gap": 8,
+        "dot": 4
       }
     }
   }

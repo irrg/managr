@@ -1,9 +1,7 @@
 //! Managr's colors, light and dark, following the system appearance: the
 //! semantic roles of the theme in use (theme.rs). Managr's own theme
-//! (app/theme/managr.json) takes light from Claude's light sidebar: warm
-//! stone grays, a white content area, near-black text. Dark keeps the same
-//! warmth at the lightness you chose for the rail (85% black) and column
-//! (75% black).
+//! (app/theme/managr.json, from the design of 2026-12-23): warm greys and
+//! a blue accent, the rail a step darker than cards in both.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -43,49 +41,71 @@ macro_rules! palette {
 palette! {
     /// The rail's fill.
     rail = "rail",
-    /// The open column's fill (and the open row's tab).
+    /// Same as `surface`: kept for the code that reads it.
     column = "column",
+    /// Main text.
     fg = "fg",
-    /// Secondary text: counts, subtitles, headings.
+    /// Secondary text: counts, subtitles, notes.
     muted = "muted",
-    /// Faintest text: shortcuts, section dividers.
+    /// Faintest text: hints, placeholders, a running app's dot.
     dim = "dim",
-    /// Lines between rail and column, and around tiles.
+    /// Lines between rows, around cards and the rail.
     border = "border",
-    /// A see-through wash behind the current item's icon.
+    /// The wash behind the rail's current item (same as `selected`).
     tile = "tile",
-    /// What wants you: signal badges, today's date.
+    /// A badge for what wants you. Never errors (`danger`).
     alert = "alert",
-    /// A badge that isn't urgent: dark enough for white text.
+    /// A badge that has news: dark enough for `onAlert` text.
     quiet = "quiet",
     on_alert = "onAlert",
-    /// A card's fill.
+    /// Cards, menus and windows.
     surface = "surface",
-    /// A fill a step up from its surface.
+    /// The solid box that holds rows.
     raised = "raised",
+    /// A see-through wash under the pointer.
     hover = "hover",
+    /// A see-through wash behind the current or pressed row.
     selected = "selected",
-    /// A field's border.
+    /// A field's outline, a switch's track when off, a close button.
     input = "input",
+    /// The primary button, a switch that's on.
     accent = "accent",
     on_accent = "onAccent",
-    /// A primary button's fill, and its text.
+    /// A window's close button under the pointer, and its `x`.
     solid = "solid",
     on_solid = "onSolid",
     /// Selected text.
     selection = "selection",
-    /// Agents' and tasks' states.
+    /// Agents' and tasks' states: text and icons, never fills.
     working = "working",
     blocked = "blocked",
     done = "done",
     idle = "idle",
-}
-
-impl Palette {
-    /// A hover or tile wash: white on dark, black on light.
-    pub fn wash(&self, amount: f32) -> Hsla {
-        if self.dark { gpui::hsla(0., 0., 1., amount) } else { gpui::hsla(0., 0., 0., amount * 0.9) }
-    }
+    /// Inside of a text field.
+    field = "field",
+    /// Text and icons of something that can't be used.
+    disabled = "disabled",
+    /// The keyboard focus ring.
+    focus = "focus",
+    /// A quiet button's fill, at rest and hovered.
+    control = "control",
+    control_hover = "controlHover",
+    /// A primary button's fill, hovered.
+    accent_hover = "accentHover",
+    /// Error and destructive text and icons; warnings.
+    danger = "danger",
+    warning = "warning",
+    /// Chart marks: the first series and the second.
+    chart_a = "chartA",
+    chart_b = "chartB",
+    /// Icon tile fills, and the glyph on them.
+    icon_blue = "iconBlue",
+    icon_green = "iconGreen",
+    icon_orange = "iconOrange",
+    icon_purple = "iconPurple",
+    icon_teal = "iconTeal",
+    icon_gray = "iconGray",
+    on_icon = "onIcon",
 }
 
 /// Managr's own theme's light palette.

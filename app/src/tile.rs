@@ -97,7 +97,7 @@ impl Tile {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .hover(|s| s.bg(p.wash(0.1)))
+                    .hover(|s| s.bg(p.hover))
                     .on_click(|_, window, _| window.remove_window())
                     .child(assets::icon("x").size_3p5().text_color(p.muted)),
             )
@@ -172,7 +172,7 @@ impl Render for Tile {
             .size_full()
             .flex()
             .flex_col()
-            .bg(p.column)
+            .bg(p.surface)
             .text_color(p.fg)
             .when(!self.own_chrome, |el| el.child(self.header()))
             .child(if self.sized {

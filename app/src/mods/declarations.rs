@@ -204,22 +204,34 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
     surface: string; raised: string; hover: string; selected: string; input: string;
     accent: string; onAccent: string; solid: string; onSolid: string; selection: string;
     working: string; blocked: string; done: string; idle: string;
-    /** The theme's name: "managr", or your file's. */
+    field: string; disabled: string; focus: string; control: string; controlHover: string;
+    accentHover: string; danger: string; warning: string; chartA: string; chartB: string;
+    iconBlue: string; iconGreen: string; iconOrange: string; iconPurple: string; iconTeal: string;
+    iconGray: string; onIcon: string;
+    /** The theme's name: "managr", "loud", or your file's. */
     name: string;
     /** The font family (".SystemUIFont" is San Francisco). */
     font: string;
     type: { title: TypeStyle; headline: TypeStyle; body: TypeStyle; label: TypeStyle; footnote: TypeStyle; caption: TypeStyle };
-    /** Corner radii: xs, sm, md, lg, xl, 2xl, 3xl, and any a theme adds. */
+    /** Corner radii: xs, sm, md, lg, xl, 2xl, 3xl, 4xl, full, and any a theme adds. */
     radius: Record<string, number>;
     /** Spacing: "1" (2 points) to "12" (24), and any a theme adds. */
     space: Record<string, number>;
+    /** Sizes in points. Heights are minimums: use `.min_h()`. */
     component: {
-      row: { height: number; radius: number; paddingX: number; gap: number };
-      button: { height: number; radius: number; paddingX: number };
+      line: { width: number };
+      focus: { width: number; gap: number };
+      icon: { size: number; smallSize: number; largeSize: number; tileSize: number; tileGlyph: number; tileRadius: number };
+      row: { height: number; actionHeight: number; tallHeight: number; radius: number; paddingX: number; gap: number };
+      button: { height: number; largeHeight: number; radius: number; largeRadius: number; paddingX: number; gap: number };
+      switch: { width: number; height: number; radius: number; knobWidth: number; knobHeight: number };
+      field: { height: number; radius: number; paddingX: number };
+      badge: { height: number; radius: number; paddingX: number; dot: number };
       menu: { width: number; padding: number; radius: number };
       card: { width: number; radius: number; paddingX: number; paddingY: number };
-      section: { gap: number };
-      tile: { padding: number };
+      section: { gap: number; headingGap: number; radius: number; paddingY: number };
+      tile: { padding: number; barHeight: number; closeSize: number; sidebarWidth: number; sidebarInset: number; sidebarRadius: number };
+      rail: { radius: number; padding: number; gap: number; dot: number };
     };
   };
   /** Runs AppleScript and resolves to its result as text. Each app asks once
@@ -301,3 +313,27 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function events(from: number, to: number): Promise<Array<{ title: string; start: number; end: number; allDay: boolean; calendar: string; color: string; location: string | null }>>;
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_theme_type_has_every_role_and_token() {
+        // managr.d.ts's braces balance (a stray one breaks every editor).
+        let depth = super::DECLARATIONS.chars().try_fold(0i32, |d, c| {
+            let d = d + match c { '{' => 1, '}' => -1, _ => 0 };
+            (d >= 0).then_some(d)
+        });
+        assert_eq!(depth, Some(0), "unbalanced braces in DECLARATIONS");
+        // managr.d.ts's Theme, from theme.rs's lists.
+        let ty = super::DECLARATIONS.split("export type Theme = {").nth(1).and_then(|s| s.split("\n  };").next()).expect("a Theme type");
+        for role in crate::theme::ROLES {
+            assert!(ty.contains(&format!(" {role}: string;")), "Theme lacks {role}");
+        }
+        for (group, tokens) in crate::theme::COMPONENTS {
+            let line = ty.lines().find(|l| l.trim_start().starts_with(&format!("{group}: {{"))).unwrap_or_else(|| panic!("Theme lacks component.{group}"));
+            for token in *tokens {
+                assert!(line.contains(&format!(" {token}: number")), "Theme lacks component.{group}.{token}");
+            }
+        }
+    }
+}
