@@ -583,16 +583,19 @@ pub fn current() -> Arc<Theme> {
 /// and writes no `.error`. Err with why when it can't be used.
 pub fn use_for_check(spec: &str) -> Result<(), String> {
     let path = Path::new(spec);
-    let (dir, name) = if spec.ends_with(".json") {
-        if !path.is_file() {
-            return Err(format!("--theme: there's no theme file {spec}"));
-        }
+    // A file: that file, whatever it's called (load() would take a
+    // built-in's name, managr or loud, for the built-in).
+    if spec.ends_with(".json") {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("--theme: can't read {spec}: {e}"))?;
         let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        (path.parent().map(Path::to_path_buf).unwrap_or_default(), name)
-    } else {
-        (crate::paths::themes_dir(), spec.to_string())
-    };
-    let loaded = load(&dir, Some(&Value::String(name)));
+        let theme = crate::settings::parse(&text)
+            .map_err(|e| vec![e])
+            .and_then(|map| resolve(&name, &map))
+            .map_err(|errors| format!("--theme: {spec} can't be used: {}", errors.join("; ")))?;
+        install(Loaded { theme: Arc::new(theme), problem: None, report: None });
+        return Ok(());
+    }
+    let loaded = load(&crate::paths::themes_dir(), Some(&Value::String(spec.to_string())));
     if let Some(problem) = loaded.problem {
         return Err(format!("--theme: {problem}"));
     }

@@ -279,6 +279,12 @@ fn the_ui_gallery_passes_under_each_theme_and_draws_a_shot() {
     let out = run(&["--shot", shot.to_str().unwrap(), "--size", "1200x900"]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(std::fs::read(&shot).unwrap().starts_with(b"\x89PNG"));
+    // A file by its path, even one named like a built-in.
+    let file = home.join("managr.json");
+    std::fs::write(&file, r##"{ "semantic": { "accent": "#123456" } }"##).unwrap();
+    let by_path = run(&["--theme", file.to_str().unwrap()]);
+    assert_eq!(by_path.status.code(), Some(0), "{}", String::from_utf8_lossy(&by_path.stderr));
+    assert!(String::from_utf8_lossy(&by_path.stdout).contains("#123456"));
     let missing = run(&["--theme", "no-such-theme"]);
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("no-such-theme"));

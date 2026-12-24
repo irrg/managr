@@ -104,7 +104,8 @@ export function card(...args) {
     .font_family(t.font)
     .text_color(t.fg)
     .when(head, (el) => el.child(head))
-    .children(args);
+    // Like section(): null, undefined and false are left out.
+    .children(args.filter((k) => k !== null && k !== undefined && k !== false));
 }
 
 // ---------------------------------------------------------------------------
@@ -397,7 +398,7 @@ export function field(input, o = {}) {
     frame = box(Input.new(input))
       .border_color(o.error ? t.danger : t.input)
       .text_color(t.fg)
-      .focus((s) => s.border(c.focus.width).border_color(t.focus).px(inward));
+      .focus((s) => s.border(c.focus.width).border_color(o.error ? t.danger : t.focus).px(inward));
   }
   const message = o.error || o.message;
   return v_flex()

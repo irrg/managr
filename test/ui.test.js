@@ -51,6 +51,7 @@ test("card: box, title and subtitle", () => {
   assert.equal(sub.style("mt"), t.space["1"]);
   // card(...children) works too.
   assert.equal(card("a", "b").kids.length, 2);
+  assert.equal(card("a", null, false, undefined).kids.length, 1, "nothing for null, false, undefined");
 });
 
 test("section: group, lines between rows only, heading and note", () => {
@@ -322,6 +323,7 @@ test("field: rest, focused, error and disabled", () => {
   assert.equal(message.style("pt"), t.space["2"]);
   const err = field(input, { label: "Name", message: "m", error: "A name can't contain a slash." });
   assert.equal(kids(err)[1].style("border_color"), t.danger);
+  assert.equal(kids(err)[1].styled("focus").style("border_color"), t.danger, "an error stays red while focused");
   assert.equal(kids(err)[2].style("text_color"), t.danger);
   assert.equal(kids(err)[2].text(), "A name can't contain a slash.");
   const off = field(input, { label: "Name", disabled: true });
