@@ -61,6 +61,7 @@ async function open(mods, settings) {
       permissions: async () => ({ managr: [], helpers: [], unused: [] }),
     },
   });
+  await m.fire("page-mods", "click");
   await m.fire(`mod-${mods[0].name}`, "click");
   return m;
 }
@@ -75,6 +76,7 @@ test("Preferences offers Keep in Rail for a launchable mod that's on, and writes
   await m.fire("keep-mod", "click");
   assert.deepEqual(m.called("setSetting")[1], ["sections", [{ apps: ["com.apple.finder"], running: true }, { items: ["trash"] }], "rail"]);
   // Not for a mod that doesn't launch.
+  await m.fire("back", "click");
   await m.fire("mod-music", "click");
   assert.equal(m.render().find("keep-mod"), null);
   m.unmount();

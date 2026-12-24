@@ -60,13 +60,8 @@ export default class TitleBar extends View {
           // The x, 10 across (space 5), only under the pointer.
           .when(this.hover, (el) => el.child(svg("icons/x.svg").size(t.space["5"]).text_color(t.onSolid))),
       );
-    // Over a window with a sidebar (props().sidebar, its width), the
-    // sidebar's fill and line run up under the bar, and the title centres
-    // over the content beside it.
-    const sidebar = typeof p.sidebar === "number" && p.sidebar > c.tile.padding ? p.sidebar : 0;
     return h_flex()
       .id("titlebar")
-      .relative()
       .w(p.width)
       .min_h(c.tile.barHeight)
       .px(c.tile.padding)
@@ -75,10 +70,7 @@ export default class TitleBar extends View {
       .font_family(t.font)
       // Everything but the close button moves the window.
       .on_mouse_down("left", () => moveWindow())
-      .when(sidebar > 0, (el) =>
-        el.child(div().absolute().top(0).bottom(0).left(0).w(sidebar).bg(t.rail).border_r(c.line.width).border_color(t.border)),
-      )
-      .child(sidebar > 0 ? div().w(sidebar - c.tile.padding).flex_none().flex().items_center().child(close) : close)
+      .child(close)
       .child(
         h_flex()
           .id("titlebar-drag")
@@ -91,6 +83,6 @@ export default class TitleBar extends View {
           .child(typeset(div(), t.type.headline).min_w(0).truncate().text_color(ink).child(p.title ?? "")),
       )
       // As wide as the button, so the title sits in the middle.
-      .when(sidebar === 0, (el) => el.child(div().size(area).flex_none()));
+      .child(div().size(area).flex_none());
   }
 }

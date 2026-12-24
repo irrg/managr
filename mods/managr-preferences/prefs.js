@@ -109,7 +109,7 @@ export function validModName(name) {
 // The skill's row: what to say and which buttons to offer. `confirming`:
 // asked whether to replace a SKILL.md that isn't Managr's.
 export function skillView(s, confirming) {
-  const install = { id: "skill-install", label: "Install the Managr skill for Claude Code", action: "install" };
+  const install = { id: "skill-install", label: "Install", action: "install" };
   if (!s) return { text: "Looking…", buttons: [] };
   switch (s.state) {
     case "missing":
@@ -139,7 +139,7 @@ export function skillView(s, confirming) {
 // The command's row, the same way, plus the line to add to your shell's
 // file when a new terminal won't find ~/.local/bin.
 export function cliView(s, confirming) {
-  const install = { id: "cli-install", label: "Add managr to your shell", action: "install" };
+  const install = { id: "cli-install", label: "Add Command", action: "install" };
   if (!s) return { text: "Looking…", buttons: [], pathHelp: null };
   let view;
   switch (s.state) {
@@ -216,4 +216,247 @@ export function railKeep(rawSections, pinned, bundle) {
   if (i < 0) i = lists.findIndex((l) => l !== null);
   if (i < 0) return null;
   return { id: "keep", edit: write(i, [...lists[i], bundle]) };
+}
+
+// ---------------------------------------------------------------------------
+// The pages (docs/design/2026-12-23/components.md §7): each with its title,
+// the one line under it, and its sidebar icon.
+
+export const PAGES = [
+  { id: "rail", title: "Rail", line: "Where it sits, and what happens to the Dock.", icon: "panel-left", color: "gray" },
+  { id: "mods", title: "Mods", line: "Everything in the rail is a mod. Click one for its settings.", icon: "blocks", color: "blue" },
+  { id: "theme", title: "Theme", line: "Colors, type and sizes, for the rail and every mod.", icon: "palette", color: "purple" },
+  { id: "permissions", title: "Permissions", line: "What Managr may do, and which mod needs it.", icon: "shield-check", color: "green" },
+  { id: "ai", title: "Write Mods with AI", line: "Describe a mod and your coding agent writes it.", icon: "sparkles", color: "orange" },
+];
+
+// Where Preferences opens: a page by id, or "mod:<name>" for one mod's
+// page; anything else is the Rail page. { page, mod }.
+export function startPage(want) {
+  if (typeof want === "string" && want.startsWith("mod:") && want.length > 4) return { page: "mod", mod: want.slice(4) };
+  return { page: PAGES.some((p) => p.id === want) ? want : "rail", mod: null };
+}
+
+// The sidebar page a page belongs to (one mod's page is under Mods).
+export const sidebarPage = (page) => (page === "mod" ? "mods" : page);
+
+// ---------------------------------------------------------------------------
+// Mods
+
+// The icon tile's colour for a mod: Managr's own have theirs, any other
+// gets one from its name, so it keeps it.
+const TILE = { calendar: "orange", wifi: "blue", music: "purple", trash: "gray", window: "purple", apps: "blue", rail: "gray", popover: "teal", preferences: "gray", setup: "orange", titlebar: "gray", windows: "gray" };
+const COLORS = ["blue", "green", "orange", "purple", "teal", "gray"];
+export function tileColor(name) {
+  if (TILE[name]) return TILE[name];
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return COLORS[h % COLORS.length];
+}
+
+// The mods in the rail, by name, from the rail's settings (defaults filled
+// in): its sections' mods (an apps section is the apps mod), else its
+// items; and the mods routes put in place of an app's icon.
+export function railMods(rail) {
+  const out = new Set();
+  const sections = Array.isArray(rail?.sections) && rail.sections.length > 0 ? rail.sections : null;
+  if (sections) {
+    for (const s of sections) {
+      if (!s || typeof s !== "object") continue;
+      if (typeof s.mod === "string") out.add(s.mod);
+      else if (Array.isArray(s.items)) s.items.forEach((i) => typeof i === "string" && out.add(i));
+      else if ("apps" in s || s.running === true) out.add("apps");
+    }
+  } else {
+    out.add("apps");
+    for (const i of Array.isArray(rail?.items) ? rail.items : []) if (typeof i === "string") out.add(i);
+  }
+  for (const r of Array.isArray(rail?.routes) ? rail.routes : []) if (r && typeof r.mod === "string" && r.mod !== "none") out.add(r.mod);
+  return out;
+}
+
+// The Mods page's groups: mods that need a look (a problem), those in the
+// rail, the others you can switch, and Managr's own (always on). Never
+// Preferences itself.
+export function modGroups(mods, inRail, self = "managr-preferences") {
+  const list = (mods ?? []).filter((m) => m && m.name !== self);
+  return {
+    look: list.filter((m) => m.problem),
+    rail: list.filter((m) => !m.problem && !m.fixed && inRail.has(m.name)),
+    other: list.filter((m) => !m.problem && !m.fixed && !inRail.has(m.name)),
+    managr: list.filter((m) => !m.problem && m.fixed),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// One mod's settings, as controls (from its mod.json `settings` schema)
+
+// Whether a setting counts as on, for one that needs it: a switch that's
+// on, or any other set to something (not null, empty or false).
+export function isOn(v) {
+  if (v === true) return true;
+  if (v === false || v === null || v === undefined || v === "") return false;
+  if (Array.isArray(v)) return v.length > 0;
+  return true;
+}
+
+// The providers a setting can need (manifest.rs KINDS): those are offered
+// only while one is on, so their settings arrive already filtered.
+const KINDS = ["spaces"];
+
+// A setting's title as a label and the rest: the first clause, then what
+// follows it (for the row's subtitle). "Icon size, in 4 pt steps; drag…"
+// is "Icon size", "In 4 pt steps; drag…".
+export function splitTitle(title) {
+  const t = String(title ?? "").trim();
+  const m = t.match(/^(.+?)(?:[,;:(]\s*|\.\s+)(.+)$/);
+  if (!m || m[1].length < 3) return { label: t, note: null };
+  const rest = m[2].replace(/\)$/, "").trim();
+  return { label: m[1].trim(), note: rest ? rest[0].toUpperCase() + rest.slice(1) : null };
+}
+
+// What each setting is drawn as: a toggle (boolean), a choice (rows to
+// pick from), a number or text field, or "editor" (lists and objects: the
+// JSON editor). A setting whose `needs` names another of the mod's
+// settings is disabled until that one is on. In schema order.
+export function settingControls(schema, values) {
+  const out = [];
+  for (const [key, f] of Object.entries(schema ?? {})) {
+    if (!f || typeof f !== "object") continue;
+    const kind = { boolean: "toggle", choice: "choice", number: "number", string: "text" }[f.type] ?? "editor";
+    const needs = typeof f.needs === "string" && !KINDS.includes(f.needs) && f.needs !== key && f.needs in schema ? f.needs : null;
+    const { label, note } = splitTitle(f.title ?? key);
+    out.push({
+      key,
+      kind,
+      label,
+      note,
+      title: f.title ?? key,
+      value: values?.[key] ?? f.default ?? null,
+      options: Array.isArray(f.options) ? f.options : [],
+      unit: f.unit ?? null,
+      min: typeof f.min === "number" ? f.min : null,
+      max: typeof f.max === "number" ? f.max : null,
+      needs,
+      disabled: needs !== null && !isOn(values?.[needs] ?? schema[needs]?.default),
+    });
+  }
+  return out;
+}
+
+// A number field's text as the setting's value: a number (in range), null
+// for empty (unset), or { error }.
+export function parseNumber(text, c) {
+  const s = String(text ?? "").trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return { error: "Type a number." };
+  if (c?.min !== null && c?.min !== undefined && n < c.min) return { error: `At least ${c.min}${c.unit ? ` ${c.unit}` : ""}.` };
+  if (c?.max !== null && c?.max !== undefined && n > c.max) return { error: `At most ${c.max}${c.unit ? ` ${c.unit}` : ""}.` };
+  return n;
+}
+
+// An option as words: "start" is "Start", "show_all" is "Show all".
+export function optionWords(o) {
+  const s = String(o).replace(/[_-]+/g, " ");
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+// ---------------------------------------------------------------------------
+// Permissions
+
+// A permission's icon tile, by its key.
+export function permissionIcon(key) {
+  if (key === "accessibility") return { icon: "app-window", color: "blue" };
+  if (key === "calendar") return { icon: "calendar", color: "orange" };
+  if (key === "location") return { icon: "map-pin", color: "blue" };
+  if (key === "screenRecording") return { icon: "monitor", color: "purple" };
+  if (String(key).startsWith("automation:")) return { icon: "workflow", color: "gray" };
+  return { icon: "lock", color: "gray" };
+}
+
+// How managr/ui's permission() ends a row for a status: allowed; denied
+// (Open Settings…); "partial" (window access for some apps only); needed
+// (Allow, for window access, which setup asks for); else asked for where
+// it's used ("When needed").
+export function permissionState(p) {
+  if (p?.status === "allowed") return "allowed";
+  if (p?.status === "denied") return p.key === "accessibility" ? "needed" : "denied";
+  if (p?.status === "partial") return "partial";
+  return "later";
+}
+
+// A permission's reason with who uses it: "Shows your next event. Used by
+// Calendar."
+export function permissionWhy(p) {
+  const who = (p?.mods ?? []).map((m) => m.title).filter(Boolean);
+  const why = String(p?.why ?? "").trim();
+  if (!who.length) return why;
+  const names = who.length === 1 ? who[0] : `${who.slice(0, -1).join(", ")} and ${who.at(-1)}`;
+  return `${why}${why ? " " : ""}Used by ${names}.`;
+}
+
+// The permission (Managr's, by key) a capability uses, or null for one
+// macOS doesn't ask about (network facts, the public IP, the clipboard).
+export function capabilityKey(name) {
+  if (["calendar", "location", "screenRecording"].includes(name)) return name;
+  if (String(name).startsWith("automation:") && name !== "automation:*") return name;
+  return null;
+}
+
+// A capability's name in words, for a mod's page.
+export function capabilityTitle(name) {
+  const plain = { calendar: "Calendars", location: "Location", screenRecording: "Screen Recording", network: "Network details", publicIP: "Public IP address", clipboard: "Clipboard", runCode: "Run code in apps", "automation:*": "Control any app" };
+  if (plain[name]) return plain[name];
+  if (String(name).startsWith("automation:")) return `Control ${name.slice("automation:".length)}`;
+  return String(name);
+}
+
+// ---------------------------------------------------------------------------
+// Themes
+
+// A theme's name as a title: "managr" is "Managr", "my-blue" "My blue".
+export const themeTitle = (name) => optionWords(name);
+
+// The four swatches a theme's row shows: the rail, the window, text and
+// the accent, in one appearance's colours.
+export const SWATCHES = ["rail", "surface", "fg", "accent"];
+export function swatches(theme, dark) {
+  const roles = theme?.[dark ? "dark" : "light"];
+  return roles ? SWATCHES.map((r) => roles[r]).filter(Boolean) : [];
+}
+
+// ---------------------------------------------------------------------------
+// Write Mods with AI
+
+// Words that don't name a mod.
+const FILLER = new Set(["a", "an", "the", "my", "me", "i", "of", "for", "to", "and", "or", "in", "on", "at", "how", "what", "when", "which", "that", "it", "is", "are", "was", "with", "show", "shows", "showing", "long", "last", "its", "this", "from"]);
+
+// A mod's folder name from what it should do: its first few telling words
+// ("Show how long my last build took" is "build-took"), letters and digits
+// only, as validModName wants; "my-mod" if nothing's left.
+export function ideaName(text) {
+  const words = String(text ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/[\s-]+/)
+    .filter((w) => w && !FILLER.has(w));
+  let name = "";
+  for (const w of words) {
+    const next = name ? `${name}-${w}` : w;
+    if (next.length > 24) break;
+    name = next;
+    if (name.split("-").length >= 3) break;
+  }
+  name = name.replace(/^[^a-z]+/, "");
+  return validModName(name) ? name : "my-mod";
+}
+
+// The prompt copied for a new mod: Managr's, then what you said it should
+// do.
+export function promptWithIdea(prompt, idea) {
+  const what = String(idea ?? "").trim();
+  return what ? `${prompt}\n\nWhat it should do: ${what}` : prompt;
 }

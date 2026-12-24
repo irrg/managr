@@ -1,0 +1,141 @@
+// Preferences › Permissions: window access for the rail (MAN-4's check:
+// allowed, only some apps, or not, with the page's name on this macOS);
+// what built-in mods use, each with why and who uses it; the helpers of
+// mods you added; helper apps no mod uses; and Reset…, which clears what
+// macOS remembers about Managr's own permissions after asking, then asks
+// again (setup's Windows step; the rest when a mod next needs them).
+import { div } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { section, row, button, iconTile, permission, typeset } from "managr/ui";
+import { openSystemSettings, openSetup, relaunchManagr, deleteHelper, resetPermissions } from "managr";
+import { permissionIcon, permissionState, permissionWhy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
+import { ending, footnote } from "./parts.js";
+
+const slug = (s) =>
+  String(s)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+// One of Managr's permissions as a row.
+function permissionRow(v, t, p, why) {
+  const id = `perm-${slug(p.key ?? p.title)}`;
+  const state = permissionState(p);
+  const look = permissionIcon(p.key);
+  if (state === "partial") {
+    // Window access for some apps only (Choose Apps on 27.3): setup's
+    // Windows step says how to add Managr again.
+    return row(p.title, null, {
+      id,
+      icon: iconTile(look.icon, look.color),
+      subtitle: why,
+      action: ending(t, typeset(div(), t.type.footnote).text_color(t.warning).child("Only some apps"), button("Fix…", { id: `${id}-fix`, onClick: () => openSetup("windows") })),
+    });
+  }
+  return permission(p.title, {
+    id,
+    ...look,
+    why,
+    state,
+    // Window access is asked for by setup's Windows step (its steps, the
+    // prompt, waiting for macOS); everything else on its System Settings
+    // page.
+    onAllow: () => openSetup("windows"),
+    onSettings: () => openSystemSettings(p.settingsUrl),
+  });
+}
+
+// Reset…: the row, or, once clicked, what it does and the button that
+// does it (a destructive one: it acts on its second click).
+function resetPart(v, t) {
+  const rows = [];
+  if (v.resetting) {
+    rows.push(
+      row("Reset Managr's permissions?", null, {
+        id: "reset-confirm",
+        subtitle: "macOS forgets window access, Screen Recording, Calendars and Automation for Managr",
+        action: ending(
+          t,
+          button("Cancel", {
+            id: "reset-cancel",
+            onClick: (_e, cx) => {
+              v.resetting = false;
+              cx?.notify?.();
+            },
+          }),
+          button("Reset", { id: "reset-ok", kind: "destructive", confirm: "Reset Permissions", onClick: (_e, cx) => v.reset(cx) }),
+        ),
+      }),
+    );
+  } else {
+    rows.push(
+      row("Reset permissions", null, {
+        subtitle: "If something is allowed but still doesn't work",
+        action: button("Reset…", {
+          id: "reset",
+          onClick: (_e, cx) => {
+            v.resetting = true;
+            v.resetNote = null;
+            cx?.notify?.();
+          },
+        }),
+      }),
+    );
+  }
+  const note = v.resetting
+    ? "Then Managr asks again: window access right away, the others when a mod next needs them. Location stays as it is."
+    : v.resetNote?.text;
+  return [section({ heading: "Trouble?" }, ...rows), note ? footnote(t, note, v.resetNote?.error ? t.danger : t.muted).id("reset-note") : null];
+}
+
+export function permissionsPage(v, t) {
+  const { managr = [], helpers = [], unused = [] } = v.perms ?? NO_PERMISSIONS;
+  const rail = managr.filter((p) => p.key === "accessibility");
+  const optional = managr.filter((p) => p.key !== "accessibility");
+  const relaunch = managr.some((p) => p.needsRelaunch);
+  const page = v.access?.page;
+  return [
+    relaunch
+      ? section(
+          row("Relaunch Managr to use it", null, {
+            id: "relaunch-row",
+            subtitle: "Something was allowed since Managr started",
+            action: button("Relaunch Managr", { id: "relaunch", onClick: () => relaunchManagr() }),
+          }),
+        )
+      : null,
+    rail.length ? section({ heading: "For the rail", note: page ? `macOS calls this ${page}.` : undefined }, ...rail.map((p) => permissionRow(v, t, p, p.why))) : null,
+    optional.length ? section({ heading: "Optional, for mods" }, ...optional.map((p) => permissionRow(v, t, p, permissionWhy(p)))) : null,
+    ...helpers.map((g) =>
+      section(
+        { heading: g.title, note: g.running ? `Asks under its own name, ${g.app}.` : `Asks under its own name, ${g.app}. Not running now: what it's allowed shows once it next asks.` },
+        ...g.capabilities.map((c) => {
+          const line = capabilityLine(c);
+          return row(c.name, null, { subtitle: c.why ?? "No reason given, so Managr refuses it", danger: !c.why || line.broad });
+        }),
+        ...g.permissions.map((p) => permissionRow(v, t, { ...p, key: p.key ?? p.title }, p.why)),
+      ),
+    ),
+    unused.length
+      ? section(
+          { heading: "No longer used", note: "In System Settings › Privacy & Security, remove their entries first; then delete the helper." },
+          ...unused.map((app) =>
+            row(app, null, {
+              action: button("Delete Helper", {
+                id: `delete-${slug(app)}`,
+                kind: "destructive",
+                confirm: "Move to Trash",
+                onClick: (_e, cx) => {
+                  v.helperError = deleteHelper(app);
+                  v.refreshPermissions(cx);
+                  cx?.notify?.();
+                },
+              }),
+            }),
+          ),
+        )
+      : null,
+    v.helperError ? footnote(t, v.helperError, t.danger) : null,
+    ...resetPart(v, t),
+  ].filter(Boolean);
+}

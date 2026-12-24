@@ -1,10 +1,10 @@
-// Preferences › Mods › New Mod with AI…: the skill's and the command's
-// buttons in each state, asking before replacing what isn't Managr's, and
-// making a mod (its prompt on the clipboard).
+// Preferences › Write Mods with AI: the skill's and the command's buttons
+// in each state, asking before replacing what isn't Managr's, and making a
+// mod from what it should do (its prompt on the clipboard).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
-import { validModName, skillView, cliView } from "../mods/managr-preferences/prefs.js";
+import { validModName, skillView, cliView, ideaName, promptWithIdea } from "../mods/managr-preferences/prefs.js";
 
 const SKILL_PATH = "~/.claude/skills/managr/SKILL.md";
 const CLI = { path: "~/.local/bin/managr", program: "/Applications/Managr.app/Contents/MacOS/managr", rcFile: "~/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', onPath: true };
@@ -39,36 +39,47 @@ function fakes(over = {}) {
 async function openAI(over) {
   const f = fakes(over);
   const m = await mount("managr-preferences", { fakes: f.fakes });
-  await m.fire("new-mod-ai", "click");
+  await m.fire("page-ai", "click");
   return { m, state: f.state };
 }
 
-test("New Mod with AI… opens the page and offers both installs, nothing done until clicked", async () => {
+test("Write Mods with AI offers both installs, nothing done until clicked; New Mod is the one primary", async () => {
   const { m } = await openAI();
   const tree = m.render();
-  assert.ok(tree.find("ai-page"));
-  assert.match(tree.find("skill-install").text(), /Install the Managr skill for Claude Code/);
-  assert.match(tree.find("cli-install").text(), /Add managr to your shell/);
+  assert.equal(m.view.page, "ai");
+  assert.match(tree.find("page-head").text(), /Write Mods with AI.*Describe a mod and your coding agent writes it\./);
+  assert.equal(tree.find("skill-install").text(), "Install");
+  assert.equal(tree.find("cli-install").text(), "Add Command");
   assert.deepEqual(m.called("installSkill"), []);
   assert.deepEqual(m.called("installCli"), []);
-  assert.match(tree.text(), /only gets the capabilities it declares/);
-  assert.match(tree.text(), /Preferences › Permissions shows each one with its reason/);
+  const primaries = tree.findAll((e) => e.idOf?.endsWith("-face") && e.style("bg") === m.fake.theme().accent);
+  assert.deepEqual(primaries.map((e) => e.idOf), ["new-mod-create-face"]);
   m.unmount();
 });
 
-test("installing the skill shows it installed and up to date", async () => {
+test("New Mod with AI… on the Mods page leads here", async () => {
+  const f = fakes();
+  const m = await mount("managr-preferences", { fakes: f.fakes });
+  await m.fire("page-mods", "click");
+  await m.fire("new-mod-ai", "click");
+  assert.equal(m.view.page, "ai");
+  m.unmount();
+});
+
+test("installing the skill shows it installed", async () => {
   const { m } = await openAI();
   await m.fire("skill-install", "click");
   assert.deepEqual(m.called("installSkill"), [[false]]);
   const tree = m.render();
   assert.equal(tree.find("skill-install"), null);
-  assert.match(tree.find("ai-skill").text(), /Installed and up to date/);
+  assert.match(tree.find("ai-skill").text(), /Installed/);
   m.unmount();
 });
 
 test("an older skill offers Update; a newer one is left alone", async () => {
   let { m } = await openAI({ skill: { state: "outdated", path: SKILL_PATH } });
   assert.match(m.render().find("skill-update").text(), /Update/);
+  assert.match(m.render().text(), /this Managr has a newer one/);
   await m.fire("skill-update", "click");
   assert.deepEqual(m.called("installSkill"), [[false]]);
   m.unmount();
@@ -82,7 +93,7 @@ test("a SKILL.md that isn't Managr's is replaced only after asking", async () =>
   await m.fire("skill-install", "click");
   // Asked, not installed.
   assert.deepEqual(m.called("installSkill"), []);
-  assert.match(m.render().find("ai-skill").text(), /isn't Managr's\. Replace it/);
+  assert.match(m.render().text(), /isn't Managr's\. Replace it/);
   await m.fire("skill-cancel", "click");
   assert.deepEqual(m.called("installSkill"), []);
   assert.ok(m.render().find("skill-install"));
@@ -98,8 +109,8 @@ test("the command: added, then the PATH line when a new terminal won't find it",
   assert.deepEqual(m.called("installCli"), [[false]]);
   assert.equal(state.cli.state, "current");
   const tree = m.render();
-  assert.match(tree.find("ai-cli").text(), /links to Managr/);
-  assert.match(tree.find("ai-cli").text(), /isn't on your PATH yet\. Add this line to ~\/\.zshrc/);
+  assert.match(tree.find("ai-cli").text(), /Added/);
+  assert.match(tree.text(), /isn't on your PATH yet\. Add this line to ~\/\.zshrc/);
   await m.fire("copy-path-line", "click");
   assert.equal(m.cx.clipboard, 'export PATH="$HOME/.local/bin:$PATH"');
   m.unmount();
@@ -107,7 +118,7 @@ test("the command: added, then the PATH line when a new terminal won't find it",
 
 test("a link elsewhere is replaced only after asking; a file of yours never", async () => {
   let { m } = await openAI({ cli: { ...CLI, state: "elsewhere", target: "/old/managr" } });
-  assert.match(m.render().find("ai-cli").text(), /already points to another program \(\/old\/managr\)/);
+  assert.match(m.render().text(), /already points to another program \(\/old\/managr\)/);
   await m.fire("cli-install", "click");
   assert.deepEqual(m.called("installCli"), []);
   await m.fire("cli-replace", "click");
@@ -115,38 +126,53 @@ test("a link elsewhere is replaced only after asking; a file of yours never", as
   m.unmount();
   ({ m } = await openAI({ cli: { ...CLI, state: "file" } }));
   assert.equal(m.render().find("cli-install"), null);
-  assert.match(m.render().find("ai-cli").text(), /file of yours/);
+  assert.match(m.render().text(), /file of yours/);
   m.unmount();
 });
 
-test("Create makes the mod and copies its prompt; odd names and taken ones are refused", async () => {
-  const { m } = await openAI();
-  m.view.modName.set_value("Bad Name");
+test("New Mod names the mod from what it should do, takes the next free name, and copies the prompt with the idea", async () => {
+  const { m } = await openAI({ fakes: { newMod: (name) => (name === "build-took" ? { error: "There's already something called build-took in the mods folder: pick another name." } : { name, path: `/mods/${name}`, prompt: `prompt for /mods/${name}` }) } });
   await m.fire("new-mod-create", "click");
   assert.deepEqual(m.called("newMod"), []);
-  assert.match(m.render().text(), /lowercase letters, digits and dashes/);
-  m.view.modName.set_value("taken");
+  assert.match(m.render().text(), /Say what it should do/);
+  m.view.idea.set_value("Show how long my last build took");
   await m.fire("new-mod-create", "click");
-  assert.match(m.render().text(), /already something called taken/);
-  assert.equal(m.cx.clipboard, undefined);
-  m.view.modName.set_value("world-clock");
-  await m.fire("new-mod-create", "click");
-  assert.deepEqual(m.called("newMod").at(-1), ["world-clock"]);
-  assert.equal(m.cx.clipboard, "prompt for /mods/world-clock");
-  assert.match(m.render().find("new-mod-made").text(), /Made \/mods\/world-clock\. A starter prompt is on the clipboard/);
+  assert.deepEqual(m.called("newMod"), [["build-took"], ["build-took-2"]]);
+  assert.equal(m.cx.clipboard, "prompt for /mods/build-took-2\n\nWhat it should do: Show how long my last build took");
+  assert.match(m.render().find("new-mod-made").text(), /Made build-took-2.*\/mods\/build-took-2\. The prompt is on the clipboard/);
   await m.fire("new-mod-terminal", "click");
-  assert.deepEqual(m.called("openInTerminal"), [["world-clock"]]);
+  assert.deepEqual(m.called("openInTerminal"), [["build-took-2"]]);
   await m.fire("new-mod-finder", "click");
-  assert.deepEqual(m.called("revealMod").at(-1), ["world-clock"]);
+  assert.deepEqual(m.called("revealMod").at(-1), ["build-took-2"]);
   m.unmount();
 });
 
-test("pressing return in the name field creates too", async () => {
-  const { m } = await openAI();
-  m.view.modName.set_value("clock");
-  m.view.modName.emit("submit", m.cx);
-  assert.deepEqual(m.called("newMod"), [["clock"]]);
+test("another refusal is shown, and nothing is copied", async () => {
+  const { m } = await openAI({ fakes: { newMod: () => ({ error: "That's a built-in mod's name." }) } });
+  m.view.idea.set_value("calendar");
+  await m.fire("new-mod-create", "click");
+  assert.equal(m.called("newMod").length, 1);
+  assert.match(m.render().text(), /built-in mod's name/);
+  assert.equal(m.cx.clipboard, undefined);
   m.unmount();
+});
+
+test("pressing return in the field creates too", async () => {
+  const { m } = await openAI();
+  m.view.idea.set_value("world clock");
+  m.view.idea.emit("submit", m.cx);
+  assert.deepEqual(m.called("newMod"), [["world-clock"]]);
+  m.unmount();
+});
+
+test("a mod's name from what it should do", () => {
+  assert.equal(ideaName("Show how long my last build took"), "build-took");
+  assert.equal(ideaName("World clock for Tokyo and Paris"), "world-clock-tokyo");
+  assert.equal(ideaName("2 timers"), "timers");
+  assert.equal(ideaName("!!!"), "my-mod");
+  assert.equal(ideaName("Ünïcode wëather"), "unicode-weather");
+  for (const s of ["a", "Show the extraordinarily-long-winded thing please"]) assert.ok(validModName(ideaName(s)), s);
+  assert.equal(promptWithIdea("p", "  "), "p");
 });
 
 test("mod names, and the rows' words", () => {

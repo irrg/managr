@@ -36,8 +36,6 @@ struct Tile {
     title: String,
     /// The tile's mod's icon (a Lucide name), for the title bar.
     icon: Option<String>,
-    /// It's Preferences, with a sidebar the title bar runs over.
-    sidebar: bool,
     children: Vec<Child>,
     /// The stack brings its own title strip.
     own_chrome: bool,
@@ -65,16 +63,7 @@ const HEADER: f32 = 28.;
 impl Tile {
     fn props(&self, child: &Child, width: f32, height: f32) -> serde_json::Value {
         let size = if child.name == "titlebar" { "titlebar" } else { "card" };
-        let mut props = serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title, "icon": self.icon });
-        // Preferences has a sidebar down its left, the theme's
-        // tile.sidebarWidth: the title bar runs its fill up under itself
-        // (until MAN-30 puts the close button in the sidebar).
-        if child.name == "titlebar" && self.sidebar {
-            // Preferences draws it, so its width is as Preferences sees the
-            // theme (its own `mods` overrides, 0039).
-            props["sidebar"] = crate::theme::current().scoped(mods::PREFERENCES).component.pointer("/tile/sidebarWidth").cloned().unwrap_or_default();
-        }
-        props
+        serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title, "icon": self.icon })
     }
 
     fn header(&self) -> impl IntoElement {
@@ -349,11 +338,13 @@ pub fn run(plugin: String) {
         }
         // A stack names its own mods; any other tile has the title bar mod
         // first (docs/design/2026-12-23/components.md §4), or, with it
-        // switched off, the strip Tile::header draws.
+        // switched off, the strip Tile::header draws. Preferences draws its
+        // own: its close button sits in its sidebar (§7).
+        let own = plugin == mods::PREFERENCES;
         let names = mods::stack(&plugin).unwrap_or_else(|| {
-            if mods::is_enabled("titlebar") { vec!["titlebar".to_string(), plugin.clone()] } else { vec![plugin.clone()] }
+            if mods::is_enabled("titlebar") && !own { vec!["titlebar".to_string(), plugin.clone()] } else { vec![plugin.clone()] }
         });
-        let own_chrome = names.iter().any(|n| n == "titlebar");
+        let own_chrome = own || names.iter().any(|n| n == "titlebar");
         let uses_herdr = names.iter().any(|n| n.starts_with("herdr:"));
         let children: Vec<Child> = names
             .iter()
@@ -413,7 +404,6 @@ pub fn run(plugin: String) {
                     Tile {
                         title,
                         icon: mods::icon(&plugin),
-                        sidebar: plugin == mods::PREFERENCES,
                         children,
                         own_chrome,
                         mods: mods::Mods::new(cx),

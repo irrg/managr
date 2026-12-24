@@ -26,9 +26,13 @@ const root = join(here, "..");
 // Every name the mods import from "managr".
 function managrNames() {
   const names = new Set();
-  for (const mod of readdirSync(join(root, "mods"))) {
-    const file = join(root, "mods", mod, "main.js");
-    if (!existsSync(file)) continue;
+  // Every .js file of each mod (a mod may split its views across files).
+  const files = readdirSync(join(root, "mods")).flatMap((mod) => {
+    const dir = join(root, "mods", mod);
+    if (!existsSync(join(dir, "main.js"))) return [];
+    return readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => join(dir, f));
+  });
+  for (const file of files) {
     const src = readFileSync(file, "utf8");
     for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"managr"/g)) {
       for (const part of m[1].split(",")) {

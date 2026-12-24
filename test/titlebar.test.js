@@ -58,12 +58,3 @@ test("close: input in front, border behind, solid with an x under the pointer", 
   m.unmount();
   delete globalThis.window;
 });
-
-test("over Preferences' sidebar, the sidebar's fill runs up under the bar", async () => {
-  const m = await mount("titlebar", { props: { place: "tile", size: "titlebar", width: 980, height: 36, title: "Managr Preferences", sidebar: c.tile.sidebarWidth }, fakes: { hasIcon: () => true } });
-  const strip = m.render().find("titlebar").kids[0];
-  assert.equal(strip.style("bg"), t.rail);
-  assert.equal(strip.style("w"), c.tile.sidebarWidth);
-  assert.equal(strip.style("border_r"), c.line.width);
-  m.unmount();
-});

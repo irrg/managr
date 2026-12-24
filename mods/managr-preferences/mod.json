@@ -1,12 +1,13 @@
 {
   "spec": "0.6",
   "title": "Managr Preferences",
+  "description": "The rail, mods, theme and permissions",
   "icon": "settings",
   "fixed": true,
   "launch": true,
   "writes": ["rail", "windows"],
   "tile": {
-    "width": 980,
-    "height": 860
+    "width": 760,
+    "height": 640
   }
 }
