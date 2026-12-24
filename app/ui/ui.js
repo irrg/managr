@@ -123,13 +123,17 @@ export function card(...args) {
 // ---------------------------------------------------------------------------
 // section(options, ...rows)
 
-/** Rows in a rounded group, a line between each: `section({ heading, note }, ...rows)`. */
+/**
+ * Rows in a rounded group, a line between each: `section({ heading, note }, ...rows)`.
+ * With `grow: true`, the section takes the height its column has left, and
+ * its group grows with it (for charts: rows don't grow).
+ */
 export function section(...args) {
   const o = isOptions(args[0]) ? args.shift() : {};
   const t = theme();
   const c = t.component;
   const rows = args.filter((r) => r !== null && r !== undefined && r !== false);
-  const group = v_flex().bg(t.raised).rounded(c.section.radius).py(c.section.paddingY);
+  const group = v_flex().bg(t.raised).rounded(c.section.radius).py(c.section.paddingY).when(o.grow, (el) => el.flex_1());
   rows.forEach((r, i) => {
     if (i > 0) {
       // Past the icon of the row above, if it has one.
@@ -141,6 +145,7 @@ export function section(...args) {
   });
   return v_flex()
     .font_family(t.font)
+    .when(o.grow, (el) => el.flex_1())
     .when(o.heading !== undefined, (el) =>
       el.child(type(div(), t.type.headline).px(c.row.paddingX).pb(c.section.headingGap).text_color(t.fg).child(text(o.heading))),
     )
@@ -175,6 +180,10 @@ export function row(label, value, o = {}) {
   const icon = typeof o.icon === "string" ? glyph(o.icon, c.icon.size, o.disabled ? t.disabled : t.fg) : o.icon ?? null;
   const iconWidth = typeof o.icon === "string" ? c.icon.size : o.icon ? markOf(o.icon).iconWidth ?? c.icon.size : 0;
   const subColor = o.disabled ? t.disabled : o.danger ? t.danger : t.muted;
+  // Labels never truncate while there's a value: the label keeps its
+  // width and the value takes what's left, truncating first. Alone, the
+  // label takes the row and truncates only when nothing else can.
+  const hasValue = value !== undefined && value !== null && value !== "";
   const el = h_flex()
     .when(id, (e) => e.id(id))
     .min_h(height)
@@ -189,17 +198,13 @@ export function row(label, value, o = {}) {
     .when(live, (e) => e.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)).on_click(onClick))
     .when(icon, (e) => e.child(icon))
     .child(
-      v_flex()
-        .flex_1()
-        .min_w(0)
-        .child(div().truncate().child(text(label)))
+      (hasValue ? v_flex().flex_none() : v_flex().flex_1().min_w(0))
+        .child(hasValue ? div().whitespace_nowrap().child(text(label)) : div().truncate().child(text(label)))
         .when(o.subtitle !== undefined && o.subtitle !== null, (e) =>
           e.child(type(div(), t.type.footnote).truncate().text_color(subColor).child(text(o.subtitle))),
         ),
     )
-    .when(value !== undefined && value !== null && value !== "", (e) =>
-      e.child(div().min_w(0).truncate().text_right().text_color(o.disabled ? t.disabled : t.muted).child(text(value))),
-    )
+    .when(hasValue, (e) => e.child(div().flex_1().min_w(0).truncate().text_right().text_color(o.disabled ? t.disabled : t.muted).child(text(value))))
     .when(action, (e) => e.child(action));
   return mark(el, iconWidth ? { iconWidth } : {});
 }

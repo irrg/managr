@@ -126,6 +126,29 @@ test("row: at rest, its parts", () => {
   assert.ok("truncate" in value.styles);
 });
 
+test("row: labels never truncate while there's a value; the value truncates first", () => {
+  const el = row("Channel", "149 · 5 GHz · 80 MHz", { action: iconButton("copy", { id: "cp", label: "Copy", onClick: noop }) });
+  const label = el.find(/^Channel$/);
+  const column = kids(el)[0];
+  assert.ok("flex_none" in column.styles, "the label keeps its width");
+  assert.equal("flex_1" in column.styles, false);
+  assert.equal("truncate" in label.styles, false, "the label never truncates");
+  assert.ok("whitespace_nowrap" in label.styles, "nor wraps");
+  const value = el.find(/^149 · 5 GHz · 80 MHz$/);
+  assert.ok("flex_1" in value.styles, "the value takes what's left");
+  assert.equal(value.style("min_w"), 0, "and may shrink to nothing");
+  assert.ok("truncate" in value.styles);
+  assert.ok("text_right" in value.styles);
+  // Alone, the label takes the row, and truncates only when nothing else can.
+  const alone = row("A long label", null, { action: badge(2) });
+  const lone = kids(alone)[0];
+  assert.ok("flex_1" in lone.styles);
+  assert.equal(lone.style("min_w"), 0);
+  assert.ok("truncate" in alone.find(/^A long label$/).styles);
+  // An empty value counts as none.
+  assert.ok("flex_1" in kids(row("A", ""))[0].styles);
+});
+
 test("row: heights with a subtitle, a button, a toggle, or tall", () => {
   assert.equal(row("A", null, { subtitle: "b" }).style("min_h"), c.row.tallHeight);
   assert.equal(row("A", null, { action: button("Go", { id: "g", onClick: noop }) }).style("min_h"), c.row.actionHeight);
