@@ -871,27 +871,6 @@ pub fn check_files(dir: &std::path::Path, yours: bool) -> Result<serde_json::Val
     if out.is_empty() { Ok(m) } else { Err(out) }
 }
 
-/// Quoted hex colours in a script (`"#1e1e1e"`): mods take colours from
-/// `theme()`, so light and dark both work. Each as `file:line: …`.
-pub fn hard_coded_colours(path: &std::path::Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let b = line.as_bytes();
-        for (j, &q) in b.iter().enumerate() {
-            if !matches!(q, b'"' | b'\'' | b'`') || b.get(j + 1) != Some(&b'#') {
-                continue;
-            }
-            let hex = b[j + 2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
-            if (3..=8).contains(&hex) && b.get(j + 2 + hex) == Some(&q) {
-                out.push(format!("{}:{}: a hard-coded colour; use theme()", path.display(), i + 1));
-                break;
-            }
-        }
-    }
-    out
-}
-
 pub(super) fn may_write(name: &str, block: &str) -> bool {
     manifest(name).get("writes").and_then(|w| w.as_array()).is_some_and(|w| w.iter().any(|b| b.as_str() == Some(block)))
 }
@@ -1241,16 +1220,6 @@ mod tests {
                 check_files(&dir, false).unwrap_or_else(|p| panic!("{p:?}"));
             }
         }
-    }
-
-    #[test]
-    fn hard_coded_colours_are_found() {
-        let d = std::env::temp_dir().join(format!("managr-colours-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let f = d.join("main.js");
-        std::fs::write(&f, "const a = theme().fg;\nconst b = \"#1e1e1e\";\n// #fff in a comment\n").unwrap();
-        let found = hard_coded_colours(&f);
-        assert!(found.len() == 1 && found[0].ends_with("main.js:2: a hard-coded colour; use theme()"), "{found:?}");
     }
 
     #[test]

@@ -201,7 +201,8 @@ pub fn run(args: &[String]) -> i32 {
     if yours && let Some(other) = mods::id_clash(&name) {
         return fail(&folder, &[mods::id_clash_message(&name, &other)]);
     }
-    for warning in mods::hard_coded_colours(&folder.join("main.js")) {
+    // Colours, sizes, radii and fonts of its own (mods/literals.rs).
+    for warning in mods::literal_styles(&folder) {
         eprintln!("warning: {warning}");
     }
     if !folder.join("main.js").is_file() {

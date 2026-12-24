@@ -132,7 +132,7 @@ mod tests {
         let manifest = crate::mods::check_files(&dir, true).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(manifest["title"], "World clock");
         assert!(crate::assets::has_icon(manifest["icon"].as_str().unwrap()));
-        assert!(crate::mods::hard_coded_colours(&dir.join("main.js")).is_empty());
+        assert_eq!(crate::mods::literal_styles(&dir), Vec::<String>::new());
         let js = std::fs::read_to_string(dir.join("main.js")).unwrap();
         assert!(js.contains("theme()") && js.contains("\"World clock\"") && !js.contains("{{"));
         // (app/tests/check.rs runs the full check, rendering it, on the same files.)

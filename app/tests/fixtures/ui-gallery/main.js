@@ -38,6 +38,7 @@ export default class Gallery extends View {
       h_flex()
         .gap(c.row.gap)
         .items_center()
+        // literal: the gallery's column of labels
         .child(div().w(72).text_size(t.type.footnote.size).text_color(t.muted).child(label))
         .children(kids);
 
@@ -141,8 +142,8 @@ export default class Gallery extends View {
         h_flex().gap(c.row.gap).children(["blue", "green", "orange", "purple", "teal", "gray"].map((k) => iconTile("star", k))),
         h_flex()
           .gap(c.row.gap)
-          .child(choice((mark) => div().absolute().left(4).top(4).bottom(4).w(6).rounded(t.radius.xs).bg(mark), { id: "c-left", label: "Left", chosen: this.edge === "left", onClick: (e, cx) => ((this.edge = "left"), cx.notify()) }))
-          .child(choice((mark) => div().absolute().right(4).top(4).bottom(4).w(6).rounded(t.radius.xs).bg(mark), { id: "c-right", label: "Right", chosen: this.edge === "right", onClick: (e, cx) => ((this.edge = "right"), cx.notify()) })),
+          .child(choice((mark) => div().absolute().left(t.space["2"]).top(t.space["2"]).bottom(t.space["2"]).w(t.space["3"]).rounded(t.radius.xs).bg(mark), { id: "c-left", label: "Left", chosen: this.edge === "left", onClick: (e, cx) => ((this.edge = "left"), cx.notify()) }))
+          .child(choice((mark) => div().absolute().right(t.space["2"]).top(t.space["2"]).bottom(t.space["2"]).w(t.space["3"]).rounded(t.radius.xs).bg(mark), { id: "c-right", label: "Right", chosen: this.edge === "right", onClick: (e, cx) => ((this.edge = "right"), cx.notify()) })),
         h_flex()
           .gap(c.row.gap)
           .child(choice(div(), { id: "c-keep", label: "Keep", subtitle: "The Dock stays as it is.", chosen: this.dock === "keep", onClick: (e, cx) => ((this.dock = "keep"), cx.notify()) }))
@@ -150,6 +151,7 @@ export default class Gallery extends View {
       ),
     );
 
+    // literal: as wide as the design's setup card (components.md §6)
     const column = (...kids) => v_flex().w(348).flex_none().gap(t.space["12"]).children(kids);
     return h_flex()
       .size_full()
