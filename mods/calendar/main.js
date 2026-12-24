@@ -1,7 +1,7 @@
 // Today: the day's events from every calendar, in order, with the one on now
 // lit and past ones faded. A Managr mod.
 import { View, div } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { theme, events, props } from "managr";
 import { section, row, state, typeset } from "managr/ui";
 import { today, rows, next, until, weekday, shortClock, soon, mainSize } from "./day.js";
@@ -40,8 +40,10 @@ export default class Today extends View {
       .rounded(t.radius.xs)
       .flex_none()
       .bg(faded ? t.border : e.color || t.dim);
+    // In an icon's room, so the text and the line under it line up with
+    // rows that have icons.
     return row(e.title || "Untitled", e.time, {
-      icon: bar,
+      icon: h_flex().w(c.icon.size).flex_none().justify_center().child(bar),
       subtitle: e.location && !faded ? e.location : null,
       muted: faded,
       current: e.when === "now",
@@ -74,12 +76,13 @@ export default class Today extends View {
   // Today's date, as Apple's Calendar icon shows it.
   date(t, icon) {
     const d = new Date();
-    return this.stack(weekday(d), t.alert, String(d.getDate()), t, icon);
+    // Red, as Calendar's own icon has it: danger is the theme's red for text.
+    return this.stack(weekday(d), t.danger, String(d.getDate()), t, icon);
   }
 
   // The next meeting today: how soon over its time ("25m" over "2:30").
   nextUp(coming, now, t, icon) {
-    return this.stack(soon(coming.start, now), coming.color || t.alert, shortClock(coming.start), t, icon);
+    return this.stack(soon(coming.start, now), coming.color || t.danger, shortClock(coming.start), t, icon);
   }
 
   // In the rail, in place of Calendar's icon: the next meeting if there is

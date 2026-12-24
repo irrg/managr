@@ -7,7 +7,7 @@ import { mount, defaultTheme } from "./harness.js";
 
 const t = defaultTheme();
 const c = t.component;
-const bar = () => mount("titlebar", { props: { place: "tile", size: "titlebar", width: 468, height: 36, title: "Wi-Fi", icon: "wifi" } });
+const bar = () => mount("titlebar", { props: { place: "tile", size: "titlebar", width: 468, height: 36, title: "Wi-Fi", icon: "wifi" }, fakes: { hasIcon: () => true } });
 // The window's focus, as `window.is_window_active()` answers.
 const inFront = (yes) => {
   globalThis.window = { is_window_active: () => yes };
@@ -57,4 +57,13 @@ test("close: input in front, border behind, solid with an x under the pointer", 
   assert.equal(m.called("closeWindow").length, 1);
   m.unmount();
   delete globalThis.window;
+});
+
+test("over Preferences' sidebar, the sidebar's fill runs up under the bar", async () => {
+  const m = await mount("titlebar", { props: { place: "tile", size: "titlebar", width: 980, height: 36, title: "Managr Preferences", sidebar: c.tile.sidebarWidth }, fakes: { hasIcon: () => true } });
+  const strip = m.render().find("titlebar").kids[0];
+  assert.equal(strip.style("bg"), t.rail);
+  assert.equal(strip.style("w"), c.tile.sidebarWidth);
+  assert.equal(strip.style("border_r"), c.line.width);
+  m.unmount();
 });

@@ -124,6 +124,8 @@ test("Herdr: its hint, each agent's look, and its badge", () => {
   assert.deepEqual(herdrBadge(list), { icon: "circle-alert", urgent: true });
   assert.deepEqual(herdrBadge([list[0]]), { icon: "loader", urgent: false });
   assert.equal(herdrBadge([list[2]]), null);
+  // Failed isn't wanting you: no alert.
+  assert.deepEqual(herdrBadge([{ is_agent: true, activity: "error" }]), { icon: "circle-x", urgent: false, failed: true });
 });
 
 test("initials for an app with no icon", () => {

@@ -36,6 +36,8 @@ struct Tile {
     title: String,
     /// The tile's mod's icon (a Lucide name), for the title bar.
     icon: Option<String>,
+    /// It's Preferences, with a sidebar the title bar runs over.
+    sidebar: bool,
     children: Vec<Child>,
     /// The stack brings its own title strip.
     own_chrome: bool,
@@ -55,13 +57,22 @@ const SETTLE: Duration = Duration::from_millis(1500);
 /// The width a tile's plugins are first asked for, and the window's limits.
 const PREFERRED_W: f32 = 468.;
 const MIN: (f32, f32) = (220., 100.);
+/// What a tile with a set size leaves between it and the screen's edges.
+const SCREEN_MARGIN: f64 = 24.;
 /// The tile's own title strip, for stacks without a titlebar mod.
 const HEADER: f32 = 28.;
 
 impl Tile {
     fn props(&self, child: &Child, width: f32, height: f32) -> serde_json::Value {
         let size = if child.name == "titlebar" { "titlebar" } else { "card" };
-        serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title, "icon": self.icon })
+        let mut props = serde_json::json!({ "place": "tile", "size": size, "width": width, "height": height, "title": self.title, "icon": self.icon });
+        // Preferences has a sidebar down its left, the theme's
+        // tile.sidebarWidth: the title bar runs its fill up under itself
+        // (until MAN-30 puts the close button in the sidebar).
+        if child.name == "titlebar" && self.sidebar {
+            props["sidebar"] = crate::theme::current().component.pointer("/tile/sidebarWidth").cloned().unwrap_or_default();
+        }
+        props
     }
 
     fn header(&self) -> impl IntoElement {
@@ -152,8 +163,17 @@ impl Render for Tile {
             // Since then: tell the plugins the width they have now.
             let w = view_size.width.as_f32();
             let h = (view_size.height - px(header_h)).as_f32().max(0.);
+            // The title bar mod takes its bar's height (the theme's
+            // tile.barHeight); the mods under it get the rest, so one that
+            // fills its height isn't cut off at the window's bottom.
+            let bar = if self.children.first().is_some_and(|c| c.name == "titlebar") {
+                crate::theme::current().component.pointer("/tile/barHeight").and_then(|v| v.as_f64()).unwrap_or(0.) as f32
+            } else {
+                0.
+            };
             for i in 0..self.children.len() {
-                let props = self.props(&self.children[i], w, h);
+                let mine = if self.children[i].name == "titlebar" { bar } else { (h - bar).max(0.) };
+                let props = self.props(&self.children[i], w, mine);
                 let key = self.children[i].key.clone();
                 self.mods.set_props(&key, props, cx);
             }
@@ -349,7 +369,15 @@ pub fn run(plugin: String) {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 match fixed_size {
-                    Some((w, h)) => size(px(w), px(h)),
+                    Some((w, h)) => {
+                        // Never taller or wider than the main screen's
+                        // visible part, less a margin on each side.
+                        let (mw, mh) = crate::pin::screens()
+                            .into_iter()
+                            .find(|s| s.main)
+                            .map_or((f64::MAX, f64::MAX), |s| (s.visible.2 - 2. * SCREEN_MARGIN, s.visible.3 - 2. * SCREEN_MARGIN));
+                        size(px(w.min(mw.max(MIN.0 as f64) as f32)), px(h.min(mh.max(MIN.1 as f64) as f32)))
+                    }
                     None => size(px(PREFERRED_W), px(320.)),
                 },
                 cx,
@@ -383,6 +411,7 @@ pub fn run(plugin: String) {
                     Tile {
                         title,
                         icon: mods::icon(&plugin),
+                        sidebar: plugin == mods::PREFERENCES,
                         children,
                         own_chrome,
                         mods: mods::Mods::new(cx),

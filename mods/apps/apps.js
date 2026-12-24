@@ -451,7 +451,9 @@ export function sortByOrder(list, order) {
 export function herdrBadge(agents = []) {
   const live = agents.filter((a) => a.is_agent).map((a) => a.activity);
   if (live.includes("blocked")) return { icon: "circle-alert", urgent: true };
-  if (live.includes("error")) return { icon: "circle-x", urgent: true };
+  // Failed: shown, but it isn't something that wants you (alert never
+  // means an error).
+  if (live.includes("error")) return { icon: "circle-x", urgent: false, failed: true };
   if (live.includes("working")) return { icon: "loader", urgent: false };
   return null;
 }

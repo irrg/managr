@@ -52,6 +52,8 @@ test("card: box, title and subtitle", () => {
   // card(...children) works too.
   assert.equal(card("a", "b").kids.length, 2);
   assert.equal(card("a", null, false, undefined).kids.length, 1, "nothing for null, false, undefined");
+  // A null subtitle is none: no empty line under the title.
+  assert.equal(kids(kids(card({ title: "Trash", subtitle: null }, "x"))[0]).length, 1);
 });
 
 test("card: bare, the title and children without the box", () => {

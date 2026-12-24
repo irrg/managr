@@ -53,7 +53,7 @@ const MONO = "Menlo";
 // The settings editor is at least this many rows tall.
 const EDITOR_ROWS = 8;
 const WIDTH = 980;
-const HEIGHT = 680;
+const HEIGHT = 860;
 
 export default class Preferences extends View {
   init(_props, cx) {

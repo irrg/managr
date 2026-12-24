@@ -270,7 +270,8 @@ export default class Apps extends View {
         : a.icon
           ? image(a.icon).size(size)
           : // No icon: its initials on an icon tile (a fill and its glyph),
-            // the glyph as big against the tile as the theme's icon tiles.
+            // its corners and glyph as big against it as the theme's icon
+            // tiles'.
             div()
               .size(size)
               .flex()
@@ -279,7 +280,7 @@ export default class Apps extends View {
               .child(
                 div()
                   .size(Math.round(shape.size))
-                  .rounded(Math.round(shape.radius))
+                  .rounded(Math.round((c.icon.tileRadius * shape.size) / c.icon.tileSize))
                   .bg(t.iconGray)
                   .flex()
                   .items_center()
@@ -291,9 +292,9 @@ export default class Apps extends View {
                   .child(initials(a.name)),
               );
     // Herdr: how its agents are doing. Working: a loader on a rail-coloured
-    // circle at the icon's lower corner. Waiting on you or failed: it wants
-    // you, an alert dot at the upper corner (a signal's count takes that
-    // place first).
+    // circle at the icon's lower corner; failed: a cross there, in danger.
+    // Waiting on you: it wants you, an alert dot at the upper corner (a
+    // signal's count takes that place first).
     const herd = a.name?.toLowerCase() === "herdr" ? JSON.parse(this.herdr ?? "null") : null;
     const working = Boolean(herd) && !herd.urgent;
     const wants = badge ? badgeOf(Number(badge.text), { kind: badge.urgent ? "alert" : "quiet" }) : herd?.urgent ? badgeOf(true) : null;
@@ -317,11 +318,12 @@ export default class Apps extends View {
             .flex()
             .items_center()
             .justify_center()
-            .child(svg(`icons/${herd?.icon}.svg`).size(c.icon.smallSize).text_color(t.fg)),
+            .child(svg(`icons/${herd?.icon}.svg`).size(c.icon.smallSize).text_color(herd?.failed ? t.danger : t.fg)),
         ),
       )
       // The badge on the box's upper corner: a count, or a dot.
-      .when(Boolean(wants), (el) => el.child(div().absolute().top(0).right(0).child(wants)));
+      // Centred on the shape's corner, as the design draws it.
+      .when(Boolean(wants), (el) => el.child(div().absolute().top(shape.inset - c.badge.height / 2).right(shape.inset - c.badge.height / 2).child(wants)));
     return div()
       .id(`app-${a.bundle}`)
       .relative()

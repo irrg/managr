@@ -92,7 +92,8 @@ end tell`).catch(() => null);
             button("Empty Trash", {
               id: "empty",
               kind: "destructive",
-              confirm: `Delete ${describe(this.count)}`,
+              // A button's label is in Title Case: "Delete 3 Items".
+              confirm: `Delete ${describe(this.count).replace(/\bitem/, "Item")}`,
               onClick: (_e, cx) => this.empty(cx),
             }),
           ),

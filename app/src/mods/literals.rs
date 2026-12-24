@@ -106,6 +106,11 @@ pub fn scan(text: &str) -> Vec<(usize, String)> {
             }
         } else if PRESET_WORDS.contains(&name) || is_sized_preset(name) {
             push(i, format!(".{name}() is a preset size; use theme() tokens"));
+        } else if matches!(name, "bg" | "text_color" | "border_color" | "fill")
+            && let Some(close) = matching(code, open)
+            && code[open + 1..close].iter().find(|c| !c.is_ascii_whitespace()).is_some_and(|c| c.is_ascii_digit())
+        {
+            push(i, format!(".{name}() is given a colour of its own; use a theme() role"));
         } else if name.starts_with("shadow_") {
             push(i, format!(".{name}() is a shadow of its own; the design's one shadow is the rail's"));
         } else if SIZED.contains(&name)
@@ -126,7 +131,10 @@ fn is_sized_preset(name: &str) -> bool {
     if let Some(r) = name.strip_prefix("rounded_") {
         return !r.is_empty() && !SIZED.contains(&name);
     }
-    PRESET_FAMILIES.iter().any(|f| name.strip_prefix(f).and_then(|r| r.strip_prefix('_')).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())))
+    // `_0` is no size, and `w_1_2`-style fractions are shares, not sizes.
+    PRESET_FAMILIES.iter().any(|f| {
+        name.strip_prefix(f).and_then(|r| r.strip_prefix('_')).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r != "0" && !r.contains('_'))
+    })
 }
 
 /// The first number in a call's arguments that's a size of its own, if any.
@@ -256,8 +264,13 @@ impl Source {
                 if let Some((_, why)) = comment.split_once("literal:")
                     && !why.trim().is_empty()
                 {
+                    // Its own line; and the next, when it's alone on its line.
                     let l = line_of(i);
-                    allowed.extend([l, l + 1]);
+                    let alone = b[lines[l - 1]..i].iter().all(|c| c.is_ascii_whitespace());
+                    allowed.push(l);
+                    if alone {
+                        allowed.push(l + 1);
+                    }
                 }
                 blank(&mut code, i, end);
                 i = end;
@@ -345,9 +358,13 @@ mod tests {
             "const re = /\"[0-9]+/; div().px(r.paddingX)",     // 15: a regex
             "div().bg(rgb(0x112233))",                         // 16
             "div().h(t.component.line.width).w(x2)",           // 17: fine
+            "div().px(12) // literal: this line only",          // 18: allowed
+            "div().px(12)",                                     // 19: not by 18
+            "div().top_0().min_w_0().w_1_2().p_2()",            // 20: p_2
+            "div().bg(0x112233).text_color(t.fg)",              // 21: a number
         ]
         .join("\n");
-        assert_eq!(whats(&text), vec![2, 4, 5, 6, 7, 13, 14, 16]);
+        assert_eq!(whats(&text), vec![2, 4, 5, 6, 7, 13, 14, 16, 19, 20, 21]);
     }
 
     #[test]

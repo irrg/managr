@@ -40,11 +40,12 @@ export default class DragGhost extends View {
       .font_family(t.font)
       // literal: the dragged icon is see-through, as the Dock's is
       .child(image(p.icon).size(size).opacity(0.85))
-      // Out of the rail, a kept app would leave it: said on an alert badge.
+      // Out of the rail, a kept app would leave it: said as a destructive
+      // button says it, danger text on a quiet button's fill.
       .when(this.out, (el) =>
         el.child(
-          typeset(h_flex().items_center().min_h(c.badge.height).px(c.badge.paddingX).rounded(c.badge.radius).bg(t.alert), t.type.caption)
-            .text_color(t.onAlert)
+          typeset(h_flex().items_center().min_h(c.button.height).px(c.button.paddingX).rounded(c.button.radius).bg(t.control), t.type.label)
+            .text_color(t.danger)
             .child("Remove"),
         ),
       );

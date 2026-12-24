@@ -93,13 +93,13 @@ export function card(...args) {
   const t = theme();
   const c = t.component;
   const head =
-    o.title !== undefined || o.subtitle !== undefined
+    o.title != null || o.subtitle != null
       ? v_flex()
           .px(c.row.paddingX)
           .pt(t.space["2"])
-          .when(o.title !== undefined, (el) => el.child(type(div(), t.type.headline).text_color(t.fg).child(text(o.title))))
-          .when(o.subtitle !== undefined, (el) =>
-            el.child(type(div(), t.type.footnote).text_color(t.muted).when(o.title !== undefined, (s) => s.mt(t.space["1"])).child(text(o.subtitle))),
+          .when(o.title != null, (el) => el.child(type(div(), t.type.headline).text_color(t.fg).child(text(o.title))))
+          .when(o.subtitle != null, (el) =>
+            el.child(type(div(), t.type.footnote).text_color(t.muted).when(o.title != null, (s) => s.mt(t.space["1"])).child(text(o.subtitle))),
           )
       : null;
   // Like section(): null, undefined and false are left out.
