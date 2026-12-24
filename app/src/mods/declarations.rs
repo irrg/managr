@@ -330,8 +330,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function setupState(): { done?: boolean; later?: boolean; windows?: "skipped"; existing?: boolean; at?: number } | null;
   /** Opens Managr's setup card beside the rail, at a step when given. */
   export function openSetup(step?: "rail" | "windows" | "dock" | "finished"): null;
-  /** The mods that open as tiles, by folder name and title. */
-  export function tiles(): Array<{ name: string; title: string }>;
+  /** The mods that open as tiles, by folder name and title; `popOut` false
+   * when the mod.json says rail cards and menus don't offer Open as Window. */
+  export function tiles(): Array<{ name: string; title: string; popOut: boolean }>;
   /** Opens a mod (by folder name) as a tile. */
   export function openTile(name: string): null;
   /** The Wi-Fi network's name; null when Location isn't allowed, Wi-Fi

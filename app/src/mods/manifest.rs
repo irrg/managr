@@ -654,12 +654,27 @@ pub(super) fn stack_of(m: &serde_json::Value) -> Option<Vec<String>> {
 
 /// Mods to offer as "Open <title>" (`"launch": true`), as (name, title).
 pub fn launchable() -> Vec<(String, String)> {
+    launchable_where(is_enabled)
+}
+
+/// The launchable mods a fresh Managr has (every mod on), for a check.
+pub fn launchable_fresh() -> Vec<(String, String)> {
+    launchable_where(|_| true)
+}
+
+/// Whether a launchable mod's rail card and item menu offer Open as Window
+/// (`"popOut"` in its mod.json; on unless it's `false`).
+pub fn pops_out(name: &str) -> bool {
+    manifest(name).get("popOut").and_then(|x| x.as_bool()) != Some(false)
+}
+
+fn launchable_where(on: impl Fn(&str) -> bool) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = names()
         .into_iter()
         .filter_map(|name| {
             let m = manifest(&name);
             // Preferences has its own place (the menu's Preferences…).
-            (m.get("launch").and_then(|x| x.as_bool()) == Some(true) && is_enabled(&name) && name != PREFERENCES && id_clash(&name).is_none())
+            (m.get("launch").and_then(|x| x.as_bool()) == Some(true) && on(&name) && name != PREFERENCES && id_clash(&name).is_none())
                 .then(|| (name.clone(), m.get("title").and_then(|x| x.as_str()).unwrap_or(&name).to_string()))
         })
         .collect();
@@ -721,7 +736,7 @@ pub fn capabilities_with_why_in(dir: &std::path::Path) -> Vec<(String, Option<St
 
 /// Every field a mod.json may have (mods/README.md section 2; `fixed`,
 /// `host` and `service` are for Managr's own mods).
-pub const FIELDS: &[&str] = &["spec", "title", "description", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "fixed", "host", "service", "length"];
+pub const FIELDS: &[&str] = &["spec", "title", "description", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "fixed", "host", "service", "length", "popOut"];
 
 /// The kinds of setting a schema can declare (section 2a).
 pub const SETTING_TYPES: &[&str] = &["boolean", "number", "string", "choice", "list", "object"];
@@ -765,7 +780,7 @@ pub fn problems(m: &serde_json::Value, yours: bool) -> Vec<String> {
     if m.get("description").is_some_and(|d| !d.as_str().is_some_and(|d| !d.trim().is_empty() && !d.contains('\n'))) {
         out.push("\"description\" must be one line of text, saying what the mod shows".into());
     }
-    for key in ["card", "launch", "fixed", "host", "service"] {
+    for key in ["card", "launch", "popOut", "fixed", "host", "service"] {
         if m.get(key).is_some_and(|v| !v.is_boolean()) {
             out.push(format!("\"{key}\" must be true or false"));
         }
@@ -1198,6 +1213,7 @@ mod tests {
         one_problem(with("icon", "not-an-icon-at-all".into()), true, "isn't a Lucide icon");
         one_problem(with("lauch", true.into()), true, "\"lauch\" isn't a mod.json field");
         one_problem(with("launch", "yes".into()), true, "\"launch\" must be true or false");
+        one_problem(with("popOut", "no".into()), true, "\"popOut\" must be true or false");
         one_problem(with("provides", "weather".into()), true, "\"provides\" must be one of");
         one_problem(with("tile", serde_json::json!({ "width": 10 })), true, "\"tile\"");
         one_problem(with("length", 0.into()), true, "\"length\" must be a positive number");

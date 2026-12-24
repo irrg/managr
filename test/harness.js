@@ -32,6 +32,8 @@ function managrNames() {
     if (!existsSync(join(dir, "main.js"))) return [];
     return readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => join(dir, f));
   });
+  // And managr/ui, which mods import.
+  files.push(join(root, "app", "ui", "ui.js"));
   for (const file of files) {
     const src = readFileSync(file, "utf8");
     for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"managr"/g)) {

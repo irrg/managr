@@ -65,7 +65,8 @@ export default class AppMenu extends View {
     const id = item.id;
     if (props().section) {
       const edit = sectionEffect(id, props().section);
-      if (edit) setSetting(edit.key, edit.value, edit.block);
+      if (id === "open-window" && props().section.open) openTile(props().section.open);
+      else if (edit) setSetting(edit.key, edit.value, edit.block);
     } else if (item.window && item.space == null) raiseWindow(item.window.id);
     // Through the spaces provider, which shows its space first.
     else if (item.window) request("spaces", "focus", { window: item.window.id });

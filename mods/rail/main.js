@@ -14,6 +14,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
+import { popsOut } from "managr/ui";
 import { theme, screens, pointer, setFrame, setVisible, settings, setSetting, openSurface, openSurfaceKey, shared, share, surface, ignoreMouse, modEnabled, modLength, provider } from "managr";
 import {
   railFrame,
@@ -152,11 +153,12 @@ export default class Rail extends View {
   // isn't the running one, Remove Section, in the app menu's pop-up beside
   // the pointer. `pos` is the part's (see railParts), checked against the
   // settings as they are now.
-  sectionMenuAt(pos, inside) {
+  sectionMenuAt(pos, inside, item = null) {
     const r = this.at ?? this.frame;
     if (!r || !this.resolved().sections.some((x) => x.pos === pos)) return;
-    const menu = sectionMenu(settings().sections, this.defaults(), pos, inside);
-    if (!menu.add && !menu.remove) return;
+    // On an item that opens as a window: Open as Window, first.
+    const menu = { ...sectionMenu(settings().sections, this.defaults(), pos, inside), open: item && popsOut(item) ? item : null };
+    if (!menu.add && !menu.remove && !menu.open) return;
     const p = pointer();
     const side = this.side();
     const anchor = side === "bottom" ? { x: Math.round(p.x), y: r.y, width: 1, height: r.height } : { x: r.x, y: Math.round(p.y), width: r.width, height: 1 };
@@ -385,7 +387,7 @@ export default class Rail extends View {
           cx.stop_propagation();
           // Its card doesn't open over the menu.
           this.pendingItem = null;
-          this.sectionMenuAt(pos, true);
+          this.sectionMenuAt(pos, true, it.mod);
         })
         .flex_none()
         // The app icon's corners (a proportion of the icon size, a

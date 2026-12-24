@@ -148,7 +148,16 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         }
         "modEnabled" => HostValue::Bool(true),
         // agents() would start herdr-core's client (a process) on first call.
-        "appOrder" | "tiles" | "signals" | "agents" => HostValue::Array(Vec::new()),
+        "appOrder" | "signals" | "agents" => HostValue::Array(Vec::new()),
+        // The launchable mods, every one on: a rail item's card shows its
+        // Open as Window button, as in a fresh Managr.
+        "tiles" => {
+            let list: Vec<serde_json::Value> = crate::mods::launchable_fresh()
+                .into_iter()
+                .map(|(name, title)| serde_json::json!({ "name": name, "title": title, "popOut": crate::mods::pops_out(&name) }))
+                .collect();
+            json_to_host(&serde_json::Value::Array(list))
+        }
         "asksWaiting" => HostValue::Bool(false),
         // Setup, as on a fresh Mac: no record, window access not allowed,
         // the Dock at the bottom (the setup mod's previews come from its

@@ -23,7 +23,7 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             let list: Vec<serde_json::Value> = launchable()
                 .into_iter()
                 .filter(|(n, _)| is_enabled(n))
-                .map(|(name, title)| serde_json::json!({ "name": name, "title": title }))
+                .map(|(name, title)| serde_json::json!({ "name": name, "title": title, "popOut": crate::mods::pops_out(&name) }))
                 .collect();
             Ok(json_to_host(&serde_json::Value::Array(list)))
         })

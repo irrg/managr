@@ -10,7 +10,7 @@
 // is built. Don't edit the copy: Managr rewrites it.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input } from "gpui-base";
-import { theme } from "managr";
+import { theme, props, tiles, openTile, closeWindow, shared, share } from "managr";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -80,26 +80,79 @@ function ringed(id, face, radius, { disabled, onClick, label }) {
 }
 
 // ---------------------------------------------------------------------------
+// Open as Window: a launchable rail item's card pops out into its tile
+
+/** The glyph that means "open in its own window" (never `arrow-up-right`, which leaves Managr). */
+export const POP_OUT_ICON = "picture-in-picture-2";
+
+/**
+ * Whether the mod `name` opens as a window from a rail card or menu: it's
+ * launchable and switched on (`tiles()`), and its mod.json doesn't say
+ * `"popOut": false`.
+ */
+export function popsOut(name) {
+  if (typeof name !== "string" || !name) return false;
+  const list = tiles();
+  return Array.isArray(list) && list.some((m) => m?.name === name && m.popOut !== false);
+}
+
+/**
+ * The card's Open as Window button, when its host asks for one
+ * (`props().popOut`, the mod's name: the popover passes it for a rail
+ * item that pops out); else null. `card()` puts it at the end of its
+ * title row itself; a mod drawing its own title row places this there.
+ * A click opens the tile (or brings it forward) and closes the card.
+ */
+export function popOutButton() {
+  const name = props()?.popOut;
+  if (typeof name !== "string" || !name) return null;
+  return iconButton(POP_OUT_ICON, {
+    id: "pop-out",
+    label: "Open as Window",
+    onClick: () => {
+      openTile(name);
+      // Done with the card: it closes, and its item stops being lit.
+      if (shared("lit") === name) share("lit", null);
+      closeWindow();
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // card(options, ...children)
 
 /**
  * A popover's body: `card({ title, subtitle }, ...children)` or
  * `card(...children)`. With `bare: true`, the title and children without
  * the box, for a tile (the window has its own fill and padding) or a host
- * that draws the box.
+ * that draws the box. When the host passes `popOut` (a rail item's card
+ * that opens as a window), the title's line ends in Open as Window
+ * (popOutButton()).
  */
 export function card(...args) {
   const o = isOptions(args[0]) ? args.shift() : {};
   const t = theme();
   const c = t.component;
+  // The host's Open as Window, at the end of the title's line (centred
+  // on it, so the line keeps its height); the subtitle keeps the width.
+  const pop = popOutButton();
+  const lift = -Math.max(0, (t.space["10"] - Math.round(t.type.headline.size * 1.25)) / 2);
+  const title = o.title != null ? type(div(), t.type.headline).text_color(t.fg).child(text(o.title)) : null;
+  const line = pop
+    ? h_flex()
+        .items_start()
+        .gap(c.row.gap)
+        .child((title ?? div()).flex_1().min_w(0))
+        .child(div().flex_none().my(lift).child(pop))
+    : title;
   const head =
-    o.title != null || o.subtitle != null
+    line || o.subtitle != null
       ? v_flex()
           .px(c.row.paddingX)
           .pt(t.space["2"])
-          .when(o.title != null, (el) => el.child(type(div(), t.type.headline).text_color(t.fg).child(text(o.title))))
+          .when(line, (el) => el.child(line))
           .when(o.subtitle != null, (el) =>
-            el.child(type(div(), t.type.footnote).text_color(t.muted).when(o.title != null, (s) => s.mt(t.space["1"])).child(text(o.subtitle))),
+            el.child(type(div(), t.type.footnote).text_color(t.muted).when(line, (s) => s.mt(t.space["1"])).child(text(o.subtitle))),
           )
       : null;
   // Like section(): null, undefined and false are left out.

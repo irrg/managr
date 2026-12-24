@@ -54,10 +54,13 @@ export function menuEffect(id, keep) {
 }
 
 // The rail's section menu: { add, remove } from the rail, each the
-// settings write it makes or null.
+// settings write it makes or null, and on an item, `open` (the item's
+// mod, when it opens as a window) or null.
 const isEdit = (e) => Boolean(e) && typeof e.block === "string" && typeof e.key === "string";
 export function sectionItems(section) {
   const items = [];
+  // On a rail item that opens as a window (the rail decides: `open`, its name).
+  if (typeof section?.open === "string" && section.open) items.push({ id: "open-window", title: "Open as Window" });
   if (isEdit(section?.add)) items.push({ id: "add-section", title: "Add Section" });
   if (isEdit(section?.remove)) items.push({ id: "remove-section", title: "Remove Section" });
   return items;

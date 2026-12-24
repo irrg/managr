@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Mod } from "managr-ui";
-import { card, section, row, badge, iconButton, typeset } from "managr/ui";
+import { card, section, row, badge, iconButton, typeset, popsOut } from "managr/ui";
 import { theme, surface, frontWindow, screens, props, pointer, closeWindow as closeOwn, windows, raiseWindow, route, settings, request, tabs, focusTab, signals, openSignal, dismissSignal, activateApp, modTitle, shared, share, agents, asksWaiting, focusPane } from "managr";
 import { appWindows, fromReader, focusPlan, spacesFrom, elsewhereOf, SPACE_KEY, contentFor, keepsOpen, capped, popRect, hintFor, agentHint, agentLook, isCurrent } from "./pop.js";
 
@@ -186,6 +186,14 @@ export default class Popover extends View {
       .when(plain.length > 0, (el) => el.child(section(...plain)));
   }
 
+  // An item's mod's props. A launchable item (popsOut) gets `popOut`, its
+  // name: managr/ui's card() then draws Open as Window at the end of the
+  // mod's own title row, which opens its tile and closes this card.
+  itemProps(width) {
+    const item = props().item;
+    return { place: "popover", size: "card", width, height: 0, ...(popsOut(item) ? { popOut: item } : {}) };
+  }
+
   // A mod in the card, in its own box when its surface asks for one
   // (radius and edge; solid, no glass, and no shadow: the design's one
   // shadow is the rail's).
@@ -248,7 +256,7 @@ export default class Popover extends View {
     const body = this.herdr
       ? this.herdrBody(t)
       : content.mod
-        ? this.framed(content.mod, Mod(content.mod, "content", JSON.stringify(content.item ? { place: "popover", size: "card", width, height: 0 } : { place: "popover", size: "card", width, height: 0, app: p.bundle, name: p.name, window: content.window ?? null })), t)
+        ? this.framed(content.mod, Mod(content.mod, "content", JSON.stringify(content.item ? this.itemProps(width) : { place: "popover", size: "card", width, height: 0, app: p.bundle, name: p.name, window: content.window ?? null })), t)
         : this.tabs?.length
           ? this.rows(this.tabs, (x, t) => this.tabRow(x, t), t)
           : this.rows(this.listed(content.list), (x, t) => this.windowRow(x, t, this.front(content.list)), t);
