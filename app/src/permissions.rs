@@ -318,16 +318,16 @@ pub fn all() -> Vec<Permission> {
         permission(
             "accessibility",
             "Window access",
-            &format!("Managr reads your apps' windows, for the rail and window lists, and the Dock's badges. In System Settings it's {}.", accessibility_page()),
+            "Lists windows, brings them forward, shows badges.",
             "Without it, the rail can't tell which apps have windows.",
             accessibility(), "Accessibility"),
         permission(
             "screenRecording",
             "Screen Recording",
-            "Managr takes small pictures of your windows to show in popovers. Nothing is recorded or saved.",
+            "Small pictures of your windows in popovers. Nothing is saved.",
             "Without it, popovers list windows by name only.",
             if crate::capture::allowed() { Status::Allowed } else { Status::NotAsked }, "ScreenCapture"),
-        permission("calendar", "Calendars", "Managr reads your calendar events to show what's next.", "Without it, no events show.", calendars(), "Calendars"),
+        permission("calendar", "Calendars", "Shows your next event.", "Without it, no events show.", calendars(), "Calendars"),
     ];
     // Location, only once asked: Managr asks the first time a mod wants
     // the Wi-Fi network's name, never ahead.
@@ -336,7 +336,7 @@ pub fn all() -> Vec<Permission> {
         out.push(permission(
             "location",
             "Location",
-            "Managr reads your Wi-Fi network's name for mods that show it. macOS only gives an app the network's name with Location access. Managr doesn't use or store your location.",
+            "Shows your Wi-Fi network's name. Managr doesn't use or store where you are.",
             "Without it, mods can't show the network's name.",
             location, "LocationServices"));
     }
@@ -353,7 +353,7 @@ pub fn all() -> Vec<Permission> {
         if !shows_automation(status, used.contains(&bundle)) {
             continue;
         }
-        let why = format!("Managr sends {name} commands for the mods below.");
+        let why = format!("Reads and controls {name}.");
         let if_not = format!("Without it, those mods can't read or control {name}.");
         out.push(permission(&format!("automation:{bundle}"), &format!("Control {name}"), &why, &if_not, status, "Automation"));
     }
@@ -412,6 +412,48 @@ pub fn uses(capability: &str, key: &str) -> bool {
     }
 }
 
+/// The privacy services Preferences › Permissions › Reset… clears for
+/// Managr: window access, window pictures, calendars and controlling apps.
+/// Location isn't kept by TCC, so it stays as it is (System Settings
+/// changes it).
+pub const RESET_SERVICES: &[&str] = &["Accessibility", "ScreenCapture", "Calendar", "AppleEvents"];
+
+/// The commands Reset… runs: `tccutil reset <service> <bundle>` for each
+/// service, for one app only. Refuses a bundle id that isn't plainly one
+/// (empty, a flag, odd characters): without one, tccutil would reset the
+/// service for every app on the Mac.
+pub fn reset_commands(bundle: &str) -> Result<Vec<Vec<String>>, String> {
+    let plain = bundle.len() > 2
+        && !bundle.starts_with(['-', '.'])
+        && bundle.contains('.')
+        && bundle.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if !plain {
+        return Err(format!("{bundle:?} isn't an app's bundle id"));
+    }
+    Ok(RESET_SERVICES.iter().map(|s| vec!["/usr/bin/tccutil".to_string(), "reset".into(), (*s).into(), bundle.into()]).collect())
+}
+
+/// Runs each of reset_commands(bundle) with `run`, all of them even when
+/// one fails: Ok, or what failed.
+pub fn reset_with(bundle: &str, mut run: impl FnMut(&[String]) -> Result<(), String>) -> Result<(), String> {
+    let failed: Vec<String> = reset_commands(bundle)?.iter().filter_map(|c| run(c).err()).collect();
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
+}
+
+/// Clears what macOS remembers about Managr's own permissions (only
+/// `dev.irrg.managr`, never another app's), so it asks again. Only
+/// Preferences calls it, on a click after asking.
+pub fn reset_managr() -> Result<(), String> {
+    reset_with(crate::pin::MANAGR, |argv| {
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|e| format!("{}: {e}", argv[2]))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!("{}: {}", argv[2], String::from_utf8_lossy(&out.stderr).trim()))
+        }
+    })
+}
+
 /// Opens a System Settings page.
 pub fn open_settings(url: &str) {
     let _ = std::process::Command::new("open").arg(url).spawn();
@@ -420,6 +462,28 @@ pub fn open_settings(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_clears_managrs_own_services_and_no_other_apps() {
+        let cmds = reset_commands(crate::pin::MANAGR).unwrap();
+        assert_eq!(cmds.len(), RESET_SERVICES.len());
+        for (c, s) in cmds.iter().zip(RESET_SERVICES) {
+            assert_eq!(c, &["/usr/bin/tccutil", "reset", s, "dev.irrg.managr"]);
+        }
+        // Never without a bundle id (that's every app), nor anything odd.
+        for bad in ["", " ", "-a", "All", "dev.irrg.managr extra", "dev;rm", ".x"] {
+            assert!(reset_commands(bad).is_err(), "{bad:?}");
+        }
+        // Run through a fake: every command runs, failures are said.
+        let mut ran = Vec::new();
+        let done = reset_with("dev.irrg.managr", |c| {
+            ran.push(c[2].clone());
+            if c[2] == "Calendar" { Err("Calendar: no".into()) } else { Ok(()) }
+        });
+        assert_eq!(ran, RESET_SERVICES);
+        assert_eq!(done, Err("Calendar: no".into()));
+        assert_eq!(reset_with("", |_| panic!("ran without a bundle id")), Err("\"\" isn't an app's bundle id".into()));
+    }
 
     #[test]
     fn partial_reads_and_writes_as_its_key() {

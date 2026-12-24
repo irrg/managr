@@ -47,6 +47,11 @@ pub(super) fn register(m: HostModule) -> HostModule {
                     serde_json::json!({
                         "name": name,
                         "title": title(name).unwrap_or_else(|| name.clone()),
+                        // One line under its title (mod.json's `description`).
+                        "description": manifest(name).get("description").and_then(|d| d.as_str()).map(String::from),
+                        // What stopped it, if anything: its `.error`, or its
+                        // mod.json's problems (Preferences › Mods › Needs a look).
+                        "problem": mod_problem(name),
                         "icon": icon(name).filter(|i| crate::assets::has_icon(i)).unwrap_or_else(|| "blocks".into()),
                         "fixed": is_fixed(name),
                         "enabled": is_enabled(name),
@@ -186,6 +191,77 @@ pub(super) fn register(m: HostModule) -> HostModule {
             };
             Ok(json_to_host(&answer))
         })
+        // One mod's page: its settings' schema, their values (defaults
+        // filled in), and what it declares it uses, with why.
+        .function("modDetail", |a| {
+            let name = a.string(0)?;
+            plain_name(name).map_err(HostError::new)?;
+            let mut schema = manifest(name).get("settings").and_then(|x| x.as_object()).cloned().unwrap_or_default();
+            // Settings that need a provider that isn't on aren't offered.
+            schema.retain(|_, field| super::super::document::shown_without_provider(field, |k| provider(k).is_some()));
+            let values = crate::settings::values(name, &serde_json::Value::Object(schema.clone()));
+            let caps: Vec<serde_json::Value> = capability_reasons(name).into_iter().map(|(c, why)| serde_json::json!({ "name": c, "why": why })).collect();
+            Ok(json_to_host(&serde_json::json!({ "schema": schema, "values": values, "capabilities": caps })))
+        })
+        // One of a mod's settings from its page's controls: only what its
+        // schema declares, of the kind it declares (lists and objects go
+        // through the editor). Null clears it. Null back, or what's wrong.
+        .function("setModSetting", |a| {
+            let (name, key) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());
+            let value = host_to_json(a.value(2)?);
+            plain_name(&name).map_err(HostError::new)?;
+            let schema = manifest(&name).get("settings").cloned().unwrap_or_default();
+            if let Err(why) = setting_fits(&schema, &key, &value) {
+                return Ok(HostValue::Str(why));
+            }
+            Ok(crate::settings::try_set(&name, &key, value).err().map_or(HostValue::Null, HostValue::Str))
+        })
+        // Show Log for a mod that needs a look: its `.error` (yours), else
+        // Managr's log.
+        .function("showModLog", |a| {
+            let name = a.string(0)?;
+            plain_name(name).map_err(HostError::new)?;
+            let file = user_dir().join(format!("{name}.error"));
+            if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+                let _ = std::process::Command::new("open").arg("-t").arg(&file).spawn();
+            } else {
+                let _ = std::process::Command::new("open").args(["-a", "Console", MANAGR_LOG]).spawn();
+            }
+            Ok(HostValue::Null)
+        })
+        // Themes (Preferences › Theme).
+        .function("themes", |_| Ok(json_to_host(&themes_now())))
+        .function("setTheme", |a| {
+            let name = a.string(0)?;
+            if !crate::theme::valid_name(name) {
+                return Ok(HostValue::Str(format!("{name:?} isn't a theme's name")));
+            }
+            // Managr's own is the default: the setting goes.
+            let value = if name == crate::theme::DEFAULT_NAME { serde_json::Value::Null } else { name.into() };
+            Ok(crate::settings::try_set("managr", "theme", value).err().map_or(HostValue::Null, HostValue::Str))
+        })
+        // Copies the theme in use to a new file in themes/ and picks it.
+        .function("duplicateTheme", |_| {
+            let picked = crate::settings::get("managr", "theme").and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| crate::theme::DEFAULT_NAME.into());
+            let answer = match crate::theme::duplicate(&crate::paths::themes_dir(), &picked) {
+                Ok(copy) => match crate::settings::try_set("managr", "theme", copy.clone().into()) {
+                    Ok(()) => serde_json::json!({ "name": copy }),
+                    Err(e) => serde_json::json!({ "name": copy, "error": e }),
+                },
+                Err(e) => serde_json::json!({ "error": e }),
+            };
+            Ok(json_to_host(&answer))
+        })
+        .function("revealThemes", |_| {
+            let dir = crate::paths::themes_dir();
+            let at = if dir.is_dir() { dir } else { crate::paths::config() };
+            let _ = std::process::Command::new("open").arg(&at).spawn();
+            Ok(HostValue::Null)
+        })
+        // Permissions › Reset…: clears what macOS remembers about Managr's
+        // own permissions (permissions::reset_managr), after Preferences
+        // asked you. Null, or what failed.
+        .function("resetPermissions", |_| Ok(crate::permissions::reset_managr().err().map_or(HostValue::Null, HostValue::Str)))
         // The page Managr was asked to open Preferences at, once.
         .function("preferencesPage", |_| Ok(crate::prefs::take_page().map_or(HostValue::Null, HostValue::Str)))
         // A mod of yours in Terminal, at its folder.
@@ -198,6 +274,81 @@ pub(super) fn register(m: HostModule) -> HostModule {
             }
             Ok(HostValue::Null)
         })
+}
+
+/// Where Managr's log goes when it's started as CLAUDE.md says (and as a
+/// tile app starts it): what Show Log opens when a mod has no `.error`.
+const MANAGR_LOG: &str = "/tmp/managr.log";
+
+/// What stopped a mod, for Needs a look: its `.error` (a mod of yours that
+/// failed to load or draw), else its mod.json's first problem.
+fn mod_problem(name: &str) -> Option<String> {
+    if is_yours(name) {
+        let file = user_dir().join(format!("{name}.error"));
+        if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())
+            && let Ok(text) = std::fs::read_to_string(&file)
+            && let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty())
+        {
+            return Some(line.to_string());
+        }
+    }
+    problems(&manifest(name), is_yours(name)).into_iter().next()
+}
+
+/// Whether `value` may be written as setting `key` of a mod whose settings
+/// schema is `schema`: declared, of its kind (lists and objects only through
+/// the editor), a choice one of its options, a number in its range. Null
+/// (clear it) always fits a declared setting.
+pub(super) fn setting_fits(schema: &serde_json::Value, key: &str, value: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    let field = schema.get(key).ok_or_else(|| format!("{key:?} isn't one of this mod's settings"))?;
+    if value.is_null() {
+        return Ok(());
+    }
+    let kind = field.get("type").and_then(Value::as_str).unwrap_or_default();
+    let ok = match kind {
+        "boolean" => value.is_boolean(),
+        "string" => value.is_string(),
+        "choice" => field.get("options").and_then(Value::as_array).is_some_and(|o| o.contains(value)),
+        "number" => value.as_f64().is_some_and(|n| {
+            n.is_finite() && field.get("min").and_then(Value::as_f64).is_none_or(|m| n >= m) && field.get("max").and_then(Value::as_f64).is_none_or(|m| n <= m)
+        }),
+        _ => return Err(format!("{key} is a {kind}: change it in the editor below")),
+    };
+    if ok { Ok(()) } else { Err(format!("{value} doesn't fit {key}")) }
+}
+
+/// Every theme for Preferences › Theme: its name, what it says it is,
+/// where it is, whether it's the one picked, and its colours light and
+/// dark (for swatches and the contrast check), or why it can't be used.
+fn themes_now() -> serde_json::Value {
+    let picked = crate::settings::get("managr", "theme").and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| crate::theme::DEFAULT_NAME.into());
+    themes_json(&crate::theme::listing(&crate::paths::themes_dir()), &picked)
+}
+
+/// themes_now for a listing and the picked name.
+pub(super) fn themes_json(list: &[crate::theme::Listed], picked: &str) -> serde_json::Value {
+    let colours = |t: &crate::theme::Theme, dark: bool| {
+        let all = crate::theme::for_mods(t, dark);
+        let only: serde_json::Map<String, serde_json::Value> =
+            all.as_object().into_iter().flatten().filter(|(_, v)| v.as_str().is_some_and(|s| s.starts_with('#'))).map(|(k, v)| (k.clone(), v.clone())).collect();
+        serde_json::Value::Object(only)
+    };
+    serde_json::Value::Array(
+        list.iter()
+            .map(|l| {
+                let mut o = serde_json::json!({
+                    "name": l.name, "description": l.description, "file": l.file, "builtIn": l.file.is_none(),
+                    "current": l.name == picked, "error": l.theme.as_ref().err(),
+                });
+                if let Ok(t) = &l.theme {
+                    o["light"] = colours(t, false);
+                    o["dark"] = colours(t, true);
+                }
+                o
+            })
+            .collect(),
+    )
 }
 
 /// The skill's state, for Preferences.
@@ -307,6 +458,37 @@ mod tests {
 
     fn perm(key: &str, status: Status) -> Permission {
         Permission { key: key.into(), title: String::new(), why: String::new(), if_not: String::new(), status, settings_url: String::new() }
+    }
+
+    #[test]
+    fn a_mods_page_writes_only_settings_its_schema_declares_of_their_kind() {
+        let schema = serde_json::json!({
+            "on": { "type": "boolean", "default": false, "title": "On" },
+            "n": { "type": "number", "default": 5, "min": 1, "max": 10, "title": "N" },
+            "side": { "type": "choice", "options": ["left", "right"], "default": "left", "title": "Side" },
+            "name": { "type": "string", "default": "", "title": "Name" },
+            "list": { "type": "list", "default": [], "title": "List" },
+        });
+        for (k, v) in [("on", serde_json::json!(true)), ("n", 3.into()), ("side", "right".into()), ("name", "x".into()), ("n", serde_json::Value::Null), ("list", serde_json::Value::Null)] {
+            assert!(setting_fits(&schema, k, &v).is_ok(), "{k} {v}");
+        }
+        for (k, v) in [("on", serde_json::json!("yes")), ("n", 0.into()), ("n", 11.into()), ("n", "3".into()), ("side", "top".into()), ("list", serde_json::json!(["a"])), ("nope", true.into())] {
+            assert!(setting_fits(&schema, k, &v).is_err(), "{k} {v}");
+        }
+    }
+
+    #[test]
+    fn themes_for_preferences_carry_their_colours_and_which_is_picked() {
+        let list = crate::theme::listing(std::path::Path::new("/nonexistent"));
+        let json = themes_json(&list, "loud");
+        let all = json.as_array().unwrap();
+        assert_eq!(all[0]["name"], "managr");
+        assert_eq!(all[0]["current"], false);
+        assert_eq!(all[1]["current"], true);
+        assert_eq!(all[1]["light"]["surface"], "#ff00ffff");
+        assert!(all[0]["dark"]["fg"].as_str().unwrap().starts_with('#'));
+        // Only colours: no sizes or names.
+        assert!(all[0]["light"].get("type").is_none() && all[0]["light"].get("name").is_none());
     }
 
     #[test]

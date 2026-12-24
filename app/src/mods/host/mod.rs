@@ -126,7 +126,7 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         }
         "modEnabled" => HostValue::Bool(true),
         // agents() would start herdr-core's client (a process) on first call.
-        "appOrder" | "tiles" | "signals" | "modList" | "agents" => HostValue::Array(Vec::new()),
+        "appOrder" | "tiles" | "signals" | "agents" => HostValue::Array(Vec::new()),
         "asksWaiting" => HostValue::Bool(false),
         // Setup, as on a fresh Mac: no record, window access not allowed,
         // the Dock at the bottom (the setup mod's previews come from its
@@ -143,8 +143,62 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         // Preferences' reads, as a fresh Managr with nothing set.
         "modSettings" => HostValue::Str(String::new()),
         "settingsChanged" => HostValue::Number(0.),
-        "permissions" => json_to_host(&serde_json::json!({ "managr": [], "helpers": [], "unused": [] })),
+        // Preferences' pages, drawn with samples (each marked `sample`),
+        // never what's on this Mac: a few mods, one needing a look; the
+        // themes that ship; permissions in each state.
+        "permissions" => json_to_host(&preferences_sample_permissions()),
+        "modList" => json_to_host(&preferences_sample_mods()),
+        "modDetail" => json_to_host(&serde_json::json!({
+            "schema": { "refresh": { "type": "number", "default": 2, "unit": "s", "min": 1, "title": "How often to read Wi-Fi" }, "bars": { "type": "boolean", "default": true, "title": "Show the traffic chart" }, "style": { "type": "choice", "options": ["bars", "line"], "default": "bars", "needs": "bars", "title": "How the chart is drawn" } },
+            "values": { "refresh": 2, "bars": true, "style": "bars" },
+            "capabilities": [{ "name": "location", "why": "Shows your network's name. Managr doesn't use or store where you are." }],
+            "sample": true,
+        })),
+        // The themes that ship (none of yours), the one the check uses
+        // (`--theme`) picked.
+        "themes" => json_to_host(&preferences::themes_json(&crate::theme::listing(std::path::Path::new("/nonexistent")), &crate::theme::current().name)),
+        "skillStatus" => json_to_host(&serde_json::json!({ "state": "current", "path": "~/.claude/skills/managr/SKILL.md", "why": null, "sample": true })),
+        "cliStatus" => json_to_host(&serde_json::json!({ "state": "missing", "path": "~/.local/bin/managr", "onPath": true, "rcFile": "~/.zshrc", "line": "", "sample": true })),
         _ => return None,
+    })
+}
+
+/// Preferences' mods in a check: samples, as the design draws them.
+fn preferences_sample_mods() -> serde_json::Value {
+    let one = |name: &str, title: &str, icon: &str, description: &str, enabled: bool, problem: Option<&str>| {
+        serde_json::json!({
+            "name": name, "title": title, "icon": icon, "description": description, "problem": problem, "fixed": false, "enabled": enabled,
+            "builtIn": problem.is_none(), "yours": problem.is_some(), "launch": false, "app": format!("{}{name}", crate::tile::TILE_PREFIX), "notes": [], "sample": true,
+        })
+    };
+    serde_json::json!([
+        one("weather", "Weather", "cloud-sun", "Today's forecast", true, Some("Stopped: error on line 12")),
+        one("calendar", "Calendar", "calendar", "Today's date and next event", true, None),
+        one("wifi", "Wi-Fi", "wifi", "Signal, addresses and traffic", true, None),
+        one("trash", "Trash", "trash-2", "Shows when it isn't empty", false, None),
+        one("music", "Music", "music", "What's playing, with play and skip", false, None),
+    ])
+}
+
+/// Preferences' permissions in a check: one of each state, as samples.
+fn preferences_sample_permissions() -> serde_json::Value {
+    let p = |key: &str, title: &str, why: &str, status: &str, used: &str| {
+        serde_json::json!({
+            "key": key, "title": title, "why": why, "ifNot": "", "status": status, "label": "", "settingsUrl": "x-apple.systempreferences:com.apple.preference.security?Privacy_",
+            "needsRelaunch": false, "mods": [{ "title": used, "why": null }], "sample": true,
+        })
+    };
+    serde_json::json!({
+        "managr": [
+            p("accessibility", "Window access", "Lists windows, brings them forward, shows badges.", "allowed", "Rail"),
+            p("calendar", "Calendars", "Shows your next event.", "allowed", "Calendar"),
+            p("automation:com.apple.finder", "Control Finder", "Reads one app's state.", "unknown", "Trash"),
+            p("location", "Location", "Shows your network's name.", "denied", "Wi-Fi"),
+            p("screenRecording", "Screen Recording", "Small pictures of your windows in popovers.", "not_asked", "Window preview"),
+        ],
+        "helpers": [],
+        "unused": [],
+        "sample": true,
     })
 }
 

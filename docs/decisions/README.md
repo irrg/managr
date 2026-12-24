@@ -50,3 +50,4 @@ Managr is; these say why the code looks like it does.
 | 0038 | [Built-in mods read only tokens, and a lint keeps it so](0038-built-ins-read-only-tokens.md) | 2026-12-23 |
 | 0039 | [Scoped tokens: a theme overrides tokens for one mod by name](0039-scoped-tokens.md) | 2026-12-23 |
 | 0040 | [First-run setup: three steps beside the rail, recorded once](0040-first-run-setup.md) | 2026-12-23 |
+| 0041 | [Preferences in pages: settings as controls, themes, and Reset…](0041-preferences-pages.md) | 2026-12-23 |

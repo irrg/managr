@@ -27,7 +27,7 @@ Everything is in `~/.config/managr/`:
 
 `managr` below is Managr's program. If `command -v managr` finds nothing,
 use the full path, `/Applications/Managr.app/Contents/MacOS/managr` (the
-person can put `managr` on PATH from Preferences › Mods › New Mod with AI…).
+person can put `managr` on PATH from Preferences › Write Mods with AI).
 
 ## Before you start
 

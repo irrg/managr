@@ -6,7 +6,29 @@
 pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   /** Every installed mod, Managr's own (always on) first: for Preferences.
    * `notes` say what it is ("Built in", "A place mods go"…). */
-  export function modList(): { name: string; title: string; icon: string; fixed: boolean; enabled: boolean; builtIn: boolean; yours: boolean; notes: string[] }[];
+  export function modList(): { name: string; title: string; description: string | null; problem: string | null; icon: string; fixed: boolean; enabled: boolean; builtIn: boolean; yours: boolean; launch: boolean; app: string; notes: string[] }[];
+  /** One mod's page: its settings' schema (those it offers now), their
+   * values with defaults filled in, and what it declares it uses. */
+  export function modDetail(name: string): { schema: Record<string, { type: string; default: any; title: string; options?: any[]; unit?: string; min?: number; max?: number; needs?: string }>; values: Record<string, any>; capabilities: { name: string; why: string | null }[] };
+  /** Sets one of a mod's settings (null clears it): only one its schema
+   * declares, of that kind; lists and objects go through modSettings.
+   * Null, or what's wrong. */
+  export function setModSetting(name: string, key: string, value: any): string | null;
+  /** Opens a mod's `.error`, or Managr's log. */
+  export function showModLog(name: string): null;
+  /** Every theme that can be picked: Managr's own, those that ship, then
+   * yours, each with its colours light and dark, or why it can't be used. */
+  export function themes(): { name: string; description: string | null; file: string | null; builtIn: boolean; current: boolean; error: string | null; light?: Record<string, string>; dark?: Record<string, string> }[];
+  /** Picks a theme (settings.json's managr.theme): null, or what's wrong. */
+  export function setTheme(name: string): string | null;
+  /** Copies the theme in use to a new file in themes/ and picks it. */
+  export function duplicateTheme(): { name?: string; error?: string };
+  /** Shows the themes folder in Finder. */
+  export function revealThemes(): null;
+  /** Clears what macOS remembers about Managr's own permissions (window
+   * access, Screen Recording, Calendars, Automation), so it asks again:
+   * null, or what failed. Ask first. */
+  export function resetPermissions(): string | null;
   /** Switches a mod on or off (not Managr's own). */
   export function setModEnabled(name: string, on: boolean): null;
   /** A mod's block of settings.json as Preferences edits it: yours, with

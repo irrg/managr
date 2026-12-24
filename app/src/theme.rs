@@ -764,6 +764,78 @@ fn unknown_mods(theme: &Map<String, Value>, exists: impl Fn(&str) -> bool) -> Ve
         .collect()
 }
 
+/// One theme Preferences lists: its name, what its file says it is, where
+/// it is (None: in the app), and it resolved (or why it can't be used).
+pub struct Listed {
+    pub name: String,
+    pub description: Option<String>,
+    /// `themes/<name>.json`, for one of yours.
+    pub file: Option<String>,
+    pub theme: Result<Theme, String>,
+}
+
+/// A theme's text as Managr would read it, by name: yours in `dir`, else
+/// one that ships (Managr's own is always the app's).
+pub fn source_text(dir: &Path, name: &str) -> Option<String> {
+    if name == DEFAULT_NAME {
+        return Some(DEFAULT_TEXT.to_string());
+    }
+    if !valid_name(name) {
+        return None;
+    }
+    std::fs::read_to_string(dir.join(format!("{name}.json"))).ok().or_else(|| built_in(name).map(String::from))
+}
+
+/// Every theme that can be picked, for Preferences: Managr's own, those
+/// that ship (unless a file of yours takes the name), then yours in `dir`
+/// by name. Reads only; a linked `themes/` is read like any.
+pub fn listing(dir: &Path) -> Vec<Listed> {
+    let mut yours: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(String::from))
+        .filter(|n| valid_name(n) && n != DEFAULT_NAME)
+        .collect();
+    yours.sort();
+    let one = |name: &str, text: &str, file: Option<String>| {
+        let parsed = crate::settings::parse(text);
+        let description = parsed.as_ref().ok().and_then(|m| m.get("description")).and_then(Value::as_str).map(String::from);
+        let theme = parsed.map_err(|e| vec![e]).and_then(|m| resolve(name, &m)).map_err(|e| e.join("; "));
+        Listed { name: name.to_string(), description, file, theme }
+    };
+    let mut out = vec![Listed { name: DEFAULT_NAME.into(), description: one(DEFAULT_NAME, DEFAULT_TEXT, None).description, file: None, theme: Ok((*default_theme()).clone()) }];
+    for (name, text) in BUILT_IN {
+        if !yours.iter().any(|y| y == name) {
+            out.push(one(name, text, None));
+        }
+    }
+    for name in yours {
+        let text = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap_or_default();
+        out.push(one(&name, &text, Some(format!("themes/{name}.json"))));
+    }
+    out
+}
+
+/// A free name for a copy of theme `name` in `dir`: `<name>-copy`, then
+/// `<name>-copy-2` and on, none of them there (a link counts as there).
+pub fn copy_name(dir: &Path, name: &str) -> Option<String> {
+    let taken = |n: &str| n == DEFAULT_NAME || std::fs::symlink_metadata(dir.join(format!("{n}.json"))).is_ok();
+    let base: String = format!("{name}-copy").chars().take(56).collect();
+    (1..100).map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") }).find(|n| valid_name(n) && !taken(n))
+}
+
+/// Copies theme `name` (yours, one that ships, or Managr's own) to a new
+/// file in `dir`, never over one that's there and never through a link:
+/// the copy's name, or why not.
+pub fn duplicate(dir: &Path, name: &str) -> Result<String, String> {
+    let text = source_text(dir, name).ok_or_else(|| format!("there's no theme called {name:?} to copy"))?;
+    crate::paths::real_dir(dir)?;
+    let copy = copy_name(dir, name).ok_or("couldn't find a free name for the copy")?;
+    crate::mods::write_in(dir, &format!("{copy}.json"), &text)?;
+    Ok(copy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,6 +849,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn preferences_lists_managrs_the_shipped_and_yours_and_copies_without_overwriting() {
+        let dir = scratch("listing");
+        std::fs::write(dir.join("ocean.json"), r##"{ "description": "Blue.", "semantic": { "accent": "#0088ff" } }"##).unwrap();
+        std::fs::write(dir.join("broken.json"), r#"{ "semantic": { "fg": "blue" } }"#).unwrap();
+        std::fs::write(dir.join("managr.json"), "{}").unwrap();
+        std::fs::write(dir.join("bad name.json"), "{}").unwrap();
+        let list = listing(&dir);
+        let names: Vec<&str> = list.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["managr", "loud", "broken", "ocean"]);
+        assert!(list[0].file.is_none() && list[1].file.is_none());
+        assert_eq!(list[3].file.as_deref(), Some("themes/ocean.json"));
+        assert_eq!(list[3].description.as_deref(), Some("Blue."));
+        assert!(list[2].theme.as_ref().is_err_and(|e| e.contains("fg")));
+        // A file of yours called loud takes the shipped one's place.
+        std::fs::write(dir.join("loud.json"), "{}").unwrap();
+        let list = listing(&dir);
+        assert_eq!(list.iter().filter(|l| l.name == "loud").count(), 1);
+        assert_eq!(list.iter().find(|l| l.name == "loud").unwrap().file.as_deref(), Some("themes/loud.json"));
+        // Copies: the next free name, never over what's there or a link.
+        assert_eq!(duplicate(&dir, "ocean").unwrap(), "ocean-copy");
+        assert_eq!(std::fs::read_to_string(dir.join("ocean-copy.json")).unwrap(), std::fs::read_to_string(dir.join("ocean.json")).unwrap());
+        std::os::unix::fs::symlink("/nonexistent", dir.join("ocean-copy-2.json")).unwrap();
+        assert_eq!(duplicate(&dir, "ocean").unwrap(), "ocean-copy-3");
+        assert_eq!(duplicate(&dir, "managr").unwrap(), "managr-copy");
+        assert_eq!(std::fs::read_to_string(dir.join("managr-copy.json")).unwrap(), DEFAULT_TEXT);
+        assert!(duplicate(&dir, "nope").is_err());
+        // A themes folder that's a link isn't written through.
+        let linked = scratch("listing-link").join("themes");
+        std::os::unix::fs::symlink(&dir, &linked).unwrap();
+        assert!(duplicate(&linked, "ocean").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The fields theme() gave before themes, and how each is written:
