@@ -9,6 +9,7 @@
 // Managr always loads the built-in copy of this mod, so a broken mod of
 // yours can't lock you out of the place you'd fix it.
 import { View, div, svg } from "gpui-kit";
+import { button, toggle } from "managr/ui";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
 import {
   theme,
@@ -46,6 +47,11 @@ const SECTIONS = [
 ];
 
 // The window's size the first time it opens (after that, the window's).
+// Code (settings.json, a shell line) is set in a monospaced font, which the
+// theme doesn't have.
+const MONO = "Menlo";
+// The settings editor is at least this many rows tall.
+const EDITOR_ROWS = 8;
 const WIDTH = 980;
 const HEIGHT = 680;
 
@@ -214,77 +220,60 @@ export default class Preferences extends View {
     this.note = null;
   }
 
+  // A quiet button (managr/ui's) that runs and redraws.
   button(id, label, t, run) {
-    return div()
-      .id(id)
-      .flex_none()
-      .h(26)
-      .px(10)
-      .flex()
-      .items_center()
-      .rounded(6)
-      .border(1)
-      .border_color(t.border)
-      .text_size(12)
-      .text_color(t.fg)
-      .hover((s) => s.bg(t.tile))
-      .on_click((_e, cx) => {
+    return button(label, {
+      id,
+      onClick: (_e, cx) => {
         cx.stop_propagation();
         run(cx);
         cx.notify();
-      })
-      .child(label);
+      },
+    });
   }
 
+  // A switch (managr/ui's toggle) that flips and redraws.
   toggle(id, on, t, flip) {
-    return div()
-      .id(id)
-      .flex_none()
-      .w(28)
-      .h(16)
-      .p(2)
-      .rounded(8)
-      .flex()
-      .when(on, (el) => el.justify_end())
-      .bg(on ? t.fg : t.border)
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
+    return toggle(on, {
+      id,
+      onChange: (_on, cx) => {
+        cx?.stop_propagation?.();
         flip();
-        cx.notify();
-      })
-      .child(div().size(12).rounded(6).bg(on ? t.column : t.muted));
+        cx?.notify?.();
+      },
+    });
   }
 
   sidebar(t) {
     return v_flex()
-      .w(170)
+      .w(t.component.tile.sidebarWidth)
       .h_full()
       .flex_none()
-      .gap(2)
-      .px(8)
-      .pt(12)
+      .gap(t.space["1"])
+      .px(t.space["4"])
+      .pt(t.space["6"])
       .bg(t.rail)
-      .border_r(1)
+      .border_r(t.component.line.width)
       .border_color(t.border)
       .children(
         SECTIONS.map((s) =>
           h_flex()
             .id(`section-${s.id}`)
-            .h(32)
-            .px(8)
-            .gap(8)
+            .min_h(t.component.row.height)
+            .px(t.space["4"])
+            .gap(t.space["4"])
             .items_center()
-            .rounded(6)
-            .text_size(13)
+            .rounded(t.radius.md)
+            .text_size(t.type.body.size)
             .text_color(s.id === this.section ? t.fg : t.muted)
-            .when(s.id === this.section, (el) => el.bg(t.tile))
-            .hover((st) => st.bg(t.tile))
+            .when(s.id === this.section, (el) => el.bg(t.selected))
+            .hover((st) => st.bg(t.hover))
             .on_click((_e, cx) => {
               this.section = s.id;
               if (s.id === "permissions") this.refreshPermissions(cx);
               cx.notify();
             })
-            .child(svg(`icons/${s.icon}.svg`).size(16).text_color(s.id === this.section ? t.fg : t.muted))
+            .child(svg(`icons/${s.icon}.svg`).size(t.component.icon.size).text_color(s.id === this.section ? t.fg : t.muted))
             .child(s.title),
         ),
       );
@@ -293,25 +282,25 @@ export default class Preferences extends View {
   modList(t) {
     return v_flex()
       .id("mod-list")
-      .w(210)
+      .w(t.component.menu.width)
       .h_full()
       .flex_none()
-      .gap(2)
-      .pr(12)
-      .border_r(1)
+      .gap(t.space["1"])
+      .pr(t.space["6"])
+      .border_r(t.component.line.width)
       .border_color(t.border)
       .overflow_y_scroll()
       .children(
         this.mods.map((m) =>
           h_flex()
             .id(`mod-${m.name}`)
-            .h(36)
-            .px(8)
-            .gap(8)
+            .min_h(t.component.row.actionHeight)
+            .px(t.space["4"])
+            .gap(t.space["4"])
             .items_center()
-            .rounded(6)
-            .when(m.name === this.selected && !this.ai, (el) => el.bg(t.tile))
-            .hover((st) => st.bg(t.tile))
+            .rounded(t.radius.md)
+            .when(m.name === this.selected && !this.ai, (el) => el.bg(t.selected))
+            .hover((st) => st.bg(t.hover))
             .on_click((_e, cx) => {
               this.selected = m.name;
               this.ai = false;
@@ -319,8 +308,8 @@ export default class Preferences extends View {
               this.load(m.name);
               cx.notify();
             })
-            .child(svg(`icons/${m.icon}.svg`).size(16).text_color(m.enabled ? t.fg : t.dim))
-            .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(m.enabled ? t.fg : t.muted).child(m.title))
+            .child(svg(`icons/${m.icon}.svg`).size(t.component.icon.size).text_color(m.enabled ? t.fg : t.dim))
+            .child(div().flex_1().min_w(0).truncate().text_size(t.type.body.size).text_color(m.enabled ? t.fg : t.muted).child(m.title))
             // Managr's own (hosts, the windows service, this) are always on.
             .when(!m.fixed, (el) =>
               el.child(
@@ -335,30 +324,30 @@ export default class Preferences extends View {
       .child(
         h_flex()
           .id("new-mod-ai")
-          .mt(12)
-          .h(32)
-          .px(8)
-          .gap(8)
+          .mt(t.space["6"])
+          .min_h(t.component.row.height)
+          .px(t.space["4"])
+          .gap(t.space["4"])
           .items_center()
-          .rounded(6)
-          .text_size(13)
+          .rounded(t.radius.md)
+          .text_size(t.type.body.size)
           .text_color(this.ai ? t.fg : t.muted)
-          .when(this.ai, (el) => el.bg(t.tile))
-          .hover((s) => s.bg(t.tile))
+          .when(this.ai, (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => {
             this.ai = true;
             this.refreshAI(cx);
             cx.notify();
           })
-          .child(svg("icons/wand-sparkles.svg").size(16).text_color(this.ai ? t.fg : t.muted))
+          .child(svg("icons/wand-sparkles.svg").size(t.component.icon.size).text_color(this.ai ? t.fg : t.muted))
           .child("New Mod with AI…"),
       )
       .child(
         div()
           .id("reveal-mods")
-          .mt(8)
-          .px(8)
-          .text_size(11)
+          .mt(t.space["4"])
+          .px(t.space["4"])
+          .text_size(t.type.footnote.size)
           .text_color(t.muted)
           .hover((s) => s.text_color(t.fg))
           .on_click(() => revealMod())
@@ -374,38 +363,38 @@ export default class Preferences extends View {
     // Keep in Rail, for a launchable mod that's on (its app exists then).
     const keep = m.launch && m.enabled ? railKeep(settings("rail").sections, settings("windows").pinned, m.app) : null;
     const note = this.note?.saved
-      ? div().text_size(11).text_color(t.fg).child("Saved. Changes apply within a second.")
+      ? div().text_size(t.type.footnote.size).text_color(t.fg).child("Saved. Changes apply within a second.")
       : this.note?.error
-        ? div().text_size(11).text_color(t.alert).child(this.note.error)
-        : div().text_size(11).text_color(t.dim).child(`"${m.name}" in ~/.config/managr/settings.json. Uncomment a setting to change it; your comments are kept.`);
+        ? div().text_size(t.type.footnote.size).text_color(t.danger).child(this.note.error)
+        : div().text_size(t.type.footnote.size).text_color(t.dim).child(`"${m.name}" in ~/.config/managr/settings.json. Uncomment a setting to change it; your comments are kept.`);
     return v_flex()
       .flex_1()
       .min_w(0)
       .h_full()
-      .gap(8)
-      .pl(16)
+      .gap(t.space["4"])
+      .pl(t.space["8"])
       .when(Boolean(problem), (el) =>
         el.child(
           div()
-            .p(8)
-            .rounded(6)
+            .p(t.space["4"])
+            .rounded(t.radius.md)
             .bg(t.tile)
-            .text_size(11)
-            .text_color(t.alert)
+            .text_size(t.type.footnote.size)
+            .text_color(t.danger)
             .child(`${problem}. Until it's fixed, every setting counts as unset; Managr won't write to it.`),
         ),
       )
       // The theme you picked can't be used (it says why, and that Managr's
       // own is used meanwhile).
       .when(Boolean(themeTrouble), (el) =>
-        el.child(div().id("theme-problem").p(8).rounded(6).bg(t.tile).text_size(11).text_color(t.alert).child(themeTrouble)),
+        el.child(div().id("theme-problem").p(t.space["4"]).rounded(t.radius.md).bg(t.tile).text_size(t.type.footnote.size).text_color(t.danger).child(themeTrouble)),
       )
-      .child(div().text_size(17).font_weight(600).text_color(t.fg).child(m.title))
+      .child(div().text_size(t.type.title.size).font_weight(t.type.headline.weight).text_color(t.fg).child(m.title))
       .child(
         h_flex()
-          .gap(8)
+          .gap(t.space["4"])
           .items_center()
-          .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(m.notes.join(" · ")))
+          .child(div().flex_1().min_w(0).text_size(t.type.footnote.size).text_color(t.muted).child(m.notes.join(" · ")))
           // A built-in mod is worked on as your copy: made on request,
           // dropped to go back to the built-in.
           .when(m.builtIn && !m.yours && !m.fixed, (el) =>
@@ -454,16 +443,16 @@ export default class Preferences extends View {
         el.child(
           h_flex()
             .id("remove-confirm")
-            .gap(8)
+            .gap(t.space["4"])
             .items_center()
-            .p(8)
-            .rounded(6)
+            .p(t.space["4"])
+            .rounded(t.radius.md)
             .bg(t.tile)
             .child(
               div()
                 .flex_1()
                 .min_w(0)
-                .text_size(12)
+                .text_size(t.type.footnote.size)
                 .text_color(t.fg)
                 .child(`Move ${m.name} to the Trash? Its helper apps go too, and it leaves the rail.`),
             )
@@ -478,16 +467,16 @@ export default class Preferences extends View {
       .child(
         div()
           .flex_1()
-          .min_h(220)
-          .rounded(6)
-          .border(1)
+          .min_h(t.component.row.height * EDITOR_ROWS)
+          .rounded(t.radius.md)
+          .border(t.component.line.width)
           .border_color(t.border)
           .overflow_hidden()
-          .child(Editor.new(this.editor).font_family("Menlo").text_size(12).size_full()),
+          .child(Editor.new(this.editor).font_family(MONO).text_size(t.type.footnote.size).size_full()),
       )
       .child(
         h_flex()
-          .gap(8)
+          .gap(t.space["4"])
           .items_center()
           .child(div().flex_1().min_w(0).child(note))
           .child(this.button("settings-revert", "Revert", t, () => this.revert()))
@@ -550,14 +539,14 @@ export default class Preferences extends View {
   setupRow(id, title, view, error, t, run) {
     return v_flex()
       .id(id)
-      .gap(6)
-      .py(12)
-      .border_b(1)
+      .gap(t.space["3"])
+      .py(t.space["6"])
+      .border_b(t.component.line.width)
       .border_color(t.border)
-      .child(div().text_size(13).font_weight(600).text_color(t.fg).child(title))
-      .child(div().text_size(12).text_color(view.tone === "alert" ? t.alert : t.muted).child(view.text))
-      .when(Boolean(error), (el) => el.child(div().text_size(12).text_color(t.alert).child(error)))
-      .when(view.buttons.length > 0, (el) => el.child(h_flex().gap(8).children(view.buttons.map((b) => this.button(b.id, b.label, t, (cx) => run(b.action, cx))))));
+      .child(div().text_size(t.type.body.size).font_weight(t.type.headline.weight).text_color(t.fg).child(title))
+      .child(div().text_size(t.type.footnote.size).text_color(view.tone === "alert" ? t.danger : t.muted).child(view.text))
+      .when(Boolean(error), (el) => el.child(div().text_size(t.type.footnote.size).text_color(t.danger).child(error)))
+      .when(view.buttons.length > 0, (el) => el.child(h_flex().gap(t.space["4"]).children(view.buttons.map((b) => this.button(b.id, b.label, t, (cx) => run(b.action, cx))))));
   }
 
   aiPage(t) {
@@ -568,26 +557,26 @@ export default class Preferences extends View {
       .flex_1()
       .min_w(0)
       .h_full()
-      .pl(16)
+      .pl(t.space["8"])
       .overflow_y_scroll()
-      .child(div().text_size(17).font_weight(600).text_color(t.fg).child("Write mods with AI"))
+      .child(div().text_size(t.type.title.size).font_weight(t.type.headline.weight).text_color(t.fg).child("Write mods with AI"))
       .child(
         div()
-          .text_size(12)
+          .text_size(t.type.footnote.size)
           .text_color(t.muted)
-          .pt(4)
+          .pt(t.space["2"])
           .child("A coding agent such as Claude Code can write mods for you. Set it up once, then start each mod here. Nothing is installed until you click."),
       )
       .child(this.setupRow("ai-skill", "1. The Claude Code skill", skillView(this.skill, this.confirming === "skill"), this.aiError.skill, t, (action, cx) => this.setupAction("skill", action, cx)))
       .child(
         this.setupRow("ai-cli", "2. The managr command", cli, this.aiError.cli, t, (action, cx) => this.setupAction("cli", action, cx)).when(Boolean(cli.pathHelp), (el) =>
           el
-            .child(div().text_size(12).text_color(t.muted).child(cli.pathHelp.text))
+            .child(div().text_size(t.type.footnote.size).text_color(t.muted).child(cli.pathHelp.text))
             .child(
               h_flex()
-                .gap(8)
+                .gap(t.space["4"])
                 .items_center()
-                .child(div().flex_1().min_w(0).p(6).rounded(6).bg(t.tile).font_family("Menlo").text_size(12).text_color(t.fg).child(cli.pathHelp.line))
+                .child(div().flex_1().min_w(0).p(t.space["3"]).rounded(t.radius.md).bg(t.tile).font_family(MONO).text_size(t.type.footnote.size).text_color(t.fg).child(cli.pathHelp.line))
                 .child(this.button("copy-path-line", "Copy", t, (cx) => cx.write_to_clipboard(cli.pathHelp.line))),
             ),
         ),
@@ -595,26 +584,26 @@ export default class Preferences extends View {
       .child(
         v_flex()
           .id("ai-new")
-          .gap(6)
-          .py(12)
-          .child(div().text_size(13).font_weight(600).text_color(t.fg).child("3. A new mod"))
+          .gap(t.space["3"])
+          .py(t.space["6"])
+          .child(div().text_size(t.type.body.size).font_weight(t.type.headline.weight).text_color(t.fg).child("3. A new mod"))
           .child(
             div()
-              .text_size(12)
+              .text_size(t.type.footnote.size)
               .text_color(t.muted)
               .child("Managr makes its folder in your mods folder, with a starting point that passes managr check, and copies a prompt for your agent."),
           )
           .child(
             h_flex()
-              .gap(8)
+              .gap(t.space["4"])
               .items_center()
-              .child(div().id("new-mod-name").w(240).child(Input.new(this.modName)))
+              .child(div().id("new-mod-name").w(t.component.menu.width).child(Input.new(this.modName)))
               .child(this.button("new-mod-create", "Create", t, (cx) => this.createMod(cx))),
           )
-          .when(Boolean(this.newError), (el) => el.child(div().text_size(12).text_color(t.alert).child(this.newError)))
+          .when(Boolean(this.newError), (el) => el.child(div().text_size(t.type.footnote.size).text_color(t.danger).child(this.newError)))
           .child(
             div()
-              .text_size(12)
+              .text_size(t.type.footnote.size)
               .text_color(t.fg)
               .child("A mod only gets the capabilities it declares in its mod.json, each with a reason. Preferences › Permissions shows each one with its reason."),
           )
@@ -623,16 +612,16 @@ export default class Preferences extends View {
               .child(
                 div()
                   .id("new-mod-made")
-                  .p(8)
-                  .rounded(6)
+                  .p(t.space["4"])
+                  .rounded(t.radius.md)
                   .bg(t.tile)
-                  .text_size(12)
+                  .text_size(t.type.footnote.size)
                   .text_color(t.fg)
                   .child(`Made ${made.path}. A starter prompt is on the clipboard: paste it into your agent and say what the mod should do.`),
               )
               .child(
                 h_flex()
-                  .gap(8)
+                  .gap(t.space["4"])
                   .child(this.button("new-mod-finder", "Show in Finder", t, () => revealMod(made.name)))
                   .child(this.button("new-mod-terminal", "Open in Terminal", t, () => openInTerminal(made.name)))
                   .child(this.button("new-mod-copy", "Copy Prompt Again", t, (cx) => cx.write_to_clipboard(made.prompt))),
@@ -645,30 +634,30 @@ export default class Preferences extends View {
   // to allow it in System Settings.
   permissionRow(p, t, id) {
     const look = statusLook(p.status);
-    const color = look.tone === "bad" ? t.alert : look.tone === "good" ? t.fg : t.muted;
+    const color = look.tone === "bad" ? t.danger : look.tone === "good" ? t.fg : t.muted;
     const action = permissionAction(p);
     return h_flex()
       .id(`perm-${id}`)
-      .gap(12)
+      .gap(t.space["6"])
       .items_center()
-      .py(8)
-      .border_b(1)
+      .py(t.space["4"])
+      .border_b(t.component.line.width)
       .border_color(t.border)
       .child(
         v_flex()
           .flex_1()
           .min_w(0)
-          .child(div().text_size(13).text_color(t.fg).child(p.title))
-          .child(div().text_size(11).text_color(t.muted).child(p.why))
-          .when(Boolean(p.ifNot), (el) => el.child(div().text_size(11).text_color(t.muted).child(p.ifNot)))
-          .when(Boolean(p.mods), (el) => el.children(usedBy(p.mods).map((line) => div().text_size(11).text_color(t.dim).pt(2).child(line)))),
+          .child(div().text_size(t.type.body.size).text_color(t.fg).child(p.title))
+          .child(div().text_size(t.type.footnote.size).text_color(t.muted).child(p.why))
+          .when(Boolean(p.ifNot), (el) => el.child(div().text_size(t.type.footnote.size).text_color(t.muted).child(p.ifNot)))
+          .when(Boolean(p.mods), (el) => el.children(usedBy(p.mods).map((line) => div().text_size(t.type.footnote.size).text_color(t.dim).pt(t.space["1"]).child(line)))),
       )
       .child(
         h_flex()
-          .gap(6)
+          .gap(t.space["3"])
           .items_center()
-          .when(Boolean(look.icon), (el) => el.child(svg(`icons/${look.icon}.svg`).size(14).text_color(color)))
-          .child(div().text_size(12).font_weight(500).text_color(color).child(p.label)),
+          .when(Boolean(look.icon), (el) => el.child(svg(`icons/${look.icon}.svg`).size(t.component.icon.tileGlyph).text_color(color)))
+          .child(div().text_size(t.type.footnote.size).font_weight(t.type.label.weight).text_color(color).child(p.label)),
       )
       .when(Boolean(action), (el) =>
         el.child(this.button(`open-${id}`, action.label, t, () => openSystemSettings(p.settingsUrl))),
@@ -676,7 +665,7 @@ export default class Preferences extends View {
   }
 
   heading(text, t) {
-    return div().text_size(13).font_weight(600).text_color(t.fg).pt(12).pb(2).child(text);
+    return div().text_size(t.type.body.size).font_weight(t.type.headline.weight).text_color(t.fg).pt(t.space["6"]).pb(t.space["1"]).child(text);
   }
 
   // Managr's permissions, each with the built-in mods using it; then the
@@ -688,20 +677,20 @@ export default class Preferences extends View {
     return v_flex()
       .id("permissions")
       .size_full()
-      .gap(4)
+      .gap(t.space["2"])
       .overflow_y_scroll()
-      .child(div().text_size(17).font_weight(600).text_color(t.fg).pb(4).child("Permissions"))
-      .child(div().text_size(11).text_color(t.muted).pb(8).child("Built-in mods use Managr's permissions. Mods you add ask under their own names, so you can allow one and not another."))
+      .child(div().text_size(t.type.title.size).font_weight(t.type.headline.weight).text_color(t.fg).pb(t.space["2"]).child("Permissions"))
+      .child(div().text_size(t.type.footnote.size).text_color(t.muted).pb(t.space["4"]).child("Built-in mods use Managr's permissions. Mods you add ask under their own names, so you can allow one and not another."))
       .when(relaunch, (el) =>
         el.child(
           h_flex()
-            .gap(8)
+            .gap(t.space["4"])
             .items_center()
-            .p(8)
-            .mb(8)
-            .rounded(6)
+            .p(t.space["4"])
+            .mb(t.space["4"])
+            .rounded(t.radius.md)
             .bg(t.tile)
-            .child(div().flex_1().text_size(12).text_color(t.fg).child("Something was allowed since Managr started. Relaunch Managr to use it."))
+            .child(div().flex_1().text_size(t.type.footnote.size).text_color(t.fg).child("Something was allowed since Managr started. Relaunch Managr to use it."))
             .child(this.button("relaunch", "Relaunch Managr", t, () => relaunchManagr())),
         ),
       )
@@ -711,17 +700,17 @@ export default class Preferences extends View {
       .children(
         helpers.map((g) =>
           v_flex()
-            .pt(8)
-            .child(div().text_size(12).font_weight(600).text_color(t.fg).child(`${g.title} (${g.app})`))
-            .child(div().text_size(11).text_color(t.dim).child(g.capabilities.length ? "It says it uses:" : "It declares no capabilities."))
+            .pt(t.space["4"])
+            .child(div().text_size(t.type.footnote.size).font_weight(t.type.headline.weight).text_color(t.fg).child(`${g.title} (${g.app})`))
+            .child(div().text_size(t.type.footnote.size).text_color(t.dim).child(g.capabilities.length ? "It says it uses:" : "It declares no capabilities."))
             .children(
               g.capabilities.map((c) => {
                 const line = capabilityLine(c);
-                return div().text_size(11).text_color(line.broad ? t.alert : line.sensitive ? t.fg : t.dim).child(line.text);
+                return div().text_size(t.type.footnote.size).text_color(line.broad ? t.danger : line.sensitive ? t.fg : t.dim).child(line.text);
               }),
             )
-            .when(!g.running, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Not running now: what it's allowed shows once its mod next asks.")))
-            .when(g.running && g.permissions.length === 0, (el) => el.child(div().text_size(11).text_color(t.dim).py(6).child("Hasn't asked for anything yet.")))
+            .when(!g.running, (el) => el.child(div().text_size(t.type.footnote.size).text_color(t.dim).py(t.space["3"]).child("Not running now: what it's allowed shows once its mod next asks.")))
+            .when(g.running && g.permissions.length === 0, (el) => el.child(div().text_size(t.type.footnote.size).text_color(t.dim).py(t.space["3"]).child("Hasn't asked for anything yet.")))
             .children(g.permissions.map((p) => this.permissionRow(p, t, `${g.mod}-${p.title}`))),
         ),
       )
@@ -730,20 +719,20 @@ export default class Preferences extends View {
           .child(this.heading("No longer used", t))
           .child(
             div()
-              .text_size(11)
+              .text_size(t.type.footnote.size)
               .text_color(t.muted)
               .child(
                 "No mod uses these helper apps now. In System Settings › Privacy & Security, remove their entries (Automation, Calendars, Screen Recording, Location), then delete the helper.",
               ),
           )
-          .when(Boolean(this.helperError), (el) => el.child(div().text_size(11).text_color(t.alert).child(this.helperError)))
+          .when(Boolean(this.helperError), (el) => el.child(div().text_size(t.type.footnote.size).text_color(t.danger).child(this.helperError)))
           .children(
             unused.map((app) =>
               h_flex()
-                .gap(8)
+                .gap(t.space["4"])
                 .items_center()
-                .py(4)
-                .child(div().flex_1().text_size(12).text_color(t.fg).child(app))
+                .py(t.space["2"])
+                .child(div().flex_1().text_size(t.type.footnote.size).text_color(t.fg).child(app))
                 .child(
                   this.button(`delete-${app}`, "Delete helper", t, (cx) => {
                     this.helperError = deleteHelper(app);
@@ -765,9 +754,10 @@ export default class Preferences extends View {
     return h_flex()
       .w(w)
       .h(h)
-      .bg(t.column)
+      .bg(t.surface)
+      .font_family(t.font)
       .text_color(t.fg)
       .child(this.sidebar(t))
-      .child(div().flex_1().min_w(0).h_full().px(24).pt(16).pb(24).child(content));
+      .child(div().flex_1().min_w(0).h_full().px(t.space["12"]).pt(t.space["8"]).pb(t.space["12"]).child(content));
   }
 }
