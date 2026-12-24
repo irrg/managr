@@ -112,10 +112,10 @@ impl Mods {
             eprintln!("managr: mod {name} is written for spec {v}, newer than this Managr's {}.{}", SPEC.0, SPEC.1);
         }
         // Yours that import `managr/ui` get this Managr's copy beside them
-        // (folder.rs, place_ui); built-ins have it from bundle.sh.
-        if is_yours(name)
-            && let Err(e) = place_ui_if_yours(&dir(name))
-        {
+        // (folder.rs, place_ui); the bundle's built-ins have it from
+        // bundle.sh, and the repo's (a build run from the repo) get it here.
+        let placed = if is_yours(name) { place_ui_if_yours(&dir(name)) } else { place_ui_if_repo_builtin(&dir(name)) };
+        if let Err(e) = placed {
             eprintln!("managr: mod {name}: {e}");
         }
         // One whose app id another mod has isn't used (id_clash).

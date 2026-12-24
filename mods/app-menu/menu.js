@@ -94,5 +94,3 @@ export function menuRect(at, size, fit, visible = null) {
   return { x: at.x, y, width: size.width, height: size.height };
 }
 
-export const ROW = 28;
-export const PAD = 6;

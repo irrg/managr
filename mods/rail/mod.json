@@ -4,7 +4,6 @@
   "icon": "panel-right",
   "host": true,
   "surface": {
-    "radius": 12,
     "edge": true,
     "shadow": true
   },
@@ -145,9 +144,9 @@
     "surface": {
       "type": "object",
       "default": null,
-      "title": "Overrides for how the rail looks: radius (corners, in pt), edge (a thin border), shadow (true or false). Any you leave out keep their value",
+      "title": "Overrides for how the rail looks: radius (corners, in pt; unset, the theme's rail.radius), edge (a thin border), shadow (true or false). Any you leave out keep their value",
       "example": {
-        "radius": 12,
+        "radius": 18,
         "edge": true,
         "shadow": true
       }

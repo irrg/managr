@@ -35,6 +35,11 @@ function type(el, style) {
   return el.text_size(style.size).font_weight(style.weight).line_height(`${Math.round(style.size * 1.25)}px`);
 }
 
+/** Sets an element's text in one of the type scale's styles (`theme().type.body`…), with its line height. */
+export function typeset(el, style) {
+  return type(el, style);
+}
+
 function glyph(name, size, color) {
   return svg(`icons/${name}.svg`).size(size).flex_none().text_color(color);
 }
@@ -77,7 +82,12 @@ function ringed(id, face, radius, { disabled, onClick, label }) {
 // ---------------------------------------------------------------------------
 // card(options, ...children)
 
-/** A popover's body: `card({ title, subtitle }, ...children)` or `card(...children)`. */
+/**
+ * A popover's body: `card({ title, subtitle }, ...children)` or
+ * `card(...children)`. With `bare: true`, the title and children without
+ * the box, for a tile (the window has its own fill and padding) or a host
+ * that draws the box.
+ */
 export function card(...args) {
   const o = isOptions(args[0]) ? args.shift() : {};
   const t = theme();
@@ -92,6 +102,9 @@ export function card(...args) {
             el.child(type(div(), t.type.footnote).text_color(t.muted).when(o.title !== undefined, (s) => s.mt(t.space["1"])).child(text(o.subtitle))),
           )
       : null;
+  // Like section(): null, undefined and false are left out.
+  const kids = args.filter((k) => k !== null && k !== undefined && k !== false);
+  if (o.bare) return v_flex().gap(c.section.gap).font_family(t.font).text_color(t.fg).when(head, (el) => el.child(head)).children(kids);
   return v_flex()
     .w(c.card.width)
     .px(c.card.paddingX)
@@ -104,8 +117,7 @@ export function card(...args) {
     .font_family(t.font)
     .text_color(t.fg)
     .when(head, (el) => el.child(head))
-    // Like section(): null, undefined and false are left out.
-    .children(args.filter((k) => k !== null && k !== undefined && k !== false));
+    .children(kids);
 }
 
 // ---------------------------------------------------------------------------

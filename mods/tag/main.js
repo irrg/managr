@@ -6,6 +6,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, props, pointer, closeWindow } from "managr";
+import { typeset } from "managr/ui";
 
 const GRACE = 100;
 
@@ -23,23 +24,24 @@ export default class Tag extends View {
 
   render() {
     const t = theme();
+    const c = t.component;
     const p = props();
     return div()
-      .w(p.width ?? 240)
+      .w(p.width ?? c.menu.width)
       .flex()
+      .font_family(t.font)
       .when(p.side === "right", (el) => el.justify_end())
       .child(
         h_flex()
-          .gap(8)
-          .px(10)
-          .py(5)
-          .rounded(8)
-          .bg(t.column)
-          .border(1)
+          .min_h(c.row.height)
+          .gap(c.row.gap)
+          .px(c.row.paddingX)
+          .rounded(c.menu.radius)
+          .bg(t.surface)
+          .border(c.line.width)
           .border_color(t.border)
-          .text_size(13)
-          .child(div().font_weight(600).text_color(t.fg).child(p.title ?? ""))
-          .when(Boolean(p.hint), (el) => el.child(div().text_size(11).text_color(t.muted).child(p.hint ?? ""))),
+          .child(typeset(div(), t.type.headline).text_color(t.fg).child(p.title ?? ""))
+          .when(Boolean(p.hint), (el) => el.child(typeset(div(), t.type.footnote).text_color(t.muted).child(p.hint ?? ""))),
       );
   }
 }

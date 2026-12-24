@@ -11,7 +11,7 @@ const GALLERY = "app/tests/fixtures/ui-gallery";
 // called directly.
 const m = await mount(GALLERY);
 const ui = await import("managr/ui");
-const { card, section, row, button, iconButton, toggle, badge, iconTile, field, state, permission, choice } = ui;
+const { card, section, row, button, iconButton, toggle, badge, iconTile, field, state, permission, choice, typeset } = ui;
 const t = defaultTheme();
 const c = t.component;
 const lh = (size) => `${Math.round(size * 1.25)}px`;
@@ -52,6 +52,28 @@ test("card: box, title and subtitle", () => {
   // card(...children) works too.
   assert.equal(card("a", "b").kids.length, 2);
   assert.equal(card("a", null, false, undefined).kids.length, 1, "nothing for null, false, undefined");
+});
+
+test("card: bare, the title and children without the box", () => {
+  const el = card({ title: "Home", subtitle: "Connected", bare: true }, "x", null);
+  assert.equal(el.style("bg"), undefined);
+  assert.equal(el.style("border"), undefined);
+  assert.equal(el.style("w"), undefined);
+  assert.equal(el.style("px"), undefined);
+  assert.equal(el.style("gap"), c.section.gap);
+  assert.equal(el.style("font_family"), t.font);
+  const [head] = kids(el);
+  assert.equal(head.style("px"), c.row.paddingX);
+  assert.equal(kids(head)[0].style("text_size"), t.type.headline.size);
+  assert.equal(el.kids.length, 2, "the title, then x; null left out");
+});
+
+test("typeset: a type style with its line height", async () => {
+  const { div } = await import("gpui-kit");
+  const el = typeset(div(), t.type.footnote);
+  assert.equal(el.style("text_size"), t.type.footnote.size);
+  assert.equal(el.style("font_weight"), t.type.footnote.weight);
+  assert.equal(el.style("line_height"), lh(t.type.footnote.size));
 });
 
 test("section: group, lines between rows only, heading and note", () => {

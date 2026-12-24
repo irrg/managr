@@ -94,12 +94,6 @@ export function sectionSize(before, from, start, a, pitch, natural, gap = 0) {
   return size >= natural - gap - 1 ? null : size;
 }
 
-// A theme color ("#rrggbb" or "#rrggbbaa") at another opacity.
-export function withAlpha(hex, alpha) {
-  const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, "0");
-  return hex.slice(0, 7) + a;
-}
-
 // The size spaces and the items at the end are drawn at: the icon size,
 // but no bigger than the standard (a bigger rail grows its apps, not
 // their glyphs' squares).
@@ -362,8 +356,7 @@ export function sectionMenu(raw, defaults, pos, inside = true) {
 // mods/apps/apps.js's menuFrame (mods can't import each other; the two
 // must match, test/pop-frame.test.js checks).
 export const MENU_WIDTH = 220;
-export function menuFrame(anchor, side = "left") {
-  const width = MENU_WIDTH;
+export function menuFrame(anchor, side = "left", width = MENU_WIDTH) {
   if (side === "right") return { frame: { x: anchor.x - 6 - width, y: anchor.y, width, height: 40 }, fit: "start" };
   if (side === "bottom") return { frame: { x: anchor.x, y: anchor.y - 6 - 40, width, height: 40 }, fit: "end" };
   return { frame: { x: anchor.x + anchor.width + 6, y: anchor.y, width, height: 40 }, fit: "start" };
@@ -463,11 +456,11 @@ export const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y
 // each other, so mods/apps/apps.js has a copy: the two must match
 // (test/pop-frame.test.js checks).
 export const POP_WIDTH = 300;
-export function popFrame(anchor, side = "left") {
+export function popFrame(anchor, side = "left", width = POP_WIDTH) {
   // Beside a side rail, centered on the row; the window keeps that middle
   // as it fits its content, moving to stay on the screen ("center").
   const middle = Math.round(anchor.y + anchor.height / 2 - 30);
-  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
-  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
-  return { frame: { x: anchor.x + anchor.width + 10, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
+  if (side === "right") return { frame: { x: anchor.x - 10 - width, y: middle, width, height: 60 }, fit: "center" };
+  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width, height: 60 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 10, y: middle, width, height: 60 }, fit: "center" };
 }

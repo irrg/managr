@@ -4,7 +4,7 @@
 // menu: `section`, Add Section and Remove Section, no app), where the menu sits (`at`)
 // and which end stays put as it fits its rows (`fit`); it acts on the app
 // and closes itself, or closes on a press anywhere outside it.
-import { View, div } from "gpui-kit";
+import { View } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import {
   theme,
@@ -26,7 +26,8 @@ import {
   shared,
   share,
 } from "managr";
-import { menuItems, menuEffect, sectionEffect, outside, menuRect, spacesFrom, SPACE_KEY, ROW, PAD } from "./menu.js";
+import { row } from "managr/ui";
+import { menuItems, menuEffect, sectionEffect, outside, menuRect, spacesFrom, SPACE_KEY } from "./menu.js";
 
 // Closes this window, and the row it lit stops being lit.
 function closeWindow() {
@@ -83,35 +84,27 @@ export default class AppMenu extends View {
 
   render() {
     const t = theme();
+    const c = t.component;
     const p = props();
     // The rail's section menu has no app to look up.
     const state = p.section ? { spaces: [], tile: null, windows: [] } : this.state();
     return v_flex()
-      .w(p.width ?? 220)
-      .p(PAD)
-      .rounded(10)
-      .bg(t.column)
-      .border(1)
+      .w(p.width ?? c.menu.width)
+      .p(c.menu.padding)
+      .rounded(c.menu.radius)
+      .bg(t.surface)
+      .border(c.line.width)
       .border_color(t.border)
+      .font_family(t.font)
       .children(
         menuItems(p, state).map((item) =>
-          div()
-            .id(item.id)
-            .h(ROW)
-            .px(10)
-            .flex()
-            .items_center()
-            .gap(8)
-            .rounded(6)
-            .text_size(13)
-            .text_color(t.fg)
-            .hover((s) => s.bg(t.tile))
-            .on_click((_e, cx) => {
+          row(item.title, item.detail ?? null, {
+            id: item.id,
+            onClick: (_e, cx) => {
               cx.stop_propagation();
               this.run(item, state);
-            })
-            .child(div().flex_1().min_w(0).truncate().child(item.title))
-            .when(Boolean(item.detail), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(item.detail ?? ""))),
+            },
+          }),
         ),
       );
   }

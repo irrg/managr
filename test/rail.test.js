@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, withAlpha, resolveSections, railParts, endItems, hiddenFrame, touchesEdge, inside, gap, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize } from "../mods/rail/rail.js";
+import { railFrame, resized, outwardBy, draggedLength, sectionSize, snapIcon, thickness, resolveSections, railParts, endItems, hiddenFrame, touchesEdge, inside, gap, slideFrame, slideStep, roomFor, padded, wholeIconsTrim, glyphSize } from "../mods/rail/rail.js";
 import { appsFor, hereFrom, menuFrame, routedProps, clickPlan } from "../mods/apps/apps.js";
 import { current } from "./provider-fixture.js";
 import { menuItems, menuEffect, outside, menuRect } from "../mods/app-menu/menu.js";
@@ -111,11 +111,6 @@ test("a routed mod gets the icon's box and shape", () => {
     app: "com.apple.Music",
     name: "Music",
   });
-});
-
-test("withAlpha replaces the alpha", () => {
-  assert.equal(withAlpha("#272524ff", 0.5), "#27252480");
-  assert.equal(withAlpha("#ffffff", 0), "#ffffff00");
 });
 
 const RUNNING = [

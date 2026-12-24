@@ -143,6 +143,19 @@ pub fn place_ui_if_yours(dir: &Path) -> Result<bool, String> {
     place_ui(dir)
 }
 
+/// place_ui, for a built-in mod in the repo's `mods/` (a build run from
+/// the repo, whose built-ins are the repo's own files): the bundle's
+/// built-ins have the copy from bundle.sh, and nothing is written inside
+/// an app. Anywhere else, nothing.
+pub fn place_ui_if_repo_builtin(dir: &Path) -> Result<bool, String> {
+    let (Ok(builtins), Some(parent)) = (std::fs::canonicalize(builtin_dir()), dir.parent()) else { return Ok(false) };
+    let in_app = builtins.ancestors().any(|a| a.extension().is_some_and(|e| e == "app"));
+    if in_app || std::fs::canonicalize(parent).ok().as_deref() != Some(builtins.as_path()) {
+        return Ok(false);
+    }
+    place_ui(dir)
+}
+
 /// Removes `dir/file` if it's there (a link is removed, not followed).
 pub(super) fn remove_in(dir: &Path, file: &str) -> Result<(), String> {
     plain_name(file)?;

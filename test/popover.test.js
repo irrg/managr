@@ -45,6 +45,8 @@ test("the popover opens beside the icon", () => {
   assert.deepEqual(popFrame(icon), { frame: { x: 60, y: 90, width: 300, height: 60 }, fit: "center" });
   assert.deepEqual(popFrame(icon, "right"), { frame: { x: -300, y: 90, width: 300, height: 60 }, fit: "center" });
   assert.deepEqual(popFrame(icon, "bottom"), { frame: { x: 2, y: 30, width: 300, height: 60 }, fit: "end" });
+  // Or as wide as asked.
+  assert.deepEqual(popFrame(icon, "right", 320), { frame: { x: -320, y: 90, width: 320, height: 60 }, fit: "center" });
 });
 
 test("a fitted popover keeps its top, or its bottom when it grows up", () => {

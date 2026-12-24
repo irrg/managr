@@ -1,8 +1,9 @@
 // Drag ghost: what follows the pointer while an app is dragged in the
 // rail: its icon, and "Remove" once a pinned app is out of the rail (the
 // apps mod shares that as `app-drag`). It closes when the button is let go.
-import { View, div, image } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { View, image } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { typeset } from "managr/ui";
 import { theme, props, pointer, setFrame, closeWindow, shared } from "managr";
 import { ghostFrame } from "./ghost.js";
 
@@ -29,15 +30,23 @@ export default class DragGhost extends View {
 
   render() {
     const t = theme();
+    const c = t.component;
     const p = props();
     const size = p.iconSize ?? 40;
     return v_flex()
-      .w(Math.max(size, 80))
+      .min_w(size)
       .items_start()
-      .gap(4)
+      .gap(t.space["2"])
+      .font_family(t.font)
+      // literal: the dragged icon is see-through, as the Dock's is
       .child(image(p.icon).size(size).opacity(0.85))
+      // Out of the rail, a kept app would leave it: said on an alert badge.
       .when(this.out, (el) =>
-        el.child(div().px(6).py(1).rounded(6).bg(t.alert).text_size(11).font_weight(600).text_color(t.onAlert).child("Remove")),
+        el.child(
+          typeset(h_flex().items_center().min_h(c.badge.height).px(c.badge.paddingX).rounded(c.badge.radius).bg(t.alert), t.type.caption)
+            .text_color(t.onAlert)
+            .child("Remove"),
+        ),
       );
   }
 }

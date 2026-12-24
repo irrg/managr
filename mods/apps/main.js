@@ -15,7 +15,8 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, apps, appIcon, activateApp, settings, openSurface, windows, raiseWindow, signals, route, request, appName, openSurfaceKey, pointer, shared, share, appOrder, setAppOrder, setSetting, tileOf, agents } from "managr";
 import { Mod } from "managr-ui";
-import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, clickPlan, draggedOut, dropSlot, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick, keptSource, keptWrites, dropPlan, keepItem, liveKeep, keptExactly } from "./apps.js";
+import { badge as badgeOf } from "managr/ui";
+import { appsFor, hereFrom, hereKey, SPACE_KEY, menuFrame, popFrame, badgeFor, dotPlace, routedProps, iconShape, iconGap, clickPlan, draggedOut, dropSlot, reordered, sortByOrder, herdrBadge, initials, MOTION_MS, motionState, inMotion, motionTick, keptSource, keptWrites, dropPlan, keepItem, liveKeep, keptExactly } from "./apps.js";
 
 // What's here: the space a spaces provider shares, else every app with a
 // window (see hereFrom).
@@ -85,6 +86,13 @@ export default class Apps extends View {
         }
       }
       if (motionTick(this.motion)) cx.notify();
+      // The app whose card is open is lit (the popover and the app menu
+      // share which).
+      const lit = shared("lit");
+      if (lit !== this.lit) {
+        this.lit = lit;
+        cx.notify();
+      }
     });
   }
 
@@ -158,7 +166,7 @@ export default class Apps extends View {
     const size = props().icon ?? 40;
     const offset = flat ? e.position.x - e.bounds.x : e.position.y - e.bounds.y;
     const shown = list.filter((a) => a.bundle !== drag.bundle).map((a) => a.bundle);
-    const slot = dropSlot(offset, size + Math.round(size / 20), shown.length);
+    const slot = dropSlot(offset, size + iconGap(size), shown.length);
     const drop = shared("app-drop");
     if (drop?.group !== group() || drop.slot !== slot) share("app-drop", { group: group(), section: section(), holds: holds(), slot, shown });
   }
@@ -184,6 +192,7 @@ export default class Apps extends View {
   // The drop zone of an empty section: the app icon's shape, outlined.
   zone(size, t) {
     const lit = this.drop !== null;
+    const shape = iconShape(size);
     return div()
       .id("drop-zone")
       .flex_none()
@@ -193,11 +202,11 @@ export default class Apps extends View {
       .justify_center()
       .child(
         div()
-          .size(Math.round(size * 0.8))
-          .rounded(Math.round(size * 0.175))
-          .border_1()
+          .size(Math.round(shape.size))
+          .rounded(Math.round(shape.radius))
+          .border(t.component.line.width)
           .border_color(lit ? t.muted : t.border)
-          .when(lit, (el) => el.bg(t.tile)),
+          .when(lit, (el) => el.bg(t.selected)),
       );
   }
 
@@ -233,14 +242,21 @@ export default class Apps extends View {
   }
 
   app(a, t, sigs) {
+    const c = t.component;
     const frame = props().frame;
     const size = props().icon ?? 40;
+    // The app icon's shape in its box (the icon size is a setting).
+    const shape = iconShape(size);
     // What wants you in it (the bus).
     const badge = badgeFor(a.bundle, sigs);
     // A mod in the icon's place, when the rail's routes give the app one.
     const routed = route(a.bundle, "rail");
+    // Its card is open: the wash behind the glyph (the design's current
+    // card), in the icon's shape.
+    const lit = this.lit === a.bundle || (a.tile && a.active);
+    const wash = div().absolute().top(shape.inset).left(shape.inset).size(shape.size).rounded(shape.radius).bg(t.selected);
     const face = a.tile
-      ? // A tile: its mod's icon on the app icon's shape, filled while it's
+      ? // A tile: its mod's icon on the app icon's shape, lit while it's
         // the focused window.
         div()
           .relative()
@@ -248,13 +264,13 @@ export default class Apps extends View {
           .flex()
           .items_center()
           .justify_center()
-          .child(div().absolute().top(size * 0.1).left(size * 0.1).size(size * 0.8).rounded(size * 0.175).when(a.active, (el) => el.bg(t.tile)))
           .child(svg(`icons/${a.icon}.svg`).size(Math.round(size / 2)).text_color(a.active ? t.fg : t.muted))
       : routed
         ? div().size(size).child(Mod(routed, `rail:${a.bundle}:${routed}`, JSON.stringify(routedProps(size, a.bundle, a.name))))
         : a.icon
-          ? image(a.icon).size(size).when(!a.running, (el) => el.opacity(0.85))
-          : // No icon: its initials on an icon tile (a fill and its glyph).
+          ? image(a.icon).size(size)
+          : // No icon: its initials on an icon tile (a fill and its glyph),
+            // the glyph as big against the tile as the theme's icon tiles.
             div()
               .size(size)
               .flex()
@@ -262,35 +278,50 @@ export default class Apps extends View {
               .justify_center()
               .child(
                 div()
-                  .size(Math.round(size * 0.6))
-                  .rounded(Math.round(size * 0.15))
+                  .size(Math.round(shape.size))
+                  .rounded(Math.round(shape.radius))
                   .bg(t.iconGray)
                   .flex()
                   .items_center()
                   .justify_center()
-                  .text_size(Math.round(size * 0.28))
-                  .font_weight(600)
+                  .font_family(t.font)
+                  .text_size(Math.round((shape.size * c.icon.tileGlyph) / c.icon.tileSize))
+                  .font_weight(t.type.headline.weight)
                   .text_color(t.onIcon)
                   .child(initials(a.name)),
               );
-    // Herdr: how its agents are doing, on the icon's corner.
-    const agentBadge = a.name?.toLowerCase() === "herdr" ? JSON.parse(this.herdr ?? "null") : null;
+    // Herdr: how its agents are doing. Working: a loader on a rail-coloured
+    // circle at the icon's lower corner. Waiting on you or failed: it wants
+    // you, an alert dot at the upper corner (a signal's count takes that
+    // place first).
+    const herd = a.name?.toLowerCase() === "herdr" ? JSON.parse(this.herdr ?? "null") : null;
+    const working = Boolean(herd) && !herd.urgent;
+    const wants = badge ? badgeOf(Number(badge.text), { kind: badge.urgent ? "alert" : "quiet" }) : herd?.urgent ? badgeOf(true) : null;
+    const ring = c.icon.smallSize + 2 * t.space["1"];
+    const corner = shape.inset - ring / 2;
     const box = div()
       .relative()
       .size(size)
       .flex_none()
+      .when(lit, (el) => el.child(wash))
       .child(face)
-      .when(Boolean(agentBadge), (el) =>
+      .when(working, (el) =>
         el.child(
           div()
             .absolute()
-            .bottom(-2)
-            .right(-2)
-            .rounded(8)
+            .bottom(corner)
+            .right(corner)
+            .size(ring)
+            .rounded(t.radius.full)
             .bg(t.rail)
-            .child(svg(`icons/${agentBadge?.icon}.svg`).size(14).text_color(agentBadge?.urgent ? t.alert : t.fg)),
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(svg(`icons/${herd?.icon}.svg`).size(c.icon.smallSize).text_color(t.fg)),
         ),
-      );
+      )
+      // The badge on the box's upper corner: a count, or a dot.
+      .when(Boolean(wants), (el) => el.child(div().absolute().top(0).right(0).child(wants)));
     return div()
       .id(`app-${a.bundle}`)
       .relative()
@@ -317,39 +348,18 @@ export default class Apps extends View {
         const anchor = { x: frame.x + e.bounds.x, y: frame.y + e.bounds.y, width: e.bounds.width, height: e.bounds.height };
         // Its windows, then what you can do with the app (app-menu); a
         // tile's menu offers Close.
-        const { frame: at, fit } = menuFrame(anchor, props().side);
+        const { frame: at, fit } = menuFrame(anchor, props().side, theme().component.menu.width);
         share("lit", a.bundle);
         const tile = a.tile ? { pid: a.window.pid, title: a.name } : null;
         // Keep in Rail or Remove from Rail acts on this section's list.
         const keep = keepItem(source(), section(), holds(), a.bundle);
         openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { bundle: a.bundle, name: a.name, running: a.running, tile, keep, at, fit } });
       })
-      .child(
-        box.when(Boolean(badge), (el) =>
-          el.child(
-            // A 14 pt pill on the box's corner, red when
-            // urgent, else a dark grey, white digits a point low.
-            div()
-              .absolute()
-              .top(0)
-              .right(0)
-              .min_w(14)
-              .h(14)
-              .px(3)
-              .pt(1)
-              .rounded(7)
-              .bg(badge?.urgent ? t.alert : t.quiet)
-              .flex()
-              .items_center()
-              .justify_center()
-              .text_size(9)
-              .font_weight(600)
-              .text_color(t.onAlert)
-              .child(badge?.text ?? ""),
-          ),
-        ),
-      )
-      .when(a.running, (el) => el.child(dot(dotPlace(props().side, size)).size(4).rounded(2).bg(a.active ? t.fg : t.dim)));
+      .child(box)
+      // Running: a dot beside it, in fg while it's in front.
+      .when(a.running, (el) =>
+        el.child(dot(dotPlace(props().side, size, c.rail.dot)).size(c.rail.dot).rounded(t.radius.full).bg(a.active ? t.fg : t.dim)),
+      );
   }
 
   render() {
@@ -391,12 +401,12 @@ export default class Apps extends View {
     else if (this.drop !== null) rows.splice(Math.min(this.drop, rows.length), 0, div().id("gap").flex_none().size(size));
     // A row on the bottom rail, a column on the sides; never empty, so an
     // app can be dropped into it.
-    const box = flat ? h_flex().h_full().min_w(16) : v_flex().w_full().min_h(16);
-    // Space between icons as in the Dock (2 at 40 pt).
+    const box = flat ? h_flex().h_full().min_w(t.component.icon.size) : v_flex().w_full().min_h(t.component.icon.size);
+    // Space between icons as in the Dock (iconGap: 2 at 40 pt).
     return box
       .id(`apps-${holds()}-${section()}`)
       .items_center()
-      .gap(Math.round(size / 20))
+      .gap(iconGap(size))
       .on_mouse_move((e) => this.over(e, ordered))
       .on_hover((h) => {
         const drop = shared("app-drop");

@@ -24,7 +24,6 @@ import {
   snapIcon,
   thickness,
   gap,
-  withAlpha,
   resolveSections,
   railParts,
   withSize,
@@ -161,7 +160,7 @@ export default class Rail extends View {
     const p = pointer();
     const side = this.side();
     const anchor = side === "bottom" ? { x: Math.round(p.x), y: r.y, width: 1, height: r.height } : { x: r.x, y: Math.round(p.y), width: r.width, height: 1 };
-    const { frame: at, fit } = menuFrame(anchor, side);
+    const { frame: at, fit } = menuFrame(anchor, side, theme().component.menu.width);
     openSurface("app-menu", { frame: at, key: "app-menu", fit, props: { section: menu, at, fit } });
   }
 
@@ -298,17 +297,30 @@ export default class Rail extends View {
     cx.notify();
   }
 
+  // The `rail` surface's look: its edge and shadow (mod.json, yours over
+  // it), and its corners: yours (the `surface` setting's radius), else the
+  // theme's rail.radius.
+  look() {
+    const t = theme();
+    const own = settings().surface;
+    const s = surface("rail") ?? { edge: true, shadow: true };
+    return { ...s, radius: typeof own?.radius === "number" && own.radius >= 0 ? own.radius : t.component.rail.radius };
+  }
+
   render() {
     const t = theme();
+    const c = t.component;
     const side = this.side();
     const flat = side === "bottom";
     const s = settings();
     const icon = this.icon;
     const thick = this.frame ? (flat ? this.frame.height : this.frame.width) : thickness(icon);
-    const line = withAlpha(t.fg, 0.15);
     const resolved = this.resolved();
-    // Lines between the sections, inset.
-    const drawn = (key) => (flat ? div().h(thick - 16).w(1).mx(6) : div().w(thick - 8).h(1).my(6)).id(key).flex_none().bg(line);
+    // Lines between the sections, inset by the rail's padding, rail.gap
+    // from what's on either side (the body's gap between parts included).
+    const lineRoom = Math.max(0, c.rail.gap - gap(icon));
+    const inset = thick - 2 * c.rail.padding;
+    const drawn = (key) => (flat ? div().h(inset).w(c.line.width).mx(lineRoom) : div().w(inset).h(c.line.width).my(lineRoom)).id(key).flex_none().bg(t.border);
     // Right-click: the section menu, for the part's section (`inside`: a
     // section's own space, not a line). App icons stop it for their own.
     const menuOn = (el, pos, inside) =>
@@ -330,8 +342,8 @@ export default class Rail extends View {
         .items_center()
         .justify_center()
         // Lit under the pointer, as the rail's edges are.
-        .rounded(3)
-        .hover((st) => st.bg(withAlpha(t.fg, 0.12)))
+        .rounded(t.radius.sm)
+        .hover((st) => st.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => {
           cx.stop_propagation();
           this.press("section", { index: c.sizes.index, source: resolved.source });
@@ -360,9 +372,9 @@ export default class Rail extends View {
         .when(!flat, (el) => el.w(glyph));
     // An item: hovering (or clicking) opens its card. Items that act on a
     // click themselves (Trash opens the Trash) stop it.
-    const item = (c, pos) =>
+    const item = (it, pos) =>
       div()
-        .id(`card-${c.mod}`)
+        .id(`card-${it.mod}`)
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
           // Its card doesn't open over the menu.
@@ -370,17 +382,18 @@ export default class Rail extends View {
           this.sectionMenuAt(pos, true);
         })
         .flex_none()
-        // The app icon's shape lights on hover and while its card is open.
-        .rounded(Math.round(glyph * 0.175))
-        .hover((st) => st.bg(t.tile))
-        .when(this.lit === c.mod, (el) => el.bg(t.tile))
-        .on_mouse_move((e, cx) => this.card(c.mod, e.bounds, false, cx))
+        // The app icon's corners (a proportion of the icon size, a
+        // setting) light on hover, and while its card is open.
+        .rounded(Math.round(glyph * 0.175)) // literal: macOS's app icon corner, 17.5% of its side
+        .hover((st) => st.bg(t.hover))
+        .when(this.lit === it.mod, (el) => el.bg(t.selected))
+        .on_mouse_move((e, cx) => this.card(it.mod, e.bounds, false, cx))
         .on_hover((h) => {
-          if (!h && this.pendingItem === c.mod) this.pendingItem = null;
+          if (!h && this.pendingItem === it.mod) this.pendingItem = null;
         })
         // A click has no bounds of its own: where the pointer last rested.
-        .on_click((_e, cx) => this.card(c.mod, this.itemAt?.[c.mod], true, cx))
-        .child(small === "row" ? mod(c) : bare(c));
+        .on_click((_e, cx) => this.card(it.mod, this.itemAt?.[it.mod], true, cx))
+        .child(small === "row" ? mod(it) : bare(it));
     const gapOf = gap(glyph);
     // An items section as drawn: in a row, in twos across the rail (columns
     // on the bottom, rows on a side).
@@ -426,16 +439,19 @@ export default class Rail extends View {
     // pointer anywhere on screen: the icons grow a step at a time.
     // The edges stop where the panel's corners curve (the panel clips to
     // its rectangle, not its rounding), so their light stays inside it.
-    const curve = (surface("rail") ?? { radius: 12 }).radius;
+    const look = this.look();
+    const curve = look.radius;
     // Sized outright, not by insets alone: the pointer's resize arrow
     // didn't show over strips sized by their insets.
     const across = this.frame ? this.frame.width : thick;
     const alongLen = this.frame ? this.frame.height : 0;
     const strip = (len) => Math.max(0, len - 2 * curve);
-    let handle = div().id("resize").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
+    // The grab strips are the rail's padding wide.
+    const grab = c.rail.padding;
+    let handle = div().id("resize").absolute().hover((st) => st.bg(t.hover));
     handle = flat
-      ? handle.top(0).left(curve).w(strip(across)).h(6).cursor_ns_resize()
-      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).h(strip(alongLen)).w(6).cursor_ew_resize();
+      ? handle.top(0).left(curve).w(strip(across)).h(grab).cursor_ns_resize()
+      : (side === "right" ? handle.left(0) : handle.right(0)).top(curve).h(strip(alongLen)).w(grab).cursor_ew_resize();
     handle = handle.on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
       this.press("edge");
@@ -445,30 +461,29 @@ export default class Rail extends View {
     const position = s.position ?? "center";
     const end = (atEnd) => {
       // Lit while the pointer is on it, as the inner edge is.
-      let el = div().id(atEnd ? "length-end" : "length-start").absolute().hover((st) => st.bg(withAlpha(t.fg, 0.12)));
+      let el = div().id(atEnd ? "length-end" : "length-start").absolute().hover((st) => st.bg(t.hover));
       el = flat
-        ? (atEnd ? el.right(0) : el.left(0)).top(curve).h(strip(alongLen)).w(6).cursor_ew_resize()
-        : (atEnd ? el.bottom(0) : el.top(0)).left(curve).w(strip(across)).h(6).cursor_ns_resize();
+        ? (atEnd ? el.right(0) : el.left(0)).top(curve).h(strip(alongLen)).w(grab).cursor_ew_resize()
+        : (atEnd ? el.bottom(0) : el.top(0)).left(curve).w(strip(across)).h(grab).cursor_ns_resize();
       return el.on_mouse_down("left", (_e, cx) => {
         cx.stop_propagation();
         this.press("length", { end: atEnd });
       });
     };
-    // A little room at the start, more at the
-    // end; half the rail's spare thickness at each end on the bottom.
+    // The rail's padding at its ends; across the bottom, half the rail's
+    // spare thickness at each end.
     const pad = Math.round((thick - icon) / 2);
-    const body = (flat ? h_flex().px(pad) : v_flex().pt(6).pb(12))
+    const body = (flat ? h_flex().px(pad) : v_flex().py(c.rail.padding))
       .size_full()
       // Centered, then nudged right on the left edge (padding twice the
       // nudge moves the center by it).
       .when(side === "left", (el) => el.pl(2 * LEFT_NUDGE))
       .items_center()
-      .gap(Math.round(icon / 20))
+      // Between icons as in the Dock (gap: 2 at 40 pt).
+      .gap(gap(icon))
       .children(parts);
-    // The `rail` surface's look, without glass:
-    // a solid fill, rounded, the palette's border for its edge, a soft
-    // shadow (tint is how much color lies over glass: none here).
-    const look = surface("rail") ?? { radius: 12, edge: true, shadow: true };
+    // The `rail` surface's look, without glass: a solid fill, rounded, an
+    // outline for its edge, the design's one shadow.
     const panel = (flat ? h_flex() : v_flex())
       .id("rail")
       .relative()
@@ -476,8 +491,10 @@ export default class Rail extends View {
       .overflow_hidden()
       .rounded(look.radius)
       .bg(t.rail)
-      .when(look.edge, (el) => el.border_1().border_color(t.border))
-      .when(look.shadow, (el) => el.shadow_lg());
+      .font_family(t.font)
+      .when(look.edge, (el) => el.border(c.line.width).border_color(t.border))
+      // literal: the design's one shadow (§5); elements only have presets
+      .when(look.shadow, (el) => el.shadow_md());
     // In its window, with room around it for the shadow.
     const room = this.room ?? roomFor(side, s.margin);
     return div()

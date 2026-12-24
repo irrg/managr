@@ -141,8 +141,7 @@ export function appsFor(holds, running, keep, badges, iconOf, where = {}) {
 // icon on a side rail (top aligned, growing down), above it on the bottom
 // (growing up).
 export const MENU_WIDTH = 220;
-export function menuFrame(anchor, side = "left") {
-  const width = MENU_WIDTH;
+export function menuFrame(anchor, side = "left", width = MENU_WIDTH) {
   if (side === "right") return { frame: { x: anchor.x - 6 - width, y: anchor.y, width, height: 40 }, fit: "start" };
   if (side === "bottom") return { frame: { x: anchor.x, y: anchor.y - 6 - 40, width, height: 40 }, fit: "end" };
   return { frame: { x: anchor.x + anchor.width + 6, y: anchor.y, width, height: 40 }, fit: "start" };
@@ -183,13 +182,13 @@ export function clickPlan(bundle, spaces = [], pinned = false, windows = []) {
 // Mods can't import each other, so mods/rail/rail.js has a copy: the two
 // must match (test/pop-frame.test.js checks).
 export const POP_WIDTH = 300;
-export function popFrame(anchor, side = "left") {
+export function popFrame(anchor, side = "left", width = POP_WIDTH) {
   // Beside a side rail, centered on the row; the window keeps that middle
   // as it fits its content, moving to stay on the screen ("center").
   const middle = Math.round(anchor.y + anchor.height / 2 - 30);
-  if (side === "right") return { frame: { x: anchor.x - 10 - POP_WIDTH, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
-  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width: POP_WIDTH, height: 60 }, fit: "end" };
-  return { frame: { x: anchor.x + anchor.width + 10, y: middle, width: POP_WIDTH, height: 60 }, fit: "center" };
+  if (side === "right") return { frame: { x: anchor.x - 10 - width, y: middle, width, height: 60 }, fit: "center" };
+  if (side === "bottom") return { frame: { x: anchor.x - 8, y: anchor.y - 10 - 60, width, height: 60 }, fit: "end" };
+  return { frame: { x: anchor.x + anchor.width + 10, y: middle, width, height: 60 }, fit: "center" };
 }
 
 // An app's badge: how many signals want you in it
@@ -200,11 +199,12 @@ export function badgeFor(bundle, signals) {
   return null;
 }
 
-// Where the running dot sits around an icon (40 pt unless given): on the rail's outer
-// edge (toward the screen's edge), centered along the icon, as the Dock
-// does. As { top | bottom | left | right } offsets in points.
-export function dotPlace(side, icon = 40) {
-  const mid = icon / 2 - 2;
+// Where the running dot (`dot` across, the theme's rail.dot) sits around an
+// icon (40 pt unless given): on the rail's outer edge (toward the screen's
+// edge), centered along the icon, as the Dock does. As
+// { top | bottom | left | right } offsets in points.
+export function dotPlace(side, icon = 40, dot = 4) {
+  const mid = icon / 2 - dot / 2;
   // round(icon × 0.15) in from the rail's edge,
   // the icon centered in a rail round(icon × 1.55) thick.
   const out = Math.round(icon * 0.15) - (Math.round(icon * 1.55) - icon) / 2;
@@ -212,6 +212,20 @@ export function dotPlace(side, icon = 40) {
   if (side === "right") return { right: out, top: mid };
   return { bottom: -5, left: mid };
 }
+
+// The shape macOS draws app icons in, inside an icon's box of `icon`
+// points: its side, corner radius and inset (Apple's icon grid: 80% of the
+// box, a tenth in from each edge). The icon size is a setting, not a token,
+// so these scale with it.
+export function iconShape(icon) {
+  return { size: icon * 0.8, radius: icon * 0.175, inset: icon * 0.1 };
+}
+
+// Space between icons, as in the Dock: 2 at the standard 40 pt. App icons
+// carry their own clear margin (iconShape's inset), so this is the gap
+// between their boxes, not their shapes. mods/rail/rail.js's gap() is the
+// same.
+export const iconGap = (icon) => Math.round(icon / 20);
 
 // The props a mod gets in an app's place on the rail (the rail's
 // `routes`): its box and the app icon's shape
@@ -222,7 +236,7 @@ export function routedProps(icon, bundle, name) {
     size: "icon",
     width: icon,
     height: icon,
-    icon: { size: icon * 0.8, radius: icon * 0.175, inset: icon * 0.1 },
+    icon: iconShape(icon),
     app: bundle,
     name,
   };
