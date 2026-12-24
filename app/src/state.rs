@@ -64,6 +64,11 @@ fn locked<T>(path: &std::path::Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// The keys saved, in no order: none before Managr has saved anything.
+pub fn keys() -> Vec<String> {
+    read().keys().cloned().collect()
+}
+
 pub fn get(key: &str) -> Option<Value> {
     read().get(key).cloned()
 }

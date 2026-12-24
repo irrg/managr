@@ -251,7 +251,11 @@ fn the_shipped_themes_and_the_designs_check() {
         let r = check_at(&root.join(file), &file.replace(['/', '.'], "-"), None);
         assert_eq!(r.code, 0, "{file}\nstdout: {}\nstderr: {}", r.stdout, r.stderr);
         assert!(r.stdout.contains("(a theme)"), "{file}: {}", r.stdout);
-        assert!(!r.stderr.contains("warning"), "{file}: {}", r.stderr);
+        // The design's managr.json is no longer byte for byte Managr's own
+        // (that has setup's `mods` block, decision 0040), so it's checked
+        // as a file of yours that takes Managr's name: that warning only.
+        let stderr: Vec<&str> = r.stderr.lines().filter(|l| !(file.starts_with("../docs") && l.contains("a theme of yours called managr isn't used"))).collect();
+        assert!(!stderr.iter().any(|l| l.contains("warning")), "{file}: {}", r.stderr);
     }
 }
 

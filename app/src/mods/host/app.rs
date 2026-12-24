@@ -13,8 +13,9 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             });
             Ok(HostValue::Null)
         })
-        .function("openPreferences", |_| {
-            request(Request::Preferences);
+        .function("openPreferences", |a| {
+            let page = a.string(0).ok().filter(|p| crate::prefs::PAGES.contains(p)).map(String::from);
+            request(Request::Preferences(page));
             Ok(HostValue::Null)
         })
         // The mods that open as tiles (on), and opening one.

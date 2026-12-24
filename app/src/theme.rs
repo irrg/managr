@@ -498,7 +498,8 @@ fn build(name: &str, merged: &Value) -> Result<Theme, Vec<String>> {
 /// Managr's own theme, resolved.
 pub fn default_theme() -> Arc<Theme> {
     static THEME: OnceLock<Arc<Theme>> = OnceLock::new();
-    THEME.get_or_init(|| Arc::new(build(DEFAULT_NAME, &Value::Object(default_map().clone())).expect("app/theme/managr.json resolves"))).clone()
+    // Resolved as any theme is (over itself), so its `mods` block counts.
+    THEME.get_or_init(|| Arc::new(resolve(DEFAULT_NAME, &Map::new()).expect("app/theme/managr.json resolves"))).clone()
 }
 
 /// What `theme()` gives mod `mod_name`, for one appearance: the theme with
@@ -890,9 +891,27 @@ mod tests {
     }
 
     #[test]
+    fn setups_card_is_wider_in_managrs_theme_and_no_one_elses() {
+        let theme = default_theme();
+        for dark in [false, true] {
+            assert_eq!(for_mod(&theme, "setup", dark)["component"]["card"]["width"], 348);
+            assert_eq!(for_mod(&theme, "popover", dark)["component"]["card"]["width"], 276);
+        }
+        // A theme of yours that sets every card's width keeps setup's.
+        let mine = resolve("mine", &map(r##"{ "component": { "card": { "width": 300 } } }"##)).unwrap();
+        assert_eq!(for_mod(&mine, "setup", true)["component"]["card"]["width"], 348);
+        assert_eq!(for_mod(&mine, "wifi", true)["component"]["card"]["width"], 300);
+    }
+
+    #[test]
     fn the_shipped_themes_are_the_designs_files() {
-        // app/theme/*.json are the design package's, as written.
-        assert_eq!(*default_map(), {
+        // app/theme/*.json are the design package's, as written, but for
+        // Managr's `mods` block: setup's 348-wide card, which components.md
+        // §6 sets as a scoped card.width (the package's file has none).
+        assert_eq!(default_map().get("mods"), Some(&serde_json::json!({ "setup": { "component": { "card": { "width": 348 } } } })));
+        let mut shipped = default_map().clone();
+        shipped.remove("mods");
+        assert_eq!(shipped, {
             let mut m = design("managr.json");
             if let Some(Value::Object(roles)) = m.get_mut("semantic") {
                 for v in roles.values_mut() {

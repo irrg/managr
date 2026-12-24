@@ -135,5 +135,11 @@
     "section": { "gap": "{space.6}", "headingGap": "{space.3}", "radius": "{radius.xl}", "paddingY": "{space.2}" },
     "tile": { "padding": "{space.6}", "barHeight": 36, "closeSize": 14, "sidebarWidth": 196, "sidebarInset": "{space.4}", "sidebarRadius": "{radius.3xl}" },
     "rail": { "radius": "{radius.4xl}", "padding": "{space.4}", "gap": "{space.4}", "dot": 4 }
+  },
+
+  // Tier 4: one mod's own look (decision 0039). Setup's card is wider than
+  // a popover's (components.md §6). Not in the design package's file.
+  "mods": {
+    "setup": { "component": { "card": { "width": 348 } } }
   }
 }

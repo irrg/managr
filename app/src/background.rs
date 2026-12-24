@@ -85,9 +85,11 @@ fn quit(cx: &mut App) {
 fn requests(cx: &mut App) {
     for request in mods::take_requests() {
         match request {
-            mods::Request::Preferences => open_preferences(),
+            mods::Request::Preferences(None) => open_preferences(),
+            mods::Request::Preferences(Some(page)) => prefs::show_page(&page),
             mods::Request::OpenTile(name) => tile::open(&name),
             mods::Request::Quit => quit(cx),
+            mods::Request::Setup(step) => crate::setup::open(step, cx),
         }
     }
 }

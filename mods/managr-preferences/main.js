@@ -38,6 +38,8 @@ import {
   openInTerminal,
   settings,
   setSetting,
+  openSetup,
+  preferencesPage,
 } from "managr";
 import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, NO_PERMISSIONS, validModName, skillView, cliView, canRemove, railKeep } from "./prefs.js";
 
@@ -108,11 +110,15 @@ export default class Preferences extends View {
       this.createMod(cx);
       cx.notify();
     });
+    // Opened at a page (setup's Write a Mod with AI…): that page.
+    this.openAt(preferencesPage(), cx);
     // Each second: the mods (a switch flipped elsewhere), and the block if
-    // settings.json changed under it; Managr's permissions every two.
+    // settings.json changed under it; Managr's permissions every two; a
+    // page asked for while open.
     let tick = 0;
     cx.timer.every(1000, (cx) => {
       tick += 1;
+      if (this.openAt(preferencesPage(), cx)) cx.notify();
       // Drawn again only when something changed.
       let changed = false;
       const mods = modList();
@@ -137,6 +143,16 @@ export default class Preferences extends View {
       if (this.section === "permissions" && tick % 2 === 0) this.refreshPermissions(cx);
       if (changed) cx.notify();
     });
+  }
+
+  // Shows the page Managr was asked to open Preferences at: "ai", Mods ›
+  // New Mod with AI…. True if it moved.
+  openAt(page, cx) {
+    if (page !== "ai") return false;
+    this.section = "mods";
+    this.ai = true;
+    this.refreshAI(cx);
+    return true;
   }
 
   // Managr's and the mods' helpers' permissions (asked off the UI
@@ -420,6 +436,8 @@ export default class Preferences extends View {
               }),
             ),
           )
+          // Setup's card again (MAN-30 gives it a page of its own).
+          .when(m.name === "rail", (el) => el.child(this.button("open-setup", "Open Setup…", t, () => openSetup())))
           .when(m.yours, (el) => el.child(this.button("show-mod", "Show in Finder", t, () => revealMod(m.name))))
           .when(m.builtIn && m.yours, (el) =>
             el.child(

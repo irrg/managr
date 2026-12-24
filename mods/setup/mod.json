@@ -1,0 +1,7 @@
+{
+  "spec": "0.6",
+  "title": "Setup",
+  "icon": "sparkles",
+  "fixed": true,
+  "writes": ["rail"]
+}

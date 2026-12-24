@@ -6,17 +6,28 @@
 // Signals that belong to no app (sent to Managr's bus without an `app`)
 // show here too: a red dot on the gear, drawn like the Trash's dot, and the
 // signals at the top of the card. Nothing on the rail moves for them.
+//
+// While window access was skipped in setup, the gear has a quiet dot
+// (never an alert: nothing wants you), and its card leads back to setup's
+// Windows step.
 import { View, div, svg } from "gpui-kit";
 import { card, section, row, badge, iconButton } from "managr/ui";
-import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal, closeWindow, share } from "managr";
+import { theme, props, openPreferences, tiles, openTile, quit, signals, openSignal, dismissSignal, closeWindow, share, setupState, windowAccess, openSetup } from "managr";
 import { orphans, fingerprint } from "./orphans.js";
+import { accessSkipped } from "./access.js";
 
 export default class Preferences extends View {
   init(_props, cx) {
     this.orphans = orphans(signals());
     this.seen = fingerprint(this.orphans);
+    this.skipped = accessSkipped(setupState(), windowAccess());
     // The bus is in-process, so checking each second costs next to nothing.
     cx.timer.every(1000, (cx) => {
+      const skipped = accessSkipped(setupState(), windowAccess());
+      if (skipped !== this.skipped) {
+        this.skipped = skipped;
+        cx.notify();
+      }
       const list = orphans(signals());
       const now = fingerprint(list);
       if (now !== this.seen) {
@@ -83,7 +94,10 @@ export default class Preferences extends View {
         .justify_center()
         .relative()
         .child(svg("icons/settings.svg").size(glyph).text_color(t.muted))
-        .when(this.orphans.length > 0, (el) => el.child(div().absolute().top(edge(p.height)).right(edge(p.width)).child(badge(true))));
+        .when(this.orphans.length > 0, (el) => el.child(div().absolute().top(edge(p.height)).right(edge(p.width)).child(badge(true))))
+        // Window access skipped: a quiet dot, where the alert one goes
+        // (which replaces it).
+        .when(this.skipped && this.orphans.length === 0, (el) => el.child(div().absolute().top(edge(p.height)).right(edge(p.width)).child(badge(true, { kind: "quiet" }))));
     }
     const list = tiles();
     // Managr's menu: what wants you, then Preferences and the tiles, then
@@ -91,6 +105,21 @@ export default class Preferences extends View {
     return card(
       { title: "Managr", bare: true },
       this.orphans.length > 0 ? section(...this.orphans.map((s) => this.signalRow(s))) : null,
+      // Back to setup's Windows step.
+      this.skipped
+        ? section(
+            row("Windows and badges are off", null, {
+              id: "setup-windows",
+              subtitle: "Allow window access…",
+              icon: badge(true, { kind: "quiet" }),
+              onClick: () => {
+                openSetup("windows");
+                share("lit", null);
+                closeWindow();
+              },
+            }),
+          )
+        : null,
       section(this.row("open-preferences", "Preferences…", () => openPreferences()), ...list.map((m) => this.row(`tile-${m.name}`, `Open ${m.title}`, () => openTile(m.name)))),
       section(this.row("quit", "Quit Managr", () => quit())),
     );

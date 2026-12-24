@@ -5,6 +5,7 @@ mod app;
 mod helpers;
 mod preferences;
 mod provider;
+mod setup;
 mod signals;
 mod surfaces;
 mod windows;
@@ -17,9 +18,13 @@ use super::*;
 /// a tile, quit. The rail carries these out.
 #[derive(Clone, Debug)]
 pub enum Request {
-    Preferences,
+    /// Preferences, at a page of it when given one (`"ai"`: New Mod with
+    /// AI…).
+    Preferences(Option<String>),
     OpenTile(String),
     Quit,
+    /// The setup card, at a step when given one (setup.rs).
+    Setup(Option<String>),
 }
 
 pub(super) static REQUESTS: std::sync::Mutex<Vec<Request>> = std::sync::Mutex::new(Vec::new());
@@ -32,6 +37,12 @@ pub(super) fn request(r: Request) {
 /// what isn't a mod (a managr:// link, open_url.rs).
 pub fn open_tile_later(name: String) {
     request(Request::OpenTile(name));
+}
+
+/// Opens setup on Managr's next tick, as a mod's openSetup() does: for a
+/// tile's request over Managr's socket (broker.rs).
+pub fn open_setup_later(step: Option<String>) {
+    request(Request::Setup(step));
 }
 
 /// What mods asked for since the last time this was asked.
@@ -117,6 +128,15 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         // agents() would start herdr-core's client (a process) on first call.
         "appOrder" | "tiles" | "signals" | "modList" | "agents" => HostValue::Array(Vec::new()),
         "asksWaiting" => HostValue::Bool(false),
+        // Setup, as on a fresh Mac: no record, window access not allowed,
+        // the Dock at the bottom (the setup mod's previews come from its
+        // props in a check).
+        "setupState" | "preferencesPage" => HostValue::Null,
+        "windowAccess" => json_to_host(&serde_json::json!({
+            "status": "denied", "page": "System & App Protection Override", "byHand": true,
+            "url": crate::permissions::accessibility_url(), "sample": true,
+        })),
+        "dockEdge" => HostValue::Str("bottom".into()),
         // Icons aren't drawn in a check; null means "no icon" to a mod.
         // (Network facts, apps, windows and events have samples: sample().)
         "shared" | "share" | "provider" | "route" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" => HostValue::Null,
@@ -202,6 +222,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     // Preferences' functions (other mods' settings, switches, copies,
     // relaunching) are only Preferences': any other mod could misuse them.
     let preferences = name == PREFERENCES;
+    let caller_trusted = caller.trusted;
     let m = HostModule::new(id)
         // True while `Managr check` loads the mod: skip side effects.
         .function("checking", move |_| Ok(HostValue::Bool(checking)))
@@ -243,13 +264,20 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     let m = windows::register(m, name.clone());
     let m = provider::register(m, name.clone());
     let m = helpers::register(m, caller);
+    let m = setup::register(m, name.clone());
     let m = if preferences { preferences::register(m) } else { m };
+    // Asking macOS for window access and saving setup's record are only
+    // the setup mod's.
+    // The built-in one only: a mod of yours called setup doesn't get them.
+    // A check sees them (as stubs that do nothing), for any folder it checks.
+    let own_setup = name == crate::setup::MOD && (caller_trusted || checking);
+    let m = if own_setup { setup::register_own(m) } else { m };
     let m = if checking { inert(m, schema, &name, declared) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
-    if preferences {
+    for (only, extra) in [(preferences, PREFERENCES_DECLARATIONS), (own_setup, SETUP_DECLARATIONS)] {
         // Inside the module's braces: before its last closing one.
-        if let Some(end) = declarations.rfind('}') {
-            declarations.insert_str(end, PREFERENCES_DECLARATIONS);
+        if only && let Some(end) = declarations.rfind('}') {
+            declarations.insert_str(end, extra);
         }
     }
     m.declarations(declarations)
@@ -271,6 +299,26 @@ mod tests {
             m.validate().unwrap_or_else(|e| panic!("{name} (trusted {trusted}): {e}"));
             assert!(m.has("request") && m.has("provider") && m.has("nextRequest"), "{name}");
         }
+    }
+
+    #[test]
+    fn only_setup_asks_for_window_access_and_saves_its_record() {
+        for (name, trusted, own) in [("setup", true, true), ("setup", false, false), ("preferences", true, false), (PREFERENCES, true, false), ("my-mod", false, false)] {
+            let m = built(name, trusted);
+            m.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(m.has("windowAccess") && m.has("setupState") && m.has("openSetup"), "{name}");
+            for f in ["askWindowAccess", "saveSetupState", "dockEdge"] {
+                assert_eq!(m.has(f), own, "{name}: {f}");
+            }
+        }
+        // In a check, setup's verbs do nothing.
+        let m = checked("setup");
+        let none = herdr_shell::HostArguments::new([]);
+        for verb in ["askWindowAccess", "saveSetupState", "openSetup"] {
+            assert!(matches!(m.call(verb, &none), Ok(HostValue::Null)), "{verb}");
+        }
+        assert!(matches!(m.call("setupState", &none), Ok(HostValue::Null)));
+        assert_eq!(host_to_json(&m.call("windowAccess", &none).unwrap())["status"], "denied");
     }
 
     #[test]

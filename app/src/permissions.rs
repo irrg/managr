@@ -15,6 +15,9 @@ pub enum Status {
     NotAsked,
     /// Automation: the app isn't running, so macOS can't say.
     Unknown,
+    /// Window access on macOS 27.3 and later: allowed for some apps only
+    /// (Choose Apps), not all of them.
+    Partial,
 }
 
 impl Status {
@@ -24,6 +27,7 @@ impl Status {
             Status::Denied => "Not allowed",
             Status::NotAsked => "Not asked yet",
             Status::Unknown => "Open the app to check",
+            Status::Partial => "Only some apps",
         }
     }
 }
@@ -50,6 +54,7 @@ impl Status {
             Status::Denied => "denied",
             Status::NotAsked => "not_asked",
             Status::Unknown => "unknown",
+            Status::Partial => "partial",
         }
     }
 
@@ -58,6 +63,7 @@ impl Status {
             "allowed" => Status::Allowed,
             "denied" => Status::Denied,
             "not_asked" => Status::NotAsked,
+            "partial" => Status::Partial,
             _ => Status::Unknown,
         }
     }
@@ -73,7 +79,7 @@ fn file(launch: bool) -> std::path::PathBuf {
 pub fn decided() -> Vec<serde_json::Value> {
     all()
         .into_iter()
-        .filter(|p| p.title != "Accessibility" && matches!(p.status, Status::Allowed | Status::Denied))
+        .filter(|p| p.key != "accessibility" && matches!(p.status, Status::Allowed | Status::Denied))
         .map(|p| serde_json::json!({ "title": p.title, "why": p.why, "status": p.status.key(), "label": p.status.label(), "settingsUrl": p.settings_url }))
         .collect()
 }
@@ -109,6 +115,10 @@ pub fn published(launch: bool) -> Vec<Permission> {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> bool;
+    // Since 10.9, so it may be linked as it is. The 27.3 ones may not:
+    // they're looked up (`trust_targets`).
+    static kAXTrustedCheckOptionPrompt: CFTypeRef;
     fn AEDeterminePermissionToAutomateTarget(target: *const std::ffi::c_void, class: u32, id: u32, ask: bool) -> i32;
     fn AECreateDesc(kind: u32, data: *const std::ffi::c_void, size: isize, out: *mut AEDesc) -> i16;
     fn AEDisposeDesc(desc: *mut AEDesc) -> i16;
@@ -122,6 +132,139 @@ struct AEDesc {
 
 const TYPE_APPLICATION_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
 const TYPE_WILDCARD: u32 = u32::from_be_bytes(*b"****");
+
+type CFTypeRef = *const std::ffi::c_void;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFBooleanTrue: CFTypeRef;
+    static kCFBooleanFalse: CFTypeRef;
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
+    fn CFDictionaryCreate(alloc: CFTypeRef, keys: *const CFTypeRef, values: *const CFTypeRef, n: isize, kcb: *const u8, vcb: *const u8) -> CFTypeRef;
+    fn CFRelease(cf: CFTypeRef);
+}
+
+/// The 27.3 constants for asking about all apps (MAN-31):
+/// `kAXTrustedCheckOptionTargetBundleIdentifier` and
+/// `kAXTrustedCheckTargetAllApplications`, both or neither. Looked up at
+/// run time: linked by name, Managr wouldn't launch on 26 or 27.0–27.2,
+/// which don't have them. `lookup` finds a symbol's address.
+fn trust_targets_with(lookup: impl Fn(&std::ffi::CStr) -> *const std::ffi::c_void) -> Option<(CFTypeRef, CFTypeRef)> {
+    let value = |name: &std::ffi::CStr| {
+        let at = lookup(name);
+        // The symbol is the variable; the string is what it holds.
+        let s = if at.is_null() { std::ptr::null() } else { unsafe { *(at as *const CFTypeRef) } };
+        (!s.is_null()).then_some(s)
+    };
+    Some((value(c"kAXTrustedCheckOptionTargetBundleIdentifier")?, value(c"kAXTrustedCheckTargetAllApplications")?))
+}
+
+/// The 27.3 constants on this Mac, or None before 27.3.
+fn trust_targets() -> Option<(CFTypeRef, CFTypeRef)> {
+    trust_targets_with(|name| unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const std::ffi::c_void })
+}
+
+/// `AXIsProcessTrustedWithOptions` with the prompt option, and the
+/// all-applications target when macOS has one.
+fn trusted_with(prompt: bool, targets: Option<(CFTypeRef, CFTypeRef)>) -> bool {
+    unsafe {
+        let mut keys = vec![kAXTrustedCheckOptionPrompt];
+        let mut values = vec![if prompt { kCFBooleanTrue } else { kCFBooleanFalse }];
+        if let Some((target, all)) = targets {
+            keys.push(target);
+            values.push(all);
+        }
+        let options = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), keys.len() as isize, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if options.is_null() {
+            return AXIsProcessTrusted();
+        }
+        let trusted = AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+        trusted
+    }
+}
+
+/// Window access, from the plain check and (on 27.3 and later) the
+/// all-applications one: not trusted at all is Denied; trusted for all
+/// apps, or on a macOS where it's all or nothing (`all` None), Allowed;
+/// trusted for some apps only, Partial.
+fn accessibility_from(trusted: bool, all: Option<bool>) -> Status {
+    match (trusted, all) {
+        (false, _) => Status::Denied,
+        (true, Some(false)) => Status::Partial,
+        (true, _) => Status::Allowed,
+    }
+}
+
+/// Whether Managr may read other apps' windows, checked now (macOS says
+/// not to keep the answer: it can change at any time). Never asks.
+pub fn accessibility() -> Status {
+    let trusted = unsafe { AXIsProcessTrusted() };
+    if !trusted {
+        return Status::Denied;
+    }
+    accessibility_from(true, trust_targets().map(|t| trusted_with(false, Some(t))))
+}
+
+/// Whether macOS has the 27.3 way of granting window access (added by
+/// hand, all apps or some): the symbols, not the version, decide.
+pub fn accessibility_by_hand() -> bool {
+    trust_targets().is_some()
+}
+
+/// Asks macOS about window access with its prompt, once per run: on 27.3
+/// and later for all apps, which puts Managr under + › Recently Requested
+/// (it shows no alert there); before, macOS's own alert. Then opens the
+/// System Settings page. Again later (Open Again), only the page opens.
+pub fn ask_accessibility() {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !ASKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        trusted_with(true, trust_targets());
+    }
+    open_settings(&accessibility_url());
+}
+
+/// The System Settings page for window access. `Privacy_Accessibility` on
+/// every version (on 27.3 it opens System & App Protection Override);
+/// never `Privacy_AccessibilityApps`, which is for assistive apps only.
+pub fn accessibility_url() -> String {
+    format!("{PANE}Accessibility")
+}
+
+/// What System Settings calls the window access page on macOS
+/// `major`.`minor`.
+pub fn accessibility_page_for(major: u32, minor: u32) -> &'static str {
+    match (major, minor) {
+        (27, m) if m >= 3 => "System & App Protection Override",
+        (27, _) => "Device Control and Data Access",
+        (m, _) if m > 27 => "System & App Protection Override",
+        _ => "Accessibility",
+    }
+}
+
+/// The page's name on this Mac.
+pub fn accessibility_page() -> &'static str {
+    let (major, minor) = os_version();
+    accessibility_page_for(major, minor)
+}
+
+/// This Mac's macOS version, as (major, minor): (0, 0) if it won't say.
+fn os_version() -> (u32, u32) {
+    let mut buf = [0u8; 32];
+    let mut len = buf.len();
+    let ok = unsafe { libc::sysctlbyname(c"kern.osproductversion".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
+    if !ok {
+        return (0, 0);
+    }
+    parse_version(&String::from_utf8_lossy(&buf[..len.min(buf.len())]))
+}
+
+/// "27.3" or "27.3.1" as (27, 3).
+fn parse_version(text: &str) -> (u32, u32) {
+    let mut parts = text.trim_end_matches('\0').trim().split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+}
 
 /// Whether Managr may control `bundle` with Apple Events, without asking.
 fn automation(bundle: &str) -> Status {
@@ -174,10 +317,10 @@ pub fn all() -> Vec<Permission> {
     let mut out = vec![
         permission(
             "accessibility",
-            "Accessibility",
-            "Managr reads your apps' windows, for the rail and window lists, and the Dock's badges.",
+            "Window access",
+            &format!("Managr reads your apps' windows, for the rail and window lists, and the Dock's badges. In System Settings it's {}.", accessibility_page()),
             "Without it, the rail can't tell which apps have windows.",
-            if unsafe { AXIsProcessTrusted() } { Status::Allowed } else { Status::Denied }, "Accessibility"),
+            accessibility(), "Accessibility"),
         permission(
             "screenRecording",
             "Screen Recording",
@@ -277,6 +420,59 @@ pub fn open_settings(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_reads_and_writes_as_its_key() {
+        assert_eq!(Status::Partial.key(), "partial");
+        assert_eq!(Status::from_key("partial"), Status::Partial);
+        assert_eq!(Status::Partial.label(), "Only some apps");
+        for s in [Status::Allowed, Status::Denied, Status::NotAsked, Status::Unknown, Status::Partial] {
+            assert_eq!(Status::from_key(s.key()), s);
+        }
+    }
+
+    #[test]
+    fn window_access_is_denied_allowed_or_only_some_apps() {
+        assert_eq!(accessibility_from(false, None), Status::Denied);
+        assert_eq!(accessibility_from(false, Some(true)), Status::Denied);
+        // Before 27.3 it's all or nothing.
+        assert_eq!(accessibility_from(true, None), Status::Allowed);
+        assert_eq!(accessibility_from(true, Some(true)), Status::Allowed);
+        assert_eq!(accessibility_from(true, Some(false)), Status::Partial);
+    }
+
+    #[test]
+    fn without_the_27_3_symbols_there_are_no_targets() {
+        // Neither found (26, 27.0–27.2): none, and nothing is read.
+        assert!(trust_targets_with(|_| std::ptr::null()).is_none());
+        // Only one of the two: none either. (A symbol's address points at
+        // the string it holds; usizes stand in for both.)
+        static ONE: usize = 1;
+        static TWO: usize = 2;
+        static NULL: usize = 0;
+        let at = |s: &'static usize| (s as *const usize).cast::<std::ffi::c_void>();
+        let target = |name: &std::ffi::CStr| name == c"kAXTrustedCheckOptionTargetBundleIdentifier";
+        assert!(trust_targets_with(|name| if target(name) { at(&ONE) } else { std::ptr::null() }).is_none());
+        // A symbol that holds null counts as missing.
+        assert!(trust_targets_with(|_| at(&NULL)).is_none());
+        // Both: what each holds.
+        assert_eq!(trust_targets_with(|name| if target(name) { at(&ONE) } else { at(&TWO) }), Some((1usize as CFTypeRef, 2usize as CFTypeRef)));
+        // A name nothing has: dlsym finds nothing, and Managr carries on.
+        assert!(unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"kAXSurelyNoSuchSymbol".as_ptr()) }.is_null());
+    }
+
+    #[test]
+    fn the_page_is_named_as_each_macos_names_it() {
+        assert_eq!(accessibility_page_for(26, 4), "Accessibility");
+        assert_eq!(accessibility_page_for(27, 0), "Device Control and Data Access");
+        assert_eq!(accessibility_page_for(27, 2), "Device Control and Data Access");
+        assert_eq!(accessibility_page_for(27, 3), "System & App Protection Override");
+        assert_eq!(accessibility_page_for(28, 0), "System & App Protection Override");
+        assert_eq!(parse_version("27.3"), (27, 3));
+        assert_eq!(parse_version("27.3.1\0"), (27, 3));
+        assert_eq!(parse_version("26"), (26, 0));
+        assert!(accessibility_url().ends_with("?Privacy_Accessibility"));
+    }
 
     #[test]
     fn automation_results_read_as_statuses() {

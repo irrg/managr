@@ -43,8 +43,8 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * for each; `running` false: not asked right now); and helper apps no
    * mod of yours uses any more. */
   export function permissions(): Promise<{
-    managr: { key: string; title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string; needsRelaunch: boolean; ifNot: string; mods: { title: string; why: string | null }[] }[];
-    helpers: { app: string; mod: string; title: string; capabilities: { name: string; why: string | null }[]; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown"; label: string; settingsUrl: string }[] }[];
+    managr: { key: string; title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown" | "partial"; label: string; settingsUrl: string; needsRelaunch: boolean; ifNot: string; mods: { title: string; why: string | null }[] }[];
+    helpers: { app: string; mod: string; title: string; capabilities: { name: string; why: string | null }[]; running: boolean; permissions: { title: string; why: string; status: "allowed" | "denied" | "not_asked" | "unknown" | "partial"; label: string; settingsUrl: string }[] }[];
     unused: string[];
   }>;
   /** Opens a System Settings page (a permission's `settingsUrl`). */
@@ -76,6 +76,22 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function newMod(name: string): { name: string; path: string; prompt: string } | { error: string };
   /** Opens Terminal at a mod of yours. */
   export function openInTerminal(name: string): null;
+  /** The page Preferences was asked to open at (`openPreferences(page)`),
+   * once; null when none. */
+  export function preferencesPage(): "ai" | null;
+"#;
+
+/// What only the setup mod sees of the `managr` module.
+pub(super) const SETUP_DECLARATIONS: &str = r#"
+  /** Asks macOS for window access: the first time in a run with its prompt
+   * (on 27.3 and later for all apps, which puts Managr under + › Recently
+   * Requested), then opens the System Settings page. */
+  export function askWindowAccess(): null;
+  /** Saves what setup did in state.json: `done`, `later` (true or false),
+   * `windows` ("skipped", or null to clear it). Throws for anything else. */
+  export function saveSetupState(patch: { done?: boolean; later?: boolean; windows?: "skipped" | null }): null;
+  /** The Dock's edge, as the rail's `side` names it. */
+  export function dockEdge(): "left" | "bottom" | "right";
 "#;
 
 /// What a mod sees of the `managr` module, for editors.
@@ -277,8 +293,21 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function closeWindow(): null;
   /** Starts moving the window with the pointer; call on mouse down. */
   export function moveWindow(): null;
-  /** Opens Managr's Preferences. */
-  export function openPreferences(): null;
+  /** Opens Managr's Preferences, at `page` when given: "ai" is Mods › New
+   * Mod with AI…. */
+  export function openPreferences(page?: "ai"): null;
+  /** Window access now (it changes at any time; no prompt): "allowed",
+   * "partial" (on macOS 27.3 and later, allowed for some apps only: Choose
+   * Apps), or "denied". `page` is System Settings' name for it on this
+   * macOS, `byHand` whether it's added there by hand in several steps
+   * (27.3 and later) rather than switched on, `url` the page's link. */
+  export function windowAccess(): { status: "allowed" | "partial" | "denied"; page: string; byHand: boolean; url: string };
+  /** What setup did, from state.json: null before it ran. `done` when it
+   * was finished (or Managr was set up before setup existed), `later` after
+   * Set Up Later, `windows` "skipped" after Not Now. */
+  export function setupState(): { done?: boolean; later?: boolean; windows?: "skipped"; existing?: boolean; at?: number } | null;
+  /** Opens Managr's setup card beside the rail, at a step when given. */
+  export function openSetup(step?: "rail" | "windows" | "dock" | "finished"): null;
   /** The mods that open as tiles, by folder name and title. */
   export function tiles(): Array<{ name: string; title: string }>;
   /** Opens a mod (by folder name) as a tile. */

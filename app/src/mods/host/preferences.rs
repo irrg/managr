@@ -186,6 +186,8 @@ pub(super) fn register(m: HostModule) -> HostModule {
             };
             Ok(json_to_host(&answer))
         })
+        // The page Managr was asked to open Preferences at, once.
+        .function("preferencesPage", |_| Ok(crate::prefs::take_page().map_or(HostValue::Null, HostValue::Str)))
         // A mod of yours in Terminal, at its folder.
         .function("openInTerminal", |a| {
             let name = a.string(0)?;
@@ -247,10 +249,7 @@ fn permissions_now() -> serde_json::Value {
         .map(|p| {
             // Allowed since Managr started: it only picks that up on a
             // fresh start.
-            let needs = p.status == crate::permissions::Status::Allowed
-                // Location applies at once (asked for in a running Managr).
-                && p.key != "location"
-                && launch.iter().any(|l| l.key == p.key && l.status != p.status);
+            let needs = needs_relaunch(p, &launch);
             // Each mod using it, with what it does with it.
             let users: Vec<serde_json::Value> = built_in
                 .iter()
@@ -282,6 +281,14 @@ fn permissions_now() -> serde_json::Value {
     serde_json::json!({ "managr": managr, "helpers": helpers, "unused": unused })
 }
 
+/// Whether a permission allowed since Managr started waits on a fresh
+/// start. Location and window access apply at once: Location is asked for
+/// in a running Managr, and the window reader checks its access on every
+/// pass (MAN-31).
+fn needs_relaunch(p: &crate::permissions::Permission, launch: &[crate::permissions::Permission]) -> bool {
+    p.status == crate::permissions::Status::Allowed && !matches!(p.key.as_str(), "location" | "accessibility") && launch.iter().any(|l| l.key == p.key && l.status != p.status)
+}
+
 /// The mod you added that uses the helper with id `id`, if any (a
 /// built-in's old helper has none: built-ins use Managr's permissions).
 fn helper_user(id: &str) -> Option<String> {
@@ -291,4 +298,23 @@ fn helper_user(id: &str) -> Option<String> {
 /// The helper apps no mod uses now, by name.
 fn unused_helpers() -> Vec<String> {
     crate::broker::helpers().into_iter().filter(|(id, _)| helper_user(id).is_none()).map(|(_, app)| app).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::permissions::{Permission, Status};
+
+    fn perm(key: &str, status: Status) -> Permission {
+        Permission { key: key.into(), title: String::new(), why: String::new(), if_not: String::new(), status, settings_url: String::new() }
+    }
+
+    #[test]
+    fn window_access_and_location_never_wait_on_a_relaunch() {
+        for key in ["accessibility", "location"] {
+            assert!(!needs_relaunch(&perm(key, Status::Allowed), &[perm(key, Status::Denied)]), "{key}");
+        }
+        assert!(needs_relaunch(&perm("screenRecording", Status::Allowed), &[perm("screenRecording", Status::NotAsked)]));
+        assert!(!needs_relaunch(&perm("screenRecording", Status::Allowed), &[perm("screenRecording", Status::Allowed)]));
+    }
 }

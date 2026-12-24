@@ -111,6 +111,12 @@ fn private_dir(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether this process is Managr (it answers tiles on its socket), not a
+/// tile or a helper.
+pub fn in_managr() -> bool {
+    IN_MANAGR.load(Ordering::SeqCst)
+}
+
 /// Does `request` with Managr's own permissions: here when this is
 /// Managr, else over Managr's socket (a built-in mod in a tile).
 pub fn call_managr(mod_name: &str, mut request: Value, timeout: Option<Duration>) -> Result<Value, String> {
@@ -715,6 +721,16 @@ fn handle(r: &Value) -> Result<Value, String> {
         }
         // What macOS has decided for this helper (its own permissions).
         "permissions" => Ok(Value::Array(crate::permissions::decided())),
+        // Preferences' Open Setup: only in Managr, only for Preferences
+        // (its tile, checked by for_tile), at a step named plainly.
+        "openSetup" => {
+            if !in_managr() || s("mod") != crate::mods::PREFERENCES {
+                return Err("only Preferences can open setup".into());
+            }
+            let step = r.get("step").and_then(|v| v.as_str()).filter(|v| matches!(*v, "rail" | "windows" | "dock" | "finished")).map(String::from);
+            crate::mods::open_setup_later(step);
+            Ok(Value::Null)
+        }
         other => Err(format!("no such request: {other}")),
     }
 }

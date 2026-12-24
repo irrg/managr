@@ -12,6 +12,8 @@ export function statusLook(status) {
   if (status === "allowed") return { icon: "circle-check", tone: "good" };
   if (status === "denied") return { icon: "circle-x", tone: "bad" };
   if (status === "not_asked") return { icon: "circle-alert", tone: "quiet" };
+  // Window access for some apps only (Choose Apps, macOS 27.3).
+  if (status === "partial") return { icon: "circle-alert", tone: "bad" };
   return { icon: null, tone: "quiet" };
 }
 

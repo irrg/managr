@@ -191,6 +191,12 @@ export default class Rail extends View {
     const key = JSON.stringify([at, room]);
     if (key === this.placedFor) return false;
     this.placedFor = key;
+    // Where it is (shown, not slid out), for what sits beside it: setup's
+    // card follows it.
+    if (JSON.stringify(frame) !== JSON.stringify(this.frame) || side !== this.sharedSide) {
+      this.sharedSide = side;
+      share("rail.frame", { ...frame, side });
+    }
     this.frame = frame;
     this.at = at;
     this.room = room;

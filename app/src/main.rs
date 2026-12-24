@@ -30,6 +30,7 @@ mod surface;
 mod tile;
 mod state;
 mod settings;
+mod setup;
 mod tabs;
 mod theme;
 mod menubar;
@@ -191,6 +192,11 @@ fn main() {
         return;
     }
     move_old_config();
+    // First launch (no record that setup ran, nothing an earlier Managr
+    // left): setup opens once the rail is up. Decided before the
+    // migrations below, which write settings and state on a fresh install
+    // too. An existing install is recorded as set up (setup.rs).
+    let first_launch = setup::at_launch();
     // The rail's settings moved from state.json to settings.json (spec 0.2).
     settings::migrate();
     // So did routes (into the rail's and popovers' settings) and switched-off mods.
@@ -271,7 +277,7 @@ fn main() {
     let app = gpui_platform::application().with_activation_policy(gpui::ActivationPolicy::Accessory).with_assets(assets::Assets);
     // managr://open/<mod> links (open_url.rs: that, and nothing else).
     app.on_open_urls(open_url::handle);
-    app.run(|cx: &mut App| {
+    app.run(move |cx: &mut App| {
         // Pinned apps, the first time: from the Dock (or pinned.toml).
         pinned::load();
         // Resize arrows and the like over the rail, though Managr is never
@@ -288,5 +294,9 @@ fn main() {
         surface::open("rail".into(), surface::Options::default(), surface::next_id(), cx);
         // Any other mods in windows of their own (named in MANAGR_SURFACES).
         surface::open_from_env(cx);
+        // Setup, beside the rail, on first launch.
+        if first_launch {
+            setup::open(None, cx);
+        }
     });
 }
