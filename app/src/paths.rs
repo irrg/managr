@@ -20,9 +20,30 @@
 
 use std::path::{Path, PathBuf};
 
-/// The person's home folder.
+/// The person's home folder. In unit tests, an empty folder of this test
+/// run's own instead: tests run in parallel, while the Managr you use
+/// reads and writes your real folder (settings.json, state.json, your mods
+/// and themes, storage), so a test that reached it could see a change
+/// land between two reads, or write into your folder. Tests that need a
+/// home of their own pass one to the `_in` functions.
 pub fn home() -> PathBuf {
+    #[cfg(test)]
+    return test_home();
+    #[cfg(not(test))]
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+/// The unit tests' home: made once per run, empty, never your own.
+#[cfg(test)]
+fn test_home() -> PathBuf {
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let h = std::env::temp_dir().join(format!("managr-test-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        std::fs::create_dir_all(&h).expect("the tests' home");
+        h.canonicalize().unwrap_or(h)
+    })
+    .clone()
 }
 
 /// `~/.config/managr` as written, before any link is resolved.
