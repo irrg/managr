@@ -109,7 +109,7 @@ test("Reset… asks first, and Cancel does nothing", async () => {
   const m = await open();
   await m.fire("reset", "click");
   assert.match(m.render().find("reset-confirm").text(), /Reset Managr's permissions\?/);
-  assert.match(m.render().text(), /window access, Screen Recording, Calendars and Automation/);
+  assert.match(m.render().text(), /everything it allowed Managr: window access, Screen Recording, Calendars, Automation and the rest/);
   assert.match(m.render().text(), /Location stays as it is/);
   await m.fire("reset-cancel", "click");
   assert.equal(m.render().find("reset-confirm"), null);

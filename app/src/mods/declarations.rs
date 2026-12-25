@@ -25,8 +25,9 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function duplicateTheme(): { name?: string; error?: string };
   /** Shows the themes folder in Finder. */
   export function revealThemes(): null;
-  /** Clears what macOS remembers about Managr's own permissions (window
-   * access, Screen Recording, Calendars, Automation), so it asks again:
+  /** Clears everything macOS remembers about Managr's own permissions
+   * (`tccutil reset All dev.irrg.managr`: window access, Screen Recording,
+   * Calendars, Automation and the rest), so it asks again:
    * null, or what failed. Ask first. */
   export function resetPermissions(): string | null;
   /** Switches a mod on or off (not Managr's own). */

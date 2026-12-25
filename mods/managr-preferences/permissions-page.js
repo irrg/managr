@@ -53,7 +53,7 @@ function resetPart(v, t) {
     rows.push(
       row("Reset Managr's permissions?", null, {
         id: "reset-confirm",
-        subtitle: "macOS forgets window access, Screen Recording, Calendars and Automation for Managr",
+        subtitle: "macOS forgets everything it allowed Managr: window access, Screen Recording, Calendars, Automation and the rest",
         action: ending(
           t,
           button("Cancel", {

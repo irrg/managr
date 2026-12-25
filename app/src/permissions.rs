@@ -415,13 +415,14 @@ pub fn uses(capability: &str, key: &str) -> bool {
 }
 
 /// The privacy services Preferences › Permissions › Reset… clears for
-/// Managr: window access, window pictures, calendars and controlling apps.
-/// Location isn't kept by TCC, so it stays as it is (System Settings
-/// changes it).
-pub const RESET_SERVICES: &[&str] = &["Accessibility", "ScreenCapture", "Calendar", "AppleEvents"];
+/// Managr: all of them (`All`), for Managr's own bundle id only, so a
+/// service macOS keeps window access under on 27.3 goes too (0041,
+/// amended). Location isn't kept by TCC, so it stays as it is (System
+/// Settings changes it).
+pub const RESET_SERVICES: &[&str] = &["All"];
 
 /// The commands Reset… runs: `tccutil reset <service> <bundle>` for each
-/// service, for one app only. Refuses a bundle id that isn't plainly one
+/// service (`tccutil reset All dev.irrg.managr`), for one app only. Refuses a bundle id that isn't plainly one
 /// (empty, a flag, odd characters): without one, tccutil would reset the
 /// service for every app on the Mac.
 pub fn reset_commands(bundle: &str) -> Result<Vec<Vec<String>>, String> {
@@ -467,6 +468,8 @@ mod tests {
 
     #[test]
     fn reset_clears_managrs_own_services_and_no_other_apps() {
+        // Every service, for Managr's bundle id alone: one command.
+        assert_eq!(reset_commands(crate::pin::MANAGR).unwrap(), vec![vec!["/usr/bin/tccutil", "reset", "All", "dev.irrg.managr"]]);
         let cmds = reset_commands(crate::pin::MANAGR).unwrap();
         assert_eq!(cmds.len(), RESET_SERVICES.len());
         for (c, s) in cmds.iter().zip(RESET_SERVICES) {
@@ -480,10 +483,10 @@ mod tests {
         let mut ran = Vec::new();
         let done = reset_with("dev.irrg.managr", |c| {
             ran.push(c[2].clone());
-            if c[2] == "Calendar" { Err("Calendar: no".into()) } else { Ok(()) }
+            if c[2] == "All" { Err("All: no".into()) } else { Ok(()) }
         });
         assert_eq!(ran, RESET_SERVICES);
-        assert_eq!(done, Err("Calendar: no".into()));
+        assert_eq!(done, Err("All: no".into()));
         assert_eq!(reset_with("", |_| panic!("ran without a bundle id")), Err("\"\" isn't an app's bundle id".into()));
     }
 

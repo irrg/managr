@@ -1,6 +1,6 @@
 # 0041. Preferences in pages: settings as controls, themes, and Reset…
 
-2026-12-23. Accepted. Linear MAN-30. Builds on 0017, 0021, 0036 and 0040.
+2026-12-23. Accepted. Linear MAN-30. Builds on 0017, 0021, 0036 and 0040. Amended 2026-12-25: Reset… runs `tccutil reset All dev.irrg.managr` (Robb's call), still for Managr's own bundle id only.
 
 ## Decision
 
@@ -30,8 +30,9 @@ Write Mods with AI, each with a title and one line. Built only from
   shapes 3 to 1: quiet on surface and on the rail), in light and dark.
   Duplicate Theme copies the current one to a new file, never over one
   that's there or through a link, and picks it.
-- **Reset…** runs `tccutil reset <service> dev.irrg.managr` for
-  Accessibility, ScreenCapture, Calendar and AppleEvents, only after a
+- **Reset…** runs `tccutil reset All dev.irrg.managr` (it ran
+  `tccutil reset <service>` for Accessibility, ScreenCapture, Calendar
+  and AppleEvents until the amendment), only after a
   confirmation and a second click, only from Preferences, never in a
   check. Then setup's Windows step asks again; the rest are asked when
   next used. A bundle id that isn't plainly one is refused, since
