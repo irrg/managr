@@ -136,7 +136,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * size the mod draws at, no taller than the screen allows: `"start"` (or
    * true) keeps its top edge, `"end"` its bottom (it grows upward),
    * `"center"` its middle (it grows both ways, then moves to stay on the
-   * screen). Returns its id. */
+   * screen). Returns its id. A mod you add opens under keys of its own
+   * (never replacing one of Managr's), and a built-in it opens runs without
+   * permissions. */
   export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" | "center" }): number;
   /** A value mods share (null if unset), kept in memory while Managr
    * runs: for mods that work together, like two app groups sharing a drag.

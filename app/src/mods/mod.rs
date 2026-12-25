@@ -89,6 +89,32 @@ thread_local! {
     static RUNTIME: std::cell::RefCell<std::mem::ManuallyDrop<Option<Rc<ShellRuntime>>>> = const { std::cell::RefCell::new(std::mem::ManuallyDrop::new(None)) };
 }
 
+thread_local! {
+    /// Whether each loaded mod's views run trusted (built in, and drawn
+    /// by Managr or inside built-ins only), by the entity id of its root
+    /// and of the script view in it: what `Mod()` asks of the mod it's
+    /// drawn in (embed.rs), so an embedded mod is never trusted beyond its
+    /// host (MAN-37). Not listed: not trusted.
+    static VIEW_TRUST: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, bool>> = std::cell::RefCell::default();
+}
+
+/// Whether the mod a view belongs to runs trusted; None for a view no
+/// mod was loaded as (the caller treats that as not trusted).
+pub fn view_trusted(id: gpui::EntityId) -> Option<bool> {
+    VIEW_TRUST.with_borrow(|t| t.get(&id).copied())
+}
+
+/// The ids a loaded root answers for in VIEW_TRUST.
+fn view_ids(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &App) -> [gpui::EntityId; 2] {
+    [root.entity_id(), root.read(cx).content().entity_id()]
+}
+
+/// Whether a mod loaded inside a host runs trusted: built in, and its
+/// host trusted (MAN-37). Mods Managr loads itself have a trusted host.
+pub fn trusted_under(name: &str, host_trusted: bool) -> bool {
+    host_trusted && is_trusted(name)
+}
+
 fn runtime() -> Option<Rc<ShellRuntime>> {
     RUNTIME.with_borrow(|r| (**r).clone())
 }
@@ -118,6 +144,8 @@ pub struct Mods {
     watchers: std::collections::HashMap<String, Watching>,
     roots: std::collections::HashMap<String, gpui::Entity<herdr_shell::ShellRoot>>,
     props: std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<serde_json::Value>>>,
+    /// The ids each kept root answers for in VIEW_TRUST, by key.
+    view_ids: std::collections::HashMap<String, [gpui::EntityId; 2]>,
 }
 
 impl Mods {
@@ -130,13 +158,15 @@ impl Mods {
             set_runtime(made.clone());
             made
         });
-        Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default() }
+        Mods { runtime, watchers: Default::default(), roots: Default::default(), props: Default::default(), view_ids: Default::default() }
     }
 
-    /// Loads a mod folder as a view to put in the window.
     /// Loads a mod as a view, kept as `key` (one mod can be loaded
-    /// once per place), told where it is through `props`.
-    pub fn load(&mut self, name: &str, key: &str, props: serde_json::Value, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+    /// once per place), told where it is through `props`, inside a host
+    /// that is trusted or not (`host_trusted`: Managr itself is): a
+    /// built-in inside a mod of yours runs untrusted and capped
+    /// (privileged::Caller::capped, MAN-37).
+    pub fn load_under(&mut self, name: &str, key: &str, props: serde_json::Value, host_trusted: bool, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let cell = std::rc::Rc::new(std::cell::RefCell::new(props));
         self.props.insert(key.to_string(), cell.clone());
         if let Some(v) = newer_spec(name) {
@@ -155,7 +185,11 @@ impl Mods {
             Some(why) => Err(why),
             None => {
                 let yours = is_yours(name).then_some(name);
-                policy(name, key, cell).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, yours, window, cx))
+                let trusted = trusted_under(name, host_trusted);
+                if is_trusted(name) && !trusted {
+                    eprintln!("managr: {name} is drawn inside a mod of yours, so it runs without Managr's permissions or its own");
+                }
+                policy(name, key, cell, host_trusted).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, yours, trusted, window, cx))
             }
         };
         // Yours get `<name>.error` in the mods folder while they fail.
@@ -203,7 +237,7 @@ impl Mods {
         let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
         root.update(cx, |r, cx| r.set_fit_content(true, cx));
         self.props.insert(key.to_string(), cell);
-        self.roots.insert(key.to_string(), root.clone());
+        self.keep_root(key, &root, false, cx);
         Ok(root.into())
     }
 
@@ -241,12 +275,12 @@ impl Mods {
             .with_shared_storage_path(store)
             .with_host_module(crate::herdr_compat::module())
             .map_err(|e| e.to_string())?;
-        self.load_from(&format!("herdr:{name}"), dir, policy, None, window, cx)
+        self.load_from(&format!("herdr:{name}"), dir, policy, None, false, window, cx)
     }
 
     /// Loads the mod in `dir` kept as `name` (its key). `yours`: the mod's
     /// name when it's one of yours, whose failed reloads write its `.error`.
-    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, yours: Option<&str>, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, yours: Option<&str>, trusted: bool, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let runtime = self.runtime.as_ref().ok_or("mods are off")?;
         herdr_shell::policy::set_default(policy);
         let root = runtime.try_load(dir.clone(), window, cx).map_err(|e| format!("{e:#}"))?;
@@ -266,14 +300,46 @@ impl Mods {
                 Err(e) => eprintln!("managr: mod {name} won't reload on edits: {e:#}"),
             }
         }
-        self.roots.insert(name.to_string(), root.clone());
+        self.keep_root(name, &root, trusted, cx);
         Ok(root.into())
+    }
+
+    /// Keeps a loaded root by its key, and whether its views run trusted
+    /// (VIEW_TRUST), in place of one loaded under that key before.
+    fn keep_root(&mut self, key: &str, root: &gpui::Entity<herdr_shell::ShellRoot>, trusted: bool, cx: &App) {
+        self.untrust(key);
+        self.roots.insert(key.to_string(), root.clone());
+        let ids = view_ids(root, cx);
+        VIEW_TRUST.with_borrow_mut(|t| {
+            for id in ids {
+                t.insert(id, trusted);
+            }
+        });
+        self.view_ids.insert(key.to_string(), ids);
+    }
+
+    /// Forgets the trust of the root kept under `key`, about to go.
+    fn untrust(&mut self, key: &str) {
+        if let Some(ids) = self.view_ids.remove(key) {
+            // try_with: also run as the thread ends (Drop), after it's gone.
+            let _ = VIEW_TRUST.try_with(|t| {
+                if let Ok(mut t) = t.try_borrow_mut() {
+                    for id in ids {
+                        t.remove(&id);
+                    }
+                }
+            });
+        }
     }
 
     /// Drops the mods loaded under keys starting with `prefix` (a closed
     /// window's embedded mods): their roots, props and watchers. Dropping a
     /// root cancels its timers and tasks (herdr-shell's ShellRoot).
     pub fn forget(&mut self, prefix: &str) {
+        let gone: Vec<String> = self.roots.keys().filter(|k| k.starts_with(prefix)).cloned().collect();
+        for key in gone {
+            self.untrust(&key);
+        }
         self.roots.retain(|k, _| !k.starts_with(prefix));
         self.props.retain(|k, _| !k.starts_with(prefix));
         self.watchers.retain(|k, _| !k.starts_with(prefix));
@@ -281,6 +347,7 @@ impl Mods {
 
     /// Drops one loaded mod by its key, as forget does.
     pub fn forget_key(&mut self, key: &str) {
+        self.untrust(key);
         self.roots.remove(key);
         self.props.remove(key);
         self.watchers.remove(key);
@@ -302,6 +369,15 @@ impl Mods {
     }
 }
 
+impl Drop for Mods {
+    fn drop(&mut self) {
+        let keys: Vec<String> = self.view_ids.keys().cloned().collect();
+        for key in keys {
+            self.untrust(&key);
+        }
+    }
+}
+
 /// The policy a mod gets in `Managr check`: read its own folder, storage in
 /// a throwaway file (`store`), and the `managr` module as a mod of yours
 /// sees it, with verbs that act on the world inert (`checking()` is set).
@@ -311,7 +387,7 @@ pub fn check_policy(name: &str, dir: &std::path::Path, props: serde_json::Value,
 
 /// check_policy, with props a host can change (an embedded mod's).
 fn check_policy_with(name: &str, dir: &std::path::Path, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>, store: &std::path::Path) -> Result<Policy, HostError> {
-    let caller = crate::privileged::Caller { name: name.to_string(), trusted: false, dir: dir.to_path_buf() };
+    let caller = crate::privileged::Caller { name: name.to_string(), trusted: false, capped: false, dir: dir.to_path_buf() };
     Policy::new()
         .with_application(format!("managr.check.{}", name.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir.to_path_buf()]).storage(true))
@@ -330,19 +406,28 @@ fn build_error(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &App) -> Option<
 /// also write the clipboard (Preferences' Copy buttons), and so may a mod
 /// you add that declares "clipboard" with a `why`, decided when it loads.
 /// No mod may read it.
-fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> Result<Policy, HostError> {
+fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>, host_trusted: bool) -> Result<Policy, HostError> {
+    let caller = caller_under(name, host_trusted);
+    // A built-in drawn inside a mod of yours never writes the clipboard.
+    let clipboard = !caller.capped && crate::privileged::may_write_clipboard(caller.trusted, &capabilities_with_why_in(&dir(name)));
     let store = crate::paths::storage_for_writes().join(format!("{}.json", key.replace(':', "-")));
     Policy::new()
         .with_application(format!("managr.{}", key.replace(':', ".")))
-        .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(crate::privileged::may_write_clipboard(is_trusted(name), &capabilities_with_why_in(&dir(name)))))
+        .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(clipboard))
         .with_shared_storage_path(store)
-        .with_host_module(load_module(name, props))
+        .with_host_module(module("managr", caller, props))
 }
 
 /// The `managr` module a mod gets when it loads in Managr. Trusted or
 /// yours, decided now, for as long as it stays loaded.
 fn load_module(name: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
-    module("managr", crate::privileged::Caller { name: name.to_string(), trusted: is_trusted(name), dir: dir(name) }, props)
+    module("managr", caller_under(name, true), props)
+}
+
+/// Who a mod is when it loads inside a host trusted or not (MAN-37).
+pub(crate) fn caller_under(name: &str, host_trusted: bool) -> crate::privileged::Caller {
+    let trusted = trusted_under(name, host_trusted);
+    crate::privileged::Caller { name: name.to_string(), trusted, capped: is_trusted(name) && !trusted, dir: dir(name) }
 }
 
 /// The policy herdr's runtime describes a mod's modules from when it writes
@@ -350,4 +435,29 @@ fn load_module(name: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Val
 /// (Preferences' has more in it), without its folder or storage.
 pub(super) fn editor_policy(name: &str) -> Result<Policy, HostError> {
     Policy::new().with_host_module(load_module(name, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_embedded_mod_is_never_trusted_beyond_its_host() {
+        // A built-in: trusted under Managr or a built-in, capped under yours.
+        if is_trusted("calendar") {
+            let under_managr = caller_under("calendar", true);
+            assert!(under_managr.trusted && !under_managr.capped);
+            let under_yours = caller_under("calendar", false);
+            assert!(!under_yours.trusted && under_yours.capped);
+            assert!(trusted_under("calendar", true) && !trusted_under("calendar", false));
+        }
+        // A mod you add: never trusted, and its own capabilities apply
+        // wherever it's drawn (it isn't capped).
+        for host in [true, false] {
+            let yours = caller_under("not-a-built-in-mod", host);
+            assert!(!yours.trusted && !yours.capped, "host trusted {host}");
+        }
+        // Not loaded as a mod: not trusted.
+        assert_eq!(view_trusted(gpui::EntityId::from(u64::MAX)), None);
+    }
 }

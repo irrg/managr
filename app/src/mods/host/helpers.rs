@@ -154,6 +154,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .async_function("publicIP", {
             let who = name.clone();
             move |_| {
+                crate::privileged::refuse_capped(&who).map_err(HostError::new)?;
                 let declared = crate::privileged::declared(crate::privileged::is_trusted_now(&who), &crate::mods::capabilities_with_why_in(&who.dir));
                 crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": "publicIP" })).map_err(HostError::new)?;
                 let (tx, rx) = async_channel::bounded(1);
@@ -178,6 +179,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
 /// What the mod declares, if it may read network facts ("network"); yours
 /// need a why, as for any capability.
 fn network_allowed(who: &crate::privileged::Caller, op: &str) -> Result<Vec<String>, HostError> {
+    crate::privileged::refuse_capped(who).map_err(HostError::new)?;
     let declared = crate::privileged::declared(crate::privileged::is_trusted_now(who), &crate::mods::capabilities_with_why_in(&who.dir));
     crate::privileged::check(&who.name, &declared, &serde_json::json!({ "op": op })).map_err(HostError::new)?;
     Ok(declared)

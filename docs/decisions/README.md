@@ -53,3 +53,4 @@ Managr is; these say why the code looks like it does.
 | 0041 | [Preferences in pages: settings as controls, themes, and Reset…](0041-preferences-pages.md) | 2026-12-23 |
 | 0042 | [A check draws a host's embedded mods](0042-check-draws-embedded-mods.md) | 2026-12-24 |
 | 0043 | [Managr's own facts and verbs need capabilities from mods you add](0043-managrs-own-facts-need-capabilities.md) | 2026-12-25 |
+| 0044 | [A mod is never trusted beyond its host](0044-embedded-mods-trusted-no-more-than-their-host.md) | 2026-12-25 |

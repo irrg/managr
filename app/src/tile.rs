@@ -39,6 +39,10 @@ struct Tile {
     children: Vec<Child>,
     /// The stack brings its own title strip.
     own_chrome: bool,
+    /// The mods in it are Managr's choice (one mod, with the title bar),
+    /// or a built-in stack's: a stack of yours draws its built-ins capped
+    /// (MAN-37).
+    hosted_by_managr: bool,
     mods: mods::Mods,
     /// The plugins' natural size, measured while the tile settles.
     content: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -119,7 +123,7 @@ impl Render for Tile {
                 let (name, key) = (self.children[i].name.clone(), self.children[i].key.clone());
                 let view = match name.strip_prefix("herdr:") {
                     Some(m) => self.mods.load_herdr_mod(m, window, cx),
-                    None => self.mods.load(&name, &key, props, window, cx),
+                    None => self.mods.load_under(&name, &key, props, self.hosted_by_managr, window, cx),
                 };
                 if let Err(e) = &view {
                     eprintln!("managr: tile plugin {name}: {e}");
@@ -350,6 +354,7 @@ pub fn run(plugin: String) {
         // switched off, the strip Tile::header draws. Preferences draws its
         // own: its close button sits in its sidebar (§7).
         let own = plugin == mods::PREFERENCES;
+        let hosted_by_managr = mods::stack(&plugin).is_none() || mods::is_trusted(&plugin);
         let names = mods::stack(&plugin).unwrap_or_else(|| {
             if mods::is_enabled("titlebar") && !own { vec!["titlebar".to_string(), plugin.clone()] } else { vec![plugin.clone()] }
         });
@@ -415,6 +420,7 @@ pub fn run(plugin: String) {
                         icon: mods::icon(&plugin),
                         children,
                         own_chrome,
+                        hosted_by_managr,
                         mods: mods::Mods::new(cx),
                         content: Rc::default(),
                         // A size from mod.json: nothing to fit.

@@ -14,8 +14,14 @@ use serde_json::Value;
 #[derive(Clone, Debug)]
 pub struct Caller {
     pub name: String,
-    /// Built in and not overridden (mods::is_trusted, decided at load).
+    /// Built in and not overridden (mods::is_trusted, decided at load),
+    /// and not drawn inside a mod of yours.
     pub trusted: bool,
+    /// Built in, but drawn inside a mod of yours (embedded with `Mod()`, a
+    /// surface it opened, a stack of yours): that mod picks its props and
+    /// draws around it, so it runs with neither Managr's permissions nor
+    /// the capabilities its own mod.json declares (MAN-37).
+    pub capped: bool,
     /// The folder it was loaded from, whose mod.json says what it uses.
     pub dir: std::path::PathBuf,
 }
@@ -127,10 +133,18 @@ pub fn gets_wifi_name(trusted: bool, declared: &[String]) -> bool {
     trusted && declared.iter().any(|d| d == "location")
 }
 
+/// Refuses a built-in mod drawn inside a mod of yours (Caller::capped).
+pub fn refuse_capped(caller: &Caller) -> Result<(), String> {
+    if caller.capped {
+        return Err(format!("{} is built in, and here it's drawn inside a mod of yours: it runs without Managr's permissions and without its own", caller.name));
+    }
+    Ok(())
+}
+
 /// Trusted when it loaded and still: a copy of yours made since (Edit a
 /// Copy) takes Managr's permissions away at once, without a reload.
 pub fn is_trusted_now(caller: &Caller) -> bool {
-    caller.trusted && crate::mods::is_trusted(&caller.name)
+    caller.trusted && !caller.capped && crate::mods::is_trusted(&caller.name)
 }
 
 /// A mod's capabilities with reasons from the mod.json in `dir`, read
@@ -159,6 +173,7 @@ fn capabilities_now(dir: &std::path::Path) -> Vec<(String, Option<String>)> {
 /// need() reads it): a built-in mod (trusted now) always; a mod you add
 /// once it declares the capability with a `why` (decision 0043).
 pub fn host_allowed(caller: &Caller, op: &str) -> Result<(), String> {
+    refuse_capped(caller)?;
     if is_trusted_now(caller) {
         return Ok(());
     }
@@ -169,6 +184,7 @@ pub fn host_allowed(caller: &Caller, op: &str) -> Result<(), String> {
 /// with Managr's permissions (trusted) or in its helper (yours). Blocks;
 /// call it off the main thread.
 pub fn call(caller: &Caller, request: Value, timeout: Option<Duration>) -> Result<Value, String> {
+    refuse_capped(caller)?;
     let trusted = is_trusted_now(caller);
     check(&caller.name, &declared(trusted, &crate::mods::capabilities_with_why_in(&caller.dir)), &request)?;
     if trusted { crate::broker::call_managr(&caller.name, request, timeout) } else { crate::broker::call_within(&caller.name, request, timeout) }
@@ -319,7 +335,7 @@ mod tests {
             })
             .collect();
         std::fs::write(dir.join("mod.json"), json!({ "capabilities": list }).to_string()).unwrap();
-        Caller { name: format!("gate-{tag}"), trusted: false, dir }
+        Caller { name: format!("gate-{tag}"), trusted: false, capped: false, dir }
     }
 
     #[test]
@@ -355,13 +371,29 @@ mod tests {
             assert_ne!(need(&json!({ "op": f })), Need::Nothing, "{f}");
         }
         // A built-in (trusted now) passes without declaring.
-        let rail = Caller { name: "rail".into(), trusted: true, dir: crate::mods::builtin_dir().join("rail") };
+        let rail = Caller { name: "rail".into(), trusted: true, capped: false, dir: crate::mods::builtin_dir().join("rail") };
         if crate::mods::is_trusted("rail") {
             assert!(host_allowed(&rail, "windows").is_ok());
         }
         // A mod you add with a built-in's name doesn't.
-        let posing = Caller { name: "rail".into(), trusted: false, dir: none.dir.clone() };
+        let posing = Caller { name: "rail".into(), trusted: false, capped: false, dir: none.dir.clone() };
         assert!(host_allowed(&posing, "windows").is_err());
+    }
+
+    #[test]
+    fn a_built_in_drawn_inside_a_mod_of_yours_gets_nothing() {
+        // Its own mod.json declares windows and managrSettings (apps does),
+        // but a host of yours picked its props: refused all the same.
+        let capped = Caller { name: "apps".into(), trusted: false, capped: true, dir: crate::mods::builtin_dir().join("apps") };
+        for op in ["windows", "signals", "agents", READ_SHARED, WRITE_MANAGR_SETTINGS] {
+            let e = host_allowed(&capped, op).unwrap_err();
+            assert!(e.contains("inside a mod of yours"), "{op}: {e}");
+        }
+        assert!(!is_trusted_now(&capped));
+        assert!(call(&capped, json!({ "op": "events" }), None).unwrap_err().contains("inside a mod of yours"));
+        // Even marked trusted by mistake: capped wins.
+        let both = Caller { trusted: true, ..capped.clone() };
+        assert!(!is_trusted_now(&both) && host_allowed(&both, "windows").is_err());
     }
 
     #[test]

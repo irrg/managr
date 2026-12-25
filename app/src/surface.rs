@@ -27,6 +27,8 @@ struct Surface {
     extra: serde_json::Map<String, serde_json::Value>,
     id: u64,
     mods: mods::Mods,
+    /// Opened by a mod of yours (Options::inside_yours).
+    inside_yours: bool,
     view: Option<Result<AnyView, String>>,
     /// The window follows the mod's size (`fit`): the last size asked for,
     /// and the window's size when it was asked.
@@ -55,7 +57,7 @@ impl Render for Surface {
         let props = self.props(window);
         match &self.view {
             None => {
-                let loaded = self.mods.load(&self.name, &self.key, props, window, cx);
+                let loaded = self.mods.load_under(&self.name, &self.key, props, !self.inside_yours, window, cx);
                 match &loaded {
                     Ok(_) if self.fit.is_none() => self.mods.fill(&self.key, cx),
                     Ok(_) => {}
@@ -139,6 +141,9 @@ pub struct Options {
     pub key: Option<String>,
     /// The window takes the mod's size.
     pub fit: Option<Fit>,
+    /// Opened by a mod of yours: a built-in in it runs capped, as inside
+    /// any host of yours (MAN-37).
+    pub inside_yours: bool,
 }
 
 /// Which end of a fitted surface stays put as it resizes.
@@ -252,6 +257,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
     let extra = options.props.clone();
     let asked = options.props;
     let fit = options.fit;
+    let inside_yours = options.inside_yours;
     let opened = cx.open_window(window_options, |window, cx| {
         ui::follow_appearance(window);
         // Fitted: unseen until it's drawn at its size (see `shown`).
@@ -275,7 +281,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 cx.notify();
             })
             .detach();
-            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), view: None, fit, fitted: Default::default(), shown: Default::default() }
+            Surface { name: name.clone(), key, extra, id, mods: mods::Mods::new(cx), inside_yours, view: None, fit, fitted: Default::default(), shown: Default::default() }
         })
     });
     match opened {

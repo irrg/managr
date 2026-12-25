@@ -182,7 +182,9 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         .function("raiseWindow", |a| Ok(HostValue::Bool(crate::windows::raise(a.number(0)? as u32))))
         .function("shared", move |a| {
             let key = a.string(0)?;
-            if !readable_without_shared(key, &reader.name) {
+            // A built-in drawn inside a mod of yours reads only public keys.
+            let public = PUBLIC_KEYS.contains(&key) || reserved_kind(key).is_some();
+            if !(public || (!reader.capped && readable_without_shared(key, &reader.name))) {
                 gate(&reader, crate::privileged::READ_SHARED)?;
             }
             Ok(shared(key).map(|v| json_to_host(&v)).unwrap_or(HostValue::Null))
@@ -230,7 +232,6 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             let len = manifest(a.string(0)?).get("length").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v > 0.);
             Ok(len.map_or(HostValue::Null, HostValue::from))
         })
-        .function("openSurfaceKey", |a| Ok(crate::surface::open_under(a.string(0)?).map(HostValue::Str).unwrap_or(HostValue::Null)))
         .function("hasIcon", |a| Ok(HostValue::Bool(crate::assets::has_icon(a.string(0)?))))
         // A time zone at a moment, from macOS's database (zone.rs): zone
         // null for this Mac's, at omitted for now.
@@ -305,7 +306,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mod.json"), "{}").unwrap();
-        let caller = crate::privileged::Caller { name: "my-mod".into(), trusted: false, dir: dir.clone() };
+        let caller = crate::privileged::Caller { name: "my-mod".into(), trusted: false, capped: false, dir: dir.clone() };
         let m = register(HostModule::new("managr"), caller);
         let key = |k: &str| herdr_shell::HostArguments::new([HostValue::Str(k.into())]);
         let e = m.call("shared", &key("wifi.history")).err().expect("refused");

@@ -91,6 +91,8 @@ thread_local! {
     static HOST: RefCell<Option<mods::Mods>> = const { RefCell::new(None) };
     /// By window and key: the mod's name, and its view or why it didn't load.
     static VIEWS: RefCell<HashMap<String, (String, Result<AnyView, String>)>> = RefCell::default();
+    /// The mods a host of yours was refused, logged once each.
+    static REFUSED: RefCell<std::collections::HashSet<String>> = RefCell::default();
 }
 
 /// Whether a mod may be drawn embedded: switched on (Preferences › Mods),
@@ -104,8 +106,40 @@ fn allowed(name: &str) -> bool {
     name.starts_with("herdr:") || mods::is_enabled(name)
 }
 
+/// What a host may embed (MAN-37). A trusted host (built in, drawn by
+/// Managr or inside built-ins only) embeds any mod that's on; its built-ins
+/// run trusted. Inside a mod of yours, built-ins run capped (no Managr
+/// permissions, none of their own), and Preferences, setup and herdr's
+/// own mods aren't drawn at all: they act for you on a click, and the host
+/// would pick their props and draw around them.
+fn refused_inside_yours(name: &str) -> bool {
+    name == mods::PREFERENCES || name == crate::setup::MOD || name.starts_with("herdr:")
+}
+
+/// The key an embedded mod is kept under. A host of yours has keys of its
+/// own, so it can never reach (or push props into) a mod a trusted host
+/// embedded in the same window under the same key.
+fn embed_id(window_id: u64, key: &str, host_trusted: bool) -> String {
+    if host_trusted { format!("embed:{window_id}:{key}") } else { format!("embed:{window_id}:yours/{key}") }
+}
+
+/// Whether the mod drawing now (the one calling `Mod()`) runs trusted:
+/// the script view being rendered, as Managr loaded it. Unknown is not.
+fn host_trusted(window: &Window) -> bool {
+    mods::view_trusted(window.current_view()).unwrap_or(false)
+}
+
 fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
-    let id = format!("embed:{}:{}", window.window_handle().window_id().as_u64(), args.key);
+    // A check is inert and untrusted throughout: its keys stay as they are.
+    let trusted = mods::checking() || host_trusted(window);
+    if !trusted && refused_inside_yours(&args.name) {
+        // Once per mod, not each frame.
+        if REFUSED.with_borrow_mut(|r| r.insert(args.name.clone())) {
+            eprintln!("managr: a mod of yours can't embed {}: it's drawn only by Managr", args.name);
+        }
+        return div().into_any_element();
+    }
+    let id = embed_id(window.window_handle().window_id().as_u64(), &args.key, trusted);
     let mut props = args.props.clone();
     if let Some(p) = props.as_object_mut() {
         p.entry("place").or_insert("embedded".into());
@@ -165,7 +199,7 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
                     }
                     match args.name.strip_prefix("herdr:") {
                         Some(name) => host.load_herdr_mod(name, window, cx),
-                        None => host.load(&args.name, &id, props, window, cx),
+                        None => host.load_under(&args.name, &id, props, trusted, window, cx),
                     }
                 });
                 if let Err(e) = &loaded {
@@ -261,4 +295,28 @@ pub fn forget_window(window_id: u64) {
             h.forget(&prefix);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_of_yours_embeds_neither_preferences_nor_setup_nor_herdrs_mods() {
+        for name in [mods::PREFERENCES, crate::setup::MOD, "herdr:asks"] {
+            assert!(refused_inside_yours(name), "{name}");
+        }
+        for name in ["calendar", "apps", "wifi", "my-mod"] {
+            assert!(!refused_inside_yours(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_host_of_yours_keeps_its_embedded_mods_apart() {
+        // The same key in the same window: two mods, so a host of yours
+        // can't push props into one a trusted host embedded.
+        assert_eq!(embed_id(7, "cal", true), "embed:7:cal");
+        assert_ne!(embed_id(7, "cal", false), embed_id(7, "cal", true));
+        assert!(embed_id(7, "cal", false).starts_with("embed:7:"), "forget_window still finds it");
+    }
 }

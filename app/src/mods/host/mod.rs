@@ -328,8 +328,10 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     let declared = if checking { crate::privileged::declared(false, &capabilities_with_why_in(&caller.dir)) } else { Vec::new() };
     // Preferences' functions (other mods' settings, switches, copies,
     // relaunching) are only Preferences': any other mod could misuse them.
-    let preferences = name == PREFERENCES;
-    let caller_trusted = caller.trusted;
+    // The built-in one, loaded by Managr (never inside a mod of yours,
+    // MAN-37); a check sees them as stubs.
+    let preferences = name == PREFERENCES && ((caller.trusted && !caller.capped) || checking);
+    let caller_trusted = caller.trusted && !caller.capped;
     let m = HostModule::new(id)
         // True while `Managr check` loads the mod: skip side effects.
         .function("checking", move |_| Ok(HostValue::Bool(checking)))
@@ -366,7 +368,8 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                 // hide_dock, popovers' routes, pinned apps, the theme): a
                 // mod you add needs `managrSettings` too (decision 0043).
                 // `managr` is never a mod's own, even one of yours named so.
-                if (block != name || block == "managr") && is_managrs_block(&block) {
+                // A built-in drawn inside a mod of yours writes nothing.
+                if caller.capped || ((block != name || block == "managr") && is_managrs_block(&block)) {
                     gate(&caller, crate::privileged::WRITE_MANAGR_SETTINGS)?;
                 }
                 crate::settings::try_set(&block, &key, value).map_err(HostError::new)?;
@@ -375,7 +378,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
         });
     let m = app::register(m, name.clone());
     let m = signals::register(m, caller.clone());
-    let m = surfaces::register(m);
+    let m = surfaces::register(m, caller.clone());
     let m = windows::register(m, caller.clone());
     let m = provider::register(m, name.clone());
     let m = helpers::register(m, caller);
@@ -403,7 +406,7 @@ mod tests {
     use super::*;
 
     fn built(name: &str, trusted: bool) -> HostModule {
-        let caller = crate::privileged::Caller { name: name.into(), trusted, dir: dir(name) };
+        let caller = crate::privileged::Caller { name: name.into(), trusted, capped: false, dir: dir(name) };
         module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)))
     }
 
@@ -414,6 +417,26 @@ mod tests {
             m.validate().unwrap_or_else(|e| panic!("{name} (trusted {trusted}): {e}"));
             assert!(m.has("request") && m.has("provider") && m.has("nextRequest"), "{name}");
         }
+    }
+
+    #[test]
+    fn preferences_and_setup_drawn_inside_a_mod_of_yours_get_none_of_their_verbs() {
+        let capped = |name: &str| {
+            let caller = crate::privileged::Caller { name: name.into(), trusted: false, capped: true, dir: dir(name) };
+            module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)))
+        };
+        let prefs = capped(PREFERENCES);
+        prefs.validate().unwrap();
+        for f in ["modList", "setModEnabled", "saveModSettings", "removeMod", "resetPermissions", "relaunchManagr"] {
+            assert!(!prefs.has(f), "{f}");
+        }
+        assert!(built(PREFERENCES, true).has("modList"));
+        let setup = capped("setup");
+        assert!(!setup.has("askWindowAccess") && !setup.has("saveSetupState"));
+        // And writes nothing, not even its own block.
+        let args = herdr_shell::HostArguments::new([HostValue::Str("side".into()), HostValue::Str("left".into())]);
+        let e = setup.call("setSetting", &args).err().expect("refused");
+        assert!(e.message().contains("inside a mod of yours"), "{}", e.message());
     }
 
     #[test]
@@ -457,7 +480,7 @@ mod tests {
     }
 
     fn checked(name: &str) -> HostModule {
-        let caller = crate::privileged::Caller { name: name.into(), trusted: false, dir: dir(name) };
+        let caller = crate::privileged::Caller { name: name.into(), trusted: false, capped: false, dir: dir(name) };
         build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true)
     }
 
@@ -466,7 +489,8 @@ mod tests {
         for name in ["my-mod", PREFERENCES] {
             let m = checked(name);
             m.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
-            let live = built(name, false);
+            // As Managr loads it: Preferences is always trusted.
+            let live = built(name, name == PREFERENCES);
             assert_eq!(m.function_names(), live.function_names(), "{name}");
             let none = herdr_shell::HostArguments::new([]);
             assert!(matches!(m.call("checking", &none), Ok(HostValue::Bool(true))));
@@ -522,7 +546,7 @@ mod tests {
         // which answers null at once (the real one would wait on Cloudflare).
         assert!(!CHECK_SAFE.contains(&"publicIP"));
         assert!(check_answer("publicIP", &serde_json::Value::Null).is_none());
-        let caller = crate::privileged::Caller { name: "wifi".into(), trusted: true, dir: dir("wifi") };
+        let caller = crate::privileged::Caller { name: "wifi".into(), trusted: true, capped: false, dir: dir("wifi") };
         let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         assert!(m.is_async("publicIP"));
         let none = herdr_shell::HostArguments::new([]);
@@ -537,7 +561,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let why = |n: &str| serde_json::json!({ "name": n, "why": "x" });
         std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [why("network"), why("calendar"), why("windows")] }).to_string()).unwrap();
-        let caller = crate::privileged::Caller { name: "sampled".into(), trusted: false, dir: dir.clone() };
+        let caller = crate::privileged::Caller { name: "sampled".into(), trusted: false, capped: false, dir: dir.clone() };
         let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         let none = herdr_shell::HostArguments::new([]);
         let json = |v: HostValue| host_to_json(&v);
@@ -562,7 +586,7 @@ mod tests {
         let events = json(ready(m.begin("events", &past).unwrap()).unwrap());
         assert_eq!(events.as_array().unwrap().len(), 1, "only the all-day one: {events}");
         // Undeclared, refused as in Managr.
-        let bare = crate::privileged::Caller { name: "bare".into(), trusted: false, dir: dir.join("none") };
+        let bare = crate::privileged::Caller { name: "bare".into(), trusted: false, capped: false, dir: dir.join("none") };
         let m = build("managr", bare, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         let e = m.call("networkRates", &none).err().expect("refused");
         assert!(e.message().contains("\"network\""), "{}", e.message());
