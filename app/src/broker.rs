@@ -727,7 +727,7 @@ fn handle(r: &Value) -> Result<Value, String> {
             if !in_managr() || s("mod") != crate::mods::PREFERENCES {
                 return Err("only Preferences can open setup".into());
             }
-            let step = r.get("step").and_then(|v| v.as_str()).filter(|v| matches!(*v, "rail" | "windows" | "dock" | "finished")).map(String::from);
+            let step = r.get("step").and_then(|v| v.as_str()).filter(|v| crate::setup::STEPS.contains(v)).map(String::from);
             crate::mods::open_setup_later(step);
             Ok(Value::Null)
         }

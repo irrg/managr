@@ -139,11 +139,14 @@ fn edge_of(orientation: Option<&str>) -> &'static str {
     }
 }
 
+/// The steps setup opens at (`openSetup(step)`): anything else is refused.
+pub const STEPS: &[&str] = &["rail", "windows", "dock", "finished"];
+
 /// Opens the setup card (at `step`, else where it starts), or leaves the
 /// open one as it is when it's the same. It places itself beside the rail.
 pub fn open(step: Option<String>, cx: &mut gpui::App) {
     let mut props = Map::new();
-    if let Some(s) = step.filter(|s| matches!(s.as_str(), "rail" | "windows" | "dock" | "finished")) {
+    if let Some(s) = step.filter(|s| STEPS.contains(&s.as_str())) {
         props.insert("step".into(), s.into());
     }
     let options = crate::surface::Options { key: Some(MOD.into()), props, ..Default::default() };

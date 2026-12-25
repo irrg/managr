@@ -101,9 +101,11 @@ rather than skipping the read, so `--wait` shows the mod with data.
 - Capabilities: a call macOS guards (AppleScript, calendar, window images,
   Location), network facts, the public IP (`publicIP()`, only on a
   click), writing the clipboard (`clipboard`; reading it is never
-  allowed), and Managr's own facts and verbs (`windows`, `badges`,
-  `signals`, `agents`, `controlApps`, `shared` for other mods' keys,
-  `managrSettings` to write the rail's or another built-in's settings)
+  allowed), and Managr's own facts and verbs (`windows` for `windows()`
+  and `raiseWindow()`, `badges`, `signals`, `agents`, `controlApps` for
+  `activateApp()`, `hideApp()`, `quitApp()` and `closeTile()`, `shared`
+  for other mods' keys and settings, `managrSettings` to write the rail's
+  or another built-in's settings)
   needs an entry in `capabilities` in `mod.json`,
   each with a `why`: one plain sentence saying what the mod does with it.
   Undeclared calls, and capabilities without a `why`, are refused.

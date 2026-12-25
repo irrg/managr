@@ -6,6 +6,7 @@
     "label": { "type": "string", "default": "Ready", "title": "What it says" }
   },
   "capabilities": [
-    { "name": "automation:com.apple.Music", "why": "Shows what's playing." }
+    { "name": "automation:com.apple.Music", "why": "Shows what's playing." },
+    { "name": "windows", "why": "Brings a window forward." }
   ]
 }

@@ -54,12 +54,12 @@ const BROWSERS = [
 // it's personal but not risky (shown brighter than the rest).
 // What each of Managr's own capabilities lets a mod do, in words.
 export const OWN_CAPABILITIES = {
-  windows: { title: "Window titles", does: "it lists your open windows with their titles, which can show what you're reading or writing, read with Managr's window access." },
+  windows: { title: "Window titles", does: "it lists your open windows with their titles, which can show what you're reading or writing, read with Managr's window access, and can bring one forward." },
   badges: { title: "Dock badges", does: "it reads the badges the Dock shows (unread counts), with Managr's window access." },
   signals: { title: "Signals", does: "it reads what wants you on Managr's signal bus and can open a signal, which runs its action (a link, an app or a command its sender set)." },
   agents: { title: "herdr's agents", does: "it reads herdr's agents and terminals (names, folders, what they're doing) and can switch Herdr to one." },
-  controlApps: { title: "Hide and quit apps", does: "it can hide or quit other apps, and close Managr's own windows (tiles)." },
-  shared: { title: "Other mods' shared values", does: "it reads what any mod shares, not only the rail's state and its own." },
+  controlApps: { title: "Open, hide and quit apps", does: "it can open any app or bring it forward, hide or quit other apps, and close Managr's own windows (tiles)." },
+  shared: { title: "Other mods' values", does: "it reads what any mod shares, and other mods' settings, not only the rail's state and its own." },
   managrSettings: { title: "Managr's settings", does: "it can change Managr's own settings: the rail's sections and routes, whether the Dock hides, popovers, pinned apps and the theme.", broad: true },
 };
 

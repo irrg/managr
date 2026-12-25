@@ -22,6 +22,9 @@ pub struct Caller {
     /// draws around it, so it runs with neither Managr's permissions nor
     /// the capabilities its own mod.json declares (MAN-37).
     pub capped: bool,
+    /// Drawn inside another mod's window (`Mod()`: a rail section, a
+    /// popover's content): the window isn't its own to close (MAN-39).
+    pub embedded: bool,
     /// The folder it was loaded from, whose mod.json says what it uses.
     pub dir: std::path::PathBuf,
 }
@@ -38,13 +41,18 @@ pub const NAMES: &[&str] = &[
 /// call only once it declares their capability (need() says which). In a
 /// check they're refused the same way, built-ins included, so a copy of
 /// one (Edit a Copy) declares what it uses.
-pub const HOST_GATED: &[&str] = &["windows", "dockBadges", "signals", "openSignal", "dismissSignal", "agents", "focusPane", "quitApp", "hideApp", "closeTile"];
+pub const HOST_GATED: &[&str] = &[
+    "windows", "raiseWindow", "dockBadges", "signals", "openSignal", "dismissSignal", "agents", "focusPane", "activateApp", "quitApp", "hideApp", "closeTile",
+];
 
 /// What reading another mod's `shared()` value needs (an `op` of no
 /// function's name: `shared()` of public keys and your own needs nothing).
 pub const READ_SHARED: &str = "readShared";
 /// What writing a built-in mod's (or Managr's own) settings block needs.
 pub const WRITE_MANAGR_SETTINGS: &str = "writeManagrSettings";
+/// What reading another mod's settings block needs (`settings(block)`),
+/// unless it's Managr's own or one `writes` lists (MAN-39).
+pub const READ_SETTINGS: &str = "readSettings";
 
 /// What a request needs declared: a capability, or (for AppleScript, whose
 /// target can't be known) any automation entry.
@@ -72,12 +80,17 @@ pub fn need(request: &Value) -> Need {
         // Managr's own facts and verbs (MAN-36): window titles and the
         // Dock's badges (read with Managr's Accessibility), the signal bus
         // (whose actions run commands), herdr's agents, other apps.
-        "windows" => Need::Capability("windows".into()),
+        // Raising a window (and bringing its app forward) goes with
+        // reading them (MAN-39).
+        "windows" | "raiseWindow" => Need::Capability("windows".into()),
         "dockBadges" => Need::Capability("badges".into()),
         "signals" | "openSignal" | "dismissSignal" => Need::Capability("signals".into()),
         "agents" | "focusPane" => Need::Capability("agents".into()),
-        "quitApp" | "hideApp" | "closeTile" => Need::Capability("controlApps".into()),
-        READ_SHARED => Need::Capability("shared".into()),
+        // Bringing an app forward opens it if it isn't running: any app
+        // on this Mac (MAN-39).
+        "activateApp" | "quitApp" | "hideApp" | "closeTile" => Need::Capability("controlApps".into()),
+        // Another mod's data: what it shares, and its settings (MAN-39).
+        READ_SHARED | READ_SETTINGS => Need::Capability("shared".into()),
         WRITE_MANAGR_SETTINGS => Need::Capability("managrSettings".into()),
         _ => Need::Nothing,
     }
@@ -145,6 +158,28 @@ pub fn refuse_capped(caller: &Caller) -> Result<(), String> {
 /// Copy) takes Managr's permissions away at once, without a reload.
 pub fn is_trusted_now(caller: &Caller) -> bool {
     caller.trusted && !caller.capped && crate::mods::is_trusted(&caller.name)
+}
+
+/// Ok only for a built-in mod drawn by Managr (trusted now): what no mod
+/// you add may do with any capability, such as quitting Managr or opening
+/// its setup card (MAN-39). `what` says what was refused.
+pub fn trusted_only(caller: &Caller, what: &str) -> Result<(), String> {
+    refuse_capped(caller)?;
+    if is_trusted_now(caller) {
+        return Ok(());
+    }
+    Err(format!("{} is a mod you added: only Managr's own mods {what}", caller.name))
+}
+
+/// Ok if `caller` may close the window it's drawn in (`closeWindow()`):
+/// a built-in drawn by Managr anywhere, any other mod only in a window of
+/// its own (its tile or surface), never one it's embedded in, such as the
+/// rail it's a section of (MAN-39).
+pub fn may_close_window(caller: &Caller) -> Result<(), String> {
+    if !caller.embedded || is_trusted_now(caller) {
+        return Ok(());
+    }
+    Err(format!("{} is drawn inside another mod's window: closeWindow() closes only a window of its own (its tile or surface)", caller.name))
 }
 
 /// A mod's capabilities with reasons from the mod.json in `dir`, read
@@ -335,7 +370,7 @@ mod tests {
             })
             .collect();
         std::fs::write(dir.join("mod.json"), json!({ "capabilities": list }).to_string()).unwrap();
-        Caller { name: format!("gate-{tag}"), trusted: false, capped: false, dir }
+        Caller { name: format!("gate-{tag}"), trusted: false, capped: false, embedded: false, dir }
     }
 
     #[test]
@@ -351,7 +386,10 @@ mod tests {
             ("quitApp", "controlApps"),
             ("hideApp", "controlApps"),
             ("closeTile", "controlApps"),
+            ("activateApp", "controlApps"),
+            ("raiseWindow", "windows"),
             (READ_SHARED, "shared"),
+            (READ_SETTINGS, "shared"),
             (WRITE_MANAGR_SETTINGS, "managrSettings"),
         ];
         let none = yours_declaring("none", &[]);
@@ -371,12 +409,12 @@ mod tests {
             assert_ne!(need(&json!({ "op": f })), Need::Nothing, "{f}");
         }
         // A built-in (trusted now) passes without declaring.
-        let rail = Caller { name: "rail".into(), trusted: true, capped: false, dir: crate::mods::builtin_dir().join("rail") };
+        let rail = Caller { name: "rail".into(), trusted: true, capped: false, embedded: false, dir: crate::mods::builtin_dir().join("rail") };
         if crate::mods::is_trusted("rail") {
             assert!(host_allowed(&rail, "windows").is_ok());
         }
         // A mod you add with a built-in's name doesn't.
-        let posing = Caller { name: "rail".into(), trusted: false, capped: false, dir: none.dir.clone() };
+        let posing = Caller { name: "rail".into(), trusted: false, capped: false, embedded: false, dir: none.dir.clone() };
         assert!(host_allowed(&posing, "windows").is_err());
     }
 
@@ -384,7 +422,7 @@ mod tests {
     fn a_built_in_drawn_inside_a_mod_of_yours_gets_nothing() {
         // Its own mod.json declares windows and managrSettings (apps does),
         // but a host of yours picked its props: refused all the same.
-        let capped = Caller { name: "apps".into(), trusted: false, capped: true, dir: crate::mods::builtin_dir().join("apps") };
+        let capped = Caller { name: "apps".into(), trusted: false, capped: true, embedded: false, dir: crate::mods::builtin_dir().join("apps") };
         for op in ["windows", "signals", "agents", READ_SHARED, WRITE_MANAGR_SETTINGS] {
             let e = host_allowed(&capped, op).unwrap_err();
             assert!(e.contains("inside a mod of yours"), "{op}: {e}");
@@ -394,6 +432,23 @@ mod tests {
         // Even marked trusted by mistake: capped wins.
         let both = Caller { trusted: true, ..capped.clone() };
         assert!(!is_trusted_now(&both) && host_allowed(&both, "windows").is_err());
+    }
+
+    #[test]
+    fn a_mod_you_add_closes_only_its_own_window_and_never_quits_managr() {
+        let own = yours_declaring("own", &["controlApps"]);
+        assert!(may_close_window(&own).is_ok(), "its tile or surface");
+        let section = Caller { embedded: true, ..own.clone() };
+        assert!(may_close_window(&section).unwrap_err().contains("a window of its own"));
+        assert!(trusted_only(&own, "quit Managr").unwrap_err().contains("only Managr's own mods quit Managr"));
+        // A built-in drawn by Managr, embedded (a rail section): it may.
+        if crate::mods::is_trusted("titlebar") {
+            let builtin = Caller { name: "titlebar".into(), trusted: true, capped: false, embedded: true, dir: crate::mods::builtin_dir().join("titlebar") };
+            assert!(may_close_window(&builtin).is_ok() && trusted_only(&builtin, "quit Managr").is_ok());
+        }
+        // Capped (inside a mod of yours): neither.
+        let capped = Caller { name: "titlebar".into(), trusted: false, capped: true, embedded: true, dir: crate::mods::builtin_dir().join("titlebar") };
+        assert!(may_close_window(&capped).is_err() && trusted_only(&capped, "quit Managr").is_err());
     }
 
     #[test]

@@ -17,11 +17,19 @@ fn window_access() -> serde_json::Value {
     })
 }
 
-pub(super) fn register(m: HostModule, name: String) -> HostModule {
+pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> HostModule {
+    let name = caller.name.clone();
     m.function("windowAccess", |_| Ok(json_to_host(&window_access())))
         .function("setupState", |_| Ok(json_to_host(&crate::setup::record())))
+        // Only Managr's own mods (Preferences, its gear), as setup's other
+        // verbs and Preferences' are, at a step setup has (MAN-39).
         .function("openSetup", move |a| {
-            let step = a.string(0).ok().map(String::from);
+            crate::privileged::trusted_only(&caller, "open setup").map_err(HostError::new)?;
+            let step = match a.get(0) {
+                None | Some(HostValue::Null) => None,
+                Some(HostValue::Str(s)) if crate::setup::STEPS.contains(&s.as_str()) => Some(s.clone()),
+                Some(other) => return Err(HostError::new(format!("openSetup: {other:?} isn't one of setup's steps ({})", crate::setup::STEPS.join(", ")))),
+            };
             if crate::broker::in_managr() {
                 request(Request::Setup(step));
             } else {

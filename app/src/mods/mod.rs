@@ -387,7 +387,7 @@ pub fn check_policy(name: &str, dir: &std::path::Path, props: serde_json::Value,
 
 /// check_policy, with props a host can change (an embedded mod's).
 fn check_policy_with(name: &str, dir: &std::path::Path, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>, store: &std::path::Path) -> Result<Policy, HostError> {
-    let caller = crate::privileged::Caller { name: name.to_string(), trusted: false, capped: false, dir: dir.to_path_buf() };
+    let caller = crate::privileged::Caller { name: name.to_string(), trusted: false, capped: false, embedded: false, dir: dir.to_path_buf() };
     Policy::new()
         .with_application(format!("managr.check.{}", name.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir.to_path_buf()]).storage(true))
@@ -407,7 +407,10 @@ fn build_error(root: &gpui::Entity<herdr_shell::ShellRoot>, cx: &App) -> Option<
 /// you add that declares "clipboard" with a `why`, decided when it loads.
 /// No mod may read it.
 fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>, host_trusted: bool) -> Result<Policy, HostError> {
-    let caller = caller_under(name, host_trusted);
+    let mut caller = caller_under(name, host_trusted);
+    // Embedded in another mod's window (embed.rs keys): not its window to
+    // close (MAN-39).
+    caller.embedded = is_embedded_key(key);
     // A built-in drawn inside a mod of yours never writes the clipboard.
     let clipboard = !caller.capped && crate::privileged::may_write_clipboard(caller.trusted, &capabilities_with_why_in(&dir(name)));
     let store = crate::paths::storage_for_writes().join(store_file(key));
@@ -427,7 +430,13 @@ fn load_module(name: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Val
 /// Who a mod is when it loads inside a host trusted or not (MAN-37).
 pub(crate) fn caller_under(name: &str, host_trusted: bool) -> crate::privileged::Caller {
     let trusted = trusted_under(name, host_trusted);
-    crate::privileged::Caller { name: name.to_string(), trusted, capped: is_trusted(name) && !trusted, dir: dir(name) }
+    crate::privileged::Caller { name: name.to_string(), trusted, capped: is_trusted(name) && !trusted, embedded: false, dir: dir(name) }
+}
+
+/// Whether a loaded copy's key is one `Mod()` keeps it under (embed.rs):
+/// drawn inside another mod's window, not in a tile or surface of its own.
+pub(crate) fn is_embedded_key(key: &str) -> bool {
+    key.starts_with("embed:")
 }
 
 /// A loaded copy's storage file name, from its key: only letters, digits,

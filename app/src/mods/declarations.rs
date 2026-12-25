@@ -214,7 +214,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * Needs the `windows` capability. */
   export function windows(): { id: number; pid: number; bundle: string; app: string; title: string; frame: Rect; minimized: boolean; focused: boolean }[];
   /** Brings a window from windows() forward (unminimized, raised) and its
-   * app to the front; false when no window has that id. */
+   * app to the front; false when no window has that id. Needs the
+   * `windows` capability. */
   export function raiseWindow(id: number): boolean;
   /** The switched-on mod that provides `kind` ("spaces"), by name; null
    * when none is on (then there are no spaces: the rail is a Dock). None
@@ -229,7 +230,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * `{ verb, args, from, at }` (`from` the asking mod). Loop on it in
    * cx.spawn. Requests older than 2 s are dropped. */
   export function nextRequest(): Promise<{ verb: string; args: any; from: string; at: number }>;
-  /** Brings an app forward, opening it (or a window of it) if needed. */
+  /** Brings an app forward, opening it (or a window of it) if needed.
+   * Needs the `controlApps` capability. */
   export function activateApp(bundle: string): null;
   /** An app's name, from where it's installed (its bundle id if it isn't). */
   export function appName(bundle: string): string;
@@ -237,7 +239,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function revealApp(bundle: string): null;
   /** Hides every running copy of an app. Needs the `controlApps` capability. */
   export function hideApp(bundle: string): null;
-  /** Quits every running copy of an app. Needs the `controlApps` capability. */
+  /** Quits every running copy of an app. Needs the `controlApps`
+   * capability; Managr itself only Managr's own mods quit. */
   export function quitApp(bundle: string): null;
   /** The theme in use (mods/README.md, "Themes"), for the current
    * appearance: colours as hex strings (`#rrggbbaa`; `alert`, `quiet` and
@@ -312,7 +315,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function windowImage(id: number, maxWidth: number): Promise<{ path: string; width: number; height: number }>;
   /** This mod's settings (or another mod's, by name): the defaults from its
    * mod.json `settings`, then what the user set in
-   * ~/.config/managr/settings.json. */
+   * ~/.config/managr/settings.json. Another mod's block is open when it's
+   * Managr's own (`managr`, `rail`, a built-in's) or `"writes"` lists it;
+   * any other needs the `shared` capability. */
   export function settings(block?: string): Record<string, any>;
   /** Saves one of this mod's settings in settings.json (null clears it),
    * keeping the user's comments. Another mod's block only if this mod's
@@ -325,7 +330,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * and height in points (0 height: as tall as it draws). In the rail and
    * popovers, `app` (bundle id) and `name`; in tiles, `title`. */
   export function props(): { place: string; size: string; width: number; height: number; icon?: { size: number; radius: number; inset: number }; app?: string; name?: string; title?: string };
-  /** Closes the window this name is in (for title bar mods). */
+  /** Closes the window this mod is in (for title bar mods). A mod you add
+   * closes only a window of its own (its tile or surface), never one it's
+   * embedded in, such as the rail. */
   export function closeWindow(): null;
   /** Starts moving the window with the pointer; call on mouse down. */
   export function moveWindow(): null;
@@ -342,12 +349,14 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * was finished (or Managr was set up before setup existed), `later` after
    * Set Up Later, `windows` "skipped" after Not Now. */
   export function setupState(): { done?: boolean; later?: boolean; windows?: "skipped"; existing?: boolean; at?: number } | null;
-  /** Opens Managr's setup card beside the rail, at a step when given. */
+  /** Opens Managr's setup card beside the rail, at a step when given
+   * (another is refused). Only Managr's own mods open it. */
   export function openSetup(step?: "rail" | "windows" | "dock" | "finished"): null;
   /** The mods that open as tiles, by folder name and title; `popOut` false
    * when the mod.json says rail cards and menus don't offer Open as Window. */
   export function tiles(): Array<{ name: string; title: string; popOut: boolean }>;
-  /** Opens a mod (by folder name) as a tile. */
+  /** Opens a mod (by folder name) as a tile; refused for a mod that isn't
+   * there or is switched off. */
   export function openTile(name: string): null;
   /** The Wi-Fi network's name; null when Location isn't allowed, Wi-Fi
    * isn't connected, or macOS won't say. macOS asks for Location the first
@@ -367,7 +376,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * Nothing is kept: call it when the person asks, never on a timer.
    * Needs the "publicIP" capability. */
   export function publicIP(): Promise<{ ip: string; family: "IPv4" | "IPv6"; at: number } | null>;
-  /** Quits Managr. */
+  /** Quits Managr. Only Managr's own mods may: a mod you add is refused
+   * (closeWindow closes its own window). */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most
    * urgent first. A signal with no `app` belongs to no app on the rail.

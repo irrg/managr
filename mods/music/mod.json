@@ -1,7 +1,8 @@
 {
   "spec": "0.6",
   "capabilities": [
-    {"name": "automation:com.apple.Music", "why": "Music mod: shows what's playing and lets you play, pause and skip from the rail."}
+    {"name": "automation:com.apple.Music", "why": "Music mod: shows what's playing and lets you play, pause and skip from the rail."},
+    {"name": "controlApps", "why": "Opens Music when you click play while it isn't running."}
   ],
   "title": "Music",
   "description": "What's playing, with play and skip",

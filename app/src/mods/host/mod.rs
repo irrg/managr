@@ -244,7 +244,7 @@ fn preferences_sample_permissions() -> serde_json::Value {
 /// read of Managr's state answers as a fresh Managr; anything else (scripts,
 /// raising windows, opening surfaces, writing settings, requests, helpers)
 /// does nothing, says so on stderr, and returns null.
-fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>) -> HostModule {
+fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>, writes: Vec<String>) -> HostModule {
     let names: Vec<(String, bool)> = m.function_names().into_iter().map(|n| (n.to_string(), m.is_async(n))).collect();
     let mut m = m;
     let declared = std::sync::Arc::new(declared);
@@ -266,6 +266,22 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
         }
         if name == "route" {
             m = m.function(name, |a| Ok(check_route(a)));
+            continue;
+        }
+        // Another mod's settings, refused without `shared` as in Managr
+        // (MAN-39); the defaults otherwise, as a fresh Managr.
+        if name == "settings" {
+            let (who, declared, writes, schema) = (mod_name.to_string(), declared.clone(), writes.clone(), schema.clone());
+            m = m.function(name, move |a| {
+                if let Some(HostValue::Str(block)) = a.get(0)
+                    && *block != who
+                    && !is_managrs_block(block)
+                    && !writes.contains(block)
+                {
+                    crate::privileged::check(&who, &declared, &serde_json::json!({ "op": crate::privileged::READ_SETTINGS })).map_err(HostError::new)?;
+                }
+                Ok(check_answer("settings", &schema).unwrap_or(HostValue::Null))
+            });
             continue;
         }
         if SAMPLED.contains(&name.as_str()) {
@@ -311,6 +327,15 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
     m
 }
 
+/// The blocks a folder's mod.json `writes`.
+fn writes_in(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("mod.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|m| m.get("writes").and_then(|w| w.as_array()).map(|w| w.iter().filter_map(|b| b.as_str().map(String::from)).collect()))
+        .unwrap_or_default()
+}
+
 /// The settings schema in a folder's mod.json, or null.
 fn settings_schema_in(dir: &std::path::Path) -> serde_json::Value {
     std::fs::read_to_string(dir.join("mod.json"))
@@ -340,6 +365,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
         // settings.json.
         .function("settings", {
             let name = name.clone();
+            let reader = caller.clone();
             move |a| {
                 // Its own block, or another mod's (`settings("windows")`), with
                 // that mod's defaults filled in.
@@ -347,6 +373,12 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                     Some(HostValue::Str(b)) => b.clone(),
                     _ => name.clone(),
                 };
+                // Another mod's block: Managr's own and those it may write
+                // are open; any other (a mod of yours, its keys and tokens)
+                // needs `shared` (MAN-39).
+                if block != name && !is_managrs_block(&block) && !may_write(&name, &block) {
+                    gate(&reader, crate::privileged::READ_SETTINGS)?;
+                }
                 let schema = manifest(&block).get("settings").cloned().unwrap_or_default();
                 Ok(json_to_host(&serde_json::Value::Object(crate::settings::values(&block, &schema))))
             }
@@ -378,13 +410,13 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                 Ok(HostValue::Null)
             }
         });
-    let m = app::register(m, name.clone());
+    let m = app::register(m, caller.clone());
     let m = signals::register(m, caller.clone());
     let m = surfaces::register(m, caller.clone());
     let m = windows::register(m, caller.clone());
     let m = provider::register(m, name.clone());
-    let m = helpers::register(m, caller);
-    let m = setup::register(m, name.clone());
+    let m = helpers::register(m, caller.clone());
+    let m = setup::register(m, caller.clone());
     let m = if preferences { preferences::register(m) } else { m };
     // Asking macOS for window access and saving setup's record are only
     // the setup mod's.
@@ -392,7 +424,8 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     // A check sees them (as stubs that do nothing), for any folder it checks.
     let own_setup = name == crate::setup::MOD && (caller_trusted || checking);
     let m = if own_setup { setup::register_own(m) } else { m };
-    let m = if checking { inert(m, schema, &name, declared) } else { m };
+    let writes = if checking { writes_in(&caller.dir) } else { Vec::new() };
+    let m = if checking { inert(m, schema, &name, declared, writes) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
     for (only, extra) in [(preferences, PREFERENCES_DECLARATIONS), (own_setup, SETUP_DECLARATIONS)] {
         // Inside the module's braces: before its last closing one.
@@ -408,7 +441,7 @@ mod tests {
     use super::*;
 
     fn built(name: &str, trusted: bool) -> HostModule {
-        let caller = crate::privileged::Caller { name: name.into(), trusted, capped: false, dir: dir(name) };
+        let caller = crate::privileged::Caller { name: name.into(), trusted, capped: false, embedded: false, dir: dir(name) };
         module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)))
     }
 
@@ -424,7 +457,7 @@ mod tests {
     #[test]
     fn preferences_and_setup_drawn_inside_a_mod_of_yours_get_none_of_their_verbs() {
         let capped = |name: &str| {
-            let caller = crate::privileged::Caller { name: name.into(), trusted: false, capped: true, dir: dir(name) };
+            let caller = crate::privileged::Caller { name: name.into(), trusted: false, capped: true, embedded: false, dir: dir(name) };
             module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)))
         };
         let prefs = capped(PREFERENCES);
@@ -448,7 +481,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mod.json"), "{}").unwrap();
-        let caller = crate::privileged::Caller { name: "rail".into(), trusted: false, capped: false, dir };
+        let caller = crate::privileged::Caller { name: "rail".into(), trusted: false, capped: false, embedded: false, dir };
         let m = module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)));
         let args = herdr_shell::HostArguments::new([HostValue::Str("hide_dock".into()), HostValue::Bool(true)]);
         let e = m.call("setSetting", &args).err().expect("refused");
@@ -475,6 +508,63 @@ mod tests {
         assert_eq!(host_to_json(&m.call("windowAccess", &none).unwrap())["status"], "denied");
     }
 
+    /// A mod you add in a scratch folder declaring `caps` (with a why),
+    /// loaded in Managr (not a check), embedded or not.
+    fn yours(tag: &str, caps: &[&str], embedded: bool) -> HostModule {
+        let dir = std::env::temp_dir().join(format!("managr-host-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list: Vec<serde_json::Value> = caps.iter().map(|c| serde_json::json!({ "name": c, "why": "x" })).collect();
+        std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": list }).to_string()).unwrap();
+        let caller = crate::privileged::Caller { name: format!("host-{tag}"), trusted: false, capped: false, embedded, dir };
+        module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)))
+    }
+
+    #[test]
+    fn a_mod_you_add_never_quits_managr_opens_setup_or_closes_a_window_it_is_embedded_in() {
+        let none = herdr_shell::HostArguments::new([]);
+        // Whatever it declares (MAN-39).
+        let m = yours("quit", &["controlApps", "windows", "shared", "managrSettings"], true);
+        for (verb, says) in [("quit", "quit Managr"), ("openSetup", "open setup"), ("closeWindow", "a window of its own")] {
+            let e = m.call(verb, &none).err().unwrap_or_else(|| panic!("{verb} refused"));
+            assert!(e.message().contains(says), "{verb}: {}", e.message());
+        }
+        // Quitting Managr by its bundle id, with controlApps: refused too.
+        let managr = herdr_shell::HostArguments::new([HostValue::Str(crate::pin::MANAGR.to_uppercase())]);
+        assert!(m.call("quitApp", &managr).err().expect("refused").message().contains("quit Managr"));
+        // A built-in drawn inside a mod of yours: the same.
+        let capped = crate::privileged::Caller { name: "titlebar".into(), trusted: false, capped: true, embedded: true, dir: dir("titlebar") };
+        let capped = module("managr", capped, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)));
+        for verb in ["quit", "openSetup", "closeWindow"] {
+            assert!(capped.call(verb, &none).is_err(), "{verb}");
+        }
+    }
+
+    #[test]
+    fn open_setup_takes_only_setups_steps() {
+        if !crate::mods::is_trusted("preferences") {
+            return;
+        }
+        let m = built("preferences", true);
+        for bad in ["../x", "everything", ""] {
+            let e = m.call("openSetup", &herdr_shell::HostArguments::new([HostValue::Str(bad.into())])).err().expect("refused");
+            assert!(e.message().contains("isn't one of setup's steps"), "{bad}: {}", e.message());
+        }
+        assert!(m.call("openSetup", &herdr_shell::HostArguments::new([HostValue::Number(1.)])).is_err());
+    }
+
+    #[test]
+    fn a_mod_you_add_reads_another_mods_settings_only_with_shared() {
+        let block = |b: &str| herdr_shell::HostArguments::new([HostValue::Str(b.into())]);
+        let bare = yours("settings-bare", &[], false);
+        assert!(bare.call("settings", &herdr_shell::HostArguments::new([])).is_ok(), "its own");
+        assert!(bare.call("settings", &block("rail")).is_ok(), "Managr's own block");
+        assert!(bare.call("settings", &block("managr")).is_ok());
+        let e = bare.call("settings", &block("someone-elses-mod")).err().expect("refused");
+        assert!(e.message().contains("\"shared\""), "{}", e.message());
+        assert!(yours("settings-shared", &["shared"], false).call("settings", &block("someone-elses-mod")).is_ok());
+    }
+
     #[test]
     fn theme_is_each_mods_own_view_by_the_name_it_was_loaded_as() {
         // An embedded copy, a tile's or a popover's is loaded by its own
@@ -496,7 +586,7 @@ mod tests {
     }
 
     fn checked(name: &str) -> HostModule {
-        let caller = crate::privileged::Caller { name: name.into(), trusted: false, capped: false, dir: dir(name) };
+        let caller = crate::privileged::Caller { name: name.into(), trusted: false, capped: false, embedded: false, dir: dir(name) };
         build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true)
     }
 
@@ -535,9 +625,19 @@ mod tests {
         // agents()), answered as a fresh Managr once declared (popover does).
         assert!(m.call("agents", &none).err().expect("refused").message().contains("\"agents\""));
         assert!(matches!(checked("popover").call("agents", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
-        for verb in ["setSetting", "raiseWindow", "openSurface", "request", "activateApp", "quit", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
+        for verb in ["setSetting", "openSurface", "request", "quit", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
             assert!(matches!(m.call(verb, &none), Ok(HostValue::Null)), "{verb}");
         }
+        // Raising windows and bringing apps forward: refused undeclared
+        // (MAN-39), as Preferences uses neither.
+        assert!(m.call("raiseWindow", &none).err().expect("refused").message().contains("\"windows\""));
+        assert!(m.call("activateApp", &none).err().expect("refused").message().contains("\"controlApps\""));
+        // Another mod's settings: Managr's own blocks are open; one of
+        // yours needs `shared` (MAN-39).
+        let block = |b: &str| herdr_shell::HostArguments::new([HostValue::Str(b.into())]);
+        assert!(m.call("settings", &block("rail")).is_ok());
+        assert!(m.call("settings", &block(PREFERENCES)).is_ok());
+        assert!(m.call("settings", &block("my-notes")).err().expect("refused").message().contains("\"shared\""));
         assert!(matches!(m.call("modEnabled", &none), Ok(HostValue::Bool(true))));
         assert!(matches!(m.call("appOrder", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
         // Routes as a fresh Managr has them, whatever the settings say.
@@ -562,7 +662,7 @@ mod tests {
         // which answers null at once (the real one would wait on Cloudflare).
         assert!(!CHECK_SAFE.contains(&"publicIP"));
         assert!(check_answer("publicIP", &serde_json::Value::Null).is_none());
-        let caller = crate::privileged::Caller { name: "wifi".into(), trusted: true, capped: false, dir: dir("wifi") };
+        let caller = crate::privileged::Caller { name: "wifi".into(), trusted: true, capped: false, embedded: false, dir: dir("wifi") };
         let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         assert!(m.is_async("publicIP"));
         let none = herdr_shell::HostArguments::new([]);
@@ -577,7 +677,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let why = |n: &str| serde_json::json!({ "name": n, "why": "x" });
         std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [why("network"), why("calendar"), why("windows")] }).to_string()).unwrap();
-        let caller = crate::privileged::Caller { name: "sampled".into(), trusted: false, capped: false, dir: dir.clone() };
+        let caller = crate::privileged::Caller { name: "sampled".into(), trusted: false, capped: false, embedded: false, dir: dir.clone() };
         let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         let none = herdr_shell::HostArguments::new([]);
         let json = |v: HostValue| host_to_json(&v);
@@ -602,7 +702,7 @@ mod tests {
         let events = json(ready(m.begin("events", &past).unwrap()).unwrap());
         assert_eq!(events.as_array().unwrap().len(), 1, "only the all-day one: {events}");
         // Undeclared, refused as in Managr.
-        let bare = crate::privileged::Caller { name: "bare".into(), trusted: false, capped: false, dir: dir.join("none") };
+        let bare = crate::privileged::Caller { name: "bare".into(), trusted: false, capped: false, embedded: false, dir: dir.join("none") };
         let m = build("managr", bare, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         let e = m.call("networkRates", &none).err().expect("refused");
         assert!(e.message().contains("\"network\""), "{}", e.message());

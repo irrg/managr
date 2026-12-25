@@ -61,8 +61,18 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         let caller = caller.clone();
         move || gate(&caller, op)
     };
-    let (agents_ok, focus_ok, badges_ok, hide_ok, quit_ok, close_ok, windows_ok) =
-        (gated("agents"), gated("focusPane"), gated("dockBadges"), gated("hideApp"), gated("quitApp"), gated("closeTile"), gated("windows"));
+    let (agents_ok, focus_ok, badges_ok, hide_ok, quit_ok, close_ok, windows_ok, raise_ok, activate_ok) = (
+        gated("agents"),
+        gated("focusPane"),
+        gated("dockBadges"),
+        gated("hideApp"),
+        gated("quitApp"),
+        gated("closeTile"),
+        gated("windows"),
+        gated("raiseWindow"),
+        gated("activateApp"),
+    );
+    let quitter = caller.clone();
     let reader = caller.clone();
     m
         .function("apps", |_| {
@@ -132,7 +142,8 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 Ok(HostValue::Array(list.into_iter().map(|(name, badge)| HostObject::new().field("name", name).field("badge", badge).into()).collect()))
             })
         })
-        .function("activateApp", |a| {
+        .function("activateApp", move |a| {
+            activate_ok()?;
             // `open` sends the reopen event, so an app with no windows opens one.
             let _ = std::process::Command::new("open").args(["-b", a.string(0)?]).spawn();
             Ok(HostValue::Null)
@@ -151,7 +162,12 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         })
         .function("quitApp", move |a| {
             quit_ok()?;
-            crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Quit);
+            let bundle = a.string(0)?;
+            // Not Managr itself: quit() is only Managr's own mods' (MAN-39).
+            if bundle.eq_ignore_ascii_case(crate::pin::MANAGR) {
+                crate::privileged::trusted_only(&quitter, "quit Managr").map_err(HostError::new)?;
+            }
+            crate::pin::app_command(bundle, crate::pin::AppCommand::Quit);
             Ok(HostValue::Null)
         })
         // Managr's own window reader: each regular app's standard windows.
@@ -179,7 +195,10 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                     .collect(),
             ))
         })
-        .function("raiseWindow", |a| Ok(HostValue::Bool(crate::windows::raise(a.number(0)? as u32))))
+        .function("raiseWindow", move |a| {
+            raise_ok()?;
+            Ok(HostValue::Bool(crate::windows::raise(a.number(0)? as u32)))
+        })
         .function("shared", move |a| {
             let key = a.string(0)?;
             // A built-in drawn inside a mod of yours reads only public keys.
@@ -306,7 +325,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mod.json"), "{}").unwrap();
-        let caller = crate::privileged::Caller { name: "my-mod".into(), trusted: false, capped: false, dir: dir.clone() };
+        let caller = crate::privileged::Caller { name: "my-mod".into(), trusted: false, capped: false, embedded: false, dir: dir.clone() };
         let m = register(HostModule::new("managr"), caller);
         let key = |k: &str| herdr_shell::HostArguments::new([HostValue::Str(k.into())]);
         let e = m.call("shared", &key("wifi.history")).err().expect("refused");

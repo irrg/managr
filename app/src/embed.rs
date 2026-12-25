@@ -156,7 +156,18 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
         }
         return div().into_any_element();
     }
-    match VIEWS.with_borrow(|v| v.get(&id).map(|(_, r)| r.clone())) {
+    // Kept under this key for another mod (a host that drew a different
+    // mod under the same key): never reused, or the host would get that
+    // mod's view and push props into it. Unloaded after this frame, then
+    // this one loads (MAN-39).
+    let cached = VIEWS.with_borrow(|v| v.get(&id).map(|(name, r)| (name.clone(), r.clone())));
+    if let Some((other, _)) = &cached
+        && *other != args.name
+    {
+        window.defer(cx, move |_, _| unload(&[id]));
+        return div().into_any_element();
+    }
+    match cached.map(|(_, r)| r) {
         Some(Ok(view)) => {
             // Changed props after this frame, not while the container draws.
             window.defer(cx, {
@@ -322,5 +333,8 @@ mod tests {
         assert_eq!(embed_id(7, "cal", true), "embed:7:cal");
         assert_ne!(embed_id(7, "cal", false), embed_id(7, "cal", true));
         assert!(embed_id(7, "cal", false).starts_with("embed:7:"), "forget_window still finds it");
+        // Both are embedded: not a window of their own (MAN-39).
+        assert!(mods::is_embedded_key(&embed_id(7, "cal", true)) && mods::is_embedded_key(&embed_id(7, "cal", false)));
+        assert!(!mods::is_embedded_key("surface:3:rail") && !mods::is_embedded_key("tile:0:wifi"));
     }
 }

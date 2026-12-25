@@ -2,11 +2,16 @@
 
 use super::*;
 
-pub(super) fn register(m: HostModule, name: String) -> HostModule {
+pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> HostModule {
+    let name = caller.name.clone();
+    let closer = caller.clone();
     m
         // Window controls, for title bar mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
-        .function("closeWindow", |_| {
+        // A mod you add closes only a window of its own: never the rail it's
+        // a section of, or a popover it's drawn in (MAN-39).
+        .function("closeWindow", move |_| {
+            crate::privileged::may_close_window(&closer).map_err(HostError::new)?;
             herdr_shell::with_current(|window, cx| {
                 crate::surface::forget_window(window.window_handle().window_id().as_u64());
                 window.defer(cx, |window, _| window.remove_window())
@@ -32,10 +37,18 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             if !crate::mods::mod_name_ok(name) {
                 return Err(HostError::new(format!("openTile: {name:?} isn't a mod's name")));
             }
+            // Only a mod that's there and on: one switched off stays off,
+            // whoever asks (MAN-39).
+            if !exists(name) || !is_enabled(name) {
+                return Err(HostError::new(format!("openTile: {name} isn't a mod that's on")));
+            }
             request(Request::OpenTile(name.to_owned()));
             Ok(HostValue::Null)
         })
-        .function("quit", |_| {
+        // Quitting Managr is only Managr's own mods' (the Preferences item's
+        // Quit): a mod you add closes its own window instead (MAN-39).
+        .function("quit", move |_| {
+            crate::privileged::trusted_only(&caller, "quit Managr: closeWindow() closes a window of its own").map_err(HostError::new)?;
             request(Request::Quit);
             Ok(HostValue::Null)
         })
