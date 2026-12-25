@@ -1,5 +1,11 @@
 {
   "spec": "0.6",
+  "capabilities": [
+    {"name": "windows", "why": "Shows which apps have windows open and brings the one you click forward."},
+    {"name": "agents", "why": "Shows a badge on Herdr's icon when one of its agents needs you."},
+    {"name": "signals", "why": "Shows a badge on an app when something in it wants you."},
+    {"name": "managrSettings", "why": "Saves the apps you keep in the rail, and their order, when you drag them."}
+  ],
   "title": "Apps",
   "description": "Apps you keep in the rail, and everything open",
   "icon": "app-window",

@@ -1,5 +1,10 @@
 {
   "spec": "0.6",
+  "capabilities": [
+    {"name": "windows", "why": "Lists the app's open windows, with their titles, so you can pick one."},
+    {"name": "controlApps", "why": "Hides or quits the app when you choose it from the menu."},
+    {"name": "managrSettings", "why": "Keeps the app in the rail or takes it out when you choose so."}
+  ],
   "title": "App menu",
   "description": "The menu for an app in the rail",
   "icon": "menu",

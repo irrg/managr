@@ -1,5 +1,8 @@
 {
   "spec": "0.6",
+  "capabilities": [
+    {"name": "signals", "why": "Lists what wants you, opens it when you click and hides it when you dismiss it."}
+  ],
   "title": "Preferences",
   "description": "The gear: Preferences, tiles and Quit",
   "icon": "settings"

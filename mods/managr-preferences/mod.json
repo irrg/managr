@@ -1,5 +1,8 @@
 {
   "spec": "0.6",
+  "capabilities": [
+    {"name": "managrSettings", "why": "Saves the rail's settings and your kept apps when you change them here."}
+  ],
   "title": "Managr Preferences",
   "description": "The rail, mods, theme and permissions",
   "icon": "settings",

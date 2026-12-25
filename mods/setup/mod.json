@@ -1,5 +1,8 @@
 {
   "spec": "0.6",
+  "capabilities": [
+    {"name": "managrSettings", "why": "Saves the rail's side and whether the Dock hides, as you choose them in setup."}
+  ],
   "title": "Setup",
   "description": "First-run setup, beside the rail",
   "icon": "sparkles",

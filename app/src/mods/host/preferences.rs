@@ -429,6 +429,20 @@ fn permissions_now() -> serde_json::Value {
             None => unused.push(app),
         }
     }
+    // Mods you added that declare something but have no helper yet (or
+    // use only what Managr answers itself, such as window titles or
+    // signals): what they declare, and why (decision 0043).
+    for name in names().into_iter().filter(|n| !is_trusted(n)) {
+        let caps = capability_reasons(&name);
+        if caps.is_empty() || helpers.iter().any(|h| h["mod"] == name.as_str()) {
+            continue;
+        }
+        helpers.push(serde_json::json!({
+            "app": null, "mod": name, "title": title(&name).unwrap_or_else(|| name.clone()),
+            "capabilities": caps.into_iter().map(|(c, why)| serde_json::json!({ "name": c, "why": why })).collect::<Vec<_>>(),
+            "running": false, "permissions": [],
+        }));
+    }
     serde_json::json!({ "managr": managr, "helpers": helpers, "unused": unused })
 }
 

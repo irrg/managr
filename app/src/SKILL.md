@@ -100,8 +100,11 @@ rather than skipping the read, so `--wait` shows the mod with data.
 
 - Capabilities: a call macOS guards (AppleScript, calendar, window images,
   Location), network facts, the public IP (`publicIP()`, only on a
-  click) or writing the clipboard (`clipboard`; reading it is never
-  allowed) needs an entry in `capabilities` in `mod.json`,
+  click), writing the clipboard (`clipboard`; reading it is never
+  allowed), and Managr's own facts and verbs (`windows`, `badges`,
+  `signals`, `agents`, `controlApps`, `shared` for other mods' keys,
+  `managrSettings` to write the rail's or another built-in's settings)
+  needs an entry in `capabilities` in `mod.json`,
   each with a `why`: one plain sentence saying what the mod does with it.
   Undeclared calls, and capabilities without a `why`, are refused.
 - Colours come from `theme()`. Never hard-code them: light and dark, and

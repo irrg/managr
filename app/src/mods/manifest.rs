@@ -878,6 +878,13 @@ pub fn problems(m: &serde_json::Value, yours: bool) -> Vec<String> {
             }
         }
     }
+    // Writing Managr's own settings needs saying so (decision 0043).
+    let declared = crate::privileged::declared(!yours, &capabilities_with_why(m));
+    for block in m.get("writes").and_then(|w| w.as_array()).into_iter().flatten().filter_map(|b| b.as_str()) {
+        if is_managrs_block(block) && !declared.iter().any(|d| d == "managrSettings") {
+            out.push(format!("\"writes\" lists {block:?}, which is Managr's own: declare the \"managrSettings\" capability, with a \"why\" (without it, the writes are refused)"));
+        }
+    }
     out
 }
 
@@ -896,6 +903,15 @@ pub fn check_files(dir: &std::path::Path, yours: bool) -> Result<serde_json::Val
         out.push(format!("{}: missing (a mod needs a main.js exporting a View, unless it's a \"stack\")", script.display()));
     }
     if out.is_empty() { Ok(m) } else { Err(out) }
+}
+
+/// Whether a settings block is Managr's own: `managr` (the theme), or a
+/// built-in mod's (the rail's sections, routes and hide_dock, popovers'
+/// routes, the windows mod's pinned apps…), even while a copy of yours
+/// overrides it. A mod you add writes one only with the `managrSettings`
+/// capability (decision 0043).
+pub fn is_managrs_block(block: &str) -> bool {
+    block == "managr" || (!block.is_empty() && !block.contains(['/', '.']) && builtin_dir().join(block).join("mod.json").is_file())
 }
 
 pub(super) fn may_write(name: &str, block: &str) -> bool {
@@ -1232,6 +1248,19 @@ mod tests {
         one_problem(with("settings", serde_json::json!({ "n": { "type": "colour", "default": 1, "title": "N" } })), true, "needs a \"type\"");
         one_problem(with("capabilities", serde_json::json!("calendar")), true, "must be a list");
         one_problem(with("capabilities", serde_json::json!([{ "name": "teleport", "why": "x" }])), true, "isn't one Managr knows");
+    }
+
+    #[test]
+    fn writing_managrs_own_settings_needs_its_capability() {
+        assert!(is_managrs_block("managr") && is_managrs_block("rail") && is_managrs_block("popover") && is_managrs_block("windows"));
+        assert!(!is_managrs_block("my-weather") && !is_managrs_block("") && !is_managrs_block("../rail") && !is_managrs_block("rail/x"));
+        let writes = |caps: serde_json::Value| serde_json::json!({ "spec": "0.6", "title": "T", "icon": "box", "writes": ["rail", "my-other"], "capabilities": caps });
+        let bad = problems(&writes(serde_json::json!([])), true);
+        assert!(bad.iter().any(|p| p.contains("\"rail\"") && p.contains("managrSettings")), "{bad:?}");
+        assert!(!bad.iter().any(|p| p.contains("my-other")), "another mod of yours: writes is enough");
+        let bare = problems(&writes(serde_json::json!(["managrSettings"])), true);
+        assert!(bare.iter().any(|p| p.contains("managrSettings")), "yours need a why: {bare:?}");
+        assert!(problems(&writes(serde_json::json!([{ "name": "managrSettings", "why": "Keeps your apps." }])), true).is_empty());
     }
 
     #[test]

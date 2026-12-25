@@ -8,7 +8,10 @@
     {"name": "automation:company.thebrowser.Browser", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
     {"name": "automation:com.brave.Browser", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
     {"name": "automation:com.microsoft.edgemac", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
-    {"name": "automation:com.vivaldi.Vivaldi", "why": "Popover mod: lists a browser's tabs and switches to the one you click."}
+    {"name": "automation:com.vivaldi.Vivaldi", "why": "Popover mod: lists a browser's tabs and switches to the one you click."},
+    {"name": "windows", "why": "Lists an app's open windows, with their titles, and brings the one you click forward."},
+    {"name": "agents", "why": "Shows herdr's agents and terminals and switches to the one you click."},
+    {"name": "signals", "why": "Shows what wants you in an app, opens it when you click and hides it when you dismiss it."}
   ],
   "title": "Popover",
   "description": "The card an app opens in the rail",

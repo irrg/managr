@@ -138,9 +138,11 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * `"center"` its middle (it grows both ways, then moves to stay on the
    * screen). Returns its id. */
   export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" | "center" }): number;
-  /** A value every mod can read (null if unset), kept in memory while
-   * Managr runs: for mods that work together, like two app groups sharing
-   * a drag. */
+  /** A value mods share (null if unset), kept in memory while Managr
+   * runs: for mods that work together, like two app groups sharing a drag.
+   * Any mod reads the rail's keys (rail.frame, lit, app-drag, app-drop),
+   * a provider's (spaces.current) and its own; another mod's key needs the
+   * `shared` capability. */
   export function shared(key: string): any;
   /** Sets a shared value (null clears it). */
   export function share(key: string, value: any): null;
@@ -184,16 +186,20 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function appIcon(bundle: string, size?: number): string | null;
   /** A tile's mod (Managr's own window, by its title), or null. */
   export function tileOf(windowTitle: string): { name: string; title: string; icon: string } | null;
-  /** Closes a tile (by its window's pid). */
+  /** Closes a tile (by its window's pid; any other process is refused).
+   * Needs the `controlApps` capability. */
   export function closeTile(pid: number): null;
-  /** herdr's agents and terminals; is_agent false for a plain terminal. */
+  /** herdr's agents and terminals; is_agent false for a plain terminal.
+   * Needs the `agents` capability. */
   export function agents(): { terminal: string; name: string; detail: string; folder: string | null; activity: "blocked" | "error" | "working" | "done" | "idle"; is_agent: boolean; place: string | null }[];
   /** Whether herdr's Asks panel is installed and has something waiting. */
   export function asksWaiting(): boolean;
-  /** Shows a herdr terminal (agents()'s `terminal`) and brings Herdr forward. */
+  /** Shows a herdr terminal (agents()'s `terminal`) and brings Herdr
+   * forward. Needs the `agents` capability. */
   export function focusPane(terminal: string): null;
   /** The badges the Dock shows, by the Dock item's title (usually the app's
-   * name). Needs Accessibility, which Managr has. */
+   * name). Needs Accessibility, which Managr has, and the `badges`
+   * capability. */
   export function dockBadges(): Promise<{ name: string; badge: string }[]>;
   /** Every regular app's standard windows, read by Managr itself through
    * Accessibility (no window engine): apps in launch order, each app's
@@ -201,7 +207,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * and raiseWindow take, and a spaces provider's window ids); `frame` in
    * the same points as screens(); `focused` is the front app's main window.
    * Kept live as windows open, close, move, retitle and minimize. Only the
-   * current macOS Space's windows; empty without Accessibility, and in tiles. */
+   * current macOS Space's windows; empty without Accessibility, and in tiles.
+   * Needs the `windows` capability. */
   export function windows(): { id: number; pid: number; bundle: string; app: string; title: string; frame: Rect; minimized: boolean; focused: boolean }[];
   /** Brings a window from windows() forward (unminimized, raised) and its
    * app to the front; false when no window has that id. */
@@ -225,7 +232,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function appName(bundle: string): string;
   /** Shows an app in the Finder. */
   export function revealApp(bundle: string): null;
+  /** Hides every running copy of an app. Needs the `controlApps` capability. */
   export function hideApp(bundle: string): null;
+  /** Quits every running copy of an app. Needs the `controlApps` capability. */
   export function quitApp(bundle: string): null;
   /** The theme in use (mods/README.md, "Themes"), for the current
    * appearance: colours as hex strings (`#rrggbbaa`; `alert`, `quiet` and
@@ -304,7 +313,9 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function settings(block?: string): Record<string, any>;
   /** Saves one of this mod's settings in settings.json (null clears it),
    * keeping the user's comments. Another mod's block only if this mod's
-   * mod.json lists it in `"writes"`. Throws if the save fails. */
+   * mod.json lists it in `"writes"`; a block of Managr's own (`managr`, or
+   * a built-in mod's such as `rail`) needs the `managrSettings` capability
+   * too. Throws if the save fails. */
   export function setSetting(key: string, value: any, block?: string): null;
   /** Where this copy of the mod is and how big: place "rail", "popover" or
    * "tile"; size "icon" (rail), "card" (popover, tile) or "titlebar"; width
@@ -356,7 +367,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Quits Managr. */
   export function quit(): null;
   /** The live signals (things that want you, sent to Managr's bus), most
-   * urgent first. A signal with no `app` belongs to no app on the rail. */
+   * urgent first. A signal with no `app` belongs to no app on the rail.
+   * Needs the `signals` capability (so do openSignal and dismissSignal). */
   export function signals(): Array<{ source: string; id: string; kind: string; title: string; detail?: string; urgency?: "low" | "normal" | "high"; app?: string; created: string; updated: string; actions?: Array<{ type: string; label?: string }> }>;
   /** Runs a signal's first action (opens its URL, brings its app forward…). */
   export function openSignal(source: string, id: string): null;

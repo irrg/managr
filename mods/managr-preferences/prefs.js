@@ -52,6 +52,17 @@ const BROWSERS = [
 // One capability a mod you added declares, in words; `broad` when it's
 // high risk, which Preferences shows in the alert color; `sensitive` when
 // it's personal but not risky (shown brighter than the rest).
+// What each of Managr's own capabilities lets a mod do, in words.
+export const OWN_CAPABILITIES = {
+  windows: { title: "Window titles", does: "it lists your open windows with their titles, which can show what you're reading or writing, read with Managr's window access." },
+  badges: { title: "Dock badges", does: "it reads the badges the Dock shows (unread counts), with Managr's window access." },
+  signals: { title: "Signals", does: "it reads what wants you on Managr's signal bus and can open a signal, which runs its action (a link, an app or a command its sender set)." },
+  agents: { title: "herdr's agents", does: "it reads herdr's agents and terminals (names, folders, what they're doing) and can switch Herdr to one." },
+  controlApps: { title: "Hide and quit apps", does: "it can hide or quit other apps, and close Managr's own windows (tiles)." },
+  shared: { title: "Other mods' shared values", does: "it reads what any mod shares, not only the rail's state and its own." },
+  managrSettings: { title: "Managr's settings", does: "it can change Managr's own settings: the rail's sections and routes, whether the Dock hides, popovers, pinned apps and the theme.", broad: true },
+};
+
 export function capabilityLine(c) {
   const why = c.why ?? "no reason given, so Managr refuses it";
   if (c.name === "location") {
@@ -82,6 +93,10 @@ export function capabilityLine(c) {
       sensitive: true,
     };
   }
+  // Managr's own facts and verbs (decision 0043): macOS doesn't ask for
+  // these, so the mod's word and Managr's refusal are all there is.
+  const own = OWN_CAPABILITIES[c.name];
+  if (own) return { text: `${own.title} (${c.name}): ${own.does} ${why}`, broad: Boolean(own.broad), sensitive: true };
   if (c.name === "automation:*") {
     return { text: `Control any app (automation:*): it can run anything on your Mac. ${why}`, broad: true };
   }
@@ -408,6 +423,7 @@ export function capabilityKey(name) {
 export function capabilityTitle(name) {
   const plain = { calendar: "Calendars", location: "Location", screenRecording: "Screen Recording", network: "Network details", publicIP: "Public IP address", clipboard: "Clipboard", runCode: "Run code in apps", "automation:*": "Control any app" };
   if (plain[name]) return plain[name];
+  if (OWN_CAPABILITIES[name]) return OWN_CAPABILITIES[name].title;
   if (String(name).startsWith("automation:")) return `Control ${name.slice("automation:".length)}`;
   return String(name);
 }

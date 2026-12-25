@@ -21,7 +21,24 @@ pub struct Caller {
 }
 
 /// Every capability name a mod can declare, besides `automation:<bundle id>`.
-pub const NAMES: &[&str] = &["screenRecording", "calendar", "location", "network", "publicIP", "clipboard", "automation:*", "runCode"];
+pub const NAMES: &[&str] = &[
+    "screenRecording", "calendar", "location", "network", "publicIP", "clipboard", "automation:*", "runCode",
+    // Facts and verbs Managr answers itself (MAN-36, decision 0043): a mod
+    // you add needs these; built-ins pass (host_allowed).
+    "windows", "badges", "signals", "agents", "controlApps", "shared", "managrSettings",
+];
+
+/// The `managr` functions Managr answers itself that a mod you add may
+/// call only once it declares their capability (need() says which). In a
+/// check they're refused the same way, built-ins included, so a copy of
+/// one (Edit a Copy) declares what it uses.
+pub const HOST_GATED: &[&str] = &["windows", "dockBadges", "signals", "openSignal", "dismissSignal", "agents", "focusPane", "quitApp", "hideApp", "closeTile"];
+
+/// What reading another mod's `shared()` value needs (an `op` of no
+/// function's name: `shared()` of public keys and your own needs nothing).
+pub const READ_SHARED: &str = "readShared";
+/// What writing a built-in mod's (or Managr's own) settings block needs.
+pub const WRITE_MANAGR_SETTINGS: &str = "writeManagrSettings";
 
 /// What a request needs declared: a capability, or (for AppleScript, whose
 /// target can't be known) any automation entry.
@@ -46,6 +63,16 @@ pub fn need(request: &Value) -> Need {
         "wifiInfo" | "networkRates" => Need::Capability("network".into()),
         // No macOS permission, but a request to Cloudflare (0033).
         "publicIP" => Need::Capability("publicIP".into()),
+        // Managr's own facts and verbs (MAN-36): window titles and the
+        // Dock's badges (read with Managr's Accessibility), the signal bus
+        // (whose actions run commands), herdr's agents, other apps.
+        "windows" => Need::Capability("windows".into()),
+        "dockBadges" => Need::Capability("badges".into()),
+        "signals" | "openSignal" | "dismissSignal" => Need::Capability("signals".into()),
+        "agents" | "focusPane" => Need::Capability("agents".into()),
+        "quitApp" | "hideApp" | "closeTile" => Need::Capability("controlApps".into()),
+        READ_SHARED => Need::Capability("shared".into()),
+        WRITE_MANAGR_SETTINGS => Need::Capability("managrSettings".into()),
         _ => Need::Nothing,
     }
 }
@@ -104,6 +131,38 @@ pub fn gets_wifi_name(trusted: bool, declared: &[String]) -> bool {
 /// Copy) takes Managr's permissions away at once, without a reload.
 pub fn is_trusted_now(caller: &Caller) -> bool {
     caller.trusted && crate::mods::is_trusted(&caller.name)
+}
+
+/// A mod's capabilities with reasons from the mod.json in `dir`, read
+/// again only when the file changed (host functions are called while
+/// drawing, so not a read each time).
+fn capabilities_now(dir: &std::path::Path) -> Vec<(String, Option<String>)> {
+    type Seen = std::collections::HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, u64, Vec<(String, Option<String>)>)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let file = dir.join("mod.json");
+    let meta = std::fs::metadata(&file).ok();
+    let stamp = (meta.as_ref().and_then(|m| m.modified().ok()), meta.as_ref().map_or(0, |m| m.len()));
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(Default::default);
+    if let Some((at, len, caps)) = seen.get(&file)
+        && (*at, *len) == stamp
+        && stamp.0.is_some()
+    {
+        return caps.clone();
+    }
+    let caps = crate::mods::capabilities_with_why_in(dir);
+    seen.insert(file, (stamp.0, stamp.1, caps.clone()));
+    caps
+}
+
+/// Ok if `caller` may use one of Managr's own facts or verbs (`op`, as
+/// need() reads it): a built-in mod (trusted now) always; a mod you add
+/// once it declares the capability with a `why` (decision 0043).
+pub fn host_allowed(caller: &Caller, op: &str) -> Result<(), String> {
+    if is_trusted_now(caller) {
+        return Ok(());
+    }
+    check(&caller.name, &declared(false, &capabilities_now(&caller.dir)), &serde_json::json!({ "op": op }))
 }
 
 /// Makes a call for `caller`: checked against what it declares, then done
@@ -244,6 +303,89 @@ mod tests {
         assert!(!may_write_clipboard(false, &bare), "a mod you add needs a why");
         assert!(!may_write_clipboard(false, &other));
         assert!(!may_write_clipboard(false, &[]));
+    }
+
+    /// A mod of yours in a scratch folder, declaring `caps` (each with a
+    /// why unless it ends in `!`).
+    fn yours_declaring(tag: &str, caps: &[&str]) -> Caller {
+        let dir = std::env::temp_dir().join(format!("managr-gate-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list: Vec<serde_json::Value> = caps
+            .iter()
+            .map(|c| match c.strip_suffix('!') {
+                Some(bare) => json!(bare),
+                None => json!({ "name": c, "why": "x" }),
+            })
+            .collect();
+        std::fs::write(dir.join("mod.json"), json!({ "capabilities": list }).to_string()).unwrap();
+        Caller { name: format!("gate-{tag}"), trusted: false, dir }
+    }
+
+    #[test]
+    fn managrs_own_facts_need_their_capability_from_mods_you_add() {
+        let cases = [
+            ("windows", "windows"),
+            ("dockBadges", "badges"),
+            ("signals", "signals"),
+            ("openSignal", "signals"),
+            ("dismissSignal", "signals"),
+            ("agents", "agents"),
+            ("focusPane", "agents"),
+            ("quitApp", "controlApps"),
+            ("hideApp", "controlApps"),
+            ("closeTile", "controlApps"),
+            (READ_SHARED, "shared"),
+            (WRITE_MANAGR_SETTINGS, "managrSettings"),
+        ];
+        let none = yours_declaring("none", &[]);
+        for (op, cap) in cases {
+            assert_eq!(need(&json!({ "op": op })), Need::Capability(cap.into()), "{op}");
+            assert!(NAMES.contains(&cap), "{cap} is a name check knows");
+            let e = host_allowed(&none, op).unwrap_err();
+            assert!(e.contains(&format!("\"{cap}\"")), "{op}: {e}");
+            assert!(host_allowed(&yours_declaring(cap, &[cap]), op).is_ok(), "{op} with {cap}");
+            // Declared without a why: not declared, for a mod you add.
+            assert!(host_allowed(&yours_declaring(&format!("{cap}-bare"), &[&format!("{cap}!")]), op).is_err(), "{op} with a bare {cap}");
+        }
+        // Each gate is its own: windows doesn't open the signals.
+        assert!(host_allowed(&yours_declaring("w", &["windows"]), "openSignal").is_err());
+        // Every function gated in a check is one need() knows.
+        for f in HOST_GATED {
+            assert_ne!(need(&json!({ "op": f })), Need::Nothing, "{f}");
+        }
+        // A built-in (trusted now) passes without declaring.
+        let rail = Caller { name: "rail".into(), trusted: true, dir: crate::mods::builtin_dir().join("rail") };
+        if crate::mods::is_trusted("rail") {
+            assert!(host_allowed(&rail, "windows").is_ok());
+        }
+        // A mod you add with a built-in's name doesn't.
+        let posing = Caller { name: "rail".into(), trusted: false, dir: none.dir.clone() };
+        assert!(host_allowed(&posing, "windows").is_err());
+    }
+
+    #[test]
+    fn a_changed_mod_json_is_read_again() {
+        let caller = yours_declaring("edit", &[]);
+        assert!(host_allowed(&caller, "windows").is_err());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(caller.dir.join("mod.json"), json!({ "capabilities": [{ "name": "windows", "why": "Lists windows." }] }).to_string()).unwrap();
+        assert!(host_allowed(&caller, "windows").is_ok());
+        std::fs::write(caller.dir.join("mod.json"), json!({ "capabilities": [] }).to_string()).unwrap();
+        assert!(host_allowed(&caller, "windows").is_err(), "taken away at once");
+    }
+
+    /// Built-ins that write Managr's own blocks say so, so a copy of one
+    /// (Edit a Copy) keeps working.
+    #[test]
+    fn built_ins_writing_managrs_settings_declare_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let Ok(text) = std::fs::read_to_string(entry.path().join("mod.json")) else { continue };
+            let m: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let problems = crate::mods::problems(&m, true);
+            assert!(!problems.iter().any(|p| p.contains("managrSettings")), "{}: {problems:?}", entry.path().display());
+        }
     }
 
     #[test]

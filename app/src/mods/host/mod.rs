@@ -50,6 +50,12 @@ pub fn take_requests() -> Vec<Request> {
     std::mem::take(&mut *REQUESTS.lock().unwrap())
 }
 
+/// Ok if `caller` may use Managr's own fact or verb `op`, else the
+/// refusal (privileged::host_allowed).
+pub(super) fn gate(caller: &crate::privileged::Caller, op: &str) -> Result<(), HostError> {
+    crate::privileged::host_allowed(caller, op).map_err(HostError::new)
+}
+
 pub(super) fn module(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>) -> HostModule {
     build(id, caller, props, checking())
 }
@@ -246,6 +252,18 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
         if CHECK_SAFE.contains(&name.as_str()) {
             continue;
         }
+        // Managr's own facts and verbs a mod you add must declare: refused
+        // without them, as in Managr (decision 0043).
+        if crate::privileged::HOST_GATED.contains(&name.as_str())
+            && let Err(e) = crate::privileged::check(mod_name, &declared, &serde_json::json!({ "op": name }))
+        {
+            m = if is_async {
+                m.async_function(name, move |_| Err::<std::future::Ready<Result<HostValue, HostError>>, _>(HostError::new(e.clone())))
+            } else {
+                m.function(name, move |_| Err(HostError::new(e.clone())))
+            };
+            continue;
+        }
         if name == "route" {
             m = m.function(name, |a| Ok(check_route(a)));
             continue;
@@ -333,6 +351,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
         })
         .function("setSetting", {
             let name = name.clone();
+            let caller = caller.clone();
             move |a| {
                 let key = a.string(0)?.to_owned();
                 let value = host_to_json(a.value(1)?);
@@ -343,14 +362,21 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                 if block != name && !may_write(&name, &block) {
                     return Err(HostError::new(format!("{name} may not write {block}'s settings: add \"{block}\" to \"writes\" in its mod.json")));
                 }
+                // Managr's own blocks (the rail's sections, routes and
+                // hide_dock, popovers' routes, pinned apps, the theme): a
+                // mod you add needs `managrSettings` too (decision 0043).
+                // `managr` is never a mod's own, even one of yours named so.
+                if (block != name || block == "managr") && is_managrs_block(&block) {
+                    gate(&caller, crate::privileged::WRITE_MANAGR_SETTINGS)?;
+                }
                 crate::settings::try_set(&block, &key, value).map_err(HostError::new)?;
                 Ok(HostValue::Null)
             }
         });
     let m = app::register(m, name.clone());
-    let m = signals::register(m);
+    let m = signals::register(m, caller.clone());
     let m = surfaces::register(m);
-    let m = windows::register(m, name.clone());
+    let m = windows::register(m, caller.clone());
     let m = provider::register(m, name.clone());
     let m = helpers::register(m, caller);
     let m = setup::register(m, name.clone());
@@ -456,7 +482,7 @@ mod tests {
         let m = checked(PREFERENCES);
         let none = herdr_shell::HostArguments::new([]);
         for name in m.function_names() {
-            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) {
+            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) || crate::privileged::HOST_GATED.contains(&name) {
                 continue;
             }
             if m.is_async(name) {
@@ -465,8 +491,11 @@ mod tests {
             let got = m.call(name, &none);
             assert!(got.is_ok(), "{name} reached the real function: {:?}", got.err().map(|e| e.message().to_string()));
         }
-        assert!(matches!(m.call("agents", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
-        for verb in ["setSetting", "raiseWindow", "closeTile", "openSurface", "request", "activateApp", "quit", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
+        // Managr's own facts: refused undeclared (Preferences doesn't use
+        // agents()), answered as a fresh Managr once declared (popover does).
+        assert!(m.call("agents", &none).err().expect("refused").message().contains("\"agents\""));
+        assert!(matches!(checked("popover").call("agents", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
+        for verb in ["setSetting", "raiseWindow", "openSurface", "request", "activateApp", "quit", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
             assert!(matches!(m.call(verb, &none), Ok(HostValue::Null)), "{verb}");
         }
         assert!(matches!(m.call("modEnabled", &none), Ok(HostValue::Bool(true))));
@@ -507,7 +536,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let why = |n: &str| serde_json::json!({ "name": n, "why": "x" });
-        std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [why("network"), why("calendar")] }).to_string()).unwrap();
+        std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [why("network"), why("calendar"), why("windows")] }).to_string()).unwrap();
         let caller = crate::privileged::Caller { name: "sampled".into(), trusted: false, dir: dir.clone() };
         let m = build("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)), true);
         let none = herdr_shell::HostArguments::new([]);
@@ -539,6 +568,7 @@ mod tests {
         assert!(e.message().contains("\"network\""), "{}", e.message());
         assert!(m.begin("events", &day).err().is_some() || ready(m.begin("events", &day).unwrap()).is_err());
         assert!(m.call("apps", &none).is_ok(), "apps needs nothing");
+        assert!(m.call("windows", &none).err().expect("refused").message().contains("\"windows\""));
     }
 
     #[test]

@@ -408,6 +408,8 @@ pub fn automation_targets(capabilities: &[String]) -> Vec<String> {
 pub fn uses(capability: &str, key: &str) -> bool {
     match capability {
         "automation:*" => key.starts_with("automation:"),
+        // Window titles and the Dock's badges are read with window access.
+        "windows" | "badges" => key == "accessibility",
         c => c == key,
     }
 }

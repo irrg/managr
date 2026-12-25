@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine } from "../mods/managr-preferences/prefs.js";
+import { pickSelected, statusLook, permissionAction, usedBy, capabilityLine, capabilityTitle, OWN_CAPABILITIES } from "../mods/managr-preferences/prefs.js";
 
 test("Preferences opens on the rail, else the first mod", () => {
   const mods = [{ name: "apps" }, { name: "rail" }];
@@ -71,4 +71,17 @@ test("the clipboard reads as sensitive, and says it only writes", () => {
   assert.match(line.text, /can't read/);
   assert.match(line.text, /Copies the address you click\./);
   assert.match(capabilityLine({ name: "clipboard" }).text, /refuses/);
+});
+
+test("Managr's own capabilities say what they let a mod do (MAN-36)", () => {
+  for (const name of ["windows", "badges", "signals", "agents", "controlApps", "shared", "managrSettings"]) {
+    const line = capabilityLine({ name, why: "Because." });
+    assert.equal(line.sensitive, true, name);
+    assert.match(line.text, new RegExp(`\\(${name}\\): .+ Because\\.$`), name);
+    assert.equal(capabilityTitle(name), OWN_CAPABILITIES[name].title);
+  }
+  assert.match(capabilityLine({ name: "signals", why: "x" }).text, /runs its action/);
+  assert.equal(capabilityLine({ name: "managrSettings", why: "x" }).broad, true);
+  assert.equal(capabilityLine({ name: "windows", why: "x" }).broad, false);
+  assert.match(capabilityLine({ name: "windows" }).text, /refuses/);
 });

@@ -33,12 +33,37 @@ fn shared(key: &str) -> Option<serde_json::Value> {
     SHARED.with_borrow(|m| m.get(key).cloned())
 }
 
+/// The keys any mod may read without the `shared` capability (decision
+/// 0043): the rail's own state that mods drawn in it follow (where the
+/// rail is, the app it lights, a drag between app groups). A provider's
+/// keys (`spaces.current`) are readable too. Every other key a mod you add
+/// reads only if it shared it last itself, or declares `shared`.
+pub const PUBLIC_KEYS: &[&str] = &["rail.frame", "lit", "app-drag", "app-drop"];
+
+/// Whether `reader` may read `key` without the `shared` capability: a
+/// public key, a provider's, one nobody shares now (null, nothing to
+/// read) or one it shared last itself.
+fn readable_without_shared(key: &str, reader: &str) -> bool {
+    if PUBLIC_KEYS.contains(&key) || reserved_kind(key).is_some() {
+        return true;
+    }
+    SHARED_BY.with_borrow(|by| by.get(key).is_none_or(|m| m == reader))
+}
+
 /// The kind of provider whose key this is (`spaces.current`: spaces).
 pub(super) fn reserved_kind(key: &str) -> Option<&'static str> {
     KINDS.iter().copied().find(|k| key.strip_prefix(k).is_some_and(|rest| rest.starts_with('.')))
 }
 
-pub(super) fn register(m: HostModule, name: String) -> HostModule {
+pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> HostModule {
+    let name = caller.name.clone();
+    let gated = |op: &'static str| {
+        let caller = caller.clone();
+        move || gate(&caller, op)
+    };
+    let (agents_ok, focus_ok, badges_ok, hide_ok, quit_ok, close_ok, windows_ok) =
+        (gated("agents"), gated("focusPane"), gated("dockBadges"), gated("hideApp"), gated("quitApp"), gated("closeTile"), gated("windows"));
+    let reader = caller.clone();
     m
         .function("apps", |_| {
             let list: Vec<HostValue> = crate::pin::running()
@@ -73,20 +98,31 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
                 None => HostValue::Null,
             })
         })
-        .function("closeTile", |a| {
+        .function("closeTile", move |a| {
+            close_ok()?;
             let pid = a.number(0)? as i64;
+            // Only one of Managr's tiles: never any other process by pid.
+            let tile = i32::try_from(pid).ok().and_then(crate::pin::bundle_of_pid).is_some_and(|b| b.starts_with(crate::tile::TILE_PREFIX));
+            if !tile {
+                return Err(HostError::new(format!("closeTile: process {pid} isn't one of Managr's tiles")));
+            }
             let _ = std::process::Command::new("kill").arg(pid.to_string()).spawn();
             Ok(HostValue::Null)
         })
-        .function("agents", |_| Ok(json_to_host(&serde_json::Value::Array(crate::agents::latest().iter().map(|a| a.to_json()).collect()))))
+        .function("agents", move |_| {
+            agents_ok()?;
+            Ok(json_to_host(&serde_json::Value::Array(crate::agents::latest().iter().map(|a| a.to_json()).collect())))
+        })
         .function("asksWaiting", |_| Ok(HostValue::Bool(crate::herdr_compat::mod_dir("asks").is_some() && crate::herdr_compat::asks_waiting())))
-        .function("focusPane", |a| {
+        .function("focusPane", move |a| {
+            focus_ok()?;
             let terminal = a.string(0)?.to_owned();
             let _ = std::process::Command::new("herdr-app").args(["do", "pane.focus", "--terminal", &terminal]).spawn();
             let _ = std::process::Command::new("open").args(["-a", "Herdr"]).spawn();
             Ok(HostValue::Null)
         })
-        .async_function("dockBadges", |_| {
+        .async_function("dockBadges", move |_| {
+            badges_ok()?;
             let (tx, rx) = async_channel::bounded(1);
             std::thread::spawn(move || {
                 let _ = tx.send_blocking(crate::dock::badges());
@@ -108,16 +144,19 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             }
             Ok(HostValue::Null)
         })
-        .function("hideApp", |a| {
+        .function("hideApp", move |a| {
+            hide_ok()?;
             crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Hide);
             Ok(HostValue::Null)
         })
-        .function("quitApp", |a| {
+        .function("quitApp", move |a| {
+            quit_ok()?;
             crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Quit);
             Ok(HostValue::Null)
         })
         // Managr's own window reader: each regular app's standard windows.
-        .function("windows", |_| {
+        .function("windows", move |_| {
+            windows_ok()?;
             let front = crate::pin::frontmost_pid();
             let list = crate::windows::latest();
             Ok(HostValue::Array(
@@ -141,7 +180,13 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             ))
         })
         .function("raiseWindow", |a| Ok(HostValue::Bool(crate::windows::raise(a.number(0)? as u32))))
-        .function("shared", |a| Ok(shared(a.string(0)?).map(|v| json_to_host(&v)).unwrap_or(HostValue::Null)))
+        .function("shared", move |a| {
+            let key = a.string(0)?;
+            if !readable_without_shared(key, &reader.name) {
+                gate(&reader, crate::privileged::READ_SHARED)?;
+            }
+            Ok(shared(key).map(|v| json_to_host(&v)).unwrap_or(HostValue::Null))
+        })
         .function("share", move |a| {
             let key = a.string(0)?.to_owned();
             let value = host_to_json(a.value(1)?);
@@ -240,6 +285,40 @@ mod tests {
         SHARED_BY.with_borrow_mut(|m| m.remove("spaces.current"));
         assert_eq!(shared("spaces.current"), None);
         SHARED.with_borrow_mut(|m| m.remove("spaces.current"));
+    }
+
+    #[test]
+    fn mods_you_add_read_public_keys_and_their_own_without_shared() {
+        put("rail.frame", "rail");
+        put("lit", "apps");
+        put("spaces.current", "spaces");
+        put("wifi.history", "wifi");
+        put("mine.notes", "my-mod");
+        for key in ["rail.frame", "lit", "app-drag", "app-drop", "spaces.current", "mine.notes", "nobody.shares"] {
+            assert!(readable_without_shared(key, "my-mod"), "{key}");
+        }
+        // Another mod's: only with `shared` (decision 0043).
+        assert!(!readable_without_shared("wifi.history", "my-mod"));
+        assert!(readable_without_shared("wifi.history", "wifi"));
+        // Through the host module: refused, then read once declared.
+        let dir = std::env::temp_dir().join(format!("managr-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.json"), "{}").unwrap();
+        let caller = crate::privileged::Caller { name: "my-mod".into(), trusted: false, dir: dir.clone() };
+        let m = register(HostModule::new("managr"), caller);
+        let key = |k: &str| herdr_shell::HostArguments::new([HostValue::Str(k.into())]);
+        let e = m.call("shared", &key("wifi.history")).err().expect("refused");
+        assert!(e.message().contains("\"shared\""), "{}", e.message());
+        assert!(m.call("shared", &key("lit")).is_ok());
+        assert!(m.call("windows", &herdr_shell::HostArguments::new([])).err().expect("refused").message().contains("\"windows\""));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [{ "name": "shared", "why": "Reads its sibling's notes." }] }).to_string()).unwrap();
+        assert!(m.call("shared", &key("wifi.history")).is_ok());
+        for k in ["rail.frame", "lit", "spaces.current", "wifi.history", "mine.notes"] {
+            SHARED.with_borrow_mut(|m| m.remove(k));
+            SHARED_BY.with_borrow_mut(|m| m.remove(k));
+        }
     }
 
     #[test]

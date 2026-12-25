@@ -88,6 +88,13 @@ function resetPart(v, t) {
   return [section({ heading: "Trouble?" }, ...rows), note ? footnote(t, note, v.resetNote?.error ? t.danger : t.muted).id("reset-note") : null];
 }
 
+// Under a mod of yours: the helper it asks macOS through, if it has one
+// yet; else that Managr refuses all it doesn't declare.
+export function helperNote(g) {
+  if (!g.app) return "Uses only what it declares here. Managr refuses anything else.";
+  return g.running ? `Asks under its own name, ${g.app}.` : `Asks under its own name, ${g.app}. Not running now: what it's allowed shows once it next asks.`;
+}
+
 export function permissionsPage(v, t) {
   const { managr = [], helpers = [], unused = [] } = v.perms ?? NO_PERMISSIONS;
   const rail = managr.filter((p) => p.key === "accessibility");
@@ -108,7 +115,7 @@ export function permissionsPage(v, t) {
     optional.length ? section({ heading: "Optional, for mods" }, ...optional.map((p) => permissionRow(v, t, p, permissionWhy(p)))) : null,
     ...helpers.map((g) =>
       section(
-        { heading: g.title, note: g.running ? `Asks under its own name, ${g.app}.` : `Asks under its own name, ${g.app}. Not running now: what it's allowed shows once it next asks.` },
+        { heading: g.title, note: helperNote(g) },
         ...g.capabilities.map((c) => {
           const line = capabilityLine(c);
           return row(c.name, null, { subtitle: c.why ?? "No reason given, so Managr refuses it", danger: !c.why || line.broad });

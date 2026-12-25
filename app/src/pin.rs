@@ -639,6 +639,21 @@ pub fn force_quit_in(bundle_id: &str, dir: &std::path::Path) -> usize {
     ended.len()
 }
 
+/// The bundle id of the app running as `pid`, if it's an app.
+pub fn bundle_of_pid(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    unsafe {
+        let app: *mut AnyObject = msg_send![objc2::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+        if app.is_null() {
+            return None;
+        }
+        let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
+        ns_text(bundle)
+    }
+}
+
 /// Whether an app with this bundle id is running.
 pub fn is_running(bundle_id: &str) -> bool {
     unsafe {

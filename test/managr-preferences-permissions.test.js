@@ -93,6 +93,18 @@ test("mods you added: their capabilities (high risk in t.danger) and their helpe
   m.unmount();
 });
 
+test("a mod you added with no helper: what it declares, and that Managr refuses the rest (MAN-36)", async () => {
+  const notes = { app: null, mod: "notes", title: "Notes", running: false, capabilities: [{ name: "windows", why: "Lists windows." }, { name: "managrSettings", why: "Keeps apps." }], permissions: [] };
+  const m = await open({ helpers: [notes] });
+  const tree = m.render();
+  assert.match(tree.text(), /Notes.*Uses only what it declares here\. Managr refuses anything else\./s);
+  assert.doesNotMatch(tree.text(), /Asks under its own name, null/);
+  assert.equal(tree.find(/^Lists windows\.$/).style("text_color"), t.muted);
+  // Changing Managr's own settings reads as high risk.
+  assert.equal(tree.find(/^Keeps apps\.$/).style("text_color"), t.danger);
+  m.unmount();
+});
+
 test("Reset… asks first, and Cancel does nothing", async () => {
   const m = await open();
   await m.fire("reset", "click");
