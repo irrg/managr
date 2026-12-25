@@ -163,12 +163,14 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   export function modLength(name: string): number | null;
   /** The mod open as a surface under `key` (openSurface's), or null. */
   export function openSurfaceKey(key: string): string | null;
-  /** Closes a surface by id (one that's already closed is fine). */
+  /** Closes a surface by id (one that's already closed is fine). A mod
+   * you add closes only surfaces it opened. */
   export function closeSurface(id: number): null;
-  /** Moves and sizes the window this mod is in (a surface), in the same points. */
+  /** Moves and sizes the window this mod is in (a surface), in the same
+   * points. A mod you add: only a window of its own, not one it's embedded in. */
   export function setFrame(rect: Rect): null;
   /** Shows or hides the window this mod is in (a surface); hidden, it
-   * keeps running. */
+   * keeps running. A mod you add: only a window of its own. */
   export function setVisible(visible: boolean): null;
   /** The window server id of an app's (by pid) front window, from the
    * window server itself (Accessibility's focus can lag between two
@@ -177,7 +179,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** How a mod's box looks: its `mod.json` surface with the user's
    * `surface` overrides on top, or null when it declares none. */
   export function surface(mod: string): { glass: boolean; tint: number; radius: number; edge: boolean; shadow: boolean } | null;
-  /** While true, clicks pass through this mod's window to what's under it. */
+  /** While true, clicks pass through this mod's window to what's under it.
+   * A mod you add: only a window of its own. */
   export function ignoreMouse(through: boolean): null;
   export type Rect = { x: number; y: number; width: number; height: number };
   /** Running apps that show in the Dock, in launch order. `icon` is a path
@@ -240,7 +243,7 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** Hides every running copy of an app. Needs the `controlApps` capability. */
   export function hideApp(bundle: string): null;
   /** Quits every running copy of an app. Needs the `controlApps`
-   * capability; Managr itself only Managr's own mods quit. */
+   * capability; Managr itself only Managr's own mods quit (or hide). */
   export function quitApp(bundle: string): null;
   /** The theme in use (mods/README.md, "Themes"), for the current
    * appearance: colours as hex strings (`#rrggbbaa`; `alert`, `quiet` and
@@ -316,8 +319,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** This mod's settings (or another mod's, by name): the defaults from its
    * mod.json `settings`, then what the user set in
    * ~/.config/managr/settings.json. Another mod's block is open when it's
-   * Managr's own (`managr`, `rail`, a built-in's) or `"writes"` lists it;
-   * any other needs the `shared` capability. */
+   * Managr's own (`managr`, `rail`, a built-in's); any other needs the
+   * `shared` capability. */
   export function settings(block?: string): Record<string, any>;
   /** Saves one of this mod's settings in settings.json (null clears it),
    * keeping the user's comments. Another mod's block only if this mod's
@@ -334,7 +337,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * closes only a window of its own (its tile or surface), never one it's
    * embedded in, such as the rail. */
   export function closeWindow(): null;
-  /** Starts moving the window with the pointer; call on mouse down. */
+  /** Starts moving the window with the pointer; call on mouse down. A
+   * mod you add: only a window of its own. */
   export function moveWindow(): null;
   /** Opens Managr's Preferences, at `page` when given: "ai" is Mods › New
    * Mod with AI…. */
@@ -356,7 +360,8 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * when the mod.json says rail cards and menus don't offer Open as Window. */
   export function tiles(): Array<{ name: string; title: string; popOut: boolean }>;
   /** Opens a mod (by folder name) as a tile; refused for a mod that isn't
-   * there or is switched off. */
+   * there or is switched off, and, from a mod you add, one tiles() doesn't
+   * list. */
   export function openTile(name: string): null;
   /** The Wi-Fi network's name; null when Location isn't allowed, Wi-Fi
    * isn't connected, or macOS won't say. macOS asks for Location the first

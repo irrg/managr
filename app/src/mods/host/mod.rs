@@ -244,7 +244,7 @@ fn preferences_sample_permissions() -> serde_json::Value {
 /// read of Managr's state answers as a fresh Managr; anything else (scripts,
 /// raising windows, opening surfaces, writing settings, requests, helpers)
 /// does nothing, says so on stderr, and returns null.
-fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>, writes: Vec<String>) -> HostModule {
+fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>) -> HostModule {
     let names: Vec<(String, bool)> = m.function_names().into_iter().map(|n| (n.to_string(), m.is_async(n))).collect();
     let mut m = m;
     let declared = std::sync::Arc::new(declared);
@@ -268,15 +268,38 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
             m = m.function(name, |a| Ok(check_route(a)));
             continue;
         }
+        // Only Managr's own mods quit Managr (or hide it) and open setup,
+        // whatever a mod declares: a check runs every mod as yours, so
+        // they're refused, as in Managr for a mod you add (MAN-39).
+        if let Some(what) = match name.as_str() {
+            "quit" => Some("quit Managr"),
+            "openSetup" => Some("open setup"),
+            _ => None,
+        } {
+            let e = format!("{mod_name} is checked as a mod you added: only Managr's own mods {what}");
+            m = m.function(name, move |_| Err(HostError::new(e.clone())));
+            continue;
+        }
+        // Declared (refused above otherwise): never Managr itself.
+        if matches!(name.as_str(), "quitApp" | "hideApp") {
+            let (verb, who) = (name.clone(), mod_name.to_string());
+            m = m.function(name, move |a| {
+                if a.string(0).is_ok_and(crate::pin::is_managr) {
+                    return Err(HostError::new(format!("{who} is checked as a mod you added: only Managr's own mods {verb} Managr")));
+                }
+                eprintln!("check: {verb}() does nothing during a check");
+                Ok(HostValue::Null)
+            });
+            continue;
+        }
         // Another mod's settings, refused without `shared` as in Managr
         // (MAN-39); the defaults otherwise, as a fresh Managr.
         if name == "settings" {
-            let (who, declared, writes, schema) = (mod_name.to_string(), declared.clone(), writes.clone(), schema.clone());
+            let (who, declared, schema) = (mod_name.to_string(), declared.clone(), schema.clone());
             m = m.function(name, move |a| {
                 if let Some(HostValue::Str(block)) = a.get(0)
                     && *block != who
                     && !is_managrs_block(block)
-                    && !writes.contains(block)
                 {
                     crate::privileged::check(&who, &declared, &serde_json::json!({ "op": crate::privileged::READ_SETTINGS })).map_err(HostError::new)?;
                 }
@@ -327,15 +350,6 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
     m
 }
 
-/// The blocks a folder's mod.json `writes`.
-fn writes_in(dir: &std::path::Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join("mod.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|m| m.get("writes").and_then(|w| w.as_array()).map(|w| w.iter().filter_map(|b| b.as_str().map(String::from)).collect()))
-        .unwrap_or_default()
-}
-
 /// The settings schema in a folder's mod.json, or null.
 fn settings_schema_in(dir: &std::path::Path) -> serde_json::Value {
     std::fs::read_to_string(dir.join("mod.json"))
@@ -373,10 +387,10 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                     Some(HostValue::Str(b)) => b.clone(),
                     _ => name.clone(),
                 };
-                // Another mod's block: Managr's own and those it may write
-                // are open; any other (a mod of yours, its keys and tokens)
-                // needs `shared` (MAN-39).
-                if block != name && !is_managrs_block(&block) && !may_write(&name, &block) {
+                // Another mod's block: Managr's own are open; any other (a
+                // mod of yours, its keys and tokens) needs `shared`, even
+                // one `writes` lists, which takes no why (MAN-39).
+                if block != name && !is_managrs_block(&block) {
                     gate(&reader, crate::privileged::READ_SETTINGS)?;
                 }
                 let schema = manifest(&block).get("settings").cloned().unwrap_or_default();
@@ -424,8 +438,7 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     // A check sees them (as stubs that do nothing), for any folder it checks.
     let own_setup = name == crate::setup::MOD && (caller_trusted || checking);
     let m = if own_setup { setup::register_own(m) } else { m };
-    let writes = if checking { writes_in(&caller.dir) } else { Vec::new() };
-    let m = if checking { inert(m, schema, &name, declared, writes) } else { m };
+    let m = if checking { inert(m, schema, &name, declared) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
     for (only, extra) in [(preferences, PREFERENCES_DECLARATIONS), (own_setup, SETUP_DECLARATIONS)] {
         // Inside the module's braces: before its last closing one.
@@ -498,10 +511,12 @@ mod tests {
                 assert_eq!(m.has(f), own, "{name}: {f}");
             }
         }
-        // In a check, setup's verbs do nothing.
+        // In a check, setup's verbs do nothing (openSetup is refused: a
+        // check runs it as yours).
         let m = checked("setup");
         let none = herdr_shell::HostArguments::new([]);
-        for verb in ["askWindowAccess", "saveSetupState", "openSetup"] {
+        assert!(m.call("openSetup", &none).is_err());
+        for verb in ["askWindowAccess", "saveSetupState"] {
             assert!(matches!(m.call(verb, &none), Ok(HostValue::Null)), "{verb}");
         }
         assert!(matches!(m.call("setupState", &none), Ok(HostValue::Null)));
@@ -525,13 +540,18 @@ mod tests {
         let none = herdr_shell::HostArguments::new([]);
         // Whatever it declares (MAN-39).
         let m = yours("quit", &["controlApps", "windows", "shared", "managrSettings"], true);
-        for (verb, says) in [("quit", "quit Managr"), ("openSetup", "open setup"), ("closeWindow", "a window of its own")] {
+        for (verb, says) in [("quit", "quit Managr"), ("openSetup", "open setup"), ("closeWindow", "a window of its own"), ("setVisible", "a window of its own"), ("setFrame", "a window of its own"), ("ignoreMouse", "a window of its own"), ("moveWindow", "a window of its own")] {
             let e = m.call(verb, &none).err().unwrap_or_else(|| panic!("{verb} refused"));
             assert!(e.message().contains(says), "{verb}: {}", e.message());
         }
         // Quitting Managr by its bundle id, with controlApps: refused too.
         let managr = herdr_shell::HostArguments::new([HostValue::Str(crate::pin::MANAGR.to_uppercase())]);
         assert!(m.call("quitApp", &managr).err().expect("refused").message().contains("quit Managr"));
+        assert!(m.call("hideApp", &managr).err().expect("refused").message().contains("hide Managr"));
+        // Setup, the rail or a popover as a tile of their own: never.
+        for name in ["setup", "rail", "popover"] {
+            assert!(m.call("openTile", &herdr_shell::HostArguments::new([HostValue::Str(name.into())])).is_err(), "{name}");
+        }
         // A built-in drawn inside a mod of yours: the same.
         let capped = crate::privileged::Caller { name: "titlebar".into(), trusted: false, capped: true, embedded: true, dir: dir("titlebar") };
         let capped = module("managr", capped, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)));
@@ -612,7 +632,8 @@ mod tests {
         let m = checked(PREFERENCES);
         let none = herdr_shell::HostArguments::new([]);
         for name in m.function_names() {
-            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) || crate::privileged::HOST_GATED.contains(&name) {
+            // Refused in a check (asserted below), never reaching Managr.
+            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) || crate::privileged::HOST_GATED.contains(&name) || ["quit", "openSetup"].contains(&name) {
                 continue;
             }
             if m.is_async(name) {
@@ -625,8 +646,14 @@ mod tests {
         // agents()), answered as a fresh Managr once declared (popover does).
         assert!(m.call("agents", &none).err().expect("refused").message().contains("\"agents\""));
         assert!(matches!(checked("popover").call("agents", &none), Ok(HostValue::Array(ref a)) if a.is_empty()));
-        for verb in ["setSetting", "openSurface", "request", "quit", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
+        for verb in ["setSetting", "openSurface", "request", "setAppOrder", "relaunchManagr", "saveModSettings", "deleteHelper"] {
             assert!(matches!(m.call(verb, &none), Ok(HostValue::Null)), "{verb}");
+        }
+        // Quitting Managr and opening setup: refused, as for any mod you
+        // add (a check runs every mod as yours; built-ins call them only on
+        // a click) (MAN-39).
+        for verb in ["quit", "openSetup"] {
+            assert!(m.call(verb, &none).err().expect("refused").message().contains("only Managr's own mods"), "{verb}");
         }
         // Raising windows and bringing apps forward: refused undeclared
         // (MAN-39), as Preferences uses neither.

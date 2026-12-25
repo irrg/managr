@@ -200,10 +200,35 @@ pub fn check(src: &str, declared: &[String], resolve: impl Fn(&str) -> Option<St
     {
         return Err(format!("it runs code (\"{p}\"), which needs \"{RUN_CODE}\" declared"));
     }
-    if declared.iter().any(|d| d == "automation:*") {
-        return Ok(());
-    }
+    let any = declared.iter().any(|d| d == "automation:*");
     for t in list {
+        // Never Managr or its tiles, even under automation:*: a script
+        // could quit it, which no mod you add may (MAN-39).
+        let managr = |id: &str| {
+            let id = id.trim().to_ascii_lowercase();
+            id == crate::pin::MANAGR || id.starts_with(&format!("{}.", crate::pin::MANAGR))
+        };
+        if let Target::Name(n) = &t
+            && (n.trim().eq_ignore_ascii_case("Managr") || resolve(n).is_some_and(|id| managr(&id)))
+        {
+            return Err(format!("it talks to Managr ({n:?}), which no mod's script may"));
+        }
+        if let Target::Id(id) = &t
+            && managr(id)
+        {
+            return Err(format!("it talks to Managr ({id}), which no mod's script may"));
+        }
+        // Under automation:* too, a name must be an installed app's: one
+        // that doesn't resolve could still reach Managr (MAN-39).
+        if any {
+            if let Target::Name(n) = &t
+                && !n.eq_ignore_ascii_case("System Events")
+                && resolve(n).is_none()
+            {
+                return Err(format!("no app named {n:?} is installed"));
+            }
+            continue;
+        }
         let id = match &t {
             Target::Id(id) => id.clone(),
             Target::Name(n) if n.eq_ignore_ascii_case("System Events") => "com.apple.systemevents".into(),
@@ -295,10 +320,38 @@ mod tests {
     }
 
     #[test]
+    fn no_script_talks_to_managr() {
+        let named = |n: &str| match n {
+            "Wi-Fi" => Some("dev.irrg.managr.tile.wifi".to_string()),
+            "Quitter" => Some("DEV.IRRG.MANAGR".to_string()),
+            other => known(other),
+        };
+        for declared in [caps(&["automation:*"]), caps(&["automation:dev.irrg.managr", "automation:dev.irrg.managr.tile.wifi"])] {
+            for bad in [
+                "tell application \"Managr\" to quit",
+                "tell application \"managr\" to quit",
+                "tell application id \"dev.irrg.managr\" to quit",
+                "tell application id \"Dev.Irrg.Managr\" to quit",
+                "tell application \"Wi-Fi\" to quit",
+                "tell application \"Quitter\" to quit",
+            ] {
+                assert!(check(bad, &declared, named).unwrap_err().contains("Managr"), "{bad}");
+            }
+        }
+        assert!(check("tell application \"Finder\" to empty trash", &caps(&["automation:*"]), named).is_ok());
+        // A name no installed app has: refused under automation:* too.
+        assert!(check("tell application \"Managr.app\" to quit", &caps(&["automation:*"]), named).is_err());
+    }
+
+    #[test]
     fn running_code_needs_run_code() {
         let term = |n: &str| match n {
             "Terminal" => Some("com.apple.Terminal".to_string()),
             "Google Chrome" => Some("com.google.Chrome".to_string()),
+            // Under automation:* a name must still be an installed app's.
+            "Safari" => Some("com.apple.Safari".to_string()),
+            "Shortcuts Events" => Some("com.apple.shortcuts.events".to_string()),
+            "iTerm" => Some("com.googlecode.iterm2".to_string()),
             _ => None,
         };
         let all = caps(&["automation:*"]);

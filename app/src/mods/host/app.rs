@@ -5,13 +5,14 @@ use super::*;
 pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> HostModule {
     let name = caller.name.clone();
     let closer = caller.clone();
+    let opener = caller.clone();
     m
         // Window controls, for title bar mods. Closing waits for the current
         // event to finish: the window can't go away under its own handler.
         // A mod you add closes only a window of its own: never the rail it's
         // a section of, or a popover it's drawn in (MAN-39).
         .function("closeWindow", move |_| {
-            crate::privileged::may_close_window(&closer).map_err(HostError::new)?;
+            crate::privileged::own_window(&closer, "closeWindow").map_err(HostError::new)?;
             herdr_shell::with_current(|window, cx| {
                 crate::surface::forget_window(window.window_handle().window_id().as_u64());
                 window.defer(cx, |window, _| window.remove_window())
@@ -32,7 +33,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 .collect();
             Ok(json_to_host(&serde_json::Value::Array(list)))
         })
-        .function("openTile", |a| {
+        .function("openTile", move |a| {
             let name = a.string(0)?;
             if !crate::mods::mod_name_ok(name) {
                 return Err(HostError::new(format!("openTile: {name:?} isn't a mod's name")));
@@ -41,6 +42,12 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             // whoever asks (MAN-39).
             if !exists(name) || !is_enabled(name) {
                 return Err(HostError::new(format!("openTile: {name} isn't a mod that's on")));
+            }
+            // A mod you add opens only what tiles() lists (launchable mods):
+            // never setup, the rail or a popover as a tile of their own,
+            // where they'd run with Managr's grants (MAN-39).
+            if !crate::privileged::is_trusted_now(&opener) && !launchable().iter().any(|(n, _)| n == name) {
+                return Err(HostError::new(format!("openTile: {name} doesn't open as a tile")));
             }
             request(Request::OpenTile(name.to_owned()));
             Ok(HostValue::Null)

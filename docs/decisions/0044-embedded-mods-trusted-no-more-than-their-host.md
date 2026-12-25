@@ -48,7 +48,9 @@ and its own declarations, which were written for Managr's code.
 ## Costs
 
 - A built-in in your host shows less (no events, windows or settings);
-  its errors say why.
+  its errors say why. Since MAN-39 that includes `activateApp()` and
+  `raiseWindow()`: in your copy of the rail (Edit a Copy), the built-in
+  `apps` section no longer opens or raises the app you click.
 - If the mod drawing can't be told (a view Managr didn't load), the host
   counts as yours: a built-in there runs capped. The log says so
   ("drawn inside a mod of yours").

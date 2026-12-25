@@ -5,11 +5,18 @@ use super::*;
 /// A key a mod of yours opens surfaces under: its own, apart from those
 /// Managr's mods use (`popover`, `setup`…), so it can't replace or pose as
 /// one of theirs (MAN-37).
-pub(super) fn surface_key(key: &str, trusted: bool) -> String {
-    if trusted { key.to_string() } else { format!("yours/{key}") }
+/// Each mod of yours (or capped built-in) has keys of its own too, so
+/// one can't replace (close) another's surface by reusing its key (MAN-39).
+pub(super) fn surface_key(key: &str, yours: Option<&str>) -> String {
+    match yours {
+        None => key.to_string(),
+        Some(owner) => format!("yours/{owner}/{key}"),
+    }
 }
 
 pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> HostModule {
+    // Who may act on a surface or the window it's drawn in (MAN-39).
+    let (closer, framer, shower, through_of, asker) = (caller.clone(), caller.clone(), caller.clone(), caller.clone(), caller.clone());
     let opener = caller;
     m
         .function("screens", |_| {
@@ -39,7 +46,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 if let Some(serde_json::Value::Object(p)) = o.get("props").map(host_to_json) {
                     options.props = p;
                 }
-                options.key = o.get("key").and_then(|k| k.as_str()).map(|k| surface_key(k, trusted));
+                options.key = o.get("key").and_then(|k| k.as_str()).map(|k| surface_key(k, (!trusted).then_some(opener.name.as_str())));
                 options.fit = match o.get("fit") {
                     Some(f) if f.as_bool() == Some(true) || f.as_str() == Some("start") => Some(crate::surface::Fit::Start),
                     Some(f) if f.as_str() == Some("end") => Some(crate::surface::Fit::End),
@@ -48,6 +55,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 };
             }
             options.inside_yours = !trusted;
+            options.opener = (!trusted).then(|| opener.name.clone());
             let id = crate::surface::next_id();
             // After the current event: a window can't open inside another's
             // handler without GPUI missing its first size.
@@ -56,17 +64,24 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         })
         // Under either key: knowing a menu is open is harmless, and a copy
         // of yours of a built-in (Edit a Copy) opens its menus under yours.
-        .function("openSurfaceKey", |a| {
+        .function("openSurfaceKey", move |a| {
             let key = a.string(0)?;
-            let open = crate::surface::open_under(key).or_else(|| crate::surface::open_under(&surface_key(key, false)));
+            let open = crate::surface::open_under(key).or_else(|| crate::surface::open_under(&surface_key(key, Some(&asker.name))));
             Ok(open.map(HostValue::Str).unwrap_or(HostValue::Null))
         })
-        .function("closeSurface", |a| {
+        .function("closeSurface", move |a| {
             let id = a.number(0)? as u64;
-            herdr_shell::with_current_app(|cx| cx.defer(move |cx| crate::surface::close(id, cx)));
+            crate::privileged::may_close_surface(&closer, crate::surface::opened_by(id)).map_err(HostError::new)?;
+            // Checked again as it closes, a tick later: an id not open yet
+            // may be one Managr is opening now (MAN-39).
+            let closer = closer.clone();
+            herdr_shell::with_current_app(|cx| {
+                cx.defer(move |cx| crate::surface::close_if(id, |by| crate::privileged::may_close_surface(&closer, Some(by.clone())).is_ok(), cx))
+            });
             Ok(HostValue::Null)
         })
-        .function("setFrame", |a| {
+        .function("setFrame", move |a| {
+            crate::privileged::own_window(&framer, "setFrame").map_err(HostError::new)?;
             let r = a.value(0)?;
             let n = |k: &str| r.get(k).and_then(|v| v.as_number()).ok_or_else(|| HostError::new(format!("setFrame needs a number {k}")));
             let (x, y, w, h) = (n("x")?, n("y")?, n("width")?, n("height")?);
@@ -103,12 +118,14 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 None => HostValue::Null,
             })
         })
-        .function("setVisible", |a| {
+        .function("setVisible", move |a| {
+            crate::privileged::own_window(&shower, "setVisible").map_err(HostError::new)?;
             let on = a.boolean(0)?;
             herdr_shell::with_current(|window, _| crate::pin::set_visible(window, on));
             Ok(HostValue::Null)
         })
-        .function("ignoreMouse", |a| {
+        .function("ignoreMouse", move |a| {
+            crate::privileged::own_window(&through_of, "ignoreMouse").map_err(HostError::new)?;
             let through = a.boolean(0)?;
             herdr_shell::with_current(|window, _| crate::pin::set_click_through(window, through));
             Ok(HostValue::Null)
@@ -121,8 +138,10 @@ mod tests {
 
     #[test]
     fn mods_of_yours_open_surfaces_under_keys_of_their_own() {
-        assert_eq!(surface_key("popover", true), "popover");
-        assert_ne!(surface_key("popover", false), "popover");
-        assert_ne!(surface_key("setup", false), "setup");
+        assert_eq!(surface_key("popover", None), "popover");
+        assert_ne!(surface_key("popover", Some("mine")), "popover");
+        assert_ne!(surface_key("setup", Some("mine")), "setup");
+        // And apart from each other's.
+        assert_ne!(surface_key("menu", Some("mine")), surface_key("menu", Some("theirs")));
     }
 }

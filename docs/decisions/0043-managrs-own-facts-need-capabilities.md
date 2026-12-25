@@ -80,31 +80,43 @@ capability names.
 | --- | --- |
 | `raiseWindow()` | `windows` (it acts on what `windows()` reads) |
 | `activateApp()` | `controlApps` (it opens any app that isn't running) |
-| `settings(block)` of a mod of yours other than itself | `shared` (another mod's data, like its shared keys). Its own block, Managr's own (`managr`, `rail`, a built-in's) and blocks `writes` lists stay open |
-| `quit()`, and `quitApp()` of Managr itself | Only Managr's own mods (trusted now), whatever a mod you add declares |
-| `closeWindow()` | A mod you add, or a built-in capped inside one, closes only a window of its own (its tile, or a surface it's the mod of): refused when embedded with `Mod()` (a rail section, a popover's content). Built-ins drawn by Managr as before |
+| `settings(block)` of a block that isn't the mod's own or Managr's (`managr`, `rail`, a built-in's) | `shared` (another mod's data, like its shared keys), even when `writes` lists it: `writes` takes no `why` |
+| `quit()`; `quitApp()`/`hideApp()` of Managr; AppleScript to Managr or its tiles | Only Managr's own mods (trusted now), whatever a mod you add declares |
+| `closeWindow()`, `moveWindow()`, `setFrame()`, `setVisible()`, `ignoreMouse()` | A mod you add, or a built-in capped inside one, acts only on a window of its own (its tile, or a surface it's the mod of): refused when embedded with `Mod()` (a rail section, a popover's content, a rail item's card). Built-ins drawn by Managr as before |
+| `closeSurface(id)` | A mod you add closes only surfaces it opened (the rail is surface 1) |
 | `openSetup(step)` | Only Managr's own mods, as setup's other verbs and Preferences' are; a step that isn't setup's throws |
-| `openTile(name)` | No capability; refused for a mod that isn't there or is switched off |
+| `openTile(name)` | No capability; refused for a mod that isn't there or is off, and, from a mod you add, for one `tiles()` doesn't list (setup, the rail, a popover would run with Managr's grants in a tile) |
 
-- **`quit()` isn't a capability.** No mod you add needs to quit Managr,
-  and a capability would put "quit Managr" one declaration away (with
-  `controlApps`, `quitApp("dev.irrg.managr")` was that path, now closed).
-  Your copy of the Preferences item loses Quit Managr.
-- **`closeWindow()` is "own window only", not a capability.** It keeps
-  the use that matters (a mod of yours in its own tile or card closing
-  it) and takes away the one that doesn't (a section closing the rail).
-  Decided by the key Managr loaded the copy under (`embed:` is `Mod()`).
-  A mod of yours embedded in a popover no longer closes the popover; a
-  stack of yours is your own tile, so its mods may close it.
+- **Quitting Managr isn't a capability.** No mod you add needs it, and a
+  capability would put it one declaration away; `quitApp()` of Managr's
+  id and a script to it were that path, now closed (Managr also never
+  quits or hides its own process through `quitApp()`/`hideApp()`). Your
+  copy of the Preferences item loses Quit Managr.
+- **Window verbs are "own window only", not a capability.** That keeps
+  the use that matters (a mod of yours in its own tile or surface
+  closing, moving or hiding it) and takes away a section hiding,
+  shrinking or closing the rail. Decided by the key Managr loaded the copy
+  under (`embed:` is `Mod()`). A mod of yours drawn in a popover or a
+  rail item's card (both embed it) can't close it any more; a stack of
+  yours is your own tile, so its mods may.
+- **`managr check`** refuses `quit()` and `openSetup()` for every mod (it
+  runs each as yours; built-ins call them only on a click), and
+  `quitApp()`/`hideApp()` of Managr. It can't know where a mod will be
+  drawn, so the window verbs aren't refused there.
 - **Left open, on purpose:** `apps()` (running apps are public to every
-  process on macOS; listing them is what a Dock-like mod is),
-  `openPreferences(page)` (opens Managr's window at a page it names, no
-  props) and `openTile()` (beyond the check above). They act on nothing
-  of yours a mod could read back.
+  process on macOS; listing them is what a Dock-like mod is) and
+  `openPreferences(page)` (opens Managr's window at a page, no props).
+  They act on nothing of yours a mod could read back.
+- **Surface keys** of a mod you add are its own (`yours/<mod>/<key>`), so
+  one can't close another's surface by opening something under its key;
+  `closeSurface()` checks the opener again as it closes, so an id Managr
+  is about to open can't be closed in advance.
 - `Mod()`'s cache compares the mod's name with the key: a host drawing a
   different mod under a key it used before gets that mod, never the old
   one's view.
 
-Still open, for the gate's design: unnamespaced `share()` writes, and a
-mod of yours opening a surface over a trusted window (clickjacking,
-`openPreferences()` included).
+Still open, for the gate's design: unnamespaced `share()` writes; a mod
+of yours opening a surface over a trusted window (clickjacking,
+`openPreferences()` included); `writes` into another mod of yours'
+block, which still needs no capability; and an Edit a Copy of a built-in
+keeping its name, so its block counts as Managr's and any mod reads it.

@@ -144,6 +144,9 @@ pub struct Options {
     /// Opened by a mod of yours: a built-in in it runs capped, as inside
     /// any host of yours (MAN-37).
     pub inside_yours: bool,
+    /// The mod not trusted now that opened it (None: Managr or a built-in
+    /// drawn by Managr). Only that mod may close it (MAN-39).
+    pub opener: Option<String>,
 }
 
 /// Which end of a fitted surface stays put as it resizes.
@@ -171,6 +174,14 @@ struct Opened {
     handle: AnyWindowHandle,
     name: String,
     props: serde_json::Map<String, serde_json::Value>,
+    /// Options::opener.
+    opener: Option<String>,
+}
+
+/// Who opened a surface still open: Some(None) for Managr's own,
+/// Some(Some(mod)) for a mod not trusted now; None for no such surface.
+pub fn opened_by(id: u64) -> Option<Option<String>> {
+    OPEN.with_borrow(|open| open.get(&id).map(|o| o.opener.clone()))
 }
 
 /// The mod open under `key`, if any.
@@ -216,6 +227,17 @@ pub fn close(id: u64, cx: &mut App) {
     if let Some(o) = OPEN.with_borrow_mut(|open| open.remove(&id)) {
         crate::embed::forget_window(o.handle.window_id().as_u64());
         let _ = o.handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Closes a surface only if `allowed` says so of who opened it
+/// (Opened::opener), decided as it closes. Unknown ids do nothing.
+pub fn close_if(id: u64, allowed: impl Fn(&Option<String>) -> bool, cx: &mut App) {
+    let ok = OPEN.with_borrow(|open| open.get(&id).map(|o| allowed(&o.opener)));
+    match ok {
+        Some(true) => close(id, cx),
+        Some(false) => eprintln!("managr: a mod tried to close surface {id}, which it didn't open"),
+        None => {}
     }
 }
 
@@ -321,7 +343,7 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
                 })
                 .detach();
             }
-            OPEN.with_borrow_mut(|open| open.insert(id, Opened { key: options.key, handle: handle.into(), name: name.clone(), props: asked }));
+            OPEN.with_borrow_mut(|open| open.insert(id, Opened { key: options.key, handle: handle.into(), name: name.clone(), props: asked, opener: options.opener }));
         }
         Err(e) => eprintln!("managr: cannot open surface {name}: {e}"),
     }

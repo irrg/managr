@@ -73,6 +73,8 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         gated("activateApp"),
     );
     let quitter = caller.clone();
+    let hider = caller.clone();
+    let mover = caller.clone();
     let reader = caller.clone();
     m
         .function("apps", |_| {
@@ -157,14 +159,19 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         })
         .function("hideApp", move |a| {
             hide_ok()?;
-            crate::pin::app_command(a.string(0)?, crate::pin::AppCommand::Hide);
+            let bundle = a.string(0)?;
+            // Hiding Managr hides the rail: only Managr's own mods (MAN-39).
+            if crate::pin::is_managr(bundle) {
+                crate::privileged::trusted_only(&hider, "hide Managr").map_err(HostError::new)?;
+            }
+            crate::pin::app_command(bundle, crate::pin::AppCommand::Hide);
             Ok(HostValue::Null)
         })
         .function("quitApp", move |a| {
             quit_ok()?;
             let bundle = a.string(0)?;
             // Not Managr itself: quit() is only Managr's own mods' (MAN-39).
-            if bundle.eq_ignore_ascii_case(crate::pin::MANAGR) {
+            if crate::pin::is_managr(bundle) {
                 crate::privileged::trusted_only(&quitter, "quit Managr").map_err(HostError::new)?;
             }
             crate::pin::app_command(bundle, crate::pin::AppCommand::Quit);
@@ -266,7 +273,8 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             let z = crate::zone::zone_time(zone.as_deref(), at).map_err(HostError::new)?;
             Ok(HostObject::new().field("offset", z.offset).field("abbreviation", z.abbreviation).field("dst", z.dst).field("name", z.name).into())
         })
-        .function("moveWindow", |_| {
+        .function("moveWindow", move |_| {
+            crate::privileged::own_window(&mover, "moveWindow").map_err(HostError::new)?;
             herdr_shell::with_current(|window, _| window.start_window_move());
             Ok(HostValue::Null)
         })

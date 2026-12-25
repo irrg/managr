@@ -171,15 +171,31 @@ pub fn trusted_only(caller: &Caller, what: &str) -> Result<(), String> {
     Err(format!("{} is a mod you added: only Managr's own mods {what}", caller.name))
 }
 
-/// Ok if `caller` may close the window it's drawn in (`closeWindow()`):
-/// a built-in drawn by Managr anywhere, any other mod only in a window of
-/// its own (its tile or surface), never one it's embedded in, such as the
-/// rail it's a section of (MAN-39).
-pub fn may_close_window(caller: &Caller) -> Result<(), String> {
+/// Ok if `caller` may act on the window it's drawn in with `verb`
+/// (`closeWindow()`, `setFrame()`, `setVisible()`, `ignoreMouse()`,
+/// `moveWindow()`): a built-in drawn by Managr anywhere, any other mod
+/// only in a window of its own (its tile or surface), never one it's
+/// embedded in, such as the rail it's a section of (MAN-39).
+pub fn own_window(caller: &Caller, verb: &str) -> Result<(), String> {
     if !caller.embedded || is_trusted_now(caller) {
         return Ok(());
     }
-    Err(format!("{} is drawn inside another mod's window: closeWindow() closes only a window of its own (its tile or surface)", caller.name))
+    Err(format!("{} is drawn inside another mod's window: {verb}() acts only on a window of its own (its tile or surface)", caller.name))
+}
+
+/// Ok if `caller` may close surface `id` (`closeSurface()`): a built-in
+/// drawn by Managr any; any other mod only one it opened itself, never the
+/// rail, a popover or another mod's (MAN-39). `opened_by` is who opened it
+/// (surface::opened_by); None (not open) is fine: there's nothing to close.
+pub fn may_close_surface(caller: &Caller, opened_by: Option<Option<String>>) -> Result<(), String> {
+    if is_trusted_now(caller) {
+        return Ok(());
+    }
+    match opened_by {
+        None => Ok(()),
+        Some(Some(by)) if by == caller.name => Ok(()),
+        Some(_) => Err(format!("{} didn't open that surface: closeSurface() closes only surfaces a mod opened itself", caller.name)),
+    }
 }
 
 /// A mod's capabilities with reasons from the mod.json in `dir`, read
@@ -437,18 +453,25 @@ mod tests {
     #[test]
     fn a_mod_you_add_closes_only_its_own_window_and_never_quits_managr() {
         let own = yours_declaring("own", &["controlApps"]);
-        assert!(may_close_window(&own).is_ok(), "its tile or surface");
+        assert!(own_window(&own, "closeWindow").is_ok(), "its tile or surface");
         let section = Caller { embedded: true, ..own.clone() };
-        assert!(may_close_window(&section).unwrap_err().contains("a window of its own"));
+        assert!(own_window(&section, "setVisible").unwrap_err().contains("setVisible() acts only on a window of its own"));
+        // Surfaces: only those it opened, never Managr's (the rail is 1).
+        assert!(may_close_surface(&own, Some(Some(own.name.clone()))).is_ok());
+        assert!(may_close_surface(&own, Some(None)).is_err(), "the rail, a popover");
+        assert!(may_close_surface(&own, Some(Some("someone-else".into()))).is_err());
+        assert!(may_close_surface(&own, None).is_ok(), "already closed");
         assert!(trusted_only(&own, "quit Managr").unwrap_err().contains("only Managr's own mods quit Managr"));
         // A built-in drawn by Managr, embedded (a rail section): it may.
         if crate::mods::is_trusted("titlebar") {
             let builtin = Caller { name: "titlebar".into(), trusted: true, capped: false, embedded: true, dir: crate::mods::builtin_dir().join("titlebar") };
-            assert!(may_close_window(&builtin).is_ok() && trusted_only(&builtin, "quit Managr").is_ok());
+            assert!(own_window(&builtin, "closeWindow").is_ok() && trusted_only(&builtin, "quit Managr").is_ok());
+            assert!(may_close_surface(&builtin, Some(None)).is_ok());
         }
         // Capped (inside a mod of yours): neither.
         let capped = Caller { name: "titlebar".into(), trusted: false, capped: true, embedded: true, dir: crate::mods::builtin_dir().join("titlebar") };
-        assert!(may_close_window(&capped).is_err() && trusted_only(&capped, "quit Managr").is_err());
+        assert!(own_window(&capped, "closeWindow").is_err() && trusted_only(&capped, "quit Managr").is_err());
+        assert!(may_close_surface(&capped, Some(None)).is_err());
     }
 
     #[test]

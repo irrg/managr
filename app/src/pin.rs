@@ -65,6 +65,12 @@ pub fn set_click_through(window: &gpui::Window, through: bool) {
 /// Managr's bundle id (the rail's, and every tile's).
 pub const MANAGR: &str = "dev.irrg.managr";
 
+/// Whether a bundle id a mod passes is Managr's own (any case): what only
+/// Managr's own mods may quit or hide (MAN-39).
+pub fn is_managr(bundle: &str) -> bool {
+    bundle.trim().eq_ignore_ascii_case(MANAGR)
+}
+
 /// A running app for mods (`apps()`): what's in the Dock now.
 pub struct RunningApp {
     pub name: String,
@@ -123,6 +129,15 @@ pub fn app_command(bundle: &str, command: AppCommand) {
         let n: usize = msg_send![apps, count];
         for i in 0..n {
             let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            // Never Managr itself (this process, or an app whose id is
+            // Managr's), however the id was spelled: quitting or hiding it
+            // is for its own code, not a mod's command (MAN-39).
+            let pid: i32 = msg_send![app, processIdentifier];
+            let found: *mut AnyObject = msg_send![app, bundleIdentifier];
+            let found = if found.is_null() { String::new() } else { (*(found as *const objc2_foundation::NSString)).to_string() };
+            if pid as u32 == std::process::id() || is_managr(&found) {
+                continue;
+            }
             let done: bool = match command {
                 AppCommand::Hide => msg_send![app, hide],
                 AppCommand::Quit => msg_send![app, terminate],
