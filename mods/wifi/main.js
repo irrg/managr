@@ -144,6 +144,7 @@ export default class Wifi extends View {
     return iconButton("copy", {
       id,
       label: "Copy",
+      flush: true,
       onClick: (_e, cx) => {
         cx.stop_propagation();
         cx.write_to_clipboard(text);

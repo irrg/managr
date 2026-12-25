@@ -109,6 +109,7 @@ export function popOutButton() {
   return iconButton(POP_OUT_ICON, {
     id: "pop-out",
     label: "Open as Window",
+    flush: true,
     onClick: () => {
       openTile(name);
       // Done with the card: it closes, and its item stops being lit.
@@ -358,7 +359,12 @@ export function iconButton(icon, o = {}) {
     .rounded(t.radius.sm)
     .when(live, (e) => e.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
     .child(glyph(done ? "check" : icon, c.icon.smallSize, o.disabled ? t.disabled : done ? t.done : t.muted));
-  if (!o.id) return face;
+  // flush: the glyph's own edge lines up with the content edge (values,
+  // titles), its hover box reaching past it, instead of the box's padding
+  // indenting it.
+  const inset = (t.space["10"] - c.icon.smallSize) / 2;
+  const room = c.focus.gap + c.focus.width;
+  if (!o.id) return o.flush ? face.mr(-inset) : face;
   const click = (event, cx) => {
     o.onClick?.(event, cx);
     if (icon !== "copy") return;
@@ -369,7 +375,8 @@ export function iconButton(icon, o = {}) {
       (cx2 ?? cx)?.notify?.();
     });
   };
-  return ringed(o.id, face, t.radius.sm, { disabled: !live, onClick: click, label: o.label });
+  const button = ringed(o.id, face, t.radius.sm, { disabled: !live, onClick: click, label: o.label });
+  return o.flush ? button.mr(-(room + inset)) : button;
 }
 
 // ---------------------------------------------------------------------------
