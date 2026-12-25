@@ -1,5 +1,8 @@
 {
   "spec": "0.6",
+  "capabilities": [
+    {"name": "managrSettings", "why": "Saves the rail's length and icon size when you drag its edge, and each section's size."}
+  ],
   "title": "Rail",
   "description": "The bar at the screen's edge that holds the rest",
   "icon": "panel-right",

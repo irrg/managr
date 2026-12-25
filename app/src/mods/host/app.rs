@@ -28,7 +28,11 @@ pub(super) fn register(m: HostModule, name: String) -> HostModule {
             Ok(json_to_host(&serde_json::Value::Array(list)))
         })
         .function("openTile", |a| {
-            request(Request::OpenTile(a.string(0)?.to_owned()));
+            let name = a.string(0)?;
+            if !crate::mods::mod_name_ok(name) {
+                return Err(HostError::new(format!("openTile: {name:?} isn't a mod's name")));
+            }
+            request(Request::OpenTile(name.to_owned()));
             Ok(HostValue::Null)
         })
         .function("quit", |_| {

@@ -594,7 +594,15 @@ pub fn is_fixed(name: &str) -> bool {
 
 /// Whether a mod is installed (yours or built in).
 pub fn exists(name: &str) -> bool {
-    dir(name).join("mod.json").is_file()
+    mod_name_ok(name) && dir(name).join("mod.json").is_file()
+}
+
+/// A name a mod can have: letters, digits, `-`, `_` and `.` (not first,
+/// never `..`), so it's one folder
+/// and never a path (`../x`, `a/b`). Names a mod passes (`Mod()`,
+/// `openSurface()`, `openTile()`) are checked with it.
+pub fn mod_name_ok(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains("..") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 
@@ -1248,6 +1256,16 @@ mod tests {
         one_problem(with("settings", serde_json::json!({ "n": { "type": "colour", "default": 1, "title": "N" } })), true, "needs a \"type\"");
         one_problem(with("capabilities", serde_json::json!("calendar")), true, "must be a list");
         one_problem(with("capabilities", serde_json::json!([{ "name": "teleport", "why": "x" }])), true, "isn't one Managr knows");
+    }
+
+    #[test]
+    fn names_from_mods_are_never_paths() {
+        for ok in ["rail", "my-mod", "a_b", "Wifi2"] {
+            assert!(mod_name_ok(ok), "{ok}");
+        }
+        for bad in ["", "..", "../rail", "a/b", ".x", "herdr:asks", " rail"] {
+            assert!(!mod_name_ok(bad) && !exists(bad), "{bad}");
+        }
     }
 
     #[test]

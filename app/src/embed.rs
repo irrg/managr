@@ -130,6 +130,10 @@ fn host_trusted(window: &Window) -> bool {
 }
 
 fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
+    // A mod's name, never a path (`../x`).
+    if !mods::mod_name_ok(args.name.strip_prefix("herdr:").unwrap_or(&args.name)) {
+        return div().text_xs().text_color(palette::p().fg).child(format!("{:?} isn't a mod's name", args.name)).into_any_element();
+    }
     // A check is inert and untrusted throughout: its keys stay as they are.
     let trusted = mods::checking() || host_trusted(window);
     if !trusted && refused_inside_yours(&args.name) {

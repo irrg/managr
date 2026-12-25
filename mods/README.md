@@ -171,7 +171,7 @@ A mod declares what it uses that macOS asks permission for, network facts (which
 | `agents` | `agents()`, `focusPane()` | None |
 | `controlApps` | `hideApp()`, `quitApp()`, `closeTile()` | None |
 | `shared` | `shared(key)` for any key | None. Without it, a mod reads only the rail's keys (`rail.frame`, `lit`, `app-drag`, `app-drop`), providers' (`spaces.current`) and keys it shared itself |
-| `managrSettings` | `setSetting(key, value, block)` for a block of Managr's own: `managr` or a built-in mod's (`rail`, `popover`, `windows`…), which `writes` must list too | None (Preferences shows it as high risk: the rail's sections and routes, hiding the Dock) |
+| `managrSettings` | `setSetting(key, value, block)` for a block of Managr's own: `managr` or a built-in mod's (`rail`, `popover`, `windows`…), which `writes` must list too (or, for your copy of a built-in such as `rail`, its own block, which is Managr's) | None (Preferences shows it as high risk: the rail's sections and routes, hiding the Dock) |
 
 Built-in mods don't need the last seven: Managr's own code answers them. They declare them anyway, so a copy of one (Edit a Copy, a mod you add) keeps working, and `managr check` refuses them undeclared, built-ins included, as Managr refuses them for a mod you add.
 

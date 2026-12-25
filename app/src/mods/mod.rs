@@ -410,7 +410,7 @@ fn policy(name: &str, key: &str, props: std::rc::Rc<std::cell::RefCell<serde_jso
     let caller = caller_under(name, host_trusted);
     // A built-in drawn inside a mod of yours never writes the clipboard.
     let clipboard = !caller.capped && crate::privileged::may_write_clipboard(caller.trusted, &capabilities_with_why_in(&dir(name)));
-    let store = crate::paths::storage_for_writes().join(format!("{}.json", key.replace(':', "-")));
+    let store = crate::paths::storage_for_writes().join(store_file(key));
     Policy::new()
         .with_application(format!("managr.{}", key.replace(':', ".")))
         .with_capabilities(Capabilities::new().read_roots([dir(name)]).storage(true).clipboard_write(clipboard))
@@ -428,6 +428,15 @@ fn load_module(name: &str, props: std::rc::Rc<std::cell::RefCell<serde_json::Val
 pub(crate) fn caller_under(name: &str, host_trusted: bool) -> crate::privileged::Caller {
     let trusted = trusted_under(name, host_trusted);
     crate::privileged::Caller { name: name.to_string(), trusted, capped: is_trusted(name) && !trusted, dir: dir(name) }
+}
+
+/// A loaded copy's storage file name, from its key: only letters, digits,
+/// `.`, `_` and `-` (everything else, `/` included, is `-`), and never
+/// `..`, so a key a mod picks (`Mod(name, key)`) can't name a file outside
+/// storage/.
+pub(crate) fn store_file(key: &str) -> String {
+    let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
+    format!("{}.json", safe.replace("..", "--"))
 }
 
 /// The policy herdr's runtime describes a mod's modules from when it writes
@@ -457,6 +466,13 @@ mod tests {
             let yours = caller_under("not-a-built-in-mod", host);
             assert!(!yours.trusted && !yours.capped, "host trusted {host}");
         }
+        // A key can't name a store outside storage/.
+        for key in ["embed:1:yours/../../settings", "../x", "a/b", "..", "embed:1:cal"] {
+            let f = store_file(key);
+            assert!(!f.contains('/') && !f.contains(".."), "{key}: {f}");
+        }
+        assert_eq!(store_file("embed:1:cal"), "embed-1-cal.json");
+        assert_eq!(store_file("rail"), "rail.json");
         // Not loaded as a mod: not trusted.
         assert_eq!(view_trusted(gpui::EntityId::from(u64::MAX)), None);
     }

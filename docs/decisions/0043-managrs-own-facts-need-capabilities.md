@@ -17,7 +17,7 @@ calls did since 0021:
 | `agents` | `agents()`, `focusPane()` |
 | `controlApps` | `hideApp()`, `quitApp()`, `closeTile()` |
 | `shared` | `shared(key)` of another mod's key |
-| `managrSettings` | `setSetting()` into `managr` or a built-in mod's block (`rail`, `popover`, `windows`…), on top of `writes` |
+| `managrSettings` | `setSetting()` into `managr` or a built-in mod's block (`rail`, `popover`, `windows`…), on top of `writes`; your copy of a built-in writing its own block too |
 
 - **Refused the same way.** An undeclared call throws "<mod> didn't
   declare …" (`privileged::host_allowed`, through `privileged::check`),
@@ -33,6 +33,9 @@ calls did since 0021:
   nobody shares, and keys the mod shared last itself.
 - **`closeTile(pid)`** closes only a Managr tile, for every mod: it used to
   kill any process by pid.
+- **Names and keys a mod passes are never paths:** `Mod()`, `openSurface()`
+  and `openTile()` take only a mod's name, and a `Mod()` key can't name a
+  storage file outside `storage/` (it could overwrite settings.json).
 - **Preferences** words each one (Mods › a mod, and Permissions); a mod of
   yours that declares something but has no helper is listed under
   Permissions too. `managrSettings` is shown as high risk.

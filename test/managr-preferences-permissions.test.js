@@ -136,20 +136,14 @@ test("Reset, confirmed with a second click, resets through the host once, then a
   m.unmount();
 });
 
-test("a reset that fails says what; setup opens only if window access was reset", async () => {
-  let m = await open({}, () => "Calendar: no");
-  await m.fire("reset", "click");
-  await m.fire("reset-ok", "click");
-  await m.fire("reset-ok", "click");
-  assert.deepEqual(m.called("openSetup"), [["windows"]]);
-  m.unmount();
-  m = await open({}, () => "Accessibility: no");
+test("a reset that fails says what, and setup doesn't open (one command resets everything)", async () => {
+  const m = await open({}, () => "All: no");
   await m.fire("reset", "click");
   await m.fire("reset-ok", "click");
   await m.fire("reset-ok", "click");
   assert.deepEqual(m.called("openSetup"), []);
   const note = m.render().find("reset-note");
-  assert.match(note.text(), /couldn't reset everything: Accessibility: no/);
+  assert.match(note.text(), /couldn't reset everything: All: no/);
   assert.equal(note.style("text_color"), t.danger);
   m.unmount();
 });

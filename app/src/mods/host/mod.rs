@@ -369,7 +369,9 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                 // mod you add needs `managrSettings` too (decision 0043).
                 // `managr` is never a mod's own, even one of yours named so.
                 // A built-in drawn inside a mod of yours writes nothing.
-                if caller.capped || ((block != name || block == "managr") && is_managrs_block(&block)) {
+                // A copy of yours of a built-in (rail, say) writes Managr's
+                // block under its own name: it needs it too.
+                if caller.capped || (is_managrs_block(&block) && (block != name || block == "managr" || !crate::privileged::is_trusted_now(&caller))) {
                     gate(&caller, crate::privileged::WRITE_MANAGR_SETTINGS)?;
                 }
                 crate::settings::try_set(&block, &key, value).map_err(HostError::new)?;
@@ -437,6 +439,20 @@ mod tests {
         let args = herdr_shell::HostArguments::new([HostValue::Str("side".into()), HostValue::Str("left".into())]);
         let e = setup.call("setSetting", &args).err().expect("refused");
         assert!(e.message().contains("inside a mod of yours"), "{}", e.message());
+    }
+
+    #[test]
+    fn a_copy_of_yours_named_rail_needs_managr_settings_for_its_own_block() {
+        // Refused before anything is written.
+        let dir = std::env::temp_dir().join(format!("managr-rail-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.json"), "{}").unwrap();
+        let caller = crate::privileged::Caller { name: "rail".into(), trusted: false, capped: false, dir };
+        let m = module("managr", caller, std::rc::Rc::new(std::cell::RefCell::new(serde_json::Value::Null)));
+        let args = herdr_shell::HostArguments::new([HostValue::Str("hide_dock".into()), HostValue::Bool(true)]);
+        let e = m.call("setSetting", &args).err().expect("refused");
+        assert!(e.message().contains("managrSettings"), "{}", e.message());
     }
 
     #[test]

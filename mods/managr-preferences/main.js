@@ -264,8 +264,9 @@ export default class Preferences extends View {
     this.resetting = false;
     const why = resetPermissions();
     this.resetNote = why ? { text: `Managr couldn't reset everything: ${why}`, error: true } : { text: "Reset. Managr asks for window access now, and for the others when a mod next needs them. Screen Recording applies after a relaunch." };
-    // Window access was reset unless its own command failed: ask again.
-    if (!why || !/Accessibility/.test(why)) openSetup("windows");
+    // One command resets everything: ask for window access again only
+    // when it worked.
+    if (!why) openSetup("windows");
     this.access = windowAccess() ?? this.access;
     this.refreshPermissions(cx);
     cx?.notify?.();
