@@ -8,7 +8,7 @@
 // Managr always loads the built-in copy of this mod, so a broken mod of
 // yours can't lock you out of the place you'd fix it.
 import { View, div, svg } from "gpui-kit";
-import { row, iconTile, iconButton, typeset } from "managr/ui";
+import { row, iconTile, iconButton, typeset, watchGuard } from "managr/ui";
 import { v_flex, h_flex, EditorState, InputState } from "gpui-base";
 import {
   theme,
@@ -106,6 +106,9 @@ export default class Preferences extends View {
       cx.notify();
     });
     this.closeHover = false;
+    // Reset, the installs and Allow work once the window has been clear a
+    // moment (MAN-41).
+    watchGuard(cx);
     // Where it opens: the page its props name (a check's shots), else the
     // page Managr was asked for (setup's Write a Mod with AI…), else Rail.
     const start = startPage(props()?.page);

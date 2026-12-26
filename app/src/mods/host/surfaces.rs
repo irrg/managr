@@ -112,6 +112,10 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
                 None => HostValue::Null,
             })
         })
+        // Whether the window this mod is drawn in is clear to act in: on
+        // screen, the key window, and nothing over it (MAN-41). managr/ui's
+        // guarded buttons arm on it.
+        .function("windowClear", |_| Ok(HostValue::Bool(herdr_shell::with_current(|window, _| crate::pin::window_clear(window)).unwrap_or(false))))
         .function("frontWindow", |a| {
             Ok(match crate::pin::front_window_of(a.number(0)? as i32) {
                 Some(id) => HostValue::from(id as f64),

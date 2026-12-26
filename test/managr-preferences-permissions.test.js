@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount, defaultTheme } from "./harness.js";
+const { GUARD_MS } = await import("../app/ui/ui.js");
 
 const t = defaultTheme();
 const p = (key, title, status, mods = [], extra = {}) => ({ key, title, why: `${title} why.`, ifNot: "", status, label: "", settingsUrl: `x-apple.systempreferences:${key}`, needsRelaunch: false, mods, ...extra });
@@ -38,6 +39,7 @@ async function open(opts = {}, reset = () => null) {
     },
   });
   await m.settle();
+  await m.advance(GUARD_MS);
   return m;
 }
 

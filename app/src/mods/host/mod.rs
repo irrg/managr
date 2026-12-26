@@ -165,6 +165,8 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
             json_to_host(&serde_json::Value::Array(list))
         }
         "asksWaiting" => HostValue::Bool(false),
+        // Clear, so guarded buttons draw as they would once armed.
+        "windowClear" => HostValue::Bool(true),
         // Setup, as on a fresh Mac: no record, window access not allowed,
         // the Dock at the bottom (the setup mod's previews come from its
         // props in a check).

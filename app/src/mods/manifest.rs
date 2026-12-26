@@ -699,6 +699,18 @@ pub fn is_trusted(name: &str) -> bool {
     trusted_by(name, is_yours(name), builtin_dir().join(name).join("mod.json").is_file())
 }
 
+/// Managr's own windows that ask for approval (MAN-41, decision 0046):
+/// above every surface and tile of a mod you add (pin::APPROVAL_WINDOW_LEVEL),
+/// key when they open, and their guarded buttons (managr/ui) work only
+/// once the window has been clear a moment. A gatekeeper card joins here.
+pub const APPROVAL_MODS: &[&str] = &[PREFERENCES, crate::setup::MOD];
+
+/// Whether `name`, opened by Managr (never by a mod of yours), is one of
+/// its approval windows: listed, and the built-in one.
+pub fn asks_approval(name: &str) -> bool {
+    APPROVAL_MODS.contains(&name) && is_trusted(name)
+}
+
 /// The rule: built in, and no copy of yours by that name (Preferences
 /// ignores yours, so it stays trusted).
 pub(super) fn trusted_by(name: &str, yours: bool, builtin: bool) -> bool {

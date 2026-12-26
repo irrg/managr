@@ -101,6 +101,9 @@ function defaults() {
     screens: () => [],
     signals: () => [],
     agents: () => [],
+    // The mod's window is on screen, key and uncovered (managr/ui's
+    // guarded buttons arm GUARD_MS after it is).
+    windowClear: () => true,
   };
 }
 

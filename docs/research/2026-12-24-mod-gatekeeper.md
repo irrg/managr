@@ -276,6 +276,15 @@ Mods draw UI, at level 25, anywhere. Spoofing comes in three shapes:
   restarts when the card loses focus, moves or is overlapped (Firefox's
   bypass history is the checklist).
 - No default button: Return does nothing, and Escape is Don't Allow.
+
+**Built since (MAN-41, decision 0046):** the stacking and the delay exist
+for Managr's own approval windows, and the gate card inherits both by
+being listed in `mods::APPROVAL_MODS` (one line): level 26
+(`pin::APPROVAL_WINDOW_LEVEL`) above every surface and tile of yours, key
+as it opens, and its buttons `guarded` (`managr/ui`), working only 500 ms
+after the window is clear (on screen, key, nothing over it) and going off
+when it isn't. Still to do for the card: re-arming when it moves, hiding
+other surfaces while it's up, and the keys above.
 - The card always names Managr and is attached to Managr's menu bar item, so
   "a card from Managr" has one place it comes from.
 - The card only appears while the asking mod is visible, or in direct answer

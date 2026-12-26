@@ -29,7 +29,7 @@ function permissionRow(v, t, p, why) {
       id,
       icon: iconTile(look.icon, look.color),
       subtitle: why,
-      action: ending(t, typeset(div(), t.type.footnote).text_color(t.warning).child("Only some apps"), button("Fix…", { id: `${id}-fix`, onClick: () => openSetup("windows") })),
+      action: ending(t, typeset(div(), t.type.footnote).text_color(t.warning).child("Only some apps"), button("Fix…", { id: `${id}-fix`, guarded: true, onClick: () => openSetup("windows") })),
     });
   }
   return permission(p.title, {
@@ -40,6 +40,7 @@ function permissionRow(v, t, p, why) {
     // Window access is asked for by setup's Windows step (its steps, the
     // prompt, waiting for macOS); everything else on its System Settings
     // page.
+    guarded: true,
     onAllow: () => openSetup("windows"),
     onSettings: () => openSystemSettings(p.settingsUrl),
   });
@@ -63,7 +64,7 @@ function resetPart(v, t) {
               cx?.notify?.();
             },
           }),
-          button("Reset", { id: "reset-ok", kind: "destructive", confirm: "Reset Permissions", onClick: (_e, cx) => v.reset(cx) }),
+          button("Reset", { id: "reset-ok", kind: "destructive", guarded: true, confirm: "Reset Permissions", onClick: (_e, cx) => v.reset(cx) }),
         ),
       }),
     );

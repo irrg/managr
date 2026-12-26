@@ -17,7 +17,7 @@
 // theme's: a scoped `card.width` for this mod in Managr's theme.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { card, section, row, button, badge, iconTile, permission, choice, typeset } from "managr/ui";
+import { card, section, row, button, badge, iconTile, permission, choice, typeset, watchGuard } from "managr/ui";
 import {
   theme,
   props,
@@ -87,6 +87,8 @@ export default class Setup extends View {
     this.ticks = 0;
     this.place();
     cx.timer.every(TICK, (cx) => this.tick(cx));
+    // Its Allow and Finish work once the card has been clear a moment (MAN-41).
+    watchGuard(cx);
   }
 
   tick(cx) {
@@ -281,7 +283,7 @@ export default class Setup extends View {
           t,
           null,
           button("Not Now", { id: "not-now", large: true, onClick: () => closeWindow() }),
-          button("Allow…", { id: "allow-again", large: true, onClick: (_e, cx) => this.go("windows", cx) }),
+          button("Allow…", { id: "allow-again", large: true, guarded: true, onClick: (_e, cx) => this.go("windows", cx) }),
         ),
       ];
     }
@@ -313,11 +315,11 @@ export default class Setup extends View {
             .text_color(t.dim)
             .child(svg("icons/loader.svg").size(t.component.icon.smallSize).text_color(t.dim))
             .child("Waiting for macOS"),
-          button("Open Again", { id: "open-again", large: true, onClick: (_e, cx) => this.allow(cx) }),
+          button("Open Again", { id: "open-again", large: true, guarded: true, onClick: (_e, cx) => this.allow(cx) }),
         ]
       : [
           button("Not Now", { id: "not-now", large: true, onClick: (_e, cx) => this.notNow(cx) }),
-          button("Open System Settings", { id: "open-settings", kind: "primary", large: true, onClick: (_e, cx) => this.allow(cx) }),
+          button("Open System Settings", { id: "open-settings", kind: "primary", large: true, guarded: true, onClick: (_e, cx) => this.allow(cx) }),
         ];
     return [
       partial
@@ -363,7 +365,7 @@ export default class Setup extends View {
     return [
       this.heading(t, "Keep the Dock?", "You can change your mind in Preferences."),
       this.choices(t, ...tiles),
-      this.footer(t, "windows", button(this.rerun ? "Done" : "Finish", { id: "finish", kind: "primary", large: true, onClick: finish })),
+      this.footer(t, "windows", button(this.rerun ? "Done" : "Finish", { id: "finish", kind: "primary", large: true, guarded: true, onClick: finish })),
     ];
   }
 

@@ -249,6 +249,73 @@ test("button: destructive acts on the second click, naming the act first", async
   assert.ok(draw().find(/^Remove$/));
 });
 
+test("button: guarded works only once its window has been clear for GUARD_MS, and goes off when covered", async () => {
+  const { watchGuard, guardArmed, GUARD_MS } = ui;
+  let clear = true;
+  m.fake.windowClear = () => clear;
+  let done = 0;
+  const draw = () => button("Install", { id: "g", guarded: true, onClick: () => done++ });
+  const ink = () => draw().find("g-face").style("text_color");
+  watchGuard(m.cx);
+  // Just clear: drawn off, and a click does nothing.
+  assert.equal(guardArmed(), false);
+  assert.equal(ink(), t.disabled);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 0);
+  await m.advance(GUARD_MS - 100);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 0, "not yet: 400 ms");
+  const before = m.cx.notified;
+  await m.advance(100);
+  assert.equal(guardArmed(), true);
+  assert.ok(m.cx.notified > before, "redrawn as it arms");
+  assert.equal(ink(), t.fg);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 1);
+  // Covered (or no longer key): off at once, asked at the click itself.
+  clear = false;
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 1, "covered at the click");
+  assert.equal(guardArmed(), false);
+  // Clear again: GUARD_MS more before it works, counted afresh.
+  clear = true;
+  await m.advance(GUARD_MS - 100);
+  clear = false;
+  await m.advance(100);
+  clear = true;
+  await m.advance(GUARD_MS - 100);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 1, "a blink in between starts it over");
+  // (Counted from the first sample that saw it clear, every 100 ms.)
+  await m.advance(GUARD_MS);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 2);
+  // A guarded destructive button: both clicks need the window clear.
+  let reset = 0;
+  const destroy = () => button("Reset", { id: "rg", kind: "destructive", guarded: true, confirm: "Reset Permissions", onClick: () => reset++ });
+  destroy().handlers.click({}, m.cx);
+  clear = false;
+  destroy().handlers.click({}, m.cx);
+  assert.equal(reset, 0);
+  assert.ok(destroy().find(/^Reset$/), "it gave up its confirm");
+  // A throwing or missing windowClear counts as covered.
+  m.fake.windowClear = () => {
+    throw new Error("no window");
+  };
+  await m.advance(GUARD_MS * 2);
+  assert.equal(guardArmed(), false);
+  // Unguarded buttons never wait.
+  let plain = 0;
+  button("Go", { id: "p", onClick: () => plain++ }).handlers.click({}, m.cx);
+  assert.equal(plain, 1);
+  m.fake.windowClear = () => true;
+});
+
+test("permission: Allow can be guarded", () => {
+  const allow = permission("Window access", { state: "needed", guarded: true, onAllow: noop }).find("permission-window-access-allow");
+  assert.equal(allow.find("permission-window-access-allow-face").style("text_color"), t.disabled);
+});
+
 test("focus: a ring outside the control, as wide and as far as the tokens say", () => {
   const el = button("Go", { id: "f", onClick: noop });
   const room = c.focus.gap + c.focus.width;

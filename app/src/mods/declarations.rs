@@ -141,6 +141,11 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * (never replacing one of Managr's), and a built-in it opens runs without
    * permissions. */
   export function openSurface(mod: string, options?: { frame?: Rect; props?: Record<string, any>; key?: string; fit?: boolean | "start" | "end" | "center" }): number;
+  /** Whether the window this mod is drawn in is clear to act in: on
+   * screen, the key window, and no other window (any app's) over it.
+   * managr/ui's `guarded` buttons work only once it's been true for half a
+   * second. True in a check. */
+  export function windowClear(): boolean;
   /** A value mods share (null if unset), kept in memory while Managr
    * runs: for mods that work together, like two app groups sharing a drag.
    * Any mod reads the rail's keys (rail.frame, lit, app-drag, app-drop),

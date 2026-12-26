@@ -398,11 +398,18 @@ pub fn run(plugin: String) {
             }),
             ..Default::default()
         };
+        // Preferences: above every surface and tile of yours while it's
+        // the key window (MAN-41).
+        let approval = hosted_by_managr && mods::asks_approval(&plugin);
         let handle = cx
             .open_window(options, |window, cx| {
                 crate::ui::follow_appearance(window);
                 crate::pin::hide_window_buttons(window);
                 cx.new(|cx| {
+                    if approval {
+                        crate::pin::set_approval_level(window, window.is_window_active());
+                        cx.observe_window_activation(window, |_: &mut Tile, window, _| crate::pin::set_approval_level(window, window.is_window_active())).detach();
+                    }
                     cx.observe_window_appearance(window, |tile: &mut Tile, window, cx| {
                         crate::ui::follow_appearance(window);
                         mods::apply_theme(cx);

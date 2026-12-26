@@ -113,6 +113,9 @@ rather than skipping the read, so `--wait` shows the mod with data.
   (`<name>` or `<name>.…`, such as `pomodoro.left`); the rail's keys
   (`rail.frame`, `lit`, `app-drag`, `app-drop`) and `spaces.*` aren't a
   mod you add's to write. `managr check` refuses the rest.
+- A button that grants, resets or installs something takes `guarded: true`
+  (`managr/ui`), with `watchGuard(cx)` called once in `init`: it works only
+  once its window has been clear (`windowClear()`) for half a second.
 - Colours come from `theme()`. Never hard-code them: light and dark, and
   every theme, have to work. `theme()` also has the type scale, radii,
   spacing and component sizes (the spec's "Themes").

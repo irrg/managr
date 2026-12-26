@@ -275,6 +275,9 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
         focus: false,
         ..Default::default()
     };
+    // One of Managr's approval windows (setup's card), opened by Managr
+    // itself: above every surface of yours (MAN-41).
+    let approval = options.opener.is_none() && !options.inside_yours && mods::asks_approval(&name);
     let key = format!("surface:{id}:{name}");
     let extra = options.props.clone();
     let asked = options.props;
@@ -311,6 +314,9 @@ pub fn open(name: String, options: Options, id: u64, cx: &mut App) {
             let native = handle
                 .update(cx, |_, window, _| {
                     pin::always_on_top(window);
+                    if approval {
+                        pin::approval_on_top(window);
+                    }
                     pin::native(window)
                 })
                 .ok()

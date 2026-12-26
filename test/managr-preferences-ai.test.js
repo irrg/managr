@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
+const { GUARD_MS } = await import("../app/ui/ui.js");
 import { validModName, skillView, cliView, ideaName, promptWithIdea } from "../mods/managr-preferences/prefs.js";
 
 const SKILL_PATH = "~/.claude/skills/managr/SKILL.md";
@@ -39,6 +40,7 @@ function fakes(over = {}) {
 async function openAI(over) {
   const f = fakes(over);
   const m = await mount("managr-preferences", { fakes: f.fakes });
+  await m.advance(GUARD_MS);
   await m.fire("page-ai", "click");
   return { m, state: f.state };
 }

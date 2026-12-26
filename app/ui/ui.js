@@ -10,7 +10,7 @@
 // is built. Don't edit the copy: Managr rewrites it.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input } from "gpui-base";
-import { theme, props, tiles, openTile, closeWindow, shared, share } from "managr";
+import { theme, props, tiles, openTile, closeWindow, shared, share, windowClear, checking } from "managr";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -264,6 +264,53 @@ export function row(label, value, o = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Guarded buttons (MAN-41): ones that grant, reset or install something
+// work only once their window has been clear (on screen, key, nothing
+// over it: windowClear()) for GUARD_MS, and go off again the moment it
+// isn't, so nothing can show you one thing and have you click another.
+
+/** How long a window must stay clear before its guarded buttons work. */
+export const GUARD_MS = 500;
+const GUARD_EVERY = 100;
+// Since when this mod's window has been clear, or null.
+let clearSince = null;
+
+function sampleGuard() {
+  let clear = false;
+  try {
+    clear = windowClear() === true;
+  } catch {
+    clear = false;
+  }
+  if (!clear) clearSince = null;
+  else if (clearSince === null) clearSince = Date.now();
+}
+
+/** Whether guarded buttons work now (always in a check). */
+export function guardArmed() {
+  if (checking?.() === true) return true;
+  return clearSince !== null && Date.now() - clearSince >= GUARD_MS;
+}
+
+/**
+ * Watches this mod's window for guarded buttons: call once, from the
+ * view's `init(props, cx)`. Without it, guarded buttons never work.
+ */
+export function watchGuard(cx) {
+  clearSince = null;
+  sampleGuard();
+  let was = guardArmed();
+  cx.timer.every(GUARD_EVERY, (cx) => {
+    sampleGuard();
+    const now = guardArmed();
+    if (now !== was) {
+      was = now;
+      cx.notify();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // button(label, options)
 
 // Destructive buttons waiting for their second click, by id.
@@ -272,7 +319,10 @@ const armed = new Set();
 /**
  * A button. Options: `id`, `onClick`, `kind` ("quiet", "primary",
  * "destructive", "link"), `large`, `icon` (after the label), `disabled`,
- * and for a destructive one `confirm`, its label after the first click.
+ * for a destructive one `confirm`, its label after the first click, and
+ * `guarded` for one that grants, resets or installs something: it works
+ * only once its window has been clear for GUARD_MS (needs watchGuard(cx)),
+ * drawn as disabled until then.
  */
 export function button(label, o = {}) {
   const t = theme();
@@ -282,8 +332,10 @@ export function button(label, o = {}) {
   const link = kind === "link";
   const live = !!o.onClick && !o.disabled;
   if (live) needId("a button", o.id);
-  const waiting = kind === "destructive" && live && armed.has(o.id);
-  const [rest, hover, ink] = o.disabled
+  // Guarded and its window not clear long enough: drawn off, clicks dropped.
+  const held = live && o.guarded === true && !guardArmed();
+  const waiting = kind === "destructive" && live && !held && armed.has(o.id);
+  const [rest, hover, ink] = o.disabled || held
     ? [link ? null : t.control, null, t.disabled]
     : {
         quiet: [t.control, t.controlHover, t.fg],
@@ -306,11 +358,11 @@ export function button(label, o = {}) {
     .whitespace_nowrap();
   type(face, t.type.label)
     .when(rest, (e) => e.bg(rest))
-    .when(live && hover, (e) => e.hover((s) => s.bg(hover)).active((s) => s.bg(hover)))
+    .when(live && !held && hover, (e) => e.hover((s) => s.bg(hover)).active((s) => s.bg(hover)))
     .child(text(waiting ? o.confirm ?? `${label}?` : label))
     .when(o.icon, (e) => e.child(glyph(o.icon, c.icon.smallSize, ink)));
   if (!o.id) return mark(face, { tall: true });
-  const click =
+  const act =
     kind === "destructive"
       ? (event, cx) => {
           if (!armed.has(o.id)) {
@@ -323,6 +375,18 @@ export function button(label, o = {}) {
           cx?.notify?.();
         }
       : o.onClick;
+  // Asked again at the click itself: the last sample may be 100 ms old.
+  const click = o.guarded === true && live
+    ? (event, cx) => {
+        sampleGuard();
+        if (!guardArmed()) {
+          armed.delete(o.id);
+          cx?.notify?.();
+          return;
+        }
+        act?.(event, cx);
+      }
+    : act;
   const el = ringed(o.id, face, radius, { disabled: !live, onClick: click });
   // A waiting destructive button gives up when the pointer leaves it.
   if (kind === "destructive" && live)
@@ -521,7 +585,8 @@ const slug = (s) =>
  * A permission's row: an icon tile, the reason, and one of four endings by
  * `state`: "needed" (Allow), "allowed", "later" (When needed), "denied"
  * (Open Settings…). Options: `icon`, `color`, `why`, `state`, `primary`,
- * `onAllow`, `onSettings`, `id` (default: from the name).
+ * `onAllow`, `onSettings`, `id` (default: from the name), `guarded`
+ * (Allow is a guarded button, see button()).
  */
 export function permission(name, o = {}) {
   const t = theme();
@@ -535,7 +600,7 @@ export function permission(name, o = {}) {
         ? note(t.dim, "When needed")
         : o.state === "denied"
           ? button("Open Settings…", { id: `${id}-settings`, onClick: o.onSettings })
-          : button("Allow", { id: `${id}-allow`, kind: o.primary ? "primary" : "quiet", onClick: o.onAllow });
+          : button("Allow", { id: `${id}-allow`, kind: o.primary ? "primary" : "quiet", guarded: o.guarded, onClick: o.onAllow });
   return row(name, null, { icon: iconTile(o.icon ?? "lock", o.color), subtitle: o.why ?? "", action: ending });
 }
 

@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mount } from "./harness.js";
+const { GUARD_MS } = await import("../app/ui/ui.js");
 import { windowsCard, accessSteps, cardFrame, dockWrite, laterRecord, accessOf, startStep } from "../mods/setup/setup.js";
 import { accessSkipped } from "../mods/preferences/access.js";
 
@@ -24,7 +25,10 @@ function setup({ record = null, access = ACCESS, props = {}, rail = {}, dock = "
       screens: () => [{ main: true, frame: { x: 0, y: 0, width: 1440, height: 900 }, visible: { x: 0, y: 25, width: 1440, height: 875 } }],
     },
   });
-  return m.then((m) => Object.assign(m, { access: state.access, saved: state.saved }));
+  return m.then(async (m) => {
+    await m.advance(GUARD_MS);
+    return Object.assign(m, { access: state.access, saved: state.saved });
+  });
 }
 
 const has = (m, text) => m.render().text().includes(text);

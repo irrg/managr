@@ -47,6 +47,96 @@ pub fn always_on_top(window: &gpui::Window) {
     }
 }
 
+/// The level of Managr's own windows that ask for approval (MAN-41,
+/// decision 0046): one above every surface (STATUS_WINDOW_LEVEL), so no
+/// surface or tile of a mod you add sits over them. Mods have no way to
+/// set a window's level.
+pub const APPROVAL_WINDOW_LEVEL: isize = STATUS_WINDOW_LEVEL + 1;
+const NORMAL_WINDOW_LEVEL: isize = 0;
+
+/// A surface that asks for approval (setup's card): above every other
+/// surface, and key, so its buttons can arm (managr/ui's `guarded`).
+pub fn approval_on_top(window: &gpui::Window) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        let _: () = msg_send![w, setLevel: APPROVAL_WINDOW_LEVEL];
+        let _: () = msg_send![w, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+    }
+}
+
+/// A tile that asks for approval (Preferences): above everything while it's
+/// the key window, an ordinary window again once it isn't (it shouldn't
+/// float over your other apps). Not key, its guarded buttons are off.
+pub fn set_approval_level(window: &gpui::Window, key: bool) {
+    let Some(w) = ns_window(window) else { return };
+    let level = if key { APPROVAL_WINDOW_LEVEL } else { NORMAL_WINDOW_LEVEL };
+    unsafe {
+        let _: () = msg_send![w, setLevel: level];
+    }
+}
+
+/// Whether a window is clear to act in (MAN-41): on screen, not hidden by
+/// anything (occlusion), the key window, and with no on-screen window of
+/// any app (Managr's own included) above it that overlaps it. What another
+/// window is called isn't read (no Screen Recording): only its frame,
+/// alpha and place in the order.
+pub fn window_clear(window: &gpui::Window) -> bool {
+    let Some(w) = ns_window(window) else { return false };
+    const OCCLUSION_VISIBLE: usize = 1 << 1;
+    let (key, visible, occlusion, number): (bool, bool, usize, isize) =
+        unsafe { (msg_send![w, isKeyWindow], msg_send![w, isVisible], msg_send![w, occlusionState], msg_send![w, windowNumber]) };
+    if !key || !visible || occlusion & OCCLUSION_VISIBLE == 0 {
+        return false;
+    }
+    let Ok(number) = u32::try_from(number) else { return false };
+    let Some(own) = window_frames(INCLUDING_WINDOW, number).into_iter().find(|f| f.number == number) else { return false };
+    !window_frames(ON_SCREEN_ABOVE | EXCLUDE_DESKTOP, number).iter().any(|f| f.number != number && f.alpha > 0. && overlaps(f.frame, own.frame))
+}
+
+const ON_SCREEN_ABOVE: u32 = 2;
+const INCLUDING_WINDOW: u32 = 8;
+const EXCLUDE_DESKTOP: u32 = 16;
+
+/// A window as the window server lists it: its number, frame (top-left
+/// origin, points) and alpha.
+struct WindowFrame {
+    number: u32,
+    frame: (f64, f64, f64, f64),
+    alpha: f64,
+}
+
+fn window_frames(option: u32, relative_to: u32) -> Vec<WindowFrame> {
+    let mut out = Vec::new();
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(option, relative_to);
+        if list.is_null() {
+            return out;
+        }
+        let key = |k: &str| objc2_foundation::NSString::from_str(k);
+        let (k_num, k_alpha, k_bounds) = (key("kCGWindowNumber"), key("kCGWindowAlpha"), key("kCGWindowBounds"));
+        let (k_x, k_y, k_w, k_h) = (key("X"), key("Y"), key("Width"), key("Height"));
+        let n: usize = msg_send![list, count];
+        for i in 0..n {
+            let d: *mut AnyObject = msg_send![list, objectAtIndex: i];
+            let num = |dict: *mut AnyObject, k: &objc2_foundation::NSString| -> Option<f64> {
+                let v: *mut AnyObject = msg_send![dict, objectForKey: k];
+                if v.is_null() { None } else { Some(msg_send![v, doubleValue]) }
+            };
+            let bounds: *mut AnyObject = msg_send![d, objectForKey: &*k_bounds];
+            let (Some(number), false) = (num(d, &k_num), bounds.is_null()) else { continue };
+            let frame = (num(bounds, &k_x).unwrap_or(0.), num(bounds, &k_y).unwrap_or(0.), num(bounds, &k_w).unwrap_or(0.), num(bounds, &k_h).unwrap_or(0.));
+            out.push(WindowFrame { number: number as u32, frame, alpha: num(d, &k_alpha).unwrap_or(1.) });
+        }
+        let _: () = msg_send![list, release];
+    }
+    out
+}
+
+/// Whether two frames (x, y, width, height) share any area.
+fn overlaps(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
 fn ns_window(window: &gpui::Window) -> Option<*mut AnyObject> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(h) = handle.as_raw() else { return None };
@@ -732,6 +822,27 @@ pub fn set_visible(window: &gpui::Window, visible: bool) {
     }
 }
 
+
+#[cfg(test)]
+mod approval {
+    use super::*;
+
+    #[test]
+    fn frames_overlap_only_when_they_share_area() {
+        let a = (100., 100., 400., 300.);
+        assert!(overlaps(a, (450., 350., 100., 100.)));
+        assert!(overlaps(a, (0., 0., 2000., 2000.)));
+        // Touching edges, or beside it: clear.
+        assert!(!overlaps(a, (500., 100., 50., 50.)));
+        assert!(!overlaps(a, (100., 400., 400., 10.)));
+        assert!(!overlaps(a, (0., 0., 0., 0.)));
+    }
+
+    #[test]
+    fn approval_windows_sit_above_every_surface() {
+        assert!(APPROVAL_WINDOW_LEVEL > STATUS_WINDOW_LEVEL);
+    }
+}
 
 #[cfg(test)]
 mod keeping {

@@ -22,7 +22,7 @@ function done(t, text) {
 
 // One step's row: its buttons, or the word for done.
 function setupRow(v, t, which, title, subtitle, view, finished) {
-  const buttons = view.buttons.map((b) => button(b.label, { id: b.id, onClick: (_e, cx) => (v.setupAction(which, b.action, cx), cx?.notify?.()) }));
+  const buttons = view.buttons.map((b) => button(b.label, { id: b.id, guarded: true, onClick: (_e, cx) => (v.setupAction(which, b.action, cx), cx?.notify?.()) }));
   return row(title, null, {
     id: `ai-${which}`,
     subtitle,
