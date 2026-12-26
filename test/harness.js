@@ -218,9 +218,19 @@ export async function mount(mod, { props = {}, settings = {}, shared = {}, fakes
     await settle();
   }
 
+  // A guarded control (managr/ui's `guarded`) works once it's been drawn,
+  // the window clear, for GUARD_MS: drawn, then the clock moved on that
+  // long, then fired.
+  async function fireArmed(which, kind, event = {}, ms = 500) {
+    render();
+    await advance(ms);
+    return fire(which, kind, event);
+  }
+
   return {
     view,
     cx,
+    fireArmed,
     state,
     fake,
     calls,

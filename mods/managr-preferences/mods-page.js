@@ -6,7 +6,7 @@
 // to its block), what it uses next to why, and its files.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Editor } from "gpui-base";
-import { section, row, button, toggle, iconTile, permission, field, typeset } from "managr/ui";
+import { section, row, button, toggle, iconTile, permission, field, typeset, rearmGuard } from "managr/ui";
 import { settings, setModEnabled, modList, showModLog, revealMod, copyMod, dropModCopy, setSetting, settingsProblem, openSystemSettings } from "managr";
 import {
   railMods,
@@ -42,6 +42,7 @@ function modRow(v, t, m) {
       m.fixed
         ? null
         : toggle(m.enabled, {
+            guarded: true,
             id: `switch-${m.name}`,
             onChange: (on, cx) => {
               setModEnabled(m.name, on);
@@ -153,6 +154,7 @@ export function modPage(v, t) {
       section(
         row(inRail ? "Show in the rail" : "On", null, {
           action: toggle(m.enabled, {
+            guarded: true,
             id: "mod-enabled",
             onChange: (on, cx) => {
               setModEnabled(m.name, on);
@@ -294,10 +296,10 @@ function filesPart(v, t, m, keep) {
             action: ending(
               t,
               button("Cancel", { id: "remove-cancel", onClick: act(() => (v.removing = null)) }),
-              button("Move to Trash", { id: "remove-ok", kind: "destructive", confirm: "Remove Mod", onClick: act(() => v.remove(m.name)) }),
+              button("Move to Trash", { id: "remove-ok", kind: "destructive", guarded: true, confirm: "Remove Mod", onClick: act(() => v.remove(m.name)) }),
             ),
           })
-        : row("Remove", null, { subtitle: "Moves it to the Trash, with its helper apps", action: button("Remove…", { id: "remove-mod", onClick: act(() => (v.removing = m.name)) }) }),
+        : row("Remove", null, { subtitle: "Moves it to the Trash, with its helper apps", action: button("Remove…", { id: "remove-mod", onClick: act(() => ((v.removing = m.name), rearmGuard())) }) }),
     );
   }
   const out = [];

@@ -61,11 +61,11 @@ test("Remove asks first; Cancel leaves the mod alone", async () => {
 test("confirming (Move to Trash is destructive: a second click) moves it to the Trash and goes back to the list", async () => {
   const { m } = await open("world-clock");
   await m.fire("remove-mod", "click");
-  await m.fire("remove-ok", "click");
+  await m.fireArmed("remove-ok", "click");
   // The first click only names the act.
   assert.deepEqual(m.called("removeMod"), []);
   assert.match(m.render().find("remove-ok").text(), /Remove Mod/);
-  await m.fire("remove-ok", "click");
+  await m.fireArmed("remove-ok", "click");
   assert.deepEqual(m.called("removeMod"), [["world-clock"]]);
   assert.equal(m.view.page, "mods");
   const tree = m.render();
@@ -78,8 +78,8 @@ test("confirming (Move to Trash is destructive: a second click) moves it to the 
 test("a refusal is shown and the mod stays", async () => {
   const { m } = await open("world-clock", { refuse: "cannot move world-clock to the Trash: no Trash" });
   await m.fire("remove-mod", "click");
-  await m.fire("remove-ok", "click");
-  await m.fire("remove-ok", "click");
+  await m.fireArmed("remove-ok", "click");
+  await m.fireArmed("remove-ok", "click");
   assert.equal(m.view.page, "mod");
   const tree = m.render();
   assert.match(tree.text(), /cannot move world-clock to the Trash/);

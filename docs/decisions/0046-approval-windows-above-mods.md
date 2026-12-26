@@ -31,12 +31,20 @@ Clear is `windowClear()`: on screen and not occluded, the key window, and
 no on-screen window of any app (Managr's own included) above it that
 overlaps it (frames, alpha and order from the window server; no names, no
 Screen Recording). `watchGuard(cx)` samples it every 100 ms; the click
-asks again. Unarmed, the button draws as disabled and drops clicks.
+asks again. Each guarded control also waits `GUARD_MS` from when it's
+first drawn with the window clear, and `rearmGuard()` (called as
+Preferences changes page, setup changes step, and Reset… or Remove… shows
+its confirm) starts every wait over: what appears under the pointer, as
+when a mod you add calls `openPreferences("ai")` while Preferences is
+open, doesn't work at once. A destructive button's confirm waits too.
+Unarmed, a control draws as disabled, and a click on it is dropped and
+starts its wait over, so clicking on and on never lands.
 
 Guarded: Preferences' Reset (both clicks), the Agent Skill and command
-installs (Install, Update, Replace), Allow and Fix… for window access;
-setup's Allow…, Open System Settings, Open Again and Finish (Finish can
-hide the Dock).
+installs (Install, Update, Replace), Allow and Fix… for window access,
+Delete Helper, Move to Trash (removing a mod), the Hide the Dock switch and
+mods' on/off switches (`toggle()` takes `guarded` too); setup's Allow…,
+Open System Settings, Open Again and Finish (Finish can hide the Dock).
 
 Built-ins otherwise behave as before. The setup card now sits above the
 rail and popovers, and Preferences, while key, above the rail.
@@ -70,6 +78,10 @@ Allow change what Managr may do on your Mac.
   panel that overlaps it) keeps its buttons off until it goes.
 - Setup's card, made key as it opens, takes the keyboard from the app in
   front until you click elsewhere.
+- Nothing says why a guarded button stays off when another app's window
+  covers it (an overlay, a screen-sharing frame).
+- Preferences, while key, sits above the Dock and notification banners, and
+  Mission Control may treat it as a floating window.
 - Not covered: moving the window doesn't re-arm it; the menu bar item and
-  keyboard shortcuts aren't guarded; switches (Preferences › Mods' on/off)
-  aren't buttons and aren't guarded.
+  keyboard shortcuts aren't guarded; a mod's own settings switches on its
+  page aren't guarded.

@@ -87,8 +87,11 @@ test("Rail: the edges are choice tiles that write the rail's side; the Dock's sw
   await m.fire("edge-right", "click");
   assert.equal(m.called("setSetting").length, 1);
   // Hide the Dock: the rail's opt-in, off until you turn it on.
+  // A guarded switch: drawn as disabled until it's been shown a moment.
+  assert.equal(m.render().find("hide-dock").kids[0].style("bg"), t.control);
+  await m.advance(500);
   assert.equal(m.render().find("hide-dock").kids[0].style("bg"), t.input);
-  await m.fire("hide-dock", "click");
+  await m.fireArmed("hide-dock", "click");
   assert.deepEqual(m.called("setSetting").at(-1), ["hide_dock", true, "rail"]);
   assert.equal(m.render().find("hide-dock").kids[0].style("bg"), t.accent);
   await m.fire("open-setup", "click");
@@ -109,9 +112,11 @@ test("Mods: needs a look first (Show Log), then the rail's mods, the others, Man
   await m.fire("log-weather", "click");
   assert.deepEqual(m.called("showModLog"), [["weather"]]);
   // A row's switch is on or off (off is grey); Managr's own have none.
-  assert.equal(tree.find("switch-trash").kids[0].style("bg"), t.input);
+  // (A guarded switch, drawn as disabled until it's been shown a moment.)
+  await m.advance(500);
+  assert.equal(m.render().find("switch-trash").kids[0].style("bg"), t.input);
   assert.equal(tree.find("switch-rail"), null);
-  await m.fire("switch-trash", "click");
+  await m.fireArmed("switch-trash", "click");
   assert.deepEqual(m.called("setModEnabled"), [["trash", true]]);
   // The row opens the mod's page.
   await m.fire("mod-calendar", "click");
@@ -125,7 +130,7 @@ test("a mod's page: Show in the rail, then its settings as controls from its sch
   let tree = m.render();
   // In the rail (an item): "Show in the rail", its switch the mod's.
   assert.match(tree.text(), /Show in the rail/);
-  await m.fire("mod-enabled", "click");
+  await m.fireArmed("mod-enabled", "click");
   assert.deepEqual(m.called("setModEnabled"), [["trash", true]]);
   // A switch.
   await m.fire("set-chart", "click");

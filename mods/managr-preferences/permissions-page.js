@@ -6,7 +6,7 @@
 // again (setup's Windows step; the rest when a mod next needs them).
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { section, row, button, iconTile, permission, typeset } from "managr/ui";
+import { section, row, button, iconTile, permission, typeset, rearmGuard } from "managr/ui";
 import { openSystemSettings, openSetup, relaunchManagr, deleteHelper, resetPermissions } from "managr";
 import { permissionIcon, permissionState, permissionWhy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
 import { ending, footnote } from "./parts.js";
@@ -77,6 +77,7 @@ function resetPart(v, t) {
           onClick: (_e, cx) => {
             v.resetting = true;
             v.resetNote = null;
+            rearmGuard();
             cx?.notify?.();
           },
         }),
@@ -130,6 +131,7 @@ export function permissionsPage(v, t) {
           ...unused.map((app) =>
             row(app, null, {
               action: button("Delete Helper", {
+                guarded: true,
                 id: `delete-${slug(app)}`,
                 kind: "destructive",
                 confirm: "Move to Trash",

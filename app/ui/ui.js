@@ -274,6 +274,15 @@ export const GUARD_MS = 500;
 const GUARD_EVERY = 100;
 // Since when this mod's window has been clear, or null.
 let clearSince = null;
+// Each guarded control by id: since when it's been drawn, the window clear
+// (so one that appears under the pointer, a new page's or step's, waits
+// its own GUARD_MS). Forgotten whenever the window isn't clear.
+const shownSince = new Map();
+// Guarded controls drawn held last time, for the redraw as they arm.
+const held = new Set();
+// Guarded controls drawn since the last rearmGuard(): on screen when the
+// window becomes clear, so their wait starts then.
+const drawn = new Set();
 
 function sampleGuard() {
   let clear = false;
@@ -282,14 +291,76 @@ function sampleGuard() {
   } catch {
     clear = false;
   }
-  if (!clear) clearSince = null;
-  else if (clearSince === null) clearSince = Date.now();
+  if (!clear) {
+    clearSince = null;
+    shownSince.clear();
+  } else if (clearSince === null) {
+    clearSince = Date.now();
+    for (const id of drawn) shownSince.set(id, clearSince);
+  }
 }
 
-/** Whether guarded buttons work now (always in a check). */
+const inCheck = () => checking?.() === true;
+
+/** Whether guarded buttons work now (always in a check): the window has been clear for GUARD_MS. */
 export function guardArmed() {
-  if (checking?.() === true) return true;
+  if (inCheck()) return true;
   return clearSince !== null && Date.now() - clearSince >= GUARD_MS;
+}
+
+// Whether the guarded control `id` works now: the window armed, and the
+// control drawn (the window clear) for GUARD_MS itself.
+function controlArmed(id) {
+  if (inCheck()) return true;
+  if (!guardArmed()) return false;
+  const since = shownSince.get(id);
+  return since !== undefined && Date.now() - since >= GUARD_MS;
+}
+
+// A guarded control drawn now: noted, and whether it's held.
+function drawGuarded(id) {
+  drawn.add(id);
+  if (clearSince !== null && !shownSince.has(id)) shownSince.set(id, Date.now());
+  const off = !controlArmed(id);
+  if (off) held.add(id);
+  else held.delete(id);
+  return off;
+}
+
+// A click on a held control: dropped, and the wait starts over, so
+// clicking on and on never lands armed.
+function dropClick(id) {
+  sampleGuard();
+  if (clearSince !== null) {
+    clearSince = Date.now();
+    shownSince.set(id, Date.now());
+  }
+}
+
+// A guarded control's handler: run only if it's armed at the click itself
+// (the last sample may be 100 ms old), else dropped.
+function guard(id, act, onDrop) {
+  return (event, cx) => {
+    sampleGuard();
+    if (!controlArmed(id)) {
+      dropClick(id);
+      onDrop?.();
+      cx?.notify?.();
+      return;
+    }
+    act?.(event, cx);
+  };
+}
+
+/**
+ * Starts the wait over for every guarded control, as if the window had
+ * just become clear: call it when what's under the pointer changes (a new
+ * page or step).
+ */
+export function rearmGuard() {
+  if (clearSince !== null) clearSince = Date.now();
+  shownSince.clear();
+  drawn.clear();
 }
 
 /**
@@ -298,12 +369,16 @@ export function guardArmed() {
  */
 export function watchGuard(cx) {
   clearSince = null;
+  shownSince.clear();
+  held.clear();
+  drawn.clear();
   sampleGuard();
   let was = guardArmed();
   cx.timer.every(GUARD_EVERY, (cx) => {
     sampleGuard();
     const now = guardArmed();
-    if (now !== was) {
+    // Redrawn when the window arms or goes off, or a held control arms.
+    if (now !== was || [...held].some((id) => controlArmed(id))) {
       was = now;
       cx.notify();
     }
@@ -333,9 +408,9 @@ export function button(label, o = {}) {
   const live = !!o.onClick && !o.disabled;
   if (live) needId("a button", o.id);
   // Guarded and its window not clear long enough: drawn off, clicks dropped.
-  const held = live && o.guarded === true && !guardArmed();
-  const waiting = kind === "destructive" && live && !held && armed.has(o.id);
-  const [rest, hover, ink] = o.disabled || held
+  const holding = live && o.guarded === true && !!o.id && drawGuarded(o.id);
+  const waiting = kind === "destructive" && live && armed.has(o.id);
+  const [rest, hover, ink] = o.disabled || holding
     ? [link ? null : t.control, null, t.disabled]
     : {
         quiet: [t.control, t.controlHover, t.fg],
@@ -358,7 +433,7 @@ export function button(label, o = {}) {
     .whitespace_nowrap();
   type(face, t.type.label)
     .when(rest, (e) => e.bg(rest))
-    .when(live && !held && hover, (e) => e.hover((s) => s.bg(hover)).active((s) => s.bg(hover)))
+    .when(live && !holding && hover, (e) => e.hover((s) => s.bg(hover)).active((s) => s.bg(hover)))
     .child(text(waiting ? o.confirm ?? `${label}?` : label))
     .when(o.icon, (e) => e.child(glyph(o.icon, c.icon.smallSize, ink)));
   if (!o.id) return mark(face, { tall: true });
@@ -367,6 +442,8 @@ export function button(label, o = {}) {
       ? (event, cx) => {
           if (!armed.has(o.id)) {
             armed.add(o.id);
+            // Its confirm, now under the pointer, waits its own GUARD_MS.
+            if (o.guarded === true) shownSince.set(o.id, Date.now());
             cx?.notify?.();
             return;
           }
@@ -376,17 +453,7 @@ export function button(label, o = {}) {
         }
       : o.onClick;
   // Asked again at the click itself: the last sample may be 100 ms old.
-  const click = o.guarded === true && live
-    ? (event, cx) => {
-        sampleGuard();
-        if (!guardArmed()) {
-          armed.delete(o.id);
-          cx?.notify?.();
-          return;
-        }
-        act?.(event, cx);
-      }
-    : act;
+  const click = o.guarded === true && live ? guard(o.id, act, () => armed.delete(o.id)) : act;
   const el = ringed(o.id, face, radius, { disabled: !live, onClick: click });
   // A waiting destructive button gives up when the pointer leaves it.
   if (kind === "destructive" && live)
@@ -446,14 +513,16 @@ export function iconButton(icon, o = {}) {
 // ---------------------------------------------------------------------------
 // toggle(on, options)
 
-/** A switch (`switch` is a reserved word). Options: `id`, `onChange(on, cx)`, `disabled`. */
+/** A switch (`switch` is a reserved word). Options: `id`, `onChange(on, cx)`, `disabled`, `guarded` (see button()). */
 export function toggle(on, o = {}) {
   const t = theme();
   const s = t.component.switch;
   const live = !!o.onChange && !o.disabled;
   if (live) needId("a toggle", o.id);
+  // Guarded (see button()): drawn as disabled until it works.
+  const holding = live && o.guarded === true && !!o.id && drawGuarded(o.id);
   const inset = (s.height - s.knobHeight) / 2;
-  const [track, knob] = o.disabled ? [t.control, t.disabled] : on ? [t.accent, t.onAccent] : [t.input, t.onIcon];
+  const [track, knob] = o.disabled || holding ? [t.control, t.disabled] : on ? [t.accent, t.onAccent] : [t.input, t.onIcon];
   const face = h_flex()
     .flex_none()
     .items_center()
@@ -466,7 +535,8 @@ export function toggle(on, o = {}) {
     .child(div().w(s.knobWidth).h(s.knobHeight).rounded(s.radius).bg(knob));
   const info = { tall: true, toggle: { id: o.id, on: !!on, onChange: o.onChange, disabled: !live } };
   if (!o.id) return mark(face, info);
-  const el = ringed(o.id, face, s.radius, { disabled: !live, onClick: (e, cx) => o.onChange?.(!on, cx), label: o.label }).selected(!!on);
+  const flip = (e, cx) => o.onChange?.(!on, cx);
+  const el = ringed(o.id, face, s.radius, { disabled: !live, onClick: o.guarded === true && live ? guard(o.id, flip) : flip, label: o.label }).selected(!!on);
   return mark(el, info);
 }
 

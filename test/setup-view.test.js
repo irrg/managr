@@ -87,12 +87,12 @@ test("windows on 27.3: the three steps, then waiting, then allowed", async () =>
   for (const part of ["Let Managr see your windows", "In System Settings", "Click +, then choose Managr", "Click Override System Protections", "Not Choose Apps", "Click OK on each, then Allow", "stern warning", "Not Now", "Open System Settings"]) {
     assert.ok(has(m, part), part);
   }
-  await m.fire("open-settings", "click");
+  await m.fireArmed("open-settings", "click");
   assert.equal(m.called("askWindowAccess").length, 1);
   assert.ok(has(m, "Waiting for macOS") && has(m, "Open Again"));
   assert.ok(has(m, "Click Override System Protections"), "the same steps while waiting");
   // Open Again opens it again.
-  await m.fire("open-again", "click");
+  await m.fireArmed("open-again", "click");
   assert.equal(m.called("askWindowAccess").length, 2);
   // macOS says yes: within a second, without a click.
   m.access.status = "allowed";
@@ -117,7 +117,7 @@ test("only some apps: how to remove Managr and add it again", async () => {
   for (const part of ["Managr can only see some apps", "Choose Apps", "Remove Managr from the list", "Select it, then click –", "Add it again", "This time, click Override System Protections", "Always"]) {
     assert.ok(has(m, part), part);
   }
-  await m.fire("open-settings", "click");
+  await m.fireArmed("open-settings", "click");
   assert.ok(has(m, "Waiting for macOS") && has(m, "Remove Managr from the list"));
   m.unmount();
 });
@@ -137,14 +137,14 @@ test("the Dock: Keep is the default, and only Finish hides it", async () => {
   assert.equal(m.view.dock, "keep");
   await m.fire("dock-hide", "click");
   assert.equal(m.state.settings.rail.hide_dock, undefined, "picking doesn't hide it");
-  await m.fire("finish", "click");
+  await m.fireArmed("finish", "click");
   assert.equal(m.state.settings.rail.hide_dock, true);
   assert.deepEqual(m.saved.at(-1), { done: true, later: false });
   assert.equal(m.view.step, "finished");
   m.unmount();
   // Keep writes nothing when the Dock shows already.
   const k = await setup({ props: { step: "dock" } });
-  await k.fire("finish", "click");
+  await k.fireArmed("finish", "click");
   assert.equal(k.called("setSetting").filter((a) => a[0] === "hide_dock").length, 0);
   k.unmount();
 });
@@ -197,10 +197,10 @@ test("from the gear while skipped: the quiet card, then Allow… shows the steps
   const m = await setup({ record: { later: true, windows: "skipped" }, props: { step: "windows" } });
   assert.ok(has(m, "Windows and badges are off") && has(m, "Your apps still open from the rail"));
   assert.equal(m.render().find("step-rail"), null, "no step bar");
-  await m.fire("allow-again", "click");
+  await m.fireArmed("allow-again", "click");
   assert.ok(has(m, "Let Managr see your windows") && has(m, "Set Up Later"));
   // Allowed later: the skip is cleared, so the gear's dot goes.
-  await m.fire("open-settings", "click");
+  await m.fireArmed("open-settings", "click");
   m.access.status = "allowed";
   await m.advance(1000);
   assert.deepEqual(m.saved.at(-1), { windows: null });

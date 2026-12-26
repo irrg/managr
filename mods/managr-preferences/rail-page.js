@@ -39,6 +39,7 @@ export function railPage(v, t) {
       row("Hide the Dock", null, {
         subtitle: "It comes back when you turn this off or quit Managr",
         action: toggle(rail.hide_dock === true, {
+          guarded: true,
           id: "hide-dock",
           onChange: (on, cx) => {
             setSetting("hide_dock", on, "rail");

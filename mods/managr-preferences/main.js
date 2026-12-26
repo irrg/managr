@@ -8,7 +8,7 @@
 // Managr always loads the built-in copy of this mod, so a broken mod of
 // yours can't lock you out of the place you'd fix it.
 import { View, div, svg } from "gpui-kit";
-import { row, iconTile, iconButton, typeset, watchGuard } from "managr/ui";
+import { row, iconTile, iconButton, typeset, watchGuard, rearmGuard } from "managr/ui";
 import { v_flex, h_flex, EditorState, InputState } from "gpui-base";
 import {
   theme,
@@ -165,6 +165,8 @@ export default class Preferences extends View {
     }
     if (page === "theme") this.themeList = themes() ?? [];
     if (page === "ai") this.refreshAI(cx);
+    // A new page under the pointer: its guarded buttons wait afresh.
+    rearmGuard();
     cx?.notify?.();
   }
 

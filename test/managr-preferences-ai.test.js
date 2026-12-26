@@ -70,7 +70,7 @@ test("New Mod with AI… on the Mods page leads here", async () => {
 
 test("installing the skill shows it installed", async () => {
   const { m } = await openAI();
-  await m.fire("skill-install", "click");
+  await m.fireArmed("skill-install", "click");
   assert.deepEqual(m.called("installSkill"), [[false]]);
   const tree = m.render();
   assert.equal(tree.find("skill-install"), null);
@@ -82,7 +82,7 @@ test("an older skill offers Update; a newer one is left alone", async () => {
   let { m } = await openAI({ skill: { state: "outdated", path: SKILL_PATH } });
   assert.match(m.render().find("skill-update").text(), /Update/);
   assert.match(m.render().text(), /this Managr has a newer one/);
-  await m.fire("skill-update", "click");
+  await m.fireArmed("skill-update", "click");
   assert.deepEqual(m.called("installSkill"), [[false]]);
   m.unmount();
   ({ m } = await openAI({ skill: { state: "newer", path: SKILL_PATH } }));
@@ -92,22 +92,22 @@ test("an older skill offers Update; a newer one is left alone", async () => {
 
 test("a SKILL.md that isn't Managr's is replaced only after asking", async () => {
   const { m } = await openAI({ skill: { state: "foreign", path: SKILL_PATH } });
-  await m.fire("skill-install", "click");
+  await m.fireArmed("skill-install", "click");
   // Asked, not installed.
   assert.deepEqual(m.called("installSkill"), []);
   assert.match(m.render().text(), /isn't Managr's\. Replace it/);
-  await m.fire("skill-cancel", "click");
+  await m.fireArmed("skill-cancel", "click");
   assert.deepEqual(m.called("installSkill"), []);
   assert.ok(m.render().find("skill-install"));
-  await m.fire("skill-install", "click");
-  await m.fire("skill-replace", "click");
+  await m.fireArmed("skill-install", "click");
+  await m.fireArmed("skill-replace", "click");
   assert.deepEqual(m.called("installSkill"), [[true]]);
   m.unmount();
 });
 
 test("the command: added, then the PATH line when a new terminal won't find it", async () => {
   const { m, state } = await openAI({ cli: { ...CLI, state: "missing", onPath: false } });
-  await m.fire("cli-install", "click");
+  await m.fireArmed("cli-install", "click");
   assert.deepEqual(m.called("installCli"), [[false]]);
   assert.equal(state.cli.state, "current");
   const tree = m.render();
@@ -121,9 +121,9 @@ test("the command: added, then the PATH line when a new terminal won't find it",
 test("a link elsewhere is replaced only after asking; a file of yours never", async () => {
   let { m } = await openAI({ cli: { ...CLI, state: "elsewhere", target: "/old/managr" } });
   assert.match(m.render().text(), /already points to another program \(\/old\/managr\)/);
-  await m.fire("cli-install", "click");
+  await m.fireArmed("cli-install", "click");
   assert.deepEqual(m.called("installCli"), []);
-  await m.fire("cli-replace", "click");
+  await m.fireArmed("cli-replace", "click");
   assert.deepEqual(m.called("installCli"), [[true]]);
   m.unmount();
   ({ m } = await openAI({ cli: { ...CLI, state: "file" } }));

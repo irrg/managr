@@ -17,7 +17,7 @@
 // theme's: a scoped `card.width` for this mod in Managr's theme.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { card, section, row, button, badge, iconTile, permission, choice, typeset, watchGuard } from "managr/ui";
+import { card, section, row, button, badge, iconTile, permission, choice, typeset, watchGuard, rearmGuard } from "managr/ui";
 import {
   theme,
   props,
@@ -132,6 +132,8 @@ export default class Setup extends View {
   go(step, cx) {
     this.step = step;
     this.fromGear = false;
+    // A new step under the pointer: its guarded buttons wait afresh.
+    rearmGuard();
     cx.notify();
   }
 

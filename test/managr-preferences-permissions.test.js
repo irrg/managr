@@ -62,13 +62,13 @@ test("for the rail: window access, with the page's name on this macOS; then the 
 
 test("window access not allowed: Allow opens setup's Windows step; only some apps: Fix…, in the warning colour", async () => {
   let m = await open({ access: "denied" });
-  await m.fire("perm-accessibility-allow", "click");
+  await m.fireArmed("perm-accessibility-allow", "click");
   assert.deepEqual(m.called("openSetup"), [["windows"]]);
   m.unmount();
   m = await open({ access: "partial" });
   const only = m.render().find(/^Only some apps$/);
   assert.equal(only.style("text_color"), t.warning);
-  await m.fire("perm-accessibility-fix", "click");
+  await m.fireArmed("perm-accessibility-fix", "click");
   assert.deepEqual(m.called("openSetup"), [["windows"]]);
   m.unmount();
 });
@@ -88,9 +88,9 @@ test("mods you added: their capabilities (high risk in t.danger) and their helpe
   assert.equal(tree.find(/^Scripts\.$/).style("text_color"), t.danger);
   assert.equal(tree.find(/^Events\.$/).style("text_color"), t.muted);
   // Deleting a helper is destructive: it acts on the second click.
-  await m.fire("delete-managr-old", "click");
+  await m.fireArmed("delete-managr-old", "click");
   assert.deepEqual(m.called("deleteHelper"), []);
-  await m.fire("delete-managr-old", "click");
+  await m.fireArmed("delete-managr-old", "click");
   assert.deepEqual(m.called("deleteHelper"), [["Managr Old"]]);
   m.unmount();
 });
@@ -126,11 +126,11 @@ test("Reset, confirmed with a second click, resets through the host once, then a
     return null;
   });
   await m.fire("reset", "click");
-  await m.fire("reset-ok", "click");
+  await m.fireArmed("reset-ok", "click");
   // The first click only names the act.
   assert.equal(resets, 0);
   assert.equal(m.render().find("reset-ok").text(), "Reset Permissions");
-  await m.fire("reset-ok", "click");
+  await m.fireArmed("reset-ok", "click");
   assert.equal(resets, 1);
   assert.deepEqual(m.called("openSetup"), [["windows"]]);
   assert.match(m.render().find("reset-note").text(), /^Reset\. Managr asks for window access now/);
@@ -141,8 +141,8 @@ test("Reset, confirmed with a second click, resets through the host once, then a
 test("a reset that fails says what, and setup doesn't open (one command resets everything)", async () => {
   const m = await open({}, () => "All: no");
   await m.fire("reset", "click");
-  await m.fire("reset-ok", "click");
-  await m.fire("reset-ok", "click");
+  await m.fireArmed("reset-ok", "click");
+  await m.fireArmed("reset-ok", "click");
   assert.deepEqual(m.called("openSetup"), []);
   const note = m.render().find("reset-note");
   assert.match(note.text(), /couldn't reset everything: All: no/);
