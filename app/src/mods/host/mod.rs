@@ -279,7 +279,7 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
                 let clearing = matches!(a.get(1), None | Some(HostValue::Null));
                 let copy = is_managrs_block(&who) && who != "managr";
                 let kind = windows::reserved_kind(key);
-                let sharer = windows::Sharer { name: &who, trusted: false, capped: false, provides: kind.filter(|k| provides.as_deref() == Some(*k)), copy };
+                let sharer = windows::Sharer { name: &who, trusted: false, capped: false, provides: kind.filter(|k| provides.as_deref() == Some(*k)), copy, clearing };
                 match windows::share_rule(key, &sharer) {
                     windows::ShareRule::Refuse(why) if !clearing => Err(HostError::new(format!("{who} is checked as a mod you added: {why}"))),
                     windows::ShareRule::Ignore(why) => {

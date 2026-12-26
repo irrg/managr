@@ -8,7 +8,10 @@
 `share(key, value)` writes, in this order (`share_rule` in
 `app/src/mods/host/windows.rs`):
 
-1. **A built-in drawn inside a mod of yours (capped) shares nothing.**
+1. **A built-in drawn inside a mod of yours (capped) shares nothing**:
+   its writes are dropped (logged once), not thrown, so its code goes on
+   (a capped `apps` section still opens its card and menu right after
+   sharing `lit`; its drag doesn't cross groups).
 2. **A provider's keys (`spaces.*`)**: only the switched-on provider of
    that kind (`"provides": "spaces"` in its mod.json), as before.
 3. **The rail's keys** (`RAIL_KEYS`): only Managr's own mods, trusted now,
@@ -21,7 +24,9 @@
    | `app-drag`, `app-drop` | `apps` |
 
 4. **Every other key**: only under the mod's own name, `<name>` or
-   `<name>.…` (`wifi.history`). Built-ins too: a test reads every
+   `<name>.…` (`wifi.history`). A name with a dot in it (a folder called
+   `wifi.history`, which mod names allow) owns no keys, nor reads any
+   without `shared`: it would reach into another mod's. Built-ins too: a test reads every
    `share()` in the built-ins' JS and holds them to this.
 
 A refused value throws, saying why. A refused clear (`null`) does
@@ -33,7 +38,9 @@ writes of the rail's keys its built-in writes are **dropped**, logged
 once, instead of throwing, so the copy keeps running. Copies of the rail
 and of `apps` don't light the item whose card is open; a copy of the rail
 doesn't tell setup's card where it is (`rail.frame`), so the card stays
-where it opened.
+where it opened. A copy listed as a key's writer may still clear it
+(`null`): your copy of the popover or app menu unlights the app as it
+closes, which only takes a highlight away.
 
 **One exception: your copy of `apps` writes `app-drag` and `app-drop`.**
 Dragging an app between groups is the copy talking to itself (every app
@@ -84,6 +91,10 @@ makes "who wrote this" a fact of the key.
 - Breaks mods you add that share keys outside their name (spec 0.6's
   Changes); `managr check` finds them.
 - Copies of the rail and `apps` lose the lit item; a copy of the rail
-  loses setup's card placement beside it.
+  loses setup's card placement beside it. In your copy of the rail, the
+  built-in `apps` runs capped (0044): its cards and menus open, but a drag
+  between its groups doesn't (and it couldn't move kept apps anyway).
+- `managr check` of a built-in that writes a rail key notes the write as
+  dropped: it checks every mod as yours.
 - herdr's own mods (`herdr:`) share through herdr's `shared.json`, a
   store of its own, untouched here.

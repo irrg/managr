@@ -57,8 +57,10 @@ pub const RAIL_KEYS: &[(&str, &[&str])] = &[
 const APPS_COPY_KEYS: &[&str] = &["app-drag", "app-drop"];
 
 /// Whether `key` is under `name`: `<name>` itself or `<name>.…`.
+/// A dotted name (a folder called `wifi.history`) owns no keys: it would
+/// reach into another mod's.
 pub(crate) fn under_name(key: &str, name: &str) -> bool {
-    !name.is_empty() && key.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    !name.is_empty() && !name.contains('.') && key.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 /// Who's writing a shared key, as share_rule needs it.
@@ -72,6 +74,8 @@ pub(crate) struct Sharer<'a> {
     pub provides: Option<&'a str>,
     /// A mod you add with a built-in's name (your copy of it, Edit a Copy).
     pub copy: bool,
+    /// The write is a clear (`null`).
+    pub clearing: bool,
 }
 
 /// What becomes of a `share()` write.
@@ -91,8 +95,10 @@ pub(crate) enum ShareRule {
 /// any other key only under the mod's own name. A trusted mod follows the
 /// same rules.
 pub(crate) fn share_rule(key: &str, w: &Sharer) -> ShareRule {
+    // Dropped rather than refused: the built-in's code goes on (a capped
+    // apps section still opens its card after sharing `lit`).
     if w.capped {
-        return ShareRule::Refuse(format!("{} is built in, and here it's drawn inside a mod of yours: it shares nothing", w.name));
+        return ShareRule::Ignore(format!("{} is built in, and here it's drawn inside a mod of yours: it shares nothing", w.name));
     }
     if let Some(kind) = reserved_kind(key) {
         if w.provides == Some(kind) {
@@ -108,7 +114,12 @@ pub(crate) fn share_rule(key: &str, w: &Sharer) -> ShareRule {
             return ShareRule::Write;
         }
         if w.copy && writers.contains(&w.name) {
-            return ShareRule::Ignore(format!("{key} is the rail's: your copy of {} can't share it, so it's left as it was", w.name));
+            // Clearing only takes a highlight away: your copy of the
+            // popover still unlights the app whose card it was.
+            if w.clearing {
+                return ShareRule::Write;
+            }
+            return ShareRule::Ignore(format!("{key} is the rail's: {} isn't Managr's own here (a copy of yours, or checked as one), so it can't share it; left as it was", w.name));
         }
         return ShareRule::Refuse(format!("{key} is the rail's: only Managr's own mods share it"));
     }
@@ -323,7 +334,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             let kind = reserved_kind(&key);
             let provides = kind.filter(|k| provider(k).as_deref() == Some(name.as_str()));
             let copy = !trusted && is_managrs_block(&name) && name != "managr";
-            match share_rule(&key, &Sharer { name: &name, trusted, capped: writer.capped, provides, copy }) {
+            match share_rule(&key, &Sharer { name: &name, trusted, capped: writer.capped, provides, copy, clearing: value.is_null() }) {
                 ShareRule::Write => {}
                 // A clear that isn't the mod's to make does nothing.
                 _ if value.is_null() => return Ok(HostValue::Null),
@@ -452,7 +463,7 @@ mod tests {
 
 
     fn sharer(name: &str) -> Sharer<'_> {
-        Sharer { name, trusted: false, capped: false, provides: None, copy: false }
+        Sharer { name, trusted: false, capped: false, provides: None, copy: false, clearing: false }
     }
 
     #[test]
@@ -465,6 +476,12 @@ mod tests {
         for key in ["my-modx", "my-mo", "wifi.history", "notes", "", ".my-mod", "my-mod-2.x"] {
             assert!(matches!(share_rule(key, &mine), Refuse(_)), "{key}");
         }
+        // A dotted name owns nothing: not another mod's key, nor under it.
+        let dotted = sharer("wifi.history");
+        for key in ["wifi.history", "wifi.history.x", "wifi"] {
+            assert!(matches!(share_rule(key, &dotted), Refuse(_)), "{key}");
+        }
+        assert!(!readable_unshared("wifi.history", "wifi.history"));
         // Built-ins too: wifi shares its history under its own name.
         assert_eq!(share_rule("wifi.history", &Sharer { trusted: true, ..sharer("wifi") }), Write);
         assert!(matches!(share_rule("calendar.next", &Sharer { trusted: true, ..sharer("wifi") }), Refuse(_)));
@@ -497,6 +514,10 @@ mod tests {
         assert_eq!(share_rule("app-drop", &copy("apps")), Write);
         assert!(matches!(share_rule("lit", &copy("apps")), Ignore(_)));
         assert!(matches!(share_rule("rail.frame", &copy("apps")), Refuse(_)));
+        // A copy listed as a writer may clear one (the popover unlights).
+        assert_eq!(share_rule("lit", &Sharer { clearing: true, ..copy("popover") }), Write);
+        assert!(matches!(share_rule("lit", &copy("popover")), Ignore(_)));
+        assert!(matches!(share_rule("lit", &Sharer { clearing: true, ..copy("wifi") }), Refuse(_)));
         // A copy of a built-in that writes none of them: refused.
         assert!(matches!(share_rule("lit", &copy("wifi")), Refuse(_)));
     }
@@ -505,8 +526,10 @@ mod tests {
     fn capped_built_ins_share_nothing_and_providers_keys_are_the_providers() {
         use ShareRule::*;
         let capped = Sharer { capped: true, ..sharer("wifi") };
-        assert!(matches!(share_rule("wifi.history", &capped), Refuse(_)));
-        assert!(matches!(share_rule("lit", &Sharer { capped: true, ..sharer("apps") }), Refuse(_)));
+        // Dropped, not thrown: the built-in's code runs on.
+        assert!(matches!(share_rule("wifi.history", &capped), Ignore(_)));
+        assert!(matches!(share_rule("lit", &Sharer { capped: true, ..sharer("apps") }), Ignore(_)));
+        assert!(matches!(share_rule("app-drag", &Sharer { capped: true, ..sharer("apps") }), Ignore(_)));
         let provider = Sharer { provides: Some("spaces"), ..sharer("my-spaces") };
         assert_eq!(share_rule("spaces.current", &provider), Write);
         assert_eq!(share_rule("my-spaces.cache", &provider), Write);
