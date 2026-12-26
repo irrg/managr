@@ -109,6 +109,10 @@ rather than skipping the read, so `--wait` shows the mod with data.
   needs an entry in `capabilities` in `mod.json`,
   each with a `why`: one plain sentence saying what the mod does with it.
   Undeclared calls, and capabilities without a `why`, are refused.
+- `share(key, value)` takes only keys under the mod's own name
+  (`<name>` or `<name>.…`, such as `pomodoro.left`); the rail's keys
+  (`rail.frame`, `lit`, `app-drag`, `app-drop`) and `spaces.*` aren't a
+  mod you add's to write. `managr check` refuses the rest.
 - Colours come from `theme()`. Never hard-code them: light and dark, and
   every theme, have to work. `theme()` also has the type scale, radii,
   spacing and component sizes (the spec's "Themes").

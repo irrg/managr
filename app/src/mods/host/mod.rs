@@ -176,7 +176,7 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         "dockEdge" => HostValue::Str("bottom".into()),
         // Icons aren't drawn in a check; null means "no icon" to a mod.
         // (Network facts, apps, windows and events have samples: sample().)
-        "shared" | "share" | "provider" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" => HostValue::Null,
+        "provider" | "frontWindow" | "appIcon" | "settingsProblem" | "themeProblem" => HostValue::Null,
         // Preferences' reads, as a fresh Managr with nothing set.
         "modSettings" => HostValue::Str(String::new()),
         "settingsChanged" => HostValue::Number(0.),
@@ -244,7 +244,7 @@ fn preferences_sample_permissions() -> serde_json::Value {
 /// read of Managr's state answers as a fresh Managr; anything else (scripts,
 /// raising windows, opening surfaces, writing settings, requests, helpers)
 /// does nothing, says so on stderr, and returns null.
-fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>) -> HostModule {
+fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec<String>, provides: Option<String>) -> HostModule {
     let names: Vec<(String, bool)> = m.function_names().into_iter().map(|n| (n.to_string(), m.is_async(n))).collect();
     let mut m = m;
     let declared = std::sync::Arc::new(declared);
@@ -266,6 +266,42 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
         }
         if name == "route" {
             m = m.function(name, |a| Ok(check_route(a)));
+            continue;
+        }
+        // Writes only under its own name, the rail's keys and a provider's
+        // as for a mod you add of this name (MAN-40): a built-in's own
+        // writes of the rail's keys are dropped, as for your copy of it.
+        if name == "share" {
+            let who = mod_name.to_string();
+            let provides = provides.clone();
+            m = m.function(name, move |a| {
+                let key = a.string(0)?;
+                let clearing = matches!(a.get(1), None | Some(HostValue::Null));
+                let copy = is_managrs_block(&who) && who != "managr";
+                let kind = windows::reserved_kind(key);
+                let sharer = windows::Sharer { name: &who, trusted: false, capped: false, provides: kind.filter(|k| provides.as_deref() == Some(*k)), copy };
+                match windows::share_rule(key, &sharer) {
+                    windows::ShareRule::Refuse(why) if !clearing => Err(HostError::new(format!("{who} is checked as a mod you added: {why}"))),
+                    windows::ShareRule::Ignore(why) => {
+                        eprintln!("check: {why}");
+                        Ok(HostValue::Null)
+                    }
+                    _ => Ok(HostValue::Null),
+                }
+            });
+            continue;
+        }
+        // Another mod's key, refused without `shared` as in Managr once
+        // that mod shares it (decision 0043); nothing is shared in a check.
+        if name == "shared" {
+            let (who, declared) = (mod_name.to_string(), declared.clone());
+            m = m.function(name, move |a| {
+                let key = a.string(0)?;
+                if !windows::readable_unshared(key, &who) {
+                    crate::privileged::check(&who, &declared, &serde_json::json!({ "op": crate::privileged::READ_SHARED })).map_err(HostError::new)?;
+                }
+                Ok(HostValue::Null)
+            });
             continue;
         }
         // Only Managr's own mods quit Managr (or hide it) and open setup,
@@ -352,11 +388,15 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
 
 /// The settings schema in a folder's mod.json, or null.
 fn settings_schema_in(dir: &std::path::Path) -> serde_json::Value {
+    settings_schema_in_field(dir, "settings").unwrap_or_default()
+}
+
+/// A field of a folder's mod.json.
+fn settings_schema_in_field(dir: &std::path::Path, field: &str) -> Option<serde_json::Value> {
     std::fs::read_to_string(dir.join("mod.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|m| m.get("settings").cloned())
-        .unwrap_or_default()
+        .and_then(|m| m.get(field).cloned())
 }
 
 fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::cell::RefCell<serde_json::Value>>, checking: bool) -> HostModule {
@@ -438,7 +478,8 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
     // A check sees them (as stubs that do nothing), for any folder it checks.
     let own_setup = name == crate::setup::MOD && (caller_trusted || checking);
     let m = if own_setup { setup::register_own(m) } else { m };
-    let m = if checking { inert(m, schema, &name, declared) } else { m };
+    let provides = checking.then(|| settings_schema_in_field(&caller.dir, "provides")).flatten().and_then(|p| p.as_str().map(String::from));
+    let m = if checking { inert(m, schema, &name, declared, provides) } else { m };
     let mut declarations = DECLARATIONS.replacen("declare module \"managr\"", &format!("declare module \"{id}\""), 1);
     for (only, extra) in [(preferences, PREFERENCES_DECLARATIONS), (own_setup, SETUP_DECLARATIONS)] {
         // Inside the module's braces: before its last closing one.
@@ -633,7 +674,7 @@ mod tests {
         let none = herdr_shell::HostArguments::new([]);
         for name in m.function_names() {
             // Refused in a check (asserted below), never reaching Managr.
-            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) || crate::privileged::HOST_GATED.contains(&name) || ["quit", "openSetup"].contains(&name) {
+            if CHECK_SAFE.contains(&name) || SAMPLED.contains(&name) || crate::privileged::HOST_GATED.contains(&name) || ["quit", "openSetup", "share", "shared"].contains(&name) {
                 continue;
             }
             if m.is_async(name) {
@@ -654,6 +695,26 @@ mod tests {
         // a click) (MAN-39).
         for verb in ["quit", "openSetup"] {
             assert!(m.call(verb, &none).err().expect("refused").message().contains("only Managr's own mods"), "{verb}");
+        }
+        // Sharing, as a mod you add of that name (MAN-40): its own keys,
+        // never the rail's or another mod's; a built-in's own rail keys are
+        // dropped, as for your copy of it. Reading another's needs `shared`.
+        let args = |k: &str, v: HostValue| herdr_shell::HostArguments::new([HostValue::Str(k.into()), v]);
+        let on = || HostValue::Bool(true);
+        let prefs_key = format!("{PREFERENCES}.page");
+        assert!(matches!(m.call("share", &args(&prefs_key, on())), Ok(HostValue::Null)));
+        assert!(m.call("share", &args("wifi.history", on())).err().expect("refused").message().contains("under its own name"));
+        assert!(m.call("share", &args("lit", on())).err().expect("refused").message().contains("the rail's"));
+        assert!(m.call("share", &args("spaces.current", on())).err().expect("refused").message().contains("provider"));
+        assert!(matches!(m.call("share", &args("lit", HostValue::Null)), Ok(HostValue::Null)));
+        let apps = checked("apps");
+        assert!(matches!(apps.call("share", &args("app-drag", on())), Ok(HostValue::Null)));
+        assert!(matches!(apps.call("share", &args("lit", on())), Ok(HostValue::Null)));
+        assert!(matches!(checked("rail").call("share", &args("rail.frame", on())), Ok(HostValue::Null)));
+        let key = |k: &str| herdr_shell::HostArguments::new([HostValue::Str(k.into())]);
+        assert!(m.call("shared", &key("wifi.history")).err().expect("refused").message().contains("\"shared\""));
+        for k in ["lit", "rail.frame", "spaces.current", prefs_key.as_str()] {
+            assert!(matches!(m.call("shared", &key(k)), Ok(HostValue::Null)), "{k}");
         }
         // Raising windows and bringing apps forward: refused undeclared
         // (MAN-39), as Preferences uses neither.

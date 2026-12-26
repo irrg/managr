@@ -37,17 +37,111 @@ fn shared(key: &str) -> Option<serde_json::Value> {
 /// 0043): the rail's own state that mods drawn in it follow (where the
 /// rail is, the app it lights, a drag between app groups). A provider's
 /// keys (`spaces.current`) are readable too. Every other key a mod you add
-/// reads only if it shared it last itself, or declares `shared`.
+/// reads only if it's under its own name, or declares `shared`.
 pub const PUBLIC_KEYS: &[&str] = &["rail.frame", "lit", "app-drag", "app-drop"];
 
+/// The rail's keys and the built-ins that write them (MAN-40, decision
+/// 0045): only Managr's own mods, trusted now, write them. They're not
+/// under one mod's name: the rail, its app groups and its cards share them.
+pub const RAIL_KEYS: &[(&str, &[&str])] = &[
+    ("rail.frame", &["rail"]),
+    ("lit", &["rail", "apps", "popover", "app-menu", "preferences"]),
+    ("app-drag", &["apps"]),
+    ("app-drop", &["apps"]),
+];
+
+/// Of the rail's keys, the ones your copy of `apps` (a mod you add named
+/// `apps`) writes too: a drag between its own groups. Every app group is
+/// that copy then; the built-ins that read them (the rail, the drag ghost)
+/// only stay shown or draw an icon under the pointer.
+const APPS_COPY_KEYS: &[&str] = &["app-drag", "app-drop"];
+
+/// Whether `key` is under `name`: `<name>` itself or `<name>.…`.
+pub(crate) fn under_name(key: &str, name: &str) -> bool {
+    !name.is_empty() && key.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Who's writing a shared key, as share_rule needs it.
+pub(crate) struct Sharer<'a> {
+    pub name: &'a str,
+    /// A built-in drawn by Managr, trusted now (privileged::is_trusted_now).
+    pub trusted: bool,
+    /// A built-in drawn inside a mod of yours (MAN-37).
+    pub capped: bool,
+    /// The kind it's the switched-on provider of (`spaces`), if any.
+    pub provides: Option<&'a str>,
+    /// A mod you add with a built-in's name (your copy of it, Edit a Copy).
+    pub copy: bool,
+}
+
+/// What becomes of a `share()` write.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ShareRule {
+    Write,
+    /// Your copy of a built-in writing a rail key that built-in writes:
+    /// dropped (and logged once), so the copy keeps running.
+    Ignore(String),
+    Refuse(String),
+}
+
+/// The rule for writing `key` (MAN-40, decision 0045), in this order: a
+/// built-in drawn inside a mod of yours writes nothing; a provider's keys
+/// (`spaces.*`) only the switched-on provider of that kind; the rail's
+/// keys only Managr's own mods (your copy of `apps` its drag keys too);
+/// any other key only under the mod's own name. A trusted mod follows the
+/// same rules.
+pub(crate) fn share_rule(key: &str, w: &Sharer) -> ShareRule {
+    if w.capped {
+        return ShareRule::Refuse(format!("{} is built in, and here it's drawn inside a mod of yours: it shares nothing", w.name));
+    }
+    if let Some(kind) = reserved_kind(key) {
+        if w.provides == Some(kind) {
+            return ShareRule::Write;
+        }
+        return ShareRule::Refuse(format!("only the {kind} provider shares {key} (\"provides\": \"{kind}\" in its mod.json, switched on)"));
+    }
+    if let Some((_, writers)) = RAIL_KEYS.iter().find(|(k, _)| *k == key) {
+        if w.trusted && writers.contains(&w.name) {
+            return ShareRule::Write;
+        }
+        if !w.trusted && w.name == "apps" && APPS_COPY_KEYS.contains(&key) {
+            return ShareRule::Write;
+        }
+        if w.copy && writers.contains(&w.name) {
+            return ShareRule::Ignore(format!("{key} is the rail's: your copy of {} can't share it, so it's left as it was", w.name));
+        }
+        return ShareRule::Refuse(format!("{key} is the rail's: only Managr's own mods share it"));
+    }
+    if under_name(key, w.name) {
+        return ShareRule::Write;
+    }
+    ShareRule::Refuse(format!("{} shares only keys under its own name, such as \"{}.{key}\" (not {key:?})", w.name, w.name))
+}
+
+/// Logs an ignored write once per mod and key.
+fn note_ignored(name: &str, key: &str, why: &str) {
+    thread_local! {
+        static NOTED: std::cell::RefCell<std::collections::HashSet<(String, String)>> = std::cell::RefCell::default();
+    }
+    if NOTED.with_borrow_mut(|n| n.insert((name.to_string(), key.to_string()))) {
+        eprintln!("mods: {name}: {why}");
+    }
+}
+
 /// Whether `reader` may read `key` without the `shared` capability: a
-/// public key, a provider's, one nobody shares now (null, nothing to
-/// read) or one it shared last itself.
+/// public key, a provider's, one under its own name, or one nobody shares
+/// now (null, nothing to read).
 fn readable_without_shared(key: &str, reader: &str) -> bool {
-    if PUBLIC_KEYS.contains(&key) || reserved_kind(key).is_some() {
+    if readable_unshared(key, reader) {
         return true;
     }
-    SHARED_BY.with_borrow(|by| by.get(key).is_none_or(|m| m == reader))
+    SHARED_BY.with_borrow(|by| by.get(key).is_none())
+}
+
+/// Whether a key is readable without `shared` whoever shared it: public,
+/// a provider's, or under the reader's own name (what a check can tell).
+pub(super) fn readable_unshared(key: &str, reader: &str) -> bool {
+    PUBLIC_KEYS.contains(&key) || reserved_kind(key).is_some() || under_name(key, reader)
 }
 
 /// The kind of provider whose key this is (`spaces.current`: spaces).
@@ -76,6 +170,7 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
     let hider = caller.clone();
     let mover = caller.clone();
     let reader = caller.clone();
+    let writer = caller.clone();
     m
         .function("apps", |_| {
             let list: Vec<HostValue> = crate::pin::running()
@@ -224,15 +319,19 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             if !value.is_null() && !is_enabled(&name) {
                 return Ok(HostValue::Null);
             }
-            // A provider's keys (`spaces.current`) are its alone: no other
-            // mod can say what the spaces are.
-            if let Some(kind) = reserved_kind(&key)
-                && provider(kind).as_deref() != Some(name.as_str())
-            {
-                if value.is_null() {
+            let trusted = crate::privileged::is_trusted_now(&writer);
+            let kind = reserved_kind(&key);
+            let provides = kind.filter(|k| provider(k).as_deref() == Some(name.as_str()));
+            let copy = !trusted && is_managrs_block(&name) && name != "managr";
+            match share_rule(&key, &Sharer { name: &name, trusted, capped: writer.capped, provides, copy }) {
+                ShareRule::Write => {}
+                // A clear that isn't the mod's to make does nothing.
+                _ if value.is_null() => return Ok(HostValue::Null),
+                ShareRule::Ignore(why) => {
+                    note_ignored(&name, &key, &why);
                     return Ok(HostValue::Null);
                 }
-                return Err(HostError::new(format!("only the {kind} provider shares {key} (\"provides\": \"{kind}\" in its mod.json, switched on)")));
+                ShareRule::Refuse(why) => return Err(HostError::new(why)),
             }
             SHARED_BY.with_borrow_mut(|by| if value.is_null() { by.remove(&key) } else { by.insert(key.clone(), name.clone()) });
             SHARED.with_borrow_mut(|m| if value.is_null() { m.remove(&key) } else { m.insert(key, value) });
@@ -321,13 +420,15 @@ mod tests {
         put("lit", "apps");
         put("spaces.current", "spaces");
         put("wifi.history", "wifi");
-        put("mine.notes", "my-mod");
-        for key in ["rail.frame", "lit", "app-drag", "app-drop", "spaces.current", "mine.notes", "nobody.shares"] {
+        put("my-mod.notes", "my-mod");
+        put("mine.notes", "other");
+        for key in ["rail.frame", "lit", "app-drag", "app-drop", "spaces.current", "my-mod.notes", "my-mod", "nobody.shares"] {
             assert!(readable_without_shared(key, "my-mod"), "{key}");
         }
         // Another mod's: only with `shared` (decision 0043).
         assert!(!readable_without_shared("wifi.history", "my-mod"));
         assert!(readable_without_shared("wifi.history", "wifi"));
+        assert!(!readable_without_shared("mine.notes", "my-mod"));
         // Through the host module: refused, then read once declared.
         let dir = std::env::temp_dir().join(format!("managr-shared-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -343,10 +444,122 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(dir.join("mod.json"), serde_json::json!({ "capabilities": [{ "name": "shared", "why": "Reads its sibling's notes." }] }).to_string()).unwrap();
         assert!(m.call("shared", &key("wifi.history")).is_ok());
-        for k in ["rail.frame", "lit", "spaces.current", "wifi.history", "mine.notes"] {
+        for k in ["rail.frame", "lit", "spaces.current", "wifi.history", "mine.notes", "my-mod.notes"] {
             SHARED.with_borrow_mut(|m| m.remove(k));
             SHARED_BY.with_borrow_mut(|m| m.remove(k));
         }
+    }
+
+
+    fn sharer(name: &str) -> Sharer<'_> {
+        Sharer { name, trusted: false, capped: false, provides: None, copy: false }
+    }
+
+    #[test]
+    fn a_mod_writes_only_under_its_own_name() {
+        use ShareRule::*;
+        let mine = sharer("my-mod");
+        assert_eq!(share_rule("my-mod", &mine), Write);
+        assert_eq!(share_rule("my-mod.notes", &mine), Write);
+        assert_eq!(share_rule("my-mod.a.b", &mine), Write);
+        for key in ["my-modx", "my-mo", "wifi.history", "notes", "", ".my-mod", "my-mod-2.x"] {
+            assert!(matches!(share_rule(key, &mine), Refuse(_)), "{key}");
+        }
+        // Built-ins too: wifi shares its history under its own name.
+        assert_eq!(share_rule("wifi.history", &Sharer { trusted: true, ..sharer("wifi") }), Write);
+        assert!(matches!(share_rule("calendar.next", &Sharer { trusted: true, ..sharer("wifi") }), Refuse(_)));
+    }
+
+    #[test]
+    fn the_rails_keys_are_managrs_own() {
+        use ShareRule::*;
+        let trusted = |n| Sharer { trusted: true, ..sharer(n) };
+        assert_eq!(share_rule("rail.frame", &trusted("rail")), Write);
+        assert_eq!(share_rule("lit", &trusted("popover")), Write);
+        assert_eq!(share_rule("app-drag", &trusted("apps")), Write);
+        // A built-in that doesn't write one: refused, trusted or not.
+        assert!(matches!(share_rule("rail.frame", &trusted("apps")), Refuse(_)));
+        assert!(matches!(share_rule("app-drop", &trusted("wifi")), Refuse(_)));
+        // A mod you add, whatever its name: refused, even under its name.
+        for name in ["my-mod", "lit", "app-drag"] {
+            for (key, _) in RAIL_KEYS {
+                assert!(matches!(share_rule(key, &sharer(name)), Refuse(_)), "{name} {key}");
+            }
+        }
+        // Your copy of the rail (a mod you add named rail): rail.frame is
+        // under its name but the rail's, so dropped, as lit is.
+        let copy = |n| Sharer { copy: true, ..sharer(n) };
+        assert!(matches!(share_rule("rail.frame", &copy("rail")), Ignore(_)));
+        assert!(matches!(share_rule("lit", &copy("rail")), Ignore(_)));
+        assert_eq!(share_rule("rail.sections", &copy("rail")), Write);
+        // Your copy of apps: its drag between groups works; lit is dropped.
+        assert_eq!(share_rule("app-drag", &copy("apps")), Write);
+        assert_eq!(share_rule("app-drop", &copy("apps")), Write);
+        assert!(matches!(share_rule("lit", &copy("apps")), Ignore(_)));
+        assert!(matches!(share_rule("rail.frame", &copy("apps")), Refuse(_)));
+        // A copy of a built-in that writes none of them: refused.
+        assert!(matches!(share_rule("lit", &copy("wifi")), Refuse(_)));
+    }
+
+    #[test]
+    fn capped_built_ins_share_nothing_and_providers_keys_are_the_providers() {
+        use ShareRule::*;
+        let capped = Sharer { capped: true, ..sharer("wifi") };
+        assert!(matches!(share_rule("wifi.history", &capped), Refuse(_)));
+        assert!(matches!(share_rule("lit", &Sharer { capped: true, ..sharer("apps") }), Refuse(_)));
+        let provider = Sharer { provides: Some("spaces"), ..sharer("my-spaces") };
+        assert_eq!(share_rule("spaces.current", &provider), Write);
+        assert_eq!(share_rule("my-spaces.cache", &provider), Write);
+        // A mod named spaces that isn't the provider: not its keys.
+        assert!(matches!(share_rule("spaces.current", &sharer("spaces")), Refuse(_)));
+        assert!(matches!(share_rule("spaces.current", &Sharer { trusted: true, ..sharer("rail") }), Refuse(_)));
+    }
+
+    #[test]
+    fn built_ins_share_only_their_own_keys_or_the_rails_they_write() {
+        // Every literal key a built-in's JS passes to share(): under its
+        // name, or a rail key that lists it as a writer.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
+        // The first argument of each `share(` call: a string, or a const
+        // the file defines as one.
+        let keys = |text: &str| -> Vec<Result<String, String>> {
+            let mut out = Vec::new();
+            for (at, _) in text.match_indices("share(") {
+                if text[..at].chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                    continue;
+                }
+                let arg = text[at + 6..].trim_start();
+                if let Some(rest) = arg.strip_prefix('"') {
+                    out.push(Ok(rest[..rest.find('"').unwrap()].to_string()));
+                } else {
+                    let id: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    let def = format!("const {id} = \"");
+                    out.push(text.find(&def).map(|d| text[d + def.len()..].split('"').next().unwrap().to_string()).ok_or(id));
+                }
+            }
+            out
+        };
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !entry.path().join("mod.json").is_file() {
+                continue;
+            }
+            for file in std::fs::read_dir(entry.path()).unwrap().flatten() {
+                let path = file.path();
+                if path.extension().is_none_or(|e| e != "js") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for key in keys(&text) {
+                    let key = key.unwrap_or_else(|id| panic!("{}: share({id}) of a key it doesn't define", path.display()));
+                    seen += 1;
+                    let w = Sharer { trusted: true, ..sharer(&name) };
+                    assert_eq!(share_rule(&key, &w), ShareRule::Write, "{}: share({key:?})", path.display());
+                }
+            }
+        }
+        assert!(seen >= 10, "found {seen} share() calls");
     }
 
     #[test]

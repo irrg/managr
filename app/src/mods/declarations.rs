@@ -144,10 +144,12 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
   /** A value mods share (null if unset), kept in memory while Managr
    * runs: for mods that work together, like two app groups sharing a drag.
    * Any mod reads the rail's keys (rail.frame, lit, app-drag, app-drop),
-   * a provider's (spaces.current) and its own; another mod's key needs the
-   * `shared` capability. */
+   * a provider's (spaces.current) and keys under its own name; another
+   * mod's key needs the `shared` capability. */
   export function shared(key: string): any;
-  /** Sets a shared value (null clears it). */
+  /** Sets a shared value (null clears it). Only keys under the mod's own
+   * name (`<name>` or `<name>.…`): the rail's keys are Managr's own mods',
+   * `spaces.*` the spaces provider's, and any other key throws. */
   export function share(key: string, value: any): null;
   /** The order this space's apps were dragged into (bundle ids), kept in
    * state.json; apps not in it go after. */
