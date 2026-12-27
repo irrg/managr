@@ -1,7 +1,7 @@
 // Small pieces Preferences' pages share, drawn from theme() tokens.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { typeset } from "managr/ui";
+import { typeset, badge } from "managr/ui";
 
 // The chevron at the end of a row that opens a page.
 export function chevron(t) {
@@ -37,4 +37,10 @@ export function swatchRow(t, colors) {
     .flex_none()
     .gap(t.space["2"])
     .children(colors.map((c) => div().size(size).rounded(t.radius.xs).bg(c).border(t.component.line.width).border_color(t.border)));
+}
+
+// The quiet mark by a high-risk capability's title (a mod you added): in
+// the warning role, never alert; red is for what wants you.
+export function riskTag() {
+  return badge("High risk", { kind: "warning" });
 }

@@ -266,6 +266,37 @@ test("every built-in lists the surfaces it opens in its mod.json's opens", () =>
   }
 });
 
+test("a built-in's high-risk capability looks like any other; a mod you added has a quiet High risk badge by its title", async () => {
+  const caps = [{ name: "managrSettings", why: "Saves the apps you keep." }, { name: "agents", why: "Shows a badge on Herdr." }, { name: "windows" }];
+  const over = { modDetail: () => ({ schema: {}, values: {}, capabilities: caps }) };
+  // Built in: no badge, no red; the why muted as the rest.
+  let m = await open({ page: "mod:music", over });
+  let tree = m.render();
+  assert.equal(tree.find("access-managrSettings-risk"), null);
+  assert.doesNotMatch(tree.text(), /High risk/);
+  assert.equal(tree.find(/^Saves the apps you keep\.$/).style("text_color"), t.muted);
+  assert.equal(tree.find(/^No reason given, so Managr refuses it\.$/).style("text_color"), t.muted);
+  assert.match(tree.find("access-agents").text(), /^Herdr's agents/);
+  m.unmount();
+  // Yours (a copy of a built-in counts): the badge, in warning, by the title; the why still muted.
+  for (const who of [{ yours: true, builtIn: false }, { yours: true, builtIn: true }]) {
+    m = await open({ page: "mod:music", mods: [mod("music", who)], over });
+    tree = m.render();
+    const badge = tree.find("access-managrSettings-risk");
+    assert.ok(badge, "badged");
+    assert.equal(badge.text(), "High risk");
+    assert.equal(badge.style("border_color"), t.warning);
+    assert.equal(badge.style("text_color"), t.warning);
+    assert.equal(badge.style("bg"), undefined);
+    assert.match(tree.find("access-managrSettings").text(), /^Managr's settingsHigh risk/);
+    assert.equal(tree.find(/^Saves the apps you keep\.$/).style("text_color"), t.muted);
+    assert.equal(tree.find("access-agents-risk"), null);
+    // A missing why on a mod of yours is a real problem: Managr refuses it.
+    assert.equal(tree.find(/^No reason given, so Managr refuses it\.$/).style("text_color"), t.danger);
+    m.unmount();
+  }
+});
+
 test("Edit a Copy and Use Built-in stay on a mod's page", async () => {
   let m = await open({ page: "mod:music" });
   await m.fire("copy-mod", "click");

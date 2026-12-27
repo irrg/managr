@@ -214,7 +214,8 @@ export function section(...args) {
 
 /**
  * Every line in a card, list, menu or sidebar. Options: `subtitle`, `icon`
- * (a name or an `iconTile()`), `action` (an element at the end), `muted`,
+ * (a name or an `iconTile()`), `action` (an element at the end), `tag`
+ * (an element just after the label, such as a `badge()`), `muted`,
  * `danger`, `current`, `disabled`, `tall`, `id` and `onClick`.
  */
 export function row(label, value, o = {}) {
@@ -253,7 +254,18 @@ export function row(label, value, o = {}) {
     .when(icon, (e) => e.child(icon))
     .child(
       (hasValue ? v_flex().flex_none() : v_flex().flex_1().min_w(0))
-        .child(hasValue ? div().whitespace_nowrap().child(text(label)) : div().truncate().child(text(label)))
+        .child(
+          o.tag
+            ? h_flex()
+                .min_w(0)
+                .items_center()
+                .gap(t.space["4"])
+                .child(hasValue ? div().whitespace_nowrap().child(text(label)) : div().min_w(0).truncate().child(text(label)))
+                .child(o.tag)
+            : hasValue
+              ? div().whitespace_nowrap().child(text(label))
+              : div().truncate().child(text(label)),
+        )
         .when(o.subtitle !== undefined && o.subtitle !== null, (e) =>
           e.child(type(div(), t.type.footnote).truncate().text_color(subColor).child(text(o.subtitle))),
         ),
@@ -604,26 +616,31 @@ export function toggle(on, o = {}) {
 // ---------------------------------------------------------------------------
 // badge(count, options)
 
-/** A count (over 99 reads `99+`), or a dot for `true`; zero draws nothing. Option `kind`: "alert" (default) or "quiet". */
+/**
+ * A count (over 99 reads `99+`), a word ("High risk"), or a dot for `true`; zero draws nothing.
+ * Option `kind`: "alert" (default), "quiet", or "warning" (outlined in `warning`, no fill: a caution, never something that wants you).
+ */
 export function badge(count, o = {}) {
   const t = theme();
   const b = t.component.badge;
-  const fill = o.kind === "quiet" ? t.quiet : t.alert;
+  const warning = o.kind === "warning";
+  const fill = warning ? t.warning : o.kind === "quiet" ? t.quiet : t.alert;
   if (count === true) return div().flex_none().size(b.dot).rounded(b.radius).bg(fill);
+  // A word in place of a count: never a number.
+  const words = typeof count === "string" && count.trim() !== "" && !Number.isFinite(Number(count));
   const n = Number(count);
-  if (!count || !Number.isFinite(n) || n <= 0) return mark(div(), { empty: true });
+  if (!words && (!count || !Number.isFinite(n) || n <= 0)) return mark(div(), { empty: true });
   const el = h_flex()
     .flex_none()
     .items_center()
     .justify_center()
     .min_w(b.height)
     .min_h(b.height)
-    .px(b.paddingX)
+    .px(words ? b.paddingX * 2 : b.paddingX)
     .rounded(b.radius)
-    .bg(fill)
-    .font_family(t.font)
-    .text_color(t.onAlert);
-  return type(el, t.type.caption).child(n > 99 ? "99+" : String(Math.floor(n)));
+    .font_family(t.font);
+  const look = warning ? el.border(t.component.line.width).border_color(t.warning).text_color(t.warning) : el.bg(fill).text_color(t.onAlert);
+  return type(look, t.type.caption).child(words ? count : n > 99 ? "99+" : String(Math.floor(n)));
 }
 
 // ---------------------------------------------------------------------------
@@ -717,7 +734,7 @@ const slug = (s) =>
  * `state`: "needed" (Allow), "allowed", "later" (When needed), "denied"
  * (Open Settings…). Options: `icon`, `color`, `why`, `state`, `primary`,
  * `onAllow`, `onSettings`, `id` (default: from the name), `guarded`
- * (Allow is a guarded button, see button()).
+ * (Allow is a guarded button, see button()), `tag` (as row()'s).
  */
 export function permission(name, o = {}) {
   const t = theme();
@@ -732,7 +749,7 @@ export function permission(name, o = {}) {
         : o.state === "denied"
           ? button("Open Settings…", { id: `${id}-settings`, onClick: o.onSettings })
           : button("Allow", { id: `${id}-allow`, kind: o.primary ? "primary" : "quiet", guarded: o.guarded, onClick: o.onAllow });
-  return row(name, null, { icon: iconTile(o.icon ?? "lock", o.color), subtitle: o.why ?? "", action: ending });
+  return row(name, null, { icon: iconTile(o.icon ?? "lock", o.color), subtitle: o.why ?? "", action: ending, tag: o.tag });
 }
 
 // ---------------------------------------------------------------------------

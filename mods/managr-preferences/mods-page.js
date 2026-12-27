@@ -16,13 +16,13 @@ import {
   optionWords,
   capabilityKey,
   capabilityTitle,
-  capabilityLine,
+  showsRisk,
   permissionIcon,
   permissionState,
   canRemove,
   railKeep,
 } from "./prefs.js";
-import { chevron, ending, pick, footnote, tinted } from "./parts.js";
+import { chevron, ending, pick, footnote, tinted, riskTag } from "./parts.js";
 
 // Code (settings.json) is set in a monospaced font, which the theme
 // doesn't have.
@@ -126,11 +126,15 @@ function controlRow(v, t, c, labels) {
 }
 
 // A capability the mod declares, next to why: Managr's permission for it
-// when macOS asks for one, else a row saying what it's for.
+// when macOS asks for one, else a row saying what it's for. A high-risk
+// one of a mod you added has a quiet badge by its title (showsRisk); a
+// built-in's never do.
 function accessRow(v, t, m, cap) {
   const key = capabilityKey(cap.name);
   const title = capabilityTitle(cap.name);
   const id = `access-${cap.name.replace(/[^A-Za-z0-9]+/g, "-")}`;
+  const tag = showsRisk(m, cap) ? riskTag().id(`${id}-risk`) : undefined;
+  const builtIn = m.builtIn && !m.yours;
   if (key) {
     // Built-ins use Managr's permissions; a mod of yours, its helper's.
     const helper = (v.perms?.helpers ?? []).find((g) => g.mod === m.name);
@@ -142,10 +146,11 @@ function accessRow(v, t, m, cap) {
       why: cap.why ?? "No reason given, so Managr refuses it.",
       state: state === "partial" || state === "needed" ? "denied" : state,
       onSettings: () => p?.settingsUrl && openSystemSettings(p.settingsUrl),
+      tag,
     });
   }
-  const line = capabilityLine(cap);
-  return row(title, null, { id, icon: iconTile("lock", "gray"), subtitle: cap.why ?? "No reason given, so Managr refuses it.", danger: !cap.why || line.broad });
+  // A missing why is a real problem on a mod you added (Managr refuses it).
+  return row(title, null, { id, icon: iconTile("lock", "gray"), subtitle: cap.why ?? "No reason given, so Managr refuses it.", danger: !cap.why && !builtIn, tag });
 }
 
 export function modPage(v, t) {

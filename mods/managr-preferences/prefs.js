@@ -49,20 +49,20 @@ const BROWSERS = [
   "com.operasoftware.opera",
 ];
 
-// One capability a mod you added declares, in words; `broad` when it's
-// high risk, which Preferences shows in the alert color; `sensitive` when
-// it's personal but not risky (shown brighter than the rest).
 // What each of Managr's own capabilities lets a mod do, in words.
 export const OWN_CAPABILITIES = {
   windows: { title: "Window titles", does: "it lists your open windows with their titles, which can show what you're reading or writing, read with Managr's window access, and can bring one forward." },
   badges: { title: "Dock badges", does: "it reads the badges the Dock shows (unread counts), with Managr's window access." },
   signals: { title: "Signals", does: "it reads what wants you on Managr's signal bus and can open a signal, which runs its action (a link, an app or a command its sender set)." },
-  agents: { title: "herdr's agents", does: "it reads herdr's agents and terminals (names, folders, what they're doing) and can switch Herdr to one." },
+  agents: { title: "Herdr's agents", does: "it reads herdr's agents and terminals (names, folders, what they're doing) and can switch Herdr to one." },
   controlApps: { title: "Open, hide and quit apps", does: "it can open any app or bring it forward, hide or quit other apps, and close Managr's own windows (tiles)." },
   shared: { title: "Other mods' values", does: "it reads what any mod shares, and other mods' settings, not only the rail's state and its own." },
   managrSettings: { title: "Managr's settings", does: "it can change Managr's own settings: the rail's sections and routes, whether the Dock hides, popovers, pinned apps and the theme.", broad: true },
 };
 
+// One capability a mod declares, in words; `broad` when it's high risk,
+// which Preferences marks with a quiet "High risk" badge on a mod you
+// added (riskTag); `sensitive` when it's personal but not risky.
 export function capabilityLine(c) {
   const why = c.why ?? "no reason given, so Managr refuses it";
   if (c.name === "location") {
@@ -111,6 +111,13 @@ export function capabilityLine(c) {
     return { text: `${c.name}: it can act in your signed-in web pages. ${why}`, broad: true };
   }
   return { text: `${c.name}: ${why}`, broad: false };
+}
+
+// Whether Preferences marks a capability as high risk for a mod: only a
+// broad one, and only on a mod you added (yours, a copy of a built-in
+// included). Built-ins skip the capability check, so it would mean nothing.
+export function showsRisk(m, cap) {
+  return Boolean(m && !(m.builtIn && !m.yours) && capabilityLine(cap).broad);
 }
 
 // Writing mods with AI (Preferences › Mods › New Mod with AI…).

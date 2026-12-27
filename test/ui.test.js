@@ -491,6 +491,27 @@ test("toggle: on, off and disabled", () => {
   assert.equal(got, true);
 });
 
+test("badge: a word, and the warning kind (outlined, no fill)", () => {
+  const w = badge("High risk", { kind: "warning" });
+  assert.equal(w.text(), "High risk");
+  assert.equal(w.style("bg"), undefined);
+  assert.equal(w.style("border_color"), t.warning);
+  assert.equal(w.style("text_color"), t.warning);
+  assert.equal(w.style("min_h"), c.badge.height);
+  assert.equal(w.style("rounded"), c.badge.radius);
+  assert.equal(w.style("text_size"), t.type.caption.size);
+  assert.equal(badge(4, { kind: "warning" }).text(), "4");
+  assert.equal(badge("Beta").style("bg"), t.alert);
+  // A number written as text is still a count.
+  assert.equal(badge("7").text(), "7");
+});
+
+test("row: a tag sits just after the label", () => {
+  const el = row("Managr's settings", null, { subtitle: "Why", tag: badge("High risk", { kind: "warning" }) });
+  assert.match(el.text(), /^Managr's settingsHigh riskWhy$/);
+  assert.equal(permission("Control Terminal", { why: "x", state: "later", tag: badge("High risk", { kind: "warning" }) }).text().includes("High risk"), true);
+});
+
 test("badge: counts, 99+, dots, zero and quiet", () => {
   const b = badge(3);
   assert.equal(b.style("bg"), t.alert);

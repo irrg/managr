@@ -228,13 +228,16 @@ fn preferences_sample_mods() -> serde_json::Value {
     ])
 }
 
-/// One mod's page in a check (modDetail): a few settings, and one
-/// capability (a mod Managr has gets its own).
+/// One mod's page in a check (modDetail): a few settings, and two
+/// capabilities, one high risk (a mod Managr has gets its own).
 fn preferences_sample_detail() -> serde_json::Value {
     serde_json::json!({
         "schema": { "refresh": { "type": "number", "default": 2, "unit": "s", "min": 1, "title": "How often to read Wi-Fi" }, "bars": { "type": "boolean", "default": true, "title": "Show the traffic chart" }, "style": { "type": "choice", "options": ["bars", "line"], "default": "bars", "needs": "bars", "title": "How the chart is drawn" } },
         "values": { "refresh": 2, "bars": true, "style": "bars" },
-        "capabilities": [{ "name": "location", "why": "Shows your network's name. Managr doesn't use or store where you are." }],
+        "capabilities": [
+            { "name": "location", "why": "Shows your network's name. Managr doesn't use or store where you are." },
+            { "name": "managrSettings", "why": "Saves the order you drag things into." },
+        ],
         "sample": true,
     })
 }

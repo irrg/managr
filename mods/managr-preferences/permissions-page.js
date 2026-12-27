@@ -9,7 +9,7 @@ import { h_flex } from "gpui-base";
 import { section, row, button, iconTile, permission, typeset, rearmGuard } from "managr/ui";
 import { openSystemSettings, openSetup, relaunchManagr, deleteHelper, resetPermissions } from "managr";
 import { permissionIcon, permissionState, permissionWhy, capabilityLine, NO_PERMISSIONS } from "./prefs.js";
-import { ending, footnote } from "./parts.js";
+import { ending, footnote, riskTag } from "./parts.js";
 
 const slug = (s) =>
   String(s)
@@ -119,8 +119,9 @@ export function permissionsPage(v, t) {
       section(
         { heading: g.title, note: helperNote(g) },
         ...g.capabilities.map((c) => {
+          // Helpers are mods you added: a high-risk one has a quiet badge.
           const line = capabilityLine(c);
-          return row(c.name, null, { subtitle: c.why ?? "No reason given, so Managr refuses it", danger: !c.why || line.broad });
+          return row(c.name, null, { subtitle: c.why ?? "No reason given, so Managr refuses it", danger: !c.why, tag: line.broad ? riskTag() : undefined });
         }),
         ...g.permissions.map((p) => permissionRow(v, t, { ...p, key: p.key ?? p.title }, p.why)),
       ),

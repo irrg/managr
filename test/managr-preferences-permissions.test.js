@@ -80,13 +80,19 @@ test("a permission allowed since Managr started offers a relaunch", async () => 
   m.unmount();
 });
 
-test("mods you added: their capabilities (high risk in t.danger) and their helper's permissions; unused helpers", async () => {
+test("mods you added: their capabilities (high risk badged, never in red) and their helper's permissions; unused helpers", async () => {
   const helper = { app: "Managr Clock", mod: "clock", title: "Clock", running: true, capabilities: [{ name: "automation:*", why: "Scripts." }, { name: "calendar", why: "Events." }], permissions: [{ title: "Calendars", why: "Events.", status: "allowed", settingsUrl: "u" }] };
   const m = await open({ helpers: [helper], unused: ["Managr Old"] });
   const tree = m.render();
   assert.match(tree.text(), /Clock.*Asks under its own name, Managr Clock\./s);
-  assert.equal(tree.find(/^Scripts\.$/).style("text_color"), t.danger);
+  assert.equal(tree.find(/^Scripts\.$/).style("text_color"), t.muted);
   assert.equal(tree.find(/^Events\.$/).style("text_color"), t.muted);
+  // One quiet badge, for the high-risk one, in the warning role.
+  const risk = tree.findAll((e) => e.kids.includes("High risk"));
+  assert.equal(risk.length, 1);
+  assert.equal(risk[0].style("border_color"), t.warning);
+  assert.equal(risk[0].style("text_color"), t.warning);
+  assert.equal(risk[0].style("bg"), undefined);
   // Deleting a helper is destructive: it acts on the second click.
   await m.fireArmed("delete-managr-old", "click");
   assert.deepEqual(m.called("deleteHelper"), []);
@@ -102,8 +108,9 @@ test("a mod you added with no helper: what it declares, and that Managr refuses 
   assert.match(tree.text(), /Notes.*Uses only what it declares here\. Managr refuses anything else\./s);
   assert.doesNotMatch(tree.text(), /Asks under its own name, null/);
   assert.equal(tree.find(/^Lists windows\.$/).style("text_color"), t.muted);
-  // Changing Managr's own settings reads as high risk.
-  assert.equal(tree.find(/^Keeps apps\.$/).style("text_color"), t.danger);
+  // Changing Managr's own settings reads as high risk: a badge, not red.
+  assert.equal(tree.find(/^Keeps apps\.$/).style("text_color"), t.muted);
+  assert.match(tree.text(), /managrSettings\s*High risk/);
   m.unmount();
 });
 
