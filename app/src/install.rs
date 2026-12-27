@@ -217,7 +217,7 @@ pub fn agent_loop_installed(home: &Path) -> Option<&'static str> {
     }
     let link = link_path(home);
     let managrs = std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink())
-        && std::fs::read_link(&link).is_ok_and(|target| is_managrs(&target, &crate::paths::support_in(home)));
+        && std::fs::read_link(&link).is_ok_and(|target| is_managrs(&target, &crate::paths::support_in(home)) && target.is_file());
     managrs.then_some("the managr command is installed")
 }
 
@@ -495,6 +495,10 @@ mod tests {
         assert_eq!(agent_loop_installed(&home), None);
         std::fs::remove_file(link_path(&home)).unwrap();
         std::fs::write(link_path(&home), "#!/bin/sh").unwrap();
+        assert_eq!(agent_loop_installed(&home), None);
+        std::fs::remove_file(link_path(&home)).unwrap();
+        // A link to a Managr that's gone: no.
+        symlink(home.join("Gone/Managr.app/Contents/MacOS/managr"), link_path(&home)).unwrap();
         assert_eq!(agent_loop_installed(&home), None);
         std::fs::remove_file(link_path(&home)).unwrap();
         // A link to Managr's program, this copy or another.

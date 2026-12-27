@@ -81,7 +81,8 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * Managr, someone else's (`foreign`: ask before replacing), or `blocked`
    * (`why`: a link or folder Managr won't write through). */
   export function skillStatus(): { state: "missing" | "current" | "outdated" | "newer" | "foreign" | "blocked"; path: string; why: string | null };
-  /** Installs or updates the skill (and turns `managr shot` on): null, or
+  /** Installs or updates the skill (a first install of the skill or the
+   * command turns `managr shot` on): null, or
    * why not. `replace`: you said to replace one that isn't Managr's. */
   export function installSkill(replace?: boolean): string | null;
   /** The `managr` command's link (~/.local/bin/managr): missing, current, a
@@ -90,11 +91,12 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * terminal finds ~/.local/bin (null: couldn't tell); else add `line` to
    * `rcFile`. */
   export function cliStatus(): Promise<{ state: "missing" | "current" | "stale" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; onPath: boolean | null; rcFile: string; line: string }>;
-  /** Makes the command's link (and turns `managr shot` on): null, or why
+  /** Makes the command's link (a first install turns `managr shot` on, as
+   * for the skill): null, or why
    * not. `replace`: you said to replace a link that points elsewhere. */
   export function installCli(replace?: boolean): string | null;
   /** Whether `managr shot` is answered (`managr.allowShots`): off until
-   * you turn it on, or install the skill or the command (both turn it on). */
+   * you turn it on, or first install the skill or the command. */
   export function shotsAllowed(): boolean;
   /** Turns `managr shot` on or off: null, or why it couldn't. */
   export function setShotsAllowed(on: boolean): string | null;

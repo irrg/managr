@@ -58,7 +58,7 @@ usage:
   managr                       start Managr (open /Applications/Managr.app instead)
   managr check <mod folder>    check a mod: load and render it once (--place, --props, --wait)
   managr check <theme.json>    check a theme file
-  managr shot [file.png]       save a PNG of what the running Managr draws (--mod <name>)
+  managr shot [file.png]       save a PNG of what the running Managr draws (--mod <name>; once pictures are on in Preferences)
   managr open <mod>            open a launchable mod's tile (as managr://open/<mod> does)
   managr signal put|done|ls    send signals to the running Managr
   managr --skill               the guide for a coding agent writing mods

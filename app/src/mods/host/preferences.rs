@@ -161,8 +161,11 @@ pub(super) fn register(m: HostModule) -> HostModule {
         .function("skillStatus", |_| Ok(json_to_host(&skill_status_now())))
         .function("installSkill", |a| {
             let replace = a.boolean(0).unwrap_or(false);
-            // Installed: the opt-in to the AI loop, so shots go on too.
-            let done = crate::install::install_skill(&crate::install::home(), replace).and_then(|()| crate::shot::set_allowed(true));
+            // A first install is the opt-in to the AI loop, so shots go on
+            // too; an update leaves them as you set them.
+            let home = crate::install::home();
+            let first = crate::install::agent_loop_installed(&home).is_none();
+            let done = crate::install::install_skill(&home, replace).and_then(|()| if first { crate::shot::set_allowed(true) } else { Ok(()) });
             Ok(done.err().map_or(HostValue::Null, HostValue::Str))
         })
         // Off the UI thread: it asks your shell for its PATH.
@@ -178,9 +181,11 @@ pub(super) fn register(m: HostModule) -> HostModule {
         })
         .function("installCli", |a| {
             let replace = a.boolean(0).unwrap_or(false);
+            let home = crate::install::home();
+            let first = crate::install::agent_loop_installed(&home).is_none();
             let done = crate::install::program()
-                .and_then(|program| crate::install::install_link(&crate::install::home(), &program, replace))
-                .and_then(|()| crate::shot::set_allowed(true));
+                .and_then(|program| crate::install::install_link(&home, &program, replace))
+                .and_then(|()| if first { crate::shot::set_allowed(true) } else { Ok(()) });
             Ok(done.err().map_or(HostValue::Null, HostValue::Str))
         })
         // `managr shot` on or off (decision 0047): only here, never through

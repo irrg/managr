@@ -40,7 +40,8 @@ const USAGE: &str = "usage: managr shot [file.png] [--mod <name>]
 
 Saves a PNG of what Managr draws (the rail and any open popover or menu, as
 on screen; with --mod, only that mod's window) and prints its absolute path.
-Default file: managr-shot.png in the current folder. Managr must be running. A tile (its own app) is in it with --mod <name>.";
+Default file: managr-shot.png in the current folder. Managr must be running. A tile (its own app) is in it with --mod <name>.
+Off until you turn on \"Let agents take pictures\" in Preferences › Write Mods with AI.";
 
 /// The setting in Managr's own block that lets the `managr` command take
 /// shots: off unless it's `true`.
@@ -48,6 +49,26 @@ pub const SETTING: &str = "allowShots";
 
 /// What a refused shot says when shots are off.
 pub const OFF: &str = "shots are off. Turn on \"Let agents take pictures\" in Managr's Preferences › Write Mods with AI (installing the Agent Skill or the managr command there turns it on too)";
+
+/// What the bus does with a shot from the managr command (pid `pid`, run
+/// from `app`): refuses it while shots are off, else asks for it; logged
+/// either way (each line's caller written with {:?}, so nothing in it can
+/// forge a line).
+pub fn serve_command(msg: &Value, pid: i32, app: Option<String>, allowed: bool, ask: impl FnOnce(&Value) -> Value) -> (Value, String) {
+    let from = format!("pid {pid}{}", app.map(|a| format!(", run from {a:?}")).unwrap_or_default());
+    if !allowed {
+        return (json!({ "error": OFF }), format!("managr: refused a shot from the managr command ({from}): shots are off"));
+    }
+    let answer = ask(msg);
+    let line = match answer.get("error") {
+        None => {
+            let windows: Vec<&str> = answer["windows"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            format!("managr: served a shot of {windows:?} to the managr command ({from})")
+        }
+        Some(e) => format!("managr: couldn't take a shot for the managr command ({from}): {e}"),
+    };
+    (answer, line)
+}
 
 /// Whether `managr shot` is answered: `managr.allowShots` is `true`.
 pub fn allowed() -> bool {
@@ -128,7 +149,8 @@ pub fn serve(cx: &mut App) {
 pub fn ask(msg: &Value) -> Value {
     let only = match msg.get("mod") {
         None | Some(Value::Null) => None,
-        Some(Value::String(m)) if !m.is_empty() => Some(m.clone()),
+        // A mod's name: no control characters (it goes into the log).
+        Some(Value::String(m)) if !m.is_empty() && !m.chars().any(char::is_control) && m.len() <= 128 => Some(m.clone()),
         Some(_) => return json!({ "error": "mod is a mod's name" }),
     };
     let (tx, rx) = std::sync::mpsc::channel();
@@ -505,6 +527,18 @@ mod tests {
     }
 
     #[test]
+    fn off_a_shot_is_refused_without_drawing_and_each_is_logged_with_its_caller() {
+        let msg = json!({ "op": "shot" });
+        let (answer, line) = serve_command(&msg, 42, Some("dev.x\nmanagr: forged".into()), false, |_| panic!("drew while off"));
+        assert_eq!(answer["error"], OFF);
+        assert!(line.contains("pid 42") && line.contains("shots are off") && !line.contains('\n'), "{line}");
+        let (answer, line) = serve_command(&msg, 42, None, true, |_| json!({ "ok": true, "png": "", "windows": ["rail"] }));
+        assert_eq!(answer["ok"], true);
+        assert!(line.contains("served a shot of [\"rail\"]") && line.contains("pid 42"), "{line}");
+        assert!(OFF.contains("Preferences › Write Mods with AI"));
+    }
+
+    #[test]
     fn requests_and_answers() {
         assert_eq!(request(None), json!({ "op": "shot" }));
         assert_eq!(request(Some("rail")), json!({ "op": "shot", "mod": "rail" }));
@@ -518,6 +552,7 @@ mod tests {
         assert!(png_from(&json!({ "ok": true, "png": base64::engine::general_purpose::STANDARD.encode(b"GIF89a") })).is_err());
         // A mod that isn't a name is refused before anything is drawn.
         assert!(ask(&json!({ "op": "shot", "mod": 3 }))["error"].is_string());
+        assert!(ask(&json!({ "op": "shot", "mod": "my\nmod" }))["error"].is_string());
     }
 
     #[test]

@@ -324,21 +324,13 @@ fn connection(stream: UnixStream) {
             // only once you've turned shots on (decision 0047): anything
             // running as you can run that program.
             Ok(msg) if msg.get("op").and_then(Value::as_str) == Some("shot") => match crate::broker::caller_is_managr(&out) {
-                Ok(_) if !crate::shot::allowed() => {
-                    eprintln!("managr: refused a shot: shots are off");
-                    json!({ "error": crate::shot::OFF })
-                }
                 Ok(pid) => {
-                    let answer = crate::shot::ask(&msg);
-                    if answer.get("error").is_none() {
-                        let windows: Vec<&str> = answer["windows"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                        let from = calling_app_of(pid).map(|app| format!(", run from {app}")).unwrap_or_default();
-                        eprintln!("managr: served a shot of {} to the managr command (pid {pid}{from})", windows.join(", "));
-                    }
+                    let (answer, line) = crate::shot::serve_command(&msg, pid, calling_app_of(pid), crate::shot::allowed(), crate::shot::ask);
+                    eprintln!("{line}");
                     answer
                 }
                 Err(e) => {
-                    eprintln!("managr: refused a shot: {e}");
+                    eprintln!("managr: refused a shot: {e:?}");
                     json!({ "error": format!("only the managr command may ask for a shot ({e})") })
                 }
             },

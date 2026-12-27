@@ -12,7 +12,7 @@ import { ending, footnote } from "./parts.js";
 // What turning shots on lets agents see, in one line, and how the
 // installs turn it on.
 export const SHOTS_LINE = "managr shot sees what Managr shows: events, tab titles";
-export const SHOTS_NOTE = "Installing the skill or the command turns pictures on. Anything running as you can then take one.";
+export const SHOTS_NOTE = "Installing the skill or the command turns pictures on (updating doesn't). Anything running as you can then take one.";
 
 // "Installed", with its check, in t.done.
 function done(t, text) {

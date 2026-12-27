@@ -13,16 +13,18 @@ fresh install.
 - **Turning it on.** Preferences › Write Mods with AI has a switch, "Let
   agents take pictures", guarded (0046), with one line on what it lets
   agents see. Installing the Agent Skill or the `managr` command there
-  turns it on too, since that's the opt-in to the AI loop, and the page
-  says so. Preferences writes it through `setShotsAllowed()`, which only
+  for the first time (neither installed before) turns it on too, since
+  that's the opt-in to the AI loop, and the page says so. Updating either
+  leaves the switch as you set it. Preferences writes it through `setShotsAllowed()`, which only
   Preferences has; `setSetting()` refuses `managr.allowShots` from every
   mod, `managrSettings` or not.
 - **Off.** Managr refuses the shot, and `managr shot` prints where to turn
   it on. The skill tells agents to ask the person, not to edit
   settings.json.
 - **Logged.** Each shot served is logged, with the windows in it, the
-  command's pid and the app it ran in (`bus::calling_app_of`). Each refusal
-  is logged too.
+  command's pid and the app it ran in (`bus::calling_app_of`); each
+  refusal too, with the same. What a caller controls is quoted, so it
+  can't forge a log line (`shot::serve_command`).
 - **Checks.** `managr check --shot` draws a mod in the check's own process
   from samples and never asks Managr: not affected.
 - **Existing installs.** Once, at launch (`shot::migrate`, recorded as
