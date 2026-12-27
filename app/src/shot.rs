@@ -42,6 +42,63 @@ Saves a PNG of what Managr draws (the rail and any open popover or menu, as
 on screen; with --mod, only that mod's window) and prints its absolute path.
 Default file: managr-shot.png in the current folder. Managr must be running. A tile (its own app) is in it with --mod <name>.";
 
+/// The setting in Managr's own block that lets the `managr` command take
+/// shots: off unless it's `true`.
+pub const SETTING: &str = "allowShots";
+
+/// What a refused shot says when shots are off.
+pub const OFF: &str = "shots are off. Turn on \"Let agents take pictures\" in Managr's Preferences › Write Mods with AI (installing the Agent Skill or the managr command there turns it on too)";
+
+/// Whether `managr shot` is answered: `managr.allowShots` is `true`.
+pub fn allowed() -> bool {
+    on(crate::settings::get("managr", SETTING).as_ref())
+}
+
+fn on(value: Option<&Value>) -> bool {
+    value == Some(&Value::Bool(true))
+}
+
+/// Turns shots on or off (Preferences, and its installs).
+pub fn set_allowed(on: bool) -> Result<(), String> {
+    crate::settings::try_set("managr", SETTING, Value::Bool(on))?;
+    eprintln!("managr: shots turned {} from Preferences", if on { "on" } else { "off" });
+    Ok(())
+}
+
+/// The record in state.json that the switch to shots being off was made.
+const MIGRATED: &str = "shots_setting";
+
+/// Once, at launch, for installs from before shots were off by default:
+/// when the Agent Skill or the `managr` command is already installed (the
+/// opt-in to the AI loop, as installing them is now) and the setting isn't
+/// set, shots stay on. Otherwise they start off. Recorded in state.json,
+/// so turning them off later sticks.
+pub fn migrate() {
+    if crate::state::get(MIGRATED).is_some() {
+        return;
+    }
+    let home = crate::install::home();
+    if let Some(why) = keep_on(crate::settings::get("managr", SETTING).as_ref(), &home) {
+        match crate::settings::try_set("managr", SETTING, Value::Bool(true)) {
+            Ok(()) => eprintln!("managr: shots stay on ({why}); turn them off in Preferences › Write Mods with AI"),
+            Err(e) => {
+                eprintln!("managr: cannot keep shots on: {e}");
+                return;
+            }
+        }
+    }
+    crate::state::set(MIGRATED, Value::Bool(true));
+}
+
+/// Why an install from before keeps shots on, if it does: the setting
+/// unset and the skill or the command installed by Managr.
+fn keep_on(setting: Option<&Value>, home: &Path) -> Option<&'static str> {
+    if setting.is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    crate::install::agent_loop_installed(home)
+}
+
 /// A shot asked for over the bus, answered on the UI thread.
 pub struct Request {
     /// Only this mod's window.
@@ -425,6 +482,26 @@ mod tests {
         assert_eq!(offered("not json"), None);
         // No tile offered: Managr's own answer stands.
         assert!(matches!(from_tile("no-such-tile"), Err(None)));
+    }
+
+    #[test]
+    fn shots_are_on_only_when_set_to_true_and_an_old_install_keeps_them() {
+        assert!(on(Some(&json!(true))));
+        for v in [None, Some(json!(false)), Some(json!("true")), Some(json!(1)), Some(Value::Null)] {
+            assert!(!on(v.as_ref()), "{v:?}");
+        }
+        let home = std::env::temp_dir().join(format!("managr-shot-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        // Nothing installed: shots start off.
+        assert_eq!(keep_on(None, &home), None);
+        crate::install::install_skill(&home, false).unwrap();
+        assert!(keep_on(None, &home).is_some());
+        assert!(keep_on(Some(&Value::Null), &home).is_some());
+        // Set either way already: left as it is.
+        assert_eq!(keep_on(Some(&json!(false)), &home), None);
+        assert_eq!(keep_on(Some(&json!(true)), &home), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

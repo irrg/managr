@@ -56,3 +56,4 @@ Managr is; these say why the code looks like it does.
 | 0044 | [A mod is never trusted beyond its host](0044-embedded-mods-trusted-no-more-than-their-host.md) | 2026-12-25 |
 | 0045 | [Each mod's shared data lives under its own name](0045-shared-keys-under-each-mods-name.md) | 2026-12-25 |
 | 0046 | [Your mods' windows can't cover Managr's approval windows](0046-approval-windows-above-mods.md) | 2026-12-25 |
+| 0047 | [`managr shot` is off until you turn it on](0047-shots-are-opt-in.md) | 2026-12-26 |

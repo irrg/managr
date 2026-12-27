@@ -201,6 +201,9 @@ fn main() {
     settings::migrate();
     // So did routes (into the rail's and popovers' settings) and switched-off mods.
     mods::migrate();
+    // `managr shot` is off by default now (decision 0047): an install that
+    // already has the Agent Skill or the command keeps it on, once.
+    shot::migrate();
     // The mod guide, type files and CLAUDE.md in ~/.config/managr, fresh
     // from this Managr (mods/folder.rs).
     mods::write_guide_now();

@@ -444,11 +444,12 @@ mod peer {
 
 /// Ok when the process on the other end of `stream` is Managr's own
 /// program (the `managr` command, run from Managr.app, signed like this
-/// Managr): no other process, tile or mod helper.
-pub fn caller_is_managr(stream: &UnixStream) -> Result<(), String> {
+/// Managr): no other process, tile or mod helper. Its pid, when it is.
+pub fn caller_is_managr(stream: &UnixStream) -> Result<i32, String> {
     let c = peer::caller(stream)?;
     let support = crate::mods::support().canonicalize().map_err(|e| e.to_string())?;
-    peer::cli_verdict(&c, &not_managrs(support))
+    peer::cli_verdict(&c, &not_managrs(support))?;
+    Ok(c.pid)
 }
 
 /// Folders no app in is Managr itself: Application Support's (tiles and

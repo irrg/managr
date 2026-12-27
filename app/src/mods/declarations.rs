@@ -81,8 +81,8 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * Managr, someone else's (`foreign`: ask before replacing), or `blocked`
    * (`why`: a link or folder Managr won't write through). */
   export function skillStatus(): { state: "missing" | "current" | "outdated" | "newer" | "foreign" | "blocked"; path: string; why: string | null };
-  /** Installs or updates the skill: null, or why not. `replace`: you said to
-   * replace one that isn't Managr's. */
+  /** Installs or updates the skill (and turns `managr shot` on): null, or
+   * why not. `replace`: you said to replace one that isn't Managr's. */
   export function installSkill(replace?: boolean): string | null;
   /** The `managr` command's link (~/.local/bin/managr): missing, current, a
    * link `elsewhere` (to `target`; ask before replacing), a `file` of yours
@@ -90,9 +90,14 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
    * terminal finds ~/.local/bin (null: couldn't tell); else add `line` to
    * `rcFile`. */
   export function cliStatus(): Promise<{ state: "missing" | "current" | "stale" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; onPath: boolean | null; rcFile: string; line: string }>;
-  /** Makes the command's link: null, or why not. `replace`: you said to
-   * replace a link that points elsewhere. */
+  /** Makes the command's link (and turns `managr shot` on): null, or why
+   * not. `replace`: you said to replace a link that points elsewhere. */
   export function installCli(replace?: boolean): string | null;
+  /** Whether `managr shot` is answered (`managr.allowShots`): off until
+   * you turn it on, or install the skill or the command (both turn it on). */
+  export function shotsAllowed(): boolean;
+  /** Turns `managr shot` on or off: null, or why it couldn't. */
+  export function setShotsAllowed(on: boolean): string | null;
   /** Makes a new mod of yours (a minimal one that passes `managr check`)
    * and its starter prompt for a coding agent; or why not (an odd name, a
    * built-in's name, something already there). */

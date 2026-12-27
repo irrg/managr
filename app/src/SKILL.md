@@ -74,7 +74,11 @@ mod to make for each.
    menu, laid out as on screen) and prints its absolute path; `--mod <name>`
    takes only that mod's window. Managr draws its windows again into the
    picture, so it needs no Screen Recording permission and shows nothing
-   but Managr. Managr must be running. A tile (an app of its own) is in it
+   but Managr. Managr must be running, with pictures on: they're off until
+   the person turns on "Let agents take pictures" in Preferences › Write
+   Mods with AI (installing the Agent Skill or the `managr` command there
+   turns it on). If `managr shot` says shots are off, tell them that; don't
+   change settings.json to turn it on. A tile (an app of its own) is in it
    only with `--mod <name>`, while the tile is open. To open a
    launchable mod's tile (`"launch": true`, switched on), run
    `managr open <name>` (the same as the link `managr://open/<name>`).

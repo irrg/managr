@@ -4,10 +4,15 @@
 // until you click.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { section, row, button, iconButton, field, typeset } from "managr/ui";
+import { section, row, button, iconButton, toggle, field, typeset } from "managr/ui";
 import { revealMod, openInTerminal } from "managr";
 import { skillView, cliView } from "./prefs.js";
 import { ending, footnote } from "./parts.js";
+
+// What turning shots on lets agents see, in one line, and how the
+// installs turn it on.
+export const SHOTS_LINE = "managr shot sees what Managr shows: events, tab titles";
+export const SHOTS_NOTE = "Installing the skill or the command turns pictures on. Anything running as you can then take one.";
 
 // "Installed", with its check, in t.done.
 function done(t, text) {
@@ -42,6 +47,7 @@ export function aiPage(v, t) {
     !cliDone && v.cli?.state !== "missing" ? cli : null,
     v.aiError.skill ? { text: v.aiError.skill, tone: "alert" } : null,
     v.aiError.cli ? { text: v.aiError.cli, tone: "alert" } : null,
+    v.aiError.shots ? { text: v.aiError.shots, tone: "alert" } : null,
   ].filter((n) => n && n.text && n.text !== "Looking…");
   const made = v.made;
   return [
@@ -49,7 +55,14 @@ export function aiPage(v, t) {
       { heading: "Set up once" },
       setupRow(v, t, "skill", "Agent skill", "Teaches your agent the mod API and these design rules", skill, skillDone),
       setupRow(v, t, "cli", "managr command", "Lets your agent run, reload and check a mod", cli, cliDone),
+      row("Let agents take pictures", null, {
+        id: "ai-shots",
+        subtitle: SHOTS_LINE,
+        tall: true,
+        action: toggle(v.shots === true, { id: "allow-shots", guarded: true, label: "Let agents take pictures", onChange: (on, cx) => v.setShots(on, cx) }),
+      }),
     ),
+    footnote(t, SHOTS_NOTE, t.muted),
     ...notes.map((n) => footnote(t, n.text, n.tone === "alert" ? t.danger : t.muted)),
     cli.pathHelp
       ? section(

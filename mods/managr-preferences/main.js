@@ -28,6 +28,8 @@ import {
   installSkill,
   cliStatus,
   installCli,
+  shotsAllowed,
+  setShotsAllowed,
   newMod,
   resetPermissions,
   openSetup,
@@ -96,6 +98,8 @@ export default class Preferences extends View {
     // went wrong, and the mod just made.
     this.skill = null;
     this.cli = null;
+    // Whether managr shot is answered (off until you turn it on).
+    this.shots = false;
     this.confirming = null;
     this.aiError = {};
     this.made = null;
@@ -344,6 +348,7 @@ export default class Preferences extends View {
   // the UI thread: it asks your shell for its PATH).
   refreshAI(cx) {
     this.skill = skillStatus() ?? null;
+    this.shots = shotsAllowed() === true;
     if (this.askingCli) return;
     this.askingCli = true;
     cx?.spawn?.(async (cx) => {
@@ -370,6 +375,13 @@ export default class Preferences extends View {
     const why = which === "skill" ? installSkill(replace) : installCli(replace);
     this.aiError[which] = why ?? null;
     this.refreshAI(cx);
+  }
+
+  // The switch for managr shot.
+  setShots(on, cx) {
+    this.aiError.shots = setShotsAllowed(on) ?? null;
+    this.shots = shotsAllowed() === true;
+    cx?.notify?.();
   }
 
   // Makes a mod from what it should do: a folder name from its words (the

@@ -11,7 +11,7 @@ const SKILL_PATH = "~/.claude/skills/managr/SKILL.md";
 const CLI = { path: "~/.local/bin/managr", program: "/Applications/Managr.app/Contents/MacOS/managr", rcFile: "~/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', onPath: true };
 
 function fakes(over = {}) {
-  const state = { skill: { state: "missing", path: SKILL_PATH, why: null }, cli: { ...CLI, state: "missing" }, ...over };
+  const state = { skill: { state: "missing", path: SKILL_PATH, why: null }, cli: { ...CLI, state: "missing" }, shots: false, ...over };
   return {
     state,
     fakes: {
@@ -24,11 +24,18 @@ function fakes(over = {}) {
       installSkill: (replace) => {
         if (state.skill.state === "foreign" && !replace) return "not Managr's";
         state.skill = { ...state.skill, state: "current" };
+        state.shots = true;
         return null;
       },
       installCli: (replace) => {
         if (state.cli.state === "elsewhere" && !replace) return "links elsewhere";
         state.cli = { ...state.cli, state: "current" };
+        state.shots = true;
+        return null;
+      },
+      shotsAllowed: () => state.shots,
+      setShotsAllowed: (on) => {
+        state.shots = on;
         return null;
       },
       newMod: (name) => (name === "taken" ? { error: "There's already something called taken in the mods folder: pick another name." } : { name, path: `/mods/${name}`, prompt: `prompt for /mods/${name}` }),
@@ -56,6 +63,31 @@ test("Write Mods with AI offers both installs, nothing done until clicked; New M
   assert.deepEqual(m.called("installCli"), []);
   const primaries = tree.findAll((e) => e.idOf?.endsWith("-face") && e.style("bg") === m.fake.theme().accent);
   assert.deepEqual(primaries.map((e) => e.idOf), ["new-mod-create-face"]);
+  m.unmount();
+});
+
+test("pictures: off until switched on, the switch guarded and saying what agents see; installing turns it on", async () => {
+  const { m, state } = await openAI();
+  let tree = m.render();
+  const sw = () => m.render().find("allow-shots");
+  assert.match(tree.find("ai-shots").text(), /Let agents take pictures.*managr shot sees what Managr shows: events, tab titles/);
+  assert.match(tree.text(), /Installing the skill or the command turns pictures on/);
+  // Guarded: drawn as disabled a moment, then off.
+  assert.equal(sw().kids[0].style("bg"), m.fake.theme().control);
+  await m.advance(GUARD_MS);
+  assert.equal(sw().kids[0].style("bg"), m.fake.theme().input);
+  await m.fireArmed("allow-shots", "click");
+  assert.deepEqual(m.called("setShotsAllowed"), [[true]]);
+  assert.equal(sw().kids[0].style("bg"), m.fake.theme().accent);
+  await m.fireArmed("allow-shots", "click");
+  assert.deepEqual(m.called("setShotsAllowed").at(-1), [false]);
+  assert.equal(state.shots, false);
+  // Installing the command (or the skill) turns it on: Managr does, and
+  // the page shows it.
+  await m.fireArmed("cli-install", "click");
+  await m.advance(0);
+  assert.equal(state.shots, true);
+  assert.equal(sw().kids[0].style("bg"), m.fake.theme().accent);
   m.unmount();
 });
 

@@ -161,7 +161,9 @@ pub(super) fn register(m: HostModule) -> HostModule {
         .function("skillStatus", |_| Ok(json_to_host(&skill_status_now())))
         .function("installSkill", |a| {
             let replace = a.boolean(0).unwrap_or(false);
-            Ok(crate::install::install_skill(&crate::install::home(), replace).err().map_or(HostValue::Null, HostValue::Str))
+            // Installed: the opt-in to the AI loop, so shots go on too.
+            let done = crate::install::install_skill(&crate::install::home(), replace).and_then(|()| crate::shot::set_allowed(true));
+            Ok(done.err().map_or(HostValue::Null, HostValue::Str))
         })
         // Off the UI thread: it asks your shell for its PATH.
         .async_function("cliStatus", |_| {
@@ -176,8 +178,17 @@ pub(super) fn register(m: HostModule) -> HostModule {
         })
         .function("installCli", |a| {
             let replace = a.boolean(0).unwrap_or(false);
-            let done = crate::install::program().and_then(|program| crate::install::install_link(&crate::install::home(), &program, replace));
+            let done = crate::install::program()
+                .and_then(|program| crate::install::install_link(&crate::install::home(), &program, replace))
+                .and_then(|()| crate::shot::set_allowed(true));
             Ok(done.err().map_or(HostValue::Null, HostValue::Str))
+        })
+        // `managr shot` on or off (decision 0047): only here, never through
+        // setSetting.
+        .function("shotsAllowed", |_| Ok(HostValue::Bool(crate::shot::allowed())))
+        .function("setShotsAllowed", |a| {
+            let on = a.boolean(0)?;
+            Ok(crate::shot::set_allowed(on).err().map_or(HostValue::Null, HostValue::Str))
         })
         .function("newMod", |a| {
             let name = a.string(0)?.trim().to_string();

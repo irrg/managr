@@ -208,6 +208,19 @@ fn is_managrs(target: &Path, support: &Path) -> bool {
     program && (target.starts_with(support) || target.components().any(|c| c.as_os_str() == "Managr.app"))
 }
 
+/// Whether Managr's Agent Skill or its `managr` command is installed (by
+/// any Managr): the opt-in to the AI loop, which turns `managr shot` on
+/// (shot.rs). Says which, for the log.
+pub fn agent_loop_installed(home: &Path) -> Option<&'static str> {
+    if matches!(skill_status(home), Skill::Current | Skill::Outdated | Skill::Newer) {
+        return Some("the Agent Skill is installed");
+    }
+    let link = link_path(home);
+    let managrs = std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink())
+        && std::fs::read_link(&link).is_ok_and(|target| is_managrs(&target, &crate::paths::support_in(home)));
+    managrs.then_some("the managr command is installed")
+}
+
 /// Makes `~/.local/bin/managr` a link to `program`, making the folder if
 /// needed. `replace`: you said to replace a link that points elsewhere.
 pub fn install_link(home: &Path, program: &Path, replace: bool) -> Result<(), String> {
@@ -463,6 +476,31 @@ mod tests {
         assert!(program_in(Path::new("/Volumes/Managr/Managr.app")).is_err());
         assert!(program_in(Path::new("/private/var/folders/x/AppTranslocation/y/d/Managr.app")).is_err());
         assert!(program_in(&home.join("Nowhere.app")).is_err());
+    }
+
+    #[test]
+    fn the_skill_or_the_command_counts_as_the_ai_loop_installed() {
+        let home = temp_home("loop");
+        assert_eq!(agent_loop_installed(&home), None);
+        // A SKILL.md that isn't Managr's: not Managr's opt-in.
+        std::fs::create_dir_all(skill_dir(&home)).unwrap();
+        std::fs::write(skill_file(&home), "---\nname: managr\n---\nmy own\n").unwrap();
+        assert_eq!(agent_loop_installed(&home), None);
+        install_skill(&home, true).unwrap();
+        assert!(agent_loop_installed(&home).is_some_and(|w| w.contains("Skill")));
+        std::fs::remove_dir_all(home.join(".claude")).unwrap();
+        // A link to something else, or a file of yours: no.
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        symlink(home.join("other"), link_path(&home)).unwrap();
+        assert_eq!(agent_loop_installed(&home), None);
+        std::fs::remove_file(link_path(&home)).unwrap();
+        std::fs::write(link_path(&home), "#!/bin/sh").unwrap();
+        assert_eq!(agent_loop_installed(&home), None);
+        std::fs::remove_file(link_path(&home)).unwrap();
+        // A link to Managr's program, this copy or another.
+        let program = fake_app(&home);
+        install_link(&home, &program, false).unwrap();
+        assert!(agent_loop_installed(&home).is_some_and(|w| w.contains("command")));
     }
 
     #[test]

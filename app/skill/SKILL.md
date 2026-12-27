@@ -2,7 +2,7 @@
 name: managr
 description: "Use when making or changing Managr mods, the Managr rail or its sections, popovers and tiles, or Managr's settings (~/.config/managr/settings.json) on this Mac. Managr is a macOS signal manager whose whole UI is JavaScript mods; its `managr` command checks mods and takes pictures of them."
 ---
-<!-- managr-skill 4: installed by Managr (Preferences › Mods › Write Mods with AI), which updates it when you click Update. Delete this line to keep your own version: Managr then asks before replacing it. -->
+<!-- managr-skill 5: installed by Managr (Preferences › Mods › Write Mods with AI), which updates it when you click Update. Delete this line to keep your own version: Managr then asks before replacing it. -->
 
 # Managr
 
@@ -22,4 +22,6 @@ Everything is in `~/.config/managr`: read `AGENTS.md` there (and
 
 After every edit, run `managr check <mod folder>` until it passes. To see
 the result in the running app, `managr shot /tmp/managr-shot.png`, then
-look at the picture. Never call a mod done without a passing check.
+look at the picture (if it says shots are off, ask the person to turn on
+"Let agents take pictures" in Managr's Preferences › Write Mods with AI;
+don't turn it on yourself). Never call a mod done without a passing check.

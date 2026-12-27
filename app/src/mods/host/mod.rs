@@ -197,6 +197,7 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         // (`--theme`) picked.
         "themes" => json_to_host(&preferences::themes_json(&crate::theme::listing(std::path::Path::new("/nonexistent")), &crate::theme::current().name)),
         "skillStatus" => json_to_host(&serde_json::json!({ "state": "current", "path": "~/.claude/skills/managr/SKILL.md", "why": null, "sample": true })),
+        "shotsAllowed" => HostValue::Bool(false),
         "cliStatus" => json_to_host(&serde_json::json!({ "state": "missing", "path": "~/.local/bin/managr", "onPath": true, "rcFile": "~/.zshrc", "line": "", "sample": true })),
         _ => return None,
     })
@@ -449,6 +450,11 @@ fn build(id: &str, caller: crate::privileged::Caller, props: std::rc::Rc<std::ce
                     Some(HostValue::Str(b)) => b.clone(),
                     _ => name.clone(),
                 };
+                // Whether `managr shot` answers is Preferences' alone
+                // (setShotsAllowed, decision 0047), even with managrSettings.
+                if block == "managr" && key == crate::shot::SETTING {
+                    return Err(HostError::new(format!("only Preferences turns managr.{key} on or off")));
+                }
                 if block != name && !may_write(&name, &block) {
                     return Err(HostError::new(format!("{name} may not write {block}'s settings: add \"{block}\" to \"writes\" in its mod.json")));
                 }
@@ -518,7 +524,7 @@ mod tests {
         };
         let prefs = capped(PREFERENCES);
         prefs.validate().unwrap();
-        for f in ["modList", "setModEnabled", "saveModSettings", "removeMod", "resetPermissions", "relaunchManagr"] {
+        for f in ["modList", "setModEnabled", "saveModSettings", "removeMod", "resetPermissions", "relaunchManagr", "setShotsAllowed", "installSkill"] {
             assert!(!prefs.has(f), "{f}");
         }
         assert!(built(PREFERENCES, true).has("modList"));
@@ -528,6 +534,20 @@ mod tests {
         let args = herdr_shell::HostArguments::new([HostValue::Str("side".into()), HostValue::Str("left".into())]);
         let e = setup.call("setSetting", &args).err().expect("refused");
         assert!(e.message().contains("inside a mod of yours"), "{}", e.message());
+    }
+
+    #[test]
+    fn no_mod_turns_shots_on_through_set_setting() {
+        // Refused before anything is written, Preferences and built-ins too:
+        // only Preferences' setShotsAllowed does (decision 0047).
+        for (name, trusted) in [(PREFERENCES, true), ("rail", true), ("my-mod", false)] {
+            let m = built(name, trusted);
+            let args = herdr_shell::HostArguments::new([HostValue::Str("allowShots".into()), HostValue::Bool(true), HostValue::Str("managr".into())]);
+            let e = m.call("setSetting", &args).err().expect("refused");
+            assert!(e.message().contains("only Preferences"), "{name}: {}", e.message());
+        }
+        assert!(built(PREFERENCES, true).has("setShotsAllowed") && built(PREFERENCES, true).has("shotsAllowed"));
+        assert!(!built("rail", true).has("setShotsAllowed"));
     }
 
     #[test]

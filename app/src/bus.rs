@@ -9,7 +9,7 @@
 //! `{"op":"dismiss","source":…,"id":…}`, `{"op":"list"}`, and
 //! `{"op":"watch"}`, which then streams every change. `managr signal`
 //! sends them from a shell. `{"op":"shot"}` answers `managr shot`, and only
-//! it (shot.rs). Live signals and dismissals are kept in
+//! it, once shots are on (shot.rs). Live signals and dismissals are kept in
 //! `~/.config/managr/signals.json`, so a relaunch keeps them.
 
 use std::collections::BTreeMap;
@@ -320,9 +320,23 @@ fn connection(stream: UnixStream) {
                 Err(e) => json!({ "error": e.to_string() }),
             },
             // A picture of Managr's windows: only for Managr's own program
-            // (`managr shot`), since what Managr draws is yours to see.
+            // (`managr shot`), since what Managr draws is yours to see, and
+            // only once you've turned shots on (decision 0047): anything
+            // running as you can run that program.
             Ok(msg) if msg.get("op").and_then(Value::as_str) == Some("shot") => match crate::broker::caller_is_managr(&out) {
-                Ok(()) => crate::shot::ask(&msg),
+                Ok(_) if !crate::shot::allowed() => {
+                    eprintln!("managr: refused a shot: shots are off");
+                    json!({ "error": crate::shot::OFF })
+                }
+                Ok(pid) => {
+                    let answer = crate::shot::ask(&msg);
+                    if answer.get("error").is_none() {
+                        let windows: Vec<&str> = answer["windows"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                        let from = calling_app_of(pid).map(|app| format!(", run from {app}")).unwrap_or_default();
+                        eprintln!("managr: served a shot of {} to the managr command (pid {pid}{from})", windows.join(", "));
+                    }
+                    answer
+                }
                 Err(e) => {
                     eprintln!("managr: refused a shot: {e}");
                     json!({ "error": format!("only the managr command may ask for a shot ({e})") })
@@ -342,7 +356,11 @@ fn connection(stream: UnixStream) {
 /// herdr terminal descends from herdr-core's own bundle, so that counts as
 /// Herdr. None when nothing above is an app (launchd started it).
 pub fn calling_app() -> Option<String> {
-    let mut pid = std::process::id() as libc::c_int;
+    calling_app_of(std::process::id() as libc::c_int)
+}
+
+/// The app process `pid` runs inside, as calling_app says it for this one.
+pub fn calling_app_of(mut pid: libc::c_int) -> Option<String> {
     for _ in 0..32 {
         pid = parent(pid)?;
         if pid <= 1 {
