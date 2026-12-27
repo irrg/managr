@@ -7,6 +7,7 @@
   "description": "The bar at the screen's edge that holds the rest",
   "icon": "panel-right",
   "host": true,
+  "opens": ["popover", "app-menu"],
   "surface": {
     "edge": true,
     "shadow": true

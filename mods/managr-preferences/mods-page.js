@@ -1,15 +1,15 @@
 // Preferences › Mods, and one mod's page. The list: mods that need a look
-// (an `.error`, or a mod.json Managr can't use), those in the rail, the
-// rest, Managr's own; each row its icon, title, one line, switch and a
+// (an `.error`, or a mod.json Managr can't use), those in each host (the
+// rail…), those that open as an app, those shown nowhere, Managr's own; each row its icon, title, one line, switch and a
 // chevron to its page. A mod's page: on or off, its settings as controls
 // from its `settings` schema (lists and objects in the JSON editor, scoped
 // to its block), what it uses next to why, and its files.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Editor } from "gpui-base";
 import { section, row, button, toggle, iconTile, permission, field, typeset, rearmGuard } from "managr/ui";
-import { settings, setModEnabled, modList, showModLog, revealMod, copyMod, dropModCopy, setSetting, settingsProblem, openSystemSettings } from "managr";
+import { settings, hostedMods, setModEnabled, modList, showModLog, revealMod, copyMod, dropModCopy, setSetting, settingsProblem, openSystemSettings } from "managr";
 import {
-  railMods,
+  hostHoldings,
   modGroups,
   tileColor,
   settingControls,
@@ -55,8 +55,19 @@ function modRow(v, t, m) {
   });
 }
 
+// The hosts and what each holds now (prefs.js, hostHoldings).
+function hostsNow(v) {
+  let hosted = null;
+  try {
+    hosted = hostedMods() ?? null;
+  } catch {
+    hosted = null;
+  }
+  return hostHoldings(v.mods, hosted, (name) => settings(name));
+}
+
 export function modsPage(v, t) {
-  const g = modGroups(v.mods, railMods(settings("rail")));
+  const g = modGroups(v.mods, hostsNow(v));
   const problem = settingsProblem();
   return [
     problem ? footnote(t, `${problem}. Until it's fixed, every setting counts as unset; Managr won't write to it.`, t.danger).id("settings-problem") : null,
@@ -76,8 +87,9 @@ export function modsPage(v, t) {
           ),
         )
       : null,
-    g.rail.length ? section({ heading: "In the rail" }, ...g.rail.map((m) => modRow(v, t, m))) : null,
-    g.other.length ? section({ heading: "Other mods" }, ...g.other.map((m) => modRow(v, t, m))) : null,
+    ...g.hosts.map((h) => section({ heading: h.heading }, ...h.mods.map((m) => modRow(v, t, m)))),
+    g.app.length ? section({ heading: "Opens as an app" }, ...g.app.map((m) => modRow(v, t, m))) : null,
+    g.nowhere.length ? section({ heading: "Not shown anywhere" }, ...g.nowhere.map((m) => modRow(v, t, m))) : null,
     g.managr.length ? section({ heading: "Part of Managr", note: "Always on." }, ...g.managr.map((m) => modRow(v, t, m))) : null,
     section(
       { heading: "Your own" },
@@ -145,14 +157,18 @@ export function modPage(v, t) {
   const simple = controls.filter((c) => c.kind === "toggle" || c.kind === "number" || c.kind === "text");
   const choices = controls.filter((c) => c.kind === "choice");
   const editing = controls.filter((c) => c.kind === "editor");
-  const inRail = railMods(settings("rail")).has(m.name);
+  const hosts = hostsNow(v);
+  // The first host that holds it, as the Mods page groups it.
+  const shownIn = hosts.find((h) => h.holds.includes(m.name));
+  // A host's own page: what it holds, by title.
+  const holds = hosts.find((h) => h.name === m.name)?.holds.map((n) => v.mods.find((x) => x.name === n)?.title ?? n) ?? [];
   // Keep in Rail, for a launchable mod that's on (its app exists then).
   const keep = m.launch && m.enabled ? railKeep(settings("rail").sections, settings("windows").pinned, m.app) : null;
   const out = [];
   if (!m.fixed) {
     out.push(
       section(
-        row(inRail ? "Show in the rail" : "On", null, {
+        row(shownIn ? `Show in ${shownIn.place}` : "On", null, {
           action: toggle(m.enabled, {
             guarded: true,
             id: "mod-enabled",
@@ -196,6 +212,7 @@ export function modPage(v, t) {
     out.push(section({ heading: "Access" }, ...d.capabilities.map((cap) => accessRow(v, t, m, cap))));
   }
   out.push(...filesPart(v, t, m, keep));
+  if (holds.length) out.push(footnote(t, `Holds other mods: ${holds.join(", ")}`, t.dim).id("mod-holds"));
   if (m.notes?.length) out.push(footnote(t, m.notes.join(" · "), t.dim).id("mod-notes"));
   return out;
 }

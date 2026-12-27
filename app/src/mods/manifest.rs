@@ -336,24 +336,39 @@ pub fn is_yours(name: &str) -> bool {
     user_dir().join(name).join("mod.json").is_file()
 }
 
-/// Where routes place a mod, in words for people: "In popovers: all other
-/// apps", "In the rail and popovers: Music".
+/// Where routes place a mod, in words for people, by each host's title:
+/// "In the popover: all other apps", "In the rail: Music".
 pub fn placements(name: &str) -> Vec<String> {
     routes()
         .iter()
         .filter_map(|r| {
-            let rail = r.rail.as_deref() == Some(name);
-            let popover = r.popover.as_deref() == Some(name);
-            let place = match (rail, popover) {
-                (true, true) => "In the rail and popovers",
-                (true, false) => "In the rail",
-                (false, true) => "In popovers",
-                (false, false) => return None,
-            };
+            let hosts: Vec<&str> = [(r.rail.as_deref(), "rail"), (r.popover.as_deref(), "popover")]
+                .into_iter()
+                .filter(|(m, _)| *m == Some(name))
+                .map(|(_, host)| host)
+                .collect();
+            if hosts.is_empty() {
+                return None;
+            }
+            let places: Vec<String> = hosts.iter().map(|h| host_phrase(&title(h).unwrap_or_else(|| h.to_string()))).collect();
             let apps: Vec<String> = r.matches.iter().map(|m| app_words(m)).collect();
-            Some(format!("{place}: {}", apps.join(", ")))
+            Some(format!("In {}: {}", places.join(" and "), apps.join(", ")))
         })
         .collect()
+}
+
+/// A host's title as a place in a sentence: "Rail" is "the rail"; a title
+/// with capitals past its first letter ("Mission Control") keeps them.
+/// Preferences words its sections the same way (prefs.js, hostPhrase).
+pub fn host_phrase(title: &str) -> String {
+    let title = title.trim();
+    let mut chars = title.chars();
+    let Some(first) = chars.next() else { return "the host".into() };
+    let rest: String = chars.collect();
+    if rest.chars().any(|c| c.is_uppercase()) {
+        return format!("the {title}");
+    }
+    format!("the {}{rest}", first.to_lowercase())
 }
 
 /// One route pattern in words: `*` is all other apps, a bundle id is the
@@ -756,7 +771,7 @@ pub fn capabilities_with_why_in(dir: &std::path::Path) -> Vec<(String, Option<St
 
 /// Every field a mod.json may have (mods/README.md section 2; `fixed`,
 /// `host` and `service` are for Managr's own mods).
-pub const FIELDS: &[&str] = &["spec", "title", "description", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "fixed", "host", "service", "length", "popOut"];
+pub const FIELDS: &[&str] = &["spec", "title", "description", "icon", "card", "launch", "tile", "surface", "settings", "capabilities", "provides", "writes", "stack", "opens", "fixed", "host", "service", "length", "popOut"];
 
 /// The kinds of setting a schema can declare (section 2a).
 pub const SETTING_TYPES: &[&str] = &["boolean", "number", "string", "choice", "list", "object"];
@@ -820,6 +835,9 @@ pub fn problems(m: &serde_json::Value, yours: bool) -> Vec<String> {
         out.push(format!("\"provides\" must be one of: {}", KINDS.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ")));
     }
     let strings = |v: &Value| v.as_array().is_some_and(|l| l.iter().all(Value::is_string));
+    if m.get("opens").is_some_and(|w| !strings(w)) {
+        out.push("\"opens\" must be a list of mod names, such as [\"popover\"]".into());
+    }
     if m.get("writes").is_some_and(|w| !strings(w)) {
         out.push("\"writes\" must be a list of mod names, such as [\"windows\"]".into());
     }
@@ -941,6 +959,15 @@ pub(super) fn may_write(name: &str, block: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosts_title_reads_as_a_place() {
+        assert_eq!(host_phrase("Rail"), "the rail");
+        assert_eq!(host_phrase("Popover"), "the popover");
+        assert_eq!(host_phrase("Side bar"), "the side bar");
+        assert_eq!(host_phrase("Mission Control"), "the Mission Control");
+        assert_eq!(host_phrase(""), "the host");
+    }
 
     #[test]
     fn mods_whose_ids_clash_keep_one_and_refuse_the_rest() {

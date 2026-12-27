@@ -294,15 +294,74 @@ export function railMods(rail) {
   return out;
 }
 
-// The Mods page's groups: mods that need a look (a problem), those in the
-// rail, the others you can switch, and Managr's own (always on). Never
-// Preferences itself.
-export function modGroups(mods, inRail, self = "managr-preferences") {
+// The mods a host's settings say it holds, by name: the rail's from
+// railMods (its sections, items and routes), any other host's from its
+// `routes` (the mods routes put in its place; "none" is no mod).
+export function declaredMods(host, block) {
+  if (host === "rail") return railMods(block);
+  const out = new Set();
+  for (const r of Array.isArray(block?.routes) ? block.routes : []) if (r && typeof r.mod === "string" && r.mod !== "none") out.add(r.mod);
+  return out;
+}
+
+// A host's title as a place in a sentence: "Rail" is "the rail"; a title
+// with capitals past its first letter ("Mission Control") keeps them.
+// Managr words a mod's placements the same way (manifest.rs, host_phrase).
+export function hostPhrase(title) {
+  const s = String(title ?? "").trim();
+  if (!s) return "the host";
+  const rest = s.slice(1);
+  return /[A-Z]/.test(rest) ? `the ${s}` : `the ${s[0].toLowerCase()}${rest}`;
+}
+
+// The hosts and the mods each holds: every mod marked `host`, and any
+// mod Managr says embeds others (`hosted`, hostedMods(): what each shows
+// now, or null), each holding what it shows plus what its settings place
+// in it (declaredMods; `settingsOf(name)` reads a block) and what it, or a
+// mod it holds, opens as a surface (`opens`).
+// Only mods in the list, never the host itself. Most held first, then by
+// title: { name, title, heading ("In the rail"), place ("the rail"), holds: [names] }.
+export function hostHoldings(mods, hosted, settingsOf) {
+  const list = mods ?? [];
+  const known = new Set(list.map((m) => m.name));
+  const names = new Set(list.filter((m) => m.host).map((m) => m.name));
+  for (const [h, held] of Object.entries(hosted ?? {})) if (known.has(h) && Array.isArray(held) && held.length) names.add(h);
+  const out = [];
+  for (const name of names) {
+    const m = list.find((x) => x.name === name);
+    const held = new Set([...(Array.isArray(hosted?.[name]) ? hosted[name] : []), ...declaredMods(name, settingsOf(name))]);
+    // And what it, or a mod it holds, opens as a surface (mod.json `opens`).
+    for (const n of [name, ...held]) for (const o of list.find((x) => x.name === n)?.opens ?? []) held.add(o);
+    held.delete(name);
+    const place = hostPhrase(m?.title ?? name);
+    out.push({ name, title: m?.title ?? name, place, heading: `In ${place}`, holds: [...held].filter((n) => known.has(n)) });
+  }
+  return out.sort((a, b) => b.holds.length - a.holds.length || a.title.localeCompare(b.title));
+}
+
+// The Mods page's groups: mods that need a look (a problem); one group per
+// host, of the mods it holds (each mod in the first host that holds it);
+// those that open as an app (`launch`) or are drawn in those apps' windows
+// (`inTiles`: the title bar, a stack's parts); those shown nowhere; Managr's own
+// (always on). Never Preferences itself.
+export function modGroups(mods, hosts, self = "managr-preferences") {
   const list = (mods ?? []).filter((m) => m && m.name !== self);
+  const look = list.filter((m) => m.problem);
+  const free = list.filter((m) => !m.problem && !m.fixed);
+  const placed = new Set();
+  const byHost = (hosts ?? []).map((h) => {
+    const held = new Set(h.holds);
+    const group = free.filter((m) => held.has(m.name) && !placed.has(m.name));
+    group.forEach((m) => placed.add(m.name));
+    return { ...h, mods: group };
+  });
+  const app = free.filter((m) => !placed.has(m.name) && (m.launch || m.inTiles));
+  app.forEach((m) => placed.add(m.name));
   return {
-    look: list.filter((m) => m.problem),
-    rail: list.filter((m) => !m.problem && !m.fixed && inRail.has(m.name)),
-    other: list.filter((m) => !m.problem && !m.fixed && !inRail.has(m.name)),
+    look,
+    hosts: byHost.filter((h) => h.mods.length),
+    app,
+    nowhere: free.filter((m) => !placed.has(m.name)),
     managr: list.filter((m) => !m.problem && m.fixed),
   };
 }

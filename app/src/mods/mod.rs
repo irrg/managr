@@ -96,12 +96,22 @@ thread_local! {
     /// drawn in (embed.rs), so an embedded mod is never trusted beyond its
     /// host (MAN-37). Not listed: not trusted.
     static VIEW_TRUST: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, bool>> = std::cell::RefCell::default();
+    /// The mod each loaded view belongs to, and the key it's kept under,
+    /// by the same ids: what `Mod()` asks to know which host embeds what
+    /// (embed.rs, hosted()).
+    static VIEW_MOD: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, (String, String)>> = std::cell::RefCell::default();
 }
 
 /// Whether the mod a view belongs to runs trusted; None for a view no
 /// mod was loaded as (the caller treats that as not trusted).
 pub fn view_trusted(id: gpui::EntityId) -> Option<bool> {
     VIEW_TRUST.with_borrow(|t| t.get(&id).copied())
+}
+
+/// The mod a view belongs to and the key it's kept under; None for a
+/// view no mod was loaded as.
+pub fn view_mod(id: gpui::EntityId) -> Option<(String, String)> {
+    VIEW_MOD.with_borrow(|t| t.get(&id).cloned())
 }
 
 /// The ids a loaded root answers for in VIEW_TRUST.
@@ -189,7 +199,7 @@ impl Mods {
                 if is_trusted(name) && !trusted {
                     eprintln!("managr: {name} is drawn inside a mod of yours, so it runs without Managr's permissions or its own");
                 }
-                policy(name, key, cell, host_trusted).map_err(|e| e.to_string()).and_then(|policy| self.load_from(key, dir(name), policy, yours, trusted, window, cx))
+                policy(name, key, cell, host_trusted).map_err(|e| e.to_string()).and_then(|policy| self.load_from(name, key, dir(name), policy, yours, trusted, window, cx))
             }
         };
         // Yours get `<name>.error` in the mods folder while they fail.
@@ -237,7 +247,7 @@ impl Mods {
         let root = runtime.try_load(dir, window, cx).map_err(|e| format!("{e:#}"))?;
         root.update(cx, |r, cx| r.set_fit_content(true, cx));
         self.props.insert(key.to_string(), cell);
-        self.keep_root(key, &root, false, cx);
+        self.keep_root(name, key, &root, false, cx);
         Ok(root.into())
     }
 
@@ -275,12 +285,12 @@ impl Mods {
             .with_shared_storage_path(store)
             .with_host_module(crate::herdr_compat::module())
             .map_err(|e| e.to_string())?;
-        self.load_from(&format!("herdr:{name}"), dir, policy, None, false, window, cx)
+        self.load_from(&format!("herdr:{name}"), &format!("herdr:{name}"), dir, policy, None, false, window, cx)
     }
 
-    /// Loads the mod in `dir` kept as `name` (its key). `yours`: the mod's
+    /// Loads mod `mod_name` from `dir`, kept as `name` (its key). `yours`: the mod's
     /// name when it's one of yours, whose failed reloads write its `.error`.
-    fn load_from(&mut self, name: &str, dir: PathBuf, policy: Policy, yours: Option<&str>, trusted: bool, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
+    fn load_from(&mut self, mod_name: &str, name: &str, dir: PathBuf, policy: Policy, yours: Option<&str>, trusted: bool, window: &mut Window, cx: &mut App) -> Result<AnyView, String> {
         let runtime = self.runtime.as_ref().ok_or("mods are off")?;
         herdr_shell::policy::set_default(policy);
         let root = runtime.try_load(dir.clone(), window, cx).map_err(|e| format!("{e:#}"))?;
@@ -300,19 +310,24 @@ impl Mods {
                 Err(e) => eprintln!("managr: mod {name} won't reload on edits: {e:#}"),
             }
         }
-        self.keep_root(name, &root, trusted, cx);
+        self.keep_root(mod_name, name, &root, trusted, cx);
         Ok(root.into())
     }
 
     /// Keeps a loaded root by its key, and whether its views run trusted
     /// (VIEW_TRUST), in place of one loaded under that key before.
-    fn keep_root(&mut self, key: &str, root: &gpui::Entity<herdr_shell::ShellRoot>, trusted: bool, cx: &App) {
+    fn keep_root(&mut self, mod_name: &str, key: &str, root: &gpui::Entity<herdr_shell::ShellRoot>, trusted: bool, cx: &App) {
         self.untrust(key);
         self.roots.insert(key.to_string(), root.clone());
         let ids = view_ids(root, cx);
         VIEW_TRUST.with_borrow_mut(|t| {
             for id in ids {
                 t.insert(id, trusted);
+            }
+        });
+        VIEW_MOD.with_borrow_mut(|t| {
+            for id in ids {
+                t.insert(id, (mod_name.to_string(), key.to_string()));
             }
         });
         self.view_ids.insert(key.to_string(), ids);
@@ -323,6 +338,13 @@ impl Mods {
         if let Some(ids) = self.view_ids.remove(key) {
             // try_with: also run as the thread ends (Drop), after it's gone.
             let _ = VIEW_TRUST.try_with(|t| {
+                if let Ok(mut t) = t.try_borrow_mut() {
+                    for id in ids {
+                        t.remove(&id);
+                    }
+                }
+            });
+            let _ = VIEW_MOD.try_with(|t| {
                 if let Ok(mut t) = t.try_borrow_mut() {
                     for id in ids {
                         t.remove(&id);

@@ -56,6 +56,8 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
             }
             options.inside_yours = !trusted;
             options.opener = (!trusted).then(|| opener.name.clone());
+            // For Preferences › Mods: which host shows it (embed::hosted).
+            crate::embed::note_surface(&opener.name, &name);
             let id = crate::surface::next_id();
             // After the current event: a window can't open inside another's
             // handler without GPUI missing its first size.

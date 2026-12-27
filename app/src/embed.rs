@@ -93,6 +93,95 @@ thread_local! {
     static VIEWS: RefCell<HashMap<String, (String, Result<AnyView, String>)>> = RefCell::default();
     /// The mods a host of yours was refused, logged once each.
     static REFUSED: RefCell<std::collections::HashSet<String>> = RefCell::default();
+    /// By the same ids: the host that embeds each, the mod at the top of
+    /// the window (the rail, not the apps group inside it), for hosted().
+    static BY: RefCell<HashMap<String, String>> = RefCell::default();
+    /// The surfaces each mod has opened since Managr started (a popover,
+    /// a menu, a drag's ghost): by opener, the mods drawn in them.
+    static SURFACES: RefCell<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> = RefCell::default();
+    /// What publish_hosted() wrote last.
+    static PUBLISHED: RefCell<Option<serde_json::Value>> = const { RefCell::new(None) };
+}
+
+/// The host drawing now (the mod calling `Mod()`): itself, or, when it's
+/// embedded too, the host it's in. None for a view no mod was loaded as.
+fn drawing_host(window: &Window) -> Option<String> {
+    let (name, key) = mods::view_mod(window.current_view())?;
+    if mods::is_embedded_key(&key) {
+        return Some(BY.with_borrow(|b| b.get(&key).cloned()).unwrap_or(name));
+    }
+    Some(name)
+}
+
+/// Notes that mod `opener` opened a surface showing mod `name`.
+pub fn note_surface(opener: &str, name: &str) {
+    if opener != name {
+        SURFACES.with_borrow_mut(|s| s.entry(opener.to_string()).or_default().insert(name.to_string()));
+    }
+}
+
+/// Which mods each host shows, by host name, each list sorted: those it
+/// has embedded now and that loaded, and those in the surfaces it (or a
+/// mod embedded in it) has opened since Managr started. The hosts in this
+/// process (Managr's rail and popovers; a tile's are its own).
+pub fn hosted() -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
+    VIEWS.with_borrow(|v| {
+        BY.with_borrow(|by| {
+            for (id, (name, r)) in v {
+                if let (Some(host), Ok(_)) = (by.get(id), r)
+                    && host != name
+                {
+                    out.entry(host.clone()).or_default().insert(name.clone());
+                }
+            }
+        })
+    });
+    // A surface's opener, or the host it's embedded in (the apps group's
+    // drag ghost is the rail's).
+    let host_of = |opener: &str| out.iter().find(|(_, held)| held.contains(opener)).map(|(h, _)| h.clone()).unwrap_or_else(|| opener.to_string());
+    let surfaces: Vec<(String, String)> = SURFACES.with_borrow(|s| s.iter().flat_map(|(o, names)| names.iter().map(|n| (o.clone(), n.clone()))).collect());
+    let placed: Vec<(String, String)> = surfaces.into_iter().map(|(o, n)| (host_of(&o), n)).collect();
+    for (host, name) in placed {
+        if host != name {
+            out.entry(host).or_default().insert(name);
+        }
+    }
+    out.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect()
+}
+
+/// Where hosted() is left for Preferences, a process of its own.
+pub fn hosted_file() -> std::path::PathBuf {
+    crate::mods::support().join("hosted.json")
+}
+
+/// Leaves hosted() for Preferences (`hostedMods()`) when it changed, with
+/// this process's id, so a file left by a Managr that quit reads as
+/// nothing. Managr's own process only, each second.
+pub fn publish_hosted() {
+    let value = serde_json::json!({ "pid": std::process::id(), "hosts": hosted() });
+    if PUBLISHED.with_borrow(|p| p.as_ref() == Some(&value)) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(crate::mods::support());
+    match crate::settings::write_atomic(&hosted_file(), &value.to_string()) {
+        Ok(()) => PUBLISHED.with_borrow_mut(|p| *p = Some(value)),
+        Err(e) => eprintln!("managr: can't leave Preferences the mods hosts hold: {e}"),
+    }
+}
+
+/// What publish_hosted() left, if the Managr that left it still runs:
+/// `{ host: [mod, …] }`.
+pub fn read_hosted() -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(hosted_file()).ok()?;
+    hosted_if_running(&text, |pid| unsafe { libc::kill(pid, 0) == 0 })
+}
+
+/// The hosts in a hosted.json's text, if `alive` says its process runs.
+fn hosted_if_running(text: &str, alive: impl Fn(i32) -> bool) -> Option<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let pid = i32::try_from(v.get("pid")?.as_u64()?).ok()?;
+    (pid > 0 && alive(pid)).then(|| v.get("hosts").cloned()).flatten().filter(|h| h.is_object())
 }
 
 /// Whether a mod may be drawn embedded: switched on (Preferences › Mods),
@@ -144,6 +233,11 @@ fn view(args: Args, window: &mut Window, cx: &mut App) -> AnyElement {
         return div().into_any_element();
     }
     let id = embed_id(window.window_handle().window_id().as_u64(), &args.key, trusted);
+    if let Some(host) = drawing_host(window)
+        && BY.with_borrow(|b| b.get(&id) != Some(&host))
+    {
+        BY.with_borrow_mut(|b| b.insert(id.clone(), host));
+    }
     let mut props = args.props.clone();
     if let Some(p) = props.as_object_mut() {
         p.entry("place").or_insert("embedded".into());
@@ -280,6 +374,7 @@ fn unload(ids: &[String]) {
                 if let Some((name, _)) = v.remove(id) {
                     gone.push(name);
                 }
+                BY.with_borrow_mut(|b| b.remove(id));
             }
         });
         if let Some(h) = h.as_mut() {
@@ -299,6 +394,7 @@ fn unload(ids: &[String]) {
 pub fn forget_window(window_id: u64) {
     let prefix = format!("embed:{window_id}:");
     VIEWS.with_borrow_mut(|v| v.retain(|k, _| !k.starts_with(&prefix)));
+    BY.with_borrow_mut(|b| b.retain(|k, _| !k.starts_with(&prefix)));
     // And the mods themselves, or each popover opened leaves its embedded
     // mods (and their timers) running.
     // Not while the host is busy (a mod closing its window as it loads):
@@ -315,6 +411,15 @@ pub fn forget_window(window_id: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_json_reads_only_while_its_managr_runs() {
+        let text = r#"{ "pid": 42, "hosts": { "rail": ["apps", "trash"] } }"#;
+        assert_eq!(hosted_if_running(text, |p| p == 42), Some(serde_json::json!({ "rail": ["apps", "trash"] })));
+        assert_eq!(hosted_if_running(text, |_| false), None);
+        assert_eq!(hosted_if_running(r#"{ "pid": 0, "hosts": {} }"#, |_| true), None);
+        assert_eq!(hosted_if_running("nope", |_| true), None);
+    }
 
     #[test]
     fn a_host_of_yours_embeds_neither_preferences_nor_setup_nor_herdrs_mods() {

@@ -3,13 +3,14 @@
 // page's writes, the Mods page's groups, and one mod's page: its settings
 // drawn from its schema, a setting that needs another, and its access.
 import { test } from "node:test";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mount, defaultTheme } from "./harness.js";
-import { PAGES, startPage, railMods, modGroups, settingControls, splitTitle, parseNumber, isOn, tileColor, permissionWhy, permissionState } from "../mods/managr-preferences/prefs.js";
+import { PAGES, startPage, railMods, modGroups, hostHoldings, hostPhrase, declaredMods, settingControls, splitTitle, parseNumber, isOn, tileColor, permissionWhy, permissionState } from "../mods/managr-preferences/prefs.js";
 
 const t = defaultTheme();
 const mod = (name, over = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1), description: `${name} line`, problem: null, icon: "blocks", fixed: false, enabled: true, builtIn: true, yours: false, launch: false, app: `dev.irrg.managr.tile.${name}`, notes: [], ...over });
-const MODS = [mod("rail", { fixed: true }), mod("calendar"), mod("trash", { enabled: false }), mod("music"), mod("weather", { yours: true, builtIn: false, problem: "Stopped: error on line 12" }), mod("managr-preferences", { fixed: true })];
+const MODS = [mod("rail", { fixed: true, host: true }), mod("calendar"), mod("trash", { enabled: false }), mod("music"), mod("weather", { yours: true, builtIn: false, problem: "Stopped: error on line 12" }), mod("managr-preferences", { fixed: true })];
 
 const SCHEMA = {
   refresh: { type: "number", default: 2, unit: "s", min: 1, title: "How often to read, in seconds" },
@@ -103,11 +104,20 @@ test("Rail: the edges are choice tiles that write the rail's side; the Dock's sw
   m.unmount();
 });
 
+// The Mods page's section headings, in order.
+const HEADINGS = ["Needs a look", "In the rail", "In the popover", "Opens as an app", "Not shown anywhere", "Part of Managr", "Your own", "Other mods"];
+const headings = (tree) => {
+  const text = tree.text();
+  return HEADINGS.map((h) => [h, text.indexOf(h)]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]).map(([h]) => h);
+};
+
 test("Mods: needs a look first (Show Log), then the rail's mods, the others, Managr's own; never Preferences", async () => {
   const m = await open({ page: "mods" });
   const tree = m.render();
   const ids = tree.ids().filter((i) => /^mod-/.test(i));
   assert.deepEqual(ids, ["mod-weather", "mod-trash", "mod-music", "mod-calendar", "mod-rail"]);
+  // The rail is a host: its section is headed by its title.
+  assert.deepEqual(headings(tree), ["Needs a look", "In the rail", "Not shown anywhere", "Part of Managr", "Your own"]);
   assert.match(tree.find("mod-weather").text(), /Stopped: error on line 12/);
   await m.fire("log-weather", "click");
   assert.deepEqual(m.called("showModLog"), [["weather"]]);
@@ -192,6 +202,70 @@ test("a mod's page shows what it uses next to why, with Managr's permission for 
   m.unmount();
 });
 
+test("Mods: a section per host, by its title, from what it has embedded and its settings; then apps, then nowhere", async () => {
+  const mods = [
+    ...MODS,
+    mod("popover", { fixed: true, host: true }),
+    mod("notes"),
+    mod("clock"),
+    mod("wifi", { title: "Wi-Fi", launch: true }),
+    mod("timer", { launch: true }),
+  ];
+  const m = await open({
+    page: "mods",
+    mods,
+    // Managr says the rail has the clock embedded now, and the timer (an
+    // app too, but in the rail first); the popover's routes place notes.
+    settings: { popover: { routes: [{ match: ["*"], mod: "notes" }, { match: ["x"], mod: "none" }] } },
+    over: { hostedMods: () => ({ rail: ["clock", "timer"], popover: ["herdr:asks"] }) },
+  });
+  const tree = m.render();
+  assert.deepEqual(headings(tree), ["Needs a look", "In the rail", "In the popover", "Opens as an app", "Not shown anywhere", "Part of Managr", "Your own"]);
+  const ids = tree.ids().filter((i) => /^mod-/.test(i));
+  assert.deepEqual(ids, ["mod-weather", "mod-trash", "mod-music", "mod-clock", "mod-timer", "mod-notes", "mod-wifi", "mod-calendar", "mod-rail", "mod-popover"]);
+  m.unmount();
+});
+
+test("Mods: without Managr running, the hosts' settings alone place their mods", async () => {
+  const m = await open({ page: "mods", over: { hostedMods: () => null } });
+  assert.deepEqual(m.render().ids().filter((i) => /^mod-/.test(i)), ["mod-weather", "mod-trash", "mod-music", "mod-calendar", "mod-rail"]);
+  m.unmount();
+});
+
+test("a host's page says which mods it holds; a mod in another host says Show in it", async () => {
+  let m = await open({ page: "mod:rail", over: { hostedMods: () => ({ rail: ["calendar"] }) } });
+  assert.equal(m.render().find("mod-holds").text(), "Holds other mods: Calendar, Trash, Music");
+  m.unmount();
+  m = await open({ page: "mod:trash" });
+  assert.equal(m.render().find("mod-holds"), null);
+  m.unmount();
+  const mods = [...MODS, mod("popover", { fixed: true, host: true }), mod("notes")];
+  m = await open({ page: "mod:notes", mods, settings: { popover: { routes: [{ match: ["*"], mod: "notes" }] } } });
+  assert.match(m.render().text(), /Show in the popover/);
+  m.unmount();
+});
+
+test("a host holds what it and the mods in it open as surfaces (mod.json opens)", () => {
+  const mods = [mod("rail", { fixed: true, host: true, opens: ["menu"] }), mod("apps", { opens: ["ghost"] }), mod("menu"), mod("ghost"), mod("lonely")];
+  const hosts = hostHoldings(mods, null, () => ({ items: [] }));
+  assert.deepEqual(hosts[0].holds, ["apps", "menu", "ghost"]);
+  assert.deepEqual(modGroups(mods, hosts).nowhere.map((m) => m.name), ["lonely"]);
+});
+
+test("every built-in lists the surfaces it opens in its mod.json's opens", () => {
+  const dir = new URL("../mods/", import.meta.url);
+  for (const name of readdirSync(dir)) {
+    const manifest = new URL(`${name}/mod.json`, dir);
+    if (!existsSync(manifest)) continue;
+    const opens = JSON.parse(readFileSync(manifest, "utf8")).opens ?? [];
+    const opened = new Set();
+    for (const f of readdirSync(new URL(`${name}/`, dir)).filter((f) => f.endsWith(".js"))) {
+      for (const m of readFileSync(new URL(`${name}/${f}`, dir), "utf8").matchAll(/openSurface\("([^"]+)"/g)) opened.add(m[1]);
+    }
+    for (const o of opened) assert.ok(opens.includes(o), `${name} opens ${o}: add it to its mod.json's opens`);
+  }
+});
+
 test("Edit a Copy and Use Built-in stay on a mod's page", async () => {
   let m = await open({ page: "mod:music" });
   await m.fire("copy-mod", "click");
@@ -207,8 +281,24 @@ test("Edit a Copy and Use Built-in stay on a mod's page", async () => {
 test("the pure parts: rail mods, groups, controls, titles, numbers", () => {
   assert.deepEqual([...railMods({ sections: [{ apps: [] }, { items: ["trash", "wifi"] }, { mod: "calendar" }], routes: [{ mod: "none" }, { mod: "music" }] })], ["apps", "trash", "wifi", "calendar", "music"]);
   assert.deepEqual([...railMods({ items: ["trash"] })], ["apps", "trash"]);
-  const g = modGroups(MODS, new Set(["trash"]));
-  assert.deepEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((x) => x.name)])), { look: ["weather"], rail: ["trash"], other: ["calendar", "music"], managr: ["rail"] });
+  const hosts = hostHoldings(MODS, null, (name) => (name === "rail" ? { items: ["trash"] } : {}));
+  assert.deepEqual(hosts, [{ name: "rail", title: "Rail", place: "the rail", heading: "In the rail", holds: ["trash"] }]);
+  const g = modGroups(MODS, hosts);
+  assert.deepEqual(g.hosts.map((h) => [h.heading, h.mods.map((x) => x.name)]), [["In the rail", ["trash"]]]);
+  assert.deepEqual([g.look, g.app, g.nowhere, g.managr].map((l) => l.map((x) => x.name)), [["weather"], [], ["calendar", "music"], ["rail"]]);
+  // A mod that embeds others is a host though its mod.json doesn't say so;
+  // an empty host has no group; a launchable mod no host holds opens as an app.
+  const more = [...MODS, mod("shelf"), mod("timer", { launch: true }), mod("titlebar", { inTiles: true })];
+  const h2 = hostHoldings(more, { shelf: ["music", "shelf"], gone: ["x"] }, () => ({}));
+  assert.deepEqual(h2.map((h) => [h.name, h.holds]), [["shelf", ["music"]], ["rail", []]]);
+  const g2 = modGroups(more, h2);
+  assert.deepEqual(g2.hosts.map((h) => h.heading), ["In the shelf"]);
+  assert.deepEqual(g2.app.map((x) => x.name), ["timer", "titlebar"]);
+  assert.deepEqual(g2.nowhere.map((x) => x.name), ["calendar", "trash", "shelf"]);
+  assert.equal(hostPhrase("Rail"), "the rail");
+  assert.equal(hostPhrase("Mission Control"), "the Mission Control");
+  assert.deepEqual([...declaredMods("popover", { routes: [{ mod: "music" }, { mod: "none" }] })], ["music"]);
+  assert.deepEqual([...declaredMods("rail", { items: ["trash"] })], ["apps", "trash"]);
   const c = settingControls(SCHEMA, { chart: false });
   assert.deepEqual(c.map((x) => [x.key, x.kind, x.disabled]), [["refresh", "number", false], ["chart", "toggle", false], ["style", "choice", true], ["label", "text", false], ["hosts", "editor", false], ["spaces_only", "toggle", false]]);
   // Needs a setting that's unset falls back to its default.

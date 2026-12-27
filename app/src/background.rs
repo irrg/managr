@@ -54,6 +54,8 @@ pub fn start(cx: &mut App) {
                     each_second(&mut seen);
                     // Embedded mods switched off since they loaded go.
                     crate::embed::sweep();
+                    // Which mods each host holds, for Preferences › Mods.
+                    crate::embed::publish_hosted();
                 }
             });
         }

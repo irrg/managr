@@ -189,12 +189,9 @@ fn check_answer(name: &str, schema: &serde_json::Value) -> Option<HostValue> {
         // themes that ship; permissions in each state.
         "permissions" => json_to_host(&preferences_sample_permissions()),
         "modList" => json_to_host(&preferences_sample_mods()),
-        "modDetail" => json_to_host(&serde_json::json!({
-            "schema": { "refresh": { "type": "number", "default": 2, "unit": "s", "min": 1, "title": "How often to read Wi-Fi" }, "bars": { "type": "boolean", "default": true, "title": "Show the traffic chart" }, "style": { "type": "choice", "options": ["bars", "line"], "default": "bars", "needs": "bars", "title": "How the chart is drawn" } },
-            "values": { "refresh": 2, "bars": true, "style": "bars" },
-            "capabilities": [{ "name": "location", "why": "Shows your network's name. Managr doesn't use or store where you are." }],
-            "sample": true,
-        })),
+        // Nothing drawn in a check: Preferences reads the hosts' settings.
+        "hostedMods" => HostValue::Null,
+        "modDetail" => json_to_host(&preferences_sample_detail()),
         // The themes that ship (none of yours), the one the check uses
         // (`--theme`) picked.
         "themes" => json_to_host(&preferences::themes_json(&crate::theme::listing(std::path::Path::new("/nonexistent")), &crate::theme::current().name)),
@@ -210,16 +207,36 @@ fn preferences_sample_mods() -> serde_json::Value {
     let one = |name: &str, title: &str, icon: &str, description: &str, enabled: bool, problem: Option<&str>| {
         serde_json::json!({
             "name": name, "title": title, "icon": icon, "description": description, "problem": problem, "fixed": false, "enabled": enabled,
-            "builtIn": problem.is_none(), "yours": problem.is_some(), "launch": false, "app": format!("{}{name}", crate::tile::TILE_PREFIX), "notes": [], "sample": true,
+            "builtIn": problem.is_none(), "yours": problem.is_some(), "launch": false, "host": false, "opens": [], "inTiles": false, "app": format!("{}{name}", crate::tile::TILE_PREFIX), "notes": [], "sample": true,
         })
     };
+    // Launchable, as the built-in is: Opens as an app.
+    let mut wifi = one("wifi", "Wi-Fi", "wifi", "Signal, addresses and traffic", true, None);
+    wifi["launch"] = true.into();
+    // The rail, a host (Part of Managr), and its apps group.
+    let mut rail = one("rail", "Rail", "panel-right", "The bar at the screen's edge that holds the rest", true, None);
+    rail["fixed"] = true.into();
+    rail["host"] = true.into();
     serde_json::json!([
+        rail,
+        one("apps", "Apps", "app-window", "Apps you keep in the rail, and everything open", true, None),
         one("weather", "Weather", "cloud-sun", "Today's forecast", true, Some("Stopped: error on line 12")),
         one("calendar", "Calendar", "calendar", "Today's date and next event", true, None),
-        one("wifi", "Wi-Fi", "wifi", "Signal, addresses and traffic", true, None),
+        wifi,
         one("trash", "Trash", "trash-2", "Shows when it isn't empty", false, None),
         one("music", "Music", "music", "What's playing, with play and skip", false, None),
     ])
+}
+
+/// One mod's page in a check (modDetail): a few settings, and one
+/// capability (a mod Managr has gets its own).
+fn preferences_sample_detail() -> serde_json::Value {
+    serde_json::json!({
+        "schema": { "refresh": { "type": "number", "default": 2, "unit": "s", "min": 1, "title": "How often to read Wi-Fi" }, "bars": { "type": "boolean", "default": true, "title": "Show the traffic chart" }, "style": { "type": "choice", "options": ["bars", "line"], "default": "bars", "needs": "bars", "title": "How the chart is drawn" } },
+        "values": { "refresh": 2, "bars": true, "style": "bars" },
+        "capabilities": [{ "name": "location", "why": "Shows your network's name. Managr doesn't use or store where you are." }],
+        "sample": true,
+    })
 }
 
 /// Preferences' permissions in a check: one of each state, as samples.
@@ -344,7 +361,33 @@ fn inert(m: HostModule, schema: serde_json::Value, mod_name: &str, declared: Vec
                 {
                     crate::privileged::check(&who, &declared, &serde_json::json!({ "op": crate::privileged::READ_SETTINGS })).map_err(HostError::new)?;
                 }
+                // Another mod's block: its own schema's defaults, as a fresh
+                // Managr has them (Preferences reads the rail's).
+                if let Some(HostValue::Str(block)) = a.get(0)
+                    && *block != who
+                    && mod_name_ok(block)
+                    && exists(block)
+                {
+                    let theirs = manifest(block).get("settings").cloned().unwrap_or_default();
+                    return Ok(check_answer("settings", &theirs).unwrap_or(HostValue::Null));
+                }
                 Ok(check_answer("settings", &schema).unwrap_or(HostValue::Null))
+            });
+            continue;
+        }
+        // One mod's page in Preferences: the sample's settings, and what
+        // the mod named declares when it's one Managr has (its mod.json).
+        if name == "modDetail" {
+            m = m.function(name, |a| {
+                let mut detail = preferences_sample_detail();
+                if let Ok(mod_name) = a.string(0)
+                    && mod_name_ok(mod_name)
+                    && exists(mod_name)
+                {
+                    let caps: Vec<serde_json::Value> = capability_reasons(mod_name).into_iter().map(|(c, why)| serde_json::json!({ "name": c, "why": why })).collect();
+                    detail["capabilities"] = caps.into();
+                }
+                Ok(json_to_host(&detail))
             });
             continue;
         }

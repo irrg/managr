@@ -54,6 +54,14 @@ pub(super) fn register(m: HostModule) -> HostModule {
                         "problem": mod_problem(name),
                         "icon": icon(name).filter(|i| crate::assets::has_icon(i)).unwrap_or_else(|| "blocks".into()),
                         "fixed": is_fixed(name),
+                        // A place mods go (`"host": true`): Preferences gives
+                        // each a section of the mods it holds.
+                        "host": is_host(name),
+                        // The mods it opens as surfaces (mod.json `opens`).
+                        "opens": manifest(name).get("opens").and_then(|o| o.as_array()).map(|o| o.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default(),
+                        // Drawn in mods' own windows (tiles): the title strip
+                        // atop each, or a part of a stack.
+                        "inTiles": name == "titlebar" || names.iter().any(|n| stack(n).is_some_and(|s| s.contains(name))),
                         "enabled": is_enabled(name),
                         "builtIn": built_in,
                         "yours": is_yours(name),
@@ -66,6 +74,19 @@ pub(super) fn register(m: HostModule) -> HostModule {
                 })
                 .collect();
             Ok(json_to_host(&serde_json::Value::Array(list)))
+        })
+        // Which mods each host of Managr's has embedded now (embed.rs,
+        // publish_hosted): null when Managr isn't running.
+        .function("hostedMods", |_| {
+            thread_local! {
+                static READ: std::cell::RefCell<Option<(std::time::Instant, Option<serde_json::Value>)>> = const { std::cell::RefCell::new(None) };
+            }
+            if let Some(v) = READ.with_borrow(|r| r.as_ref().filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(1)).map(|(_, v)| v.clone())) {
+                return Ok(v.map(|v| json_to_host(&v)).unwrap_or(HostValue::Null));
+            }
+            let v = crate::embed::read_hosted();
+            READ.with_borrow_mut(|r| *r = Some((std::time::Instant::now(), v.clone())));
+            Ok(v.map(|v| json_to_host(&v)).unwrap_or(HostValue::Null))
         })
         .function("setModEnabled", |a| {
             let (name, on) = (a.string(0)?.to_owned(), a.boolean(1)?);

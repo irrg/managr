@@ -6,7 +6,11 @@
 pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   /** Every installed mod, Managr's own (always on) first: for Preferences.
    * `notes` say what it is ("Built in", "A place mods go"…). */
-  export function modList(): { name: string; title: string; description: string | null; problem: string | null; icon: string; fixed: boolean; enabled: boolean; builtIn: boolean; yours: boolean; launch: boolean; app: string; notes: string[] }[];
+  export function modList(): { name: string; title: string; description: string | null; problem: string | null; icon: string; fixed: boolean; enabled: boolean; builtIn: boolean; yours: boolean; launch: boolean; host: boolean; opens: string[]; inTiles: boolean; app: string; notes: string[] }[];
+  /** Which mods each host of Managr's (the rail, popovers) has embedded
+   * now, by the host's name: `{ rail: ["apps", "trash"] }`. Null when
+   * Managr isn't running. */
+  export function hostedMods(): Record<string, string[]> | null;
   /** One mod's page: its settings' schema (those it offers now), their
    * values with defaults filled in, and what it declares it uses. */
   export function modDetail(name: string): { schema: Record<string, { type: string; default: any; title: string; options?: any[]; unit?: string; min?: number; max?: number; needs?: string }>; values: Record<string, any>; capabilities: { name: string; why: string | null }[] };

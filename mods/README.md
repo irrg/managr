@@ -26,7 +26,7 @@ Kinds go by role, not by location: the same view can be an app's icon in the rai
 | Kind | What it does | How `mod.json` marks it | Examples |
 | --- | --- | --- | --- |
 | **view** | Draws. Any host can place it. | The default: a `main.js` exporting a `View` (section 3). `launch` lets it open as a tile, `tile` sets that window's size, `length` sizes it as a rail section, `card: false` shows a rail item's title on hover instead of its card (section 2). | `calendar`, `music`, `trash`, `wifi`, `pomodoro` (section 10) |
-| **host** | Embeds views and decides their places, sizes and props, possibly through routes. | A view whose `main.js` draws other mods with `Mod()` (section 8b); routes, if it has them, are a `routes` setting. Managr's own hosts also say `"host": true`: always on, listed in Preferences as "A place mods go". | `rail`, `popover` (section 8) |
+| **host** | Embeds views and decides their places, sizes and props, possibly through routes. | A view whose `main.js` draws other mods with `Mod()` (section 8b); routes, if it has them, are a `routes` setting. Managr's own hosts also say `"host": true`: always on, listed in Preferences as "A place mods go". Preferences › Mods groups mods by the host that holds them, under "In the" and the host's `title` ("In the rail"): what it has embedded while Managr runs, plus what its settings place in it (its `routes`; the rail's sections). | `rail`, `popover` (section 8) |
 | **service** | No view: facts, settings or a provider other mods ask. | `"service": true` (Managr's own; no `main.js`, always on), or `"provides": "spaces"` for a spaces provider (section 6a), which may draw as well. | `windows` (its `pinned` setting); a spaces provider you add |
 | **stack** | Views shown together, top to bottom in one tile. | `"stack": [names]`; needs no `main.js`; usually with `launch`. | none built in; `["titlebar", "music"]` makes one |
 
@@ -103,6 +103,7 @@ Mods reload when you save, once they have loaded. A new folder is picked up the 
 | `capabilities` | for some calls | What the mod uses that macOS asks permission for. See section 2b. |
 | `provides` | no | `"spaces"`: this mod is the spaces provider (section 6a). It may share `spaces.*` keys and takes requests from `nextRequest()`. |
 | `writes` | no | Other mods' settings blocks this mod may change with `setSetting(key, value, block)`, such as `["windows"]`. |
+| `opens` | no | The mods this one opens with `openSurface()`, such as `["popover", "app-menu"]`: Preferences › Mods lists them with the host that shows this mod. |
 | `stack` | no | Makes this mod a stack of others, drawn top to bottom in one tile. Each entry is a mod name, or `herdr:<name>` for one of herdr's mods. A stack doesn't need its own `main.js`. Put `titlebar` first to give the tile a title strip you can drag. |
 | `host`, `service`, `fixed` | no | For Managr's own mods: `true` makes the mod always on (it can't be switched off). `host` marks a place mods go (the rail, popovers), `service` a mod that draws nothing and needs no `main.js` (`windows`), `fixed` a mod that's part of Managr (the window preview, Preferences). |
 
