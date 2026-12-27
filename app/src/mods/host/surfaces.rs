@@ -116,6 +116,19 @@ pub(super) fn register(m: HostModule, caller: crate::privileged::Caller) -> Host
         // screen, the key window, and nothing over it (MAN-41). managr/ui's
         // guarded buttons arm on it.
         .function("windowClear", |_| Ok(HostValue::Bool(herdr_shell::with_current(|window, _| crate::pin::window_clear(window)).unwrap_or(false))))
+        // The window's frame, to tell it moved (managr/ui's guarded
+        // controls wait again), and the app over it, for their hint.
+        .function("windowFrame", |_| {
+            let frame = herdr_shell::with_current(|window, _| {
+                let b = window.bounds();
+                (f64::from(b.origin.x.as_f32()), f64::from(b.origin.y.as_f32()), f64::from(b.size.width.as_f32()), f64::from(b.size.height.as_f32()))
+            });
+            Ok(match frame {
+                Some((x, y, w, h)) => HostObject::new().field("x", x).field("y", y).field("width", w).field("height", h).into(),
+                None => HostValue::Null,
+            })
+        })
+        .function("windowCoveredBy", |_| Ok(herdr_shell::with_current(|window, _| crate::pin::window_covered_by(window)).flatten().map_or(HostValue::Null, HostValue::Str)))
         .function("frontWindow", |a| {
             Ok(match crate::pin::front_window_of(a.number(0)? as i32) {
                 Some(id) => HostValue::from(id as f64),

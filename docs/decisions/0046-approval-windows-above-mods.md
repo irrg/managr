@@ -79,9 +79,12 @@ Allow change what Managr may do on your Mac.
 - Setup's card, made key as it opens, takes the keyboard from the app in
   front until you click elsewhere.
 - Nothing says why a guarded button stays off when another app's window
-  covers it (an overlay, a screen-sharing frame).
+  covers it (an overlay, a screen-sharing frame). Since 2026-12-26: after
+  2 s covered, a held control names the app over it (`windowCoveredBy()`,
+  the window server's owner name, no Screen Recording).
 - Preferences, while key, sits above the Dock and notification banners, and
   Mission Control may treat it as a floating window.
-- Not covered: moving the window doesn't re-arm it; the menu bar item and
+- Not covered: moving the window doesn't re-arm it (since 2026-12-26 it
+  does: a move or resize starts every wait over); the menu bar item and
   keyboard shortcuts aren't guarded; a mod's own settings switches on its
   page aren't guarded.

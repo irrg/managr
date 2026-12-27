@@ -354,6 +354,74 @@ test("button: guarded works only once its window has been clear for GUARD_MS, an
   m.fake.windowClear = () => true;
 });
 
+test("guarded: covered for HINT_MS, it says which app covers it; moving the window starts the wait over", async () => {
+  const { watchGuard, guardArmed, guardHint, GUARD_MS, HINT_MS } = ui;
+  let clear = true;
+  let frame = { x: 10, y: 20, width: 400, height: 300 };
+  let cover = "Notes";
+  let asked = 0;
+  m.fake.windowClear = () => clear;
+  m.fake.windowFrame = () => frame;
+  m.fake.windowCoveredBy = () => (asked++, cover);
+  let done = 0;
+  const draw = () => button("Install", { id: "h", guarded: true, onClick: () => done++ });
+  const sw = () => toggle(false, { id: "hs", guarded: true, onChange: noop });
+  watchGuard(m.cx);
+  draw();
+  sw();
+  await m.advance(GUARD_MS * 2);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 1);
+  // Covered: held, and quiet about it for a while (who covers it isn't asked yet).
+  clear = false;
+  await m.advance(100);
+  draw();
+  sw();
+  await m.advance(HINT_MS - 300);
+  assert.equal(guardHint(), null);
+  assert.equal(draw().find(/^Covered by/), null);
+  assert.equal(asked, 0);
+  // Past HINT_MS: the hint, beside the button and the switch, in muted footnote.
+  const before = m.cx.notified;
+  await m.advance(400);
+  assert.ok(m.cx.notified > before, "redrawn with the hint");
+  assert.equal(guardHint(), "Covered by Notes. Move it to use this.");
+  const hint = draw().find(/^Covered by Notes\. Move it to use this\.$/);
+  assert.ok(hint);
+  assert.equal(hint.style("text_color"), t.muted);
+  assert.ok(draw().find("h"), "the button is still there, by its id");
+  assert.ok(sw().find(/^Covered by Notes/));
+  // Covered by nothing Managr can name (not key, say): no hint.
+  cover = null;
+  await m.advance(100);
+  assert.equal(guardHint(), null);
+  // Clear again: the hint goes, and the wait runs as before.
+  cover = "Notes";
+  clear = true;
+  await m.advance(100);
+  assert.equal(guardHint(), null);
+  assert.equal(draw().find(/^Covered by/), null);
+  await m.advance(GUARD_MS * 2);
+  assert.equal(guardArmed(), true);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 2);
+  // Moved: every guarded control waits again.
+  frame = { ...frame, x: 200 };
+  await m.advance(100);
+  assert.equal(guardArmed(), false, "moved: waiting again");
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 2, "a click just after a move doesn't land");
+  await m.advance(GUARD_MS * 2);
+  draw().handlers.click({}, m.cx);
+  assert.equal(done, 3);
+  // Standing still is no move.
+  await m.advance(GUARD_MS);
+  assert.equal(guardArmed(), true);
+  m.fake.windowClear = () => true;
+  m.fake.windowFrame = () => null;
+  m.fake.windowCoveredBy = () => null;
+});
+
 test("permission: Allow can be guarded", () => {
   ui.rearmGuard();
   const allow = permission("Window access", { state: "needed", guarded: true, onAllow: noop }).find("permission-window-access-allow");

@@ -155,6 +155,15 @@ pub(super) const DECLARATIONS: &str = r#"declare module "managr" {
    * managr/ui's `guarded` buttons work only once it's been true for half a
    * second. True in a check. */
   export function windowClear(): boolean;
+  /** The frame of the window this mod is drawn in, in points from the
+   * main screen's top left (null when it has none). managr/ui's guarded
+   * controls wait again when it moves. A fixed frame in a check. */
+  export function windowFrame(): Rect | null;
+  /** The name of the app whose window covers the one this mod is drawn
+   * in (the frontmost that overlaps it), or null when nothing does. Only
+   * apps' names, never windows' titles. managr/ui's guarded controls show
+   * it in their hint. Null in a check. */
+  export function windowCoveredBy(): string | null;
   /** A value mods share (null if unset), kept in memory while Managr
    * runs: for mods that work together, like two app groups sharing a drag.
    * Any mod reads the rail's keys (rail.frame, lit, app-drag, app-drop),

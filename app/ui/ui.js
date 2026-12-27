@@ -10,7 +10,7 @@
 // is built. Don't edit the copy: Managr rewrites it.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input } from "gpui-base";
-import { theme, props, tiles, openTile, closeWindow, shared, share, windowClear, checking } from "managr";
+import { theme, props, tiles, openTile, closeWindow, shared, share, windowClear, windowFrame, windowCoveredBy, checking } from "managr";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -283,6 +283,23 @@ const held = new Set();
 // Guarded controls drawn since the last rearmGuard(): on screen when the
 // window becomes clear, so their wait starts then.
 const drawn = new Set();
+/** How long a guarded control waits, its window covered, before it says what covers it. */
+export const HINT_MS = 2000;
+// Since when the window hasn't been clear, or null; the window's frame
+// at the last sample; and the app covering it, once HINT_MS has passed.
+let blockedSince = null;
+let lastFrame = null;
+let coveredBy = null;
+
+// The window's frame as "x,y,w,h", or null.
+function frameKey() {
+  try {
+    const f = windowFrame?.();
+    return f ? `${f.x},${f.y},${f.width},${f.height}` : null;
+  } catch {
+    return null;
+  }
+}
 
 function sampleGuard() {
   let clear = false;
@@ -291,13 +308,50 @@ function sampleGuard() {
   } catch {
     clear = false;
   }
+  // Moved (or resized): every guarded control waits again, as when the
+  // window has just become clear.
+  const frame = frameKey();
+  const moved = frame !== null && lastFrame !== null && frame !== lastFrame;
+  lastFrame = frame ?? lastFrame;
   if (!clear) {
     clearSince = null;
     shownSince.clear();
-  } else if (clearSince === null) {
+    if (blockedSince === null) blockedSince = Date.now();
+  } else if (clearSince === null || moved) {
     clearSince = Date.now();
+    shownSince.clear();
     for (const id of drawn) shownSince.set(id, clearSince);
   }
+  if (clear) blockedSince = null;
+  // Who covers it, asked only once it's waited HINT_MS with controls held.
+  coveredBy = null;
+  if (blockedSince !== null && held.size > 0 && Date.now() - blockedSince >= HINT_MS) {
+    try {
+      const by = windowCoveredBy?.();
+      coveredBy = typeof by === "string" && by ? by : null;
+    } catch {
+      coveredBy = null;
+    }
+  }
+}
+
+/** What a held guarded control says beside it: null, or, once its window has been covered for HINT_MS, which app covers it. */
+export function guardHint() {
+  if (inCheck() || coveredBy === null) return null;
+  return `Covered by ${coveredBy}. Move it to use this.`;
+}
+
+// A held guarded control with its hint under it, when there is one.
+function hinted(el, holding) {
+  const hint = holding ? guardHint() : null;
+  if (!hint) return el;
+  const t = theme();
+  return v_flex()
+    .flex_none()
+    .items_end()
+    .gap(t.space["1"])
+    .child(el)
+    .child(type(div(), t.type.footnote).whitespace_nowrap().text_color(t.muted).child(text(hint)));
 }
 
 const inCheck = () => checking?.() === true;
@@ -369,17 +423,24 @@ export function rearmGuard() {
  */
 export function watchGuard(cx) {
   clearSince = null;
+  blockedSince = null;
+  lastFrame = null;
+  coveredBy = null;
   shownSince.clear();
   held.clear();
   drawn.clear();
   sampleGuard();
   let was = guardArmed();
+  let hint = guardHint();
   cx.timer.every(GUARD_EVERY, (cx) => {
     sampleGuard();
     const now = guardArmed();
-    // Redrawn when the window arms or goes off, or a held control arms.
-    if (now !== was || [...held].some((id) => controlArmed(id))) {
+    const said = guardHint();
+    // Redrawn when the window arms or goes off, a held control arms, or
+    // the hint changes.
+    if (now !== was || said !== hint || [...held].some((id) => controlArmed(id))) {
       was = now;
+      hint = said;
       cx.notify();
     }
   });
@@ -460,7 +521,7 @@ export function button(label, o = {}) {
     el.on_hover((inside, cx) => {
       if (!inside && armed.delete(o.id)) cx?.notify?.();
     });
-  return mark(el, { tall: true });
+  return mark(hinted(el, holding), { tall: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -537,7 +598,7 @@ export function toggle(on, o = {}) {
   if (!o.id) return mark(face, info);
   const flip = (e, cx) => o.onChange?.(!on, cx);
   const el = ringed(o.id, face, s.radius, { disabled: !live, onClick: o.guarded === true && live ? guard(o.id, flip) : flip, label: o.label }).selected(!!on);
-  return mark(el, info);
+  return mark(hinted(el, holding), info);
 }
 
 // ---------------------------------------------------------------------------

@@ -93,6 +93,23 @@ pub fn window_clear(window: &gpui::Window) -> bool {
     !window_frames(ON_SCREEN_ABOVE | EXCLUDE_DESKTOP, number).iter().any(|f| f.number != number && f.alpha > 0. && overlaps(f.frame, own.frame))
 }
 
+/// The app whose window is over `window` (the nearest above it that
+/// overlaps it, on screen and not clear), by the name the window server
+/// gives its owner. Only names of apps, never of windows: no Screen
+/// Recording. None when nothing covers it.
+pub fn window_covered_by(window: &gpui::Window) -> Option<String> {
+    let w = ns_window(window)?;
+    let number: isize = unsafe { msg_send![w, windowNumber] };
+    let number = u32::try_from(number).ok()?;
+    let own = window_frames(INCLUDING_WINDOW, number).into_iter().find(|f| f.number == number)?;
+    // Listed front to back: the last one over this window is nearest it;
+    // the first is in front of everything, the one you'd move.
+    window_frames(ON_SCREEN_ABOVE | EXCLUDE_DESKTOP, number)
+        .into_iter()
+        .find(|f| f.number != number && f.alpha > 0. && overlaps(f.frame, own.frame))
+        .map(|f| f.owner.unwrap_or_else(|| "another app".into()))
+}
+
 const ON_SCREEN_ABOVE: u32 = 2;
 const INCLUDING_WINDOW: u32 = 8;
 const EXCLUDE_DESKTOP: u32 = 16;
@@ -103,6 +120,8 @@ struct WindowFrame {
     number: u32,
     frame: (f64, f64, f64, f64),
     alpha: f64,
+    /// Its app's name (kCGWindowOwnerName, given without Screen Recording).
+    owner: Option<String>,
 }
 
 fn window_frames(option: u32, relative_to: u32) -> Vec<WindowFrame> {
@@ -113,7 +132,7 @@ fn window_frames(option: u32, relative_to: u32) -> Vec<WindowFrame> {
             return out;
         }
         let key = |k: &str| objc2_foundation::NSString::from_str(k);
-        let (k_num, k_alpha, k_bounds) = (key("kCGWindowNumber"), key("kCGWindowAlpha"), key("kCGWindowBounds"));
+        let (k_num, k_alpha, k_bounds, k_owner) = (key("kCGWindowNumber"), key("kCGWindowAlpha"), key("kCGWindowBounds"), key("kCGWindowOwnerName"));
         let (k_x, k_y, k_w, k_h) = (key("X"), key("Y"), key("Width"), key("Height"));
         let n: usize = msg_send![list, count];
         for i in 0..n {
@@ -125,7 +144,9 @@ fn window_frames(option: u32, relative_to: u32) -> Vec<WindowFrame> {
             let bounds: *mut AnyObject = msg_send![d, objectForKey: &*k_bounds];
             let (Some(number), false) = (num(d, &k_num), bounds.is_null()) else { continue };
             let frame = (num(bounds, &k_x).unwrap_or(0.), num(bounds, &k_y).unwrap_or(0.), num(bounds, &k_w).unwrap_or(0.), num(bounds, &k_h).unwrap_or(0.));
-            out.push(WindowFrame { number: number as u32, frame, alpha: num(d, &k_alpha).unwrap_or(1.) });
+            let owner: *mut AnyObject = msg_send![d, objectForKey: &*k_owner];
+            let owner = (!owner.is_null()).then(|| (*(owner as *const objc2_foundation::NSString)).to_string()).filter(|n| !n.is_empty());
+            out.push(WindowFrame { number: number as u32, frame, alpha: num(d, &k_alpha).unwrap_or(1.), owner });
         }
         let _: () = msg_send![list, release];
     }
