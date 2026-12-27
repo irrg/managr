@@ -157,7 +157,7 @@ pub enum Placement {
     Installed,
     /// On a read-only disk under /Volumes: its disk image.
     DiskImage,
-    /// On another disk under /Volumes, which can be ejected.
+    /// A download on another disk under /Volumes, which can be ejected.
     OtherDisk,
     /// Run by macOS from a temporary copy (App Translocation), because it
     /// was opened where it was downloaded.
@@ -184,7 +184,7 @@ impl Placement {
         let what = match self {
             Placement::Installed => return None,
             Placement::DiskImage => "Managr is running from its disk image, which goes away when it's ejected.",
-            Placement::OtherDisk => "Managr is running from another disk, which can be ejected.",
+            Placement::OtherDisk => "Managr is running from a downloaded copy on another disk, which can be ejected.",
             Placement::Translocated => "macOS is running a temporary copy of Managr, because it was opened where it was downloaded.",
             Placement::Quarantined => "This copy of Managr is still marked as downloaded, and it isn't in Applications.",
         };
@@ -198,7 +198,9 @@ fn placement_of(bundle: &Path, home: &Path, read_only: bool, quarantined: bool) 
     if bundle.components().any(|c| c.as_os_str() == "AppTranslocation") {
         return Placement::Translocated;
     }
-    if bundle.starts_with("/Volumes") {
+    // A writable disk of your own (a build there, say) is fine unless the
+    // copy is a download, which can be ejected with it.
+    if bundle.starts_with("/Volumes") && (read_only || quarantined) {
         return if read_only { Placement::DiskImage } else { Placement::OtherDisk };
     }
     let in_applications = bundle.starts_with("/Applications") || (!home.as_os_str().is_empty() && bundle.starts_with(home.join("Applications")));
@@ -218,7 +220,9 @@ pub fn placement(bundle: &Path) -> Placement {
     let read_only = unsafe { libc::statfs(c.as_ptr(), &raw mut fs) } == 0 && (fs.f_flags & libc::MNT_RDONLY as u32) != 0;
     // SAFETY: a size query (no buffer) of one attribute, not following a link.
     let quarantined = unsafe { libc::getxattr(c.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, libc::XATTR_NOFOLLOW) } >= 0;
-    placement_of(bundle, &home(), read_only, quarantined)
+    // The bundle's path is a real one (pin::app_bundle): so is home's here.
+    let home = home();
+    placement_of(bundle, &std::fs::canonicalize(&home).unwrap_or(home), read_only, quarantined)
 }
 
 fn program_in(bundle: &Path) -> Result<PathBuf, String> {
@@ -592,7 +596,9 @@ mod tests {
         assert_eq!(at("/Applications/Managr.app", false, true), Placement::Installed);
         assert_eq!(at("/Users/me/Applications/Managr.app", false, true), Placement::Installed);
         assert_eq!(at("/Volumes/Managr/Managr.app", true, true), Placement::DiskImage);
-        assert_eq!(at("/Volumes/External/Apps/Managr.app", false, false), Placement::OtherDisk);
+        assert_eq!(at("/Volumes/External/Apps/Managr.app", false, true), Placement::OtherDisk);
+        // A build of yours on another disk: fine.
+        assert_eq!(at("/Volumes/Dev/managr/app/target/Managr.app", false, false), Placement::Installed);
         assert_eq!(at("/private/var/folders/ab/T/AppTranslocation/1234/d/Managr.app", true, true), Placement::Translocated);
         assert_eq!(at("/Users/me/Downloads/Managr.app", false, true), Placement::Quarantined);
         // Outside Applications, not quarantined (a build of your own): fine.
