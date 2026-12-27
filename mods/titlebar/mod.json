@@ -2,5 +2,6 @@
   "spec": "0.6",
   "title": "Title bar",
   "description": "A tile's title and close button",
-  "icon": "panel-top"
+  "icon": "panel-top",
+  "fixed": true
 }

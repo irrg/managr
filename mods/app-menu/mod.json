@@ -8,5 +8,6 @@
   "title": "App menu",
   "description": "The menu for an app in the rail",
   "icon": "menu",
+  "fixed": true,
   "writes": ["windows", "rail"]
 }

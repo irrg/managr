@@ -250,7 +250,7 @@ export function railKeep(rawSections, pinned, bundle) {
 
 export const PAGES = [
   { id: "rail", title: "Rail", line: "Where it sits, and what happens to the Dock.", icon: "panel-left", color: "gray" },
-  { id: "mods", title: "Mods", line: "Everything in the rail is a mod. Click one for its settings.", icon: "blocks", color: "blue" },
+  { id: "mods", title: "Mods", line: "Everything Managr shows is a mod. Click one for its settings.", icon: "blocks", color: "blue" },
   { id: "theme", title: "Theme", line: "Colors, type and sizes, for the rail and every mod.", icon: "palette", color: "purple" },
   { id: "permissions", title: "Permissions", line: "What Managr may do, and which mod needs it.", icon: "shield-check", color: "green" },
   { id: "ai", title: "Write Mods with AI", line: "Describe a mod and your coding agent writes it.", icon: "sparkles", color: "orange" },
