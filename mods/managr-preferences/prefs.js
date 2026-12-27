@@ -182,7 +182,11 @@ export function cliView(s, confirming) {
       view = { text: `${s.path} is a file of yours, so Managr leaves it alone. Rename or remove it to add Managr's.`, tone: "alert", buttons: [] };
       break;
     default:
-      view = { text: `Managr can't add it: ${s.why ?? "it can't find its own program"}.`, tone: "alert", buttons: [] };
+      // Where Managr runs from (its disk image, a temporary or downloaded
+      // copy): why says what's wrong and what to do.
+      view = s.placement
+        ? { text: `Not yet: ${s.why}`, tone: "alert", buttons: [] }
+        : { text: `Managr can't add it: ${s.why ?? "it can't find its own program"}.`, tone: "alert", buttons: [] };
   }
   let pathHelp = null;
   if (s.state === "current" && s.onPath === false) pathHelp = { text: `~/.local/bin isn't on your PATH yet. Add this line to ${s.rcFile}, then open a new terminal:`, line: s.line };

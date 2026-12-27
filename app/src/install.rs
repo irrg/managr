@@ -146,10 +146,86 @@ pub fn program() -> Result<PathBuf, String> {
     program_in(&bundle)
 }
 
+/// Where Managr runs from, as far as the command's link goes: a link to a
+/// copy that goes away (a disk image, macOS's temporary copy of a download)
+/// or that's still marked as downloaded breaks, so it's refused with what
+/// to do. Only read: Managr never moves itself, and never touches the
+/// quarantine mark or Gatekeeper.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Placement {
+    /// Fine for the link.
+    Installed,
+    /// On a read-only disk under /Volumes: its disk image.
+    DiskImage,
+    /// On another disk under /Volumes, which can be ejected.
+    OtherDisk,
+    /// Run by macOS from a temporary copy (App Translocation), because it
+    /// was opened where it was downloaded.
+    Translocated,
+    /// Outside Applications and still marked as downloaded (quarantined).
+    Quarantined,
+}
+
+impl Placement {
+    /// For Preferences: None when it's fine.
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            Placement::Installed => None,
+            Placement::DiskImage => Some("diskImage"),
+            Placement::OtherDisk => Some("otherDisk"),
+            Placement::Translocated => Some("translocated"),
+            Placement::Quarantined => Some("quarantined"),
+        }
+    }
+
+    /// What's wrong and what to do, when something is.
+    pub fn problem(self) -> Option<String> {
+        const DO: &str = "Move Managr to Applications, then open it from there.";
+        let what = match self {
+            Placement::Installed => return None,
+            Placement::DiskImage => "Managr is running from its disk image, which goes away when it's ejected.",
+            Placement::OtherDisk => "Managr is running from another disk, which can be ejected.",
+            Placement::Translocated => "macOS is running a temporary copy of Managr, because it was opened where it was downloaded.",
+            Placement::Quarantined => "This copy of Managr is still marked as downloaded, and it isn't in Applications.",
+        };
+        Some(format!("{what} {DO}"))
+    }
+}
+
+/// Where `bundle` is, from its path and what's read about it: whether its
+/// disk is read-only and whether it carries the quarantine mark.
+fn placement_of(bundle: &Path, home: &Path, read_only: bool, quarantined: bool) -> Placement {
+    if bundle.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return Placement::Translocated;
+    }
+    if bundle.starts_with("/Volumes") {
+        return if read_only { Placement::DiskImage } else { Placement::OtherDisk };
+    }
+    let in_applications = bundle.starts_with("/Applications") || (!home.as_os_str().is_empty() && bundle.starts_with(home.join("Applications")));
+    if quarantined && !in_applications {
+        return Placement::Quarantined;
+    }
+    Placement::Installed
+}
+
+/// Where Managr's app `bundle` is (reads its disk's flags and its
+/// quarantine mark; changes nothing).
+pub fn placement(bundle: &Path) -> Placement {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else { return placement_of(bundle, &home(), false, false) };
+    // SAFETY: statfs fills `fs`; c is a valid C string.
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    let read_only = unsafe { libc::statfs(c.as_ptr(), &raw mut fs) } == 0 && (fs.f_flags & libc::MNT_RDONLY as u32) != 0;
+    // SAFETY: a size query (no buffer) of one attribute, not following a link.
+    let quarantined = unsafe { libc::getxattr(c.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, libc::XATTR_NOFOLLOW) } >= 0;
+    placement_of(bundle, &home(), read_only, quarantined)
+}
+
 fn program_in(bundle: &Path) -> Result<PathBuf, String> {
-    // A disk image, or a copy macOS moved aside: it'll be gone.
-    if bundle.starts_with("/Volumes") || bundle.components().any(|c| c.as_os_str() == "AppTranslocation") {
-        return Err("Managr is running from a disk image or a quarantined copy: move it to Applications first".into());
+    // A disk image, a copy macOS moved aside, a download: it'll be gone, or
+    // macOS stops it.
+    if let Some(why) = placement(bundle).problem() {
+        return Err(why);
     }
     let program = bundle.join("Contents/MacOS/managr");
     if !program.is_file() {
@@ -505,6 +581,43 @@ mod tests {
         let program = fake_app(&home);
         install_link(&home, &program, false).unwrap();
         assert!(agent_loop_installed(&home).is_some_and(|w| w.contains("command")));
+    }
+
+    #[test]
+    fn the_link_needs_managr_where_it_stays() {
+        let home = Path::new("/Users/me");
+        let at = |p: &str, ro: bool, q: bool| placement_of(Path::new(p), home, ro, q);
+        assert_eq!(at("/Applications/Managr.app", false, false), Placement::Installed);
+        // Quarantined in Applications: macOS has let it run; fine.
+        assert_eq!(at("/Applications/Managr.app", false, true), Placement::Installed);
+        assert_eq!(at("/Users/me/Applications/Managr.app", false, true), Placement::Installed);
+        assert_eq!(at("/Volumes/Managr/Managr.app", true, true), Placement::DiskImage);
+        assert_eq!(at("/Volumes/External/Apps/Managr.app", false, false), Placement::OtherDisk);
+        assert_eq!(at("/private/var/folders/ab/T/AppTranslocation/1234/d/Managr.app", true, true), Placement::Translocated);
+        assert_eq!(at("/Users/me/Downloads/Managr.app", false, true), Placement::Quarantined);
+        // Outside Applications, not quarantined (a build of your own): fine.
+        assert_eq!(at("/Users/me/src/managr/app/target/Managr.app", false, false), Placement::Installed);
+        // Someone else's Applications isn't yours.
+        assert_eq!(at("/Users/other/Applications/Managr.app", false, true), Placement::Quarantined);
+        for p in [Placement::DiskImage, Placement::OtherDisk, Placement::Translocated, Placement::Quarantined] {
+            assert!(p.problem().unwrap().ends_with("Move Managr to Applications, then open it from there."), "{p:?}");
+            assert!(p.key().is_some());
+        }
+        assert_eq!(Placement::Installed.problem(), None);
+        assert_eq!(Placement::Installed.key(), None);
+    }
+
+    #[test]
+    fn a_quarantined_copy_is_read_from_its_mark() {
+        let home = temp_home("quarantine");
+        let app = home.join("Downloads/Managr.app");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(placement(&app), Placement::Installed);
+        let set = std::process::Command::new("xattr").args(["-w", "com.apple.quarantine", "0081;00000000;Test;"]).arg(&app).status().unwrap();
+        assert!(set.success());
+        assert_eq!(placement(&app), Placement::Quarantined);
+        assert!(program_in(&app).unwrap_err().contains("still marked as downloaded"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

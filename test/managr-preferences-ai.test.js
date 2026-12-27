@@ -91,6 +91,23 @@ test("pictures: off until switched on, the switch guarded and saying what agents
   m.unmount();
 });
 
+test("run from a disk image, a temporary copy or a download: the command says to move Managr, and offers nothing to click", async () => {
+  const cases = {
+    diskImage: "Managr is running from its disk image, which goes away when it's ejected. Move Managr to Applications, then open it from there.",
+    translocated: "macOS is running a temporary copy of Managr, because it was opened where it was downloaded. Move Managr to Applications, then open it from there.",
+    quarantined: "This copy of Managr is still marked as downloaded, and it isn't in Applications. Move Managr to Applications, then open it from there.",
+  };
+  for (const [placement, why] of Object.entries(cases)) {
+    const { m } = await openAI({ cli: { ...CLI, state: "unavailable", placement, why } });
+    await m.advance(0);
+    const tree = m.render();
+    assert.equal(tree.find("cli-install"), null, placement);
+    assert.ok(tree.text().includes(`Not yet: ${why}`), placement);
+    assert.deepEqual(m.called("installCli"), []);
+    m.unmount();
+  }
+});
+
 test("New Mod with AI… on the Mods page leads here", async () => {
   const f = fakes();
   const m = await mount("managr-preferences", { fakes: f.fakes });
@@ -217,6 +234,10 @@ test("mod names, and the rows' words", () => {
   assert.equal(cliView({ ...CLI, state: "current", onPath: true }).pathHelp, null);
   assert.match(cliView({ ...CLI, state: "current", onPath: null }).pathHelp.text, /If a new terminal can't find managr/);
   assert.match(cliView({ ...CLI, state: "unavailable", why: "move it to Applications first" }).text, /move it to Applications first/);
+  const dmg = cliView({ ...CLI, state: "unavailable", placement: "diskImage", why: "On its disk image. Move Managr to Applications, then open it from there." });
+  assert.equal(dmg.text, "Not yet: On its disk image. Move Managr to Applications, then open it from there.");
+  assert.equal(dmg.tone, "alert");
+  assert.deepEqual(dmg.buttons, []);
 });
 
 test("a link to an older copy of Managr is updated without asking, and nothing is shown as an alert", () => {

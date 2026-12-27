@@ -388,7 +388,11 @@ fn cli_status_now() -> serde_json::Value {
     let (rc, line) = path_line(&shell);
     let on = shell_path().map(|p| on_path(&p, &home));
     match program() {
-        Err(why) => serde_json::json!({ "state": "unavailable", "path": path, "why": why, "onPath": on, "rcFile": rc, "line": line }),
+        Err(why) => {
+            // Where Managr runs from, when that's why (MAN-17).
+            let placement = crate::pin::app_bundle().and_then(|b| crate::install::placement(&b).key());
+            serde_json::json!({ "state": "unavailable", "path": path, "why": why, "placement": placement, "onPath": on, "rcFile": rc, "line": line })
+        }
         Ok(program) => {
             let status = link_status(&home, &program);
             let target = match &status {

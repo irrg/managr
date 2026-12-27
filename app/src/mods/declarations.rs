@@ -87,10 +87,12 @@ pub(super) const PREFERENCES_DECLARATIONS: &str = r#"
   export function installSkill(replace?: boolean): string | null;
   /** The `managr` command's link (~/.local/bin/managr): missing, current, a
    * link `elsewhere` (to `target`; ask before replacing), a `file` of yours
-   * (never replaced), or `unavailable` (`why`). `onPath`: whether a new
+   * (never replaced), or `unavailable` (`why`; `placement` when it's where
+   * Managr runs from: its disk image, another disk, macOS's temporary copy
+   * of a download, or a quarantined copy outside Applications). `onPath`: whether a new
    * terminal finds ~/.local/bin (null: couldn't tell); else add `line` to
    * `rcFile`. */
-  export function cliStatus(): Promise<{ state: "missing" | "current" | "stale" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; onPath: boolean | null; rcFile: string; line: string }>;
+  export function cliStatus(): Promise<{ state: "missing" | "current" | "stale" | "elsewhere" | "file" | "unavailable"; path: string; target?: string | null; program?: string; why?: string; placement?: "diskImage" | "otherDisk" | "translocated" | "quarantined" | null; onPath: boolean | null; rcFile: string; line: string }>;
   /** Makes the command's link (a first install turns `managr shot` on, as
    * for the skill): null, or why
    * not. `replace`: you said to replace a link that points elsewhere. */
